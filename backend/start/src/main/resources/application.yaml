@@ -3,7 +3,20 @@ spring:
     name: stock-analysis-trading
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/stock?stringtype=unspecified}
-    username: ${DB_USER:stock}
-    password: ${DB_PASSWORD:stock}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # 无密码本地 Redis；生产经 REDIS_PASSWORD 注入
+      password: ${REDIS_PASSWORD:}
   flyway:
     locations: classpath:db/migration
+
+app:
+  auth:
+    registration-strategy: OPEN    # OPEN / INVITE / CLOSED
+    invite-code: ""
+    max-failed-attempts: 5
+    lock-minutes: 15

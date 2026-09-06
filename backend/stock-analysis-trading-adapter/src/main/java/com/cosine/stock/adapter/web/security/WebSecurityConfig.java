@@ -1,0 +1,38 @@
+package com.cosine.stock.adapter.web.security;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
+
+/**
+ * Web 安全过滤链（ADR-0006：统一登录体系；TSP 兼容端点同样走本链，
+ * 仅放行注册与登录）。会话由 Redis 承载（spring-session-data-redis）。
+ * 未认证统一 401（api-contract：前端 401 → 全局登录跳转）。
+ */
+@Configuration
+@EnableWebSecurity
+public class WebSecurityConfig {
+
+    @Bean
+    public SecurityContextRepository securityContextRepository() {
+        return new HttpSessionSecurityContextRepository();
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        http.csrf(csrf -> csrf.disable())          // 纯 JSON API + 会话认证
+            .authorizeHttpRequests(auth -> auth
+                    .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
+                    .anyRequest().authenticated())
+            .exceptionHandling(handling -> handling
+                    .authenticationEntryPoint((request, response, ex) ->
+                            response.sendError(401)))
+            .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED));
+        return http.build();
+    }
+}

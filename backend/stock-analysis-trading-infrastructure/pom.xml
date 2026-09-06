@@ -43,6 +43,12 @@
             <artifactId>postgresql</artifactId>
         </dependency>
 
+        <!--统一认证链（§12.1：TSP 兼容端点同样走登录体系；SecurityConfig 在本模块）-->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
