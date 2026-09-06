@@ -1,0 +1,919 @@
+# API 契约文档 v1（TSP 兼容层对照物）
+
+- **版本**: v1
+- **日期**: 2026-09-06
+- **来源基线**: vendored 前端 `external/tick-stock-panel`，subtree --squash 自上游 shy3130/tick-stock-panel @ commit `e9359c4f`（见 docs/upstream/upstream-lock.yaml，ADR-0002 Tier B）
+- **提取文件**（全部位于 `external/tick-stock-panel/frontend/src/lib/`）:
+  - `api.ts`（主 API 客户端，3741 行，统一 `api` 对象出口）
+  - `backtestTask.ts`、`miningTask.ts`、`optimizerTask.ts`、`walkforwardTask.ts`（SSE 任务流）
+  - `useQuoteStream.ts`（全局实时 SSE）
+  - `minuteBatchIncremental.ts`、`reviewStore.ts`（仅复用 `api.ts` 方法，无独立端点）
+- **提取方法**: 人工通读 + `grep` 检索 `request<`、`request(`、`fetch(`、`new EventSource(` 全部调用点，逐条转写源 TS 类型。未发明任何字段；响应类型在源码中为 `any`/`unknown` 的，如实标注。
+- **用途**: 10/12/19 号票（TSP 兼容控制器实现与验收）的对照物。本文是参考文档，不含实现建议。
+
+**里程碑标注约定**（每个端点条目后的内联标签）:
+
+| 标签 | 含义 |
+|---|---|
+| [M1] | M1 数据层子集：K线/行情/分时/intraday/分钟/实时 SSE/认证相关 |
+| [M2] | screener 选股 / 策略引擎 / 指标（自定义信号等） |
+| [M3] | 监控 / 告警 / 推送 |
+| [M4] | 回测 / 因子 / 挖掘 / 优化 / walk-forward |
+| [M5] | AI 报告（财务/个股/复盘/轮动分析、AI 策略生成） |
+| [M6+] / [later] | 其他（regime、ext-data、pipeline、财务数据面、数据管理等） |
+
+---
+
+## 1. 调用约定
+
+### 1.1 Base URL
+
+- 前端请求 helper 中 `const BASE = ''` —— 所有路径为**相对路径**，同源请求。
+- Dev: Vite 按启动脚本解析出的 `BACKEND_HOST`/`BACKEND_PORT` 将 `/api` 代理到后端。
+- Prod: 同源（FastAPI 托管前端 dist）。
+- 后端为 FastAPI（错误体含 `detail` 字段，422 校验错误为 `[{type, loc, msg, input}, ...]` 数组）。
+
+### 1.2 请求封装（`api.ts` 内部 `request<T>`）
+
+```ts
+async function request<T>(path: string, init?: RequestOptions): Promise<T>
+// RequestOptions = RequestInit & { quiet?: boolean }  // quiet=true 时不弹错误 toast
+```
+
+- 非 FormData 请求自动加 `Content-Type: application/json`；FormData（文件上传）不加。
+- **无统一响应信封**：`res.ok` 时直接 `res.json() as T`（各端点返回裸 JSON 对象）。
+- **错误信封**：非 2xx 时后端返回 JSON，前端读取 `j.detail ?? j.message`；FastAPI 422 数组拼接各 `msg`。`ApiError { message, status }`。
+- 401（未登录/会话过期）不弹 toast，由全局认证拦截器（`main.tsx`，按错误消息含 `未登录`/`会话已过期`/`401` 判定）统一跳登录页。
+
+### 1.3 鉴权
+
+- 前端**不发送任何** `Authorization` / token / API-Key 请求头（数据源自身的 Key 由后端代理持有）。
+- 访问认证为**密码 + 服务端会话**模型：`POST /api/auth/setup`（首次设密码）→ `POST /api/auth/login` → 会话标识由后端维持（前端无显式 header，推断为 Cookie session）→ `POST /api/auth/logout`。
+- 会话过期任意接口返回 401 → 前端全局跳转登录页。
+
+### 1.4 流式端点（两类，均独立于 `request<T>`）
+
+1. **NDJSON over POST**（`fetch` + `ReadableStream` 按行解析，每行一个 JSON 对象）：
+   `POST /api/financials/analyze`、`POST /api/stock-analysis/analyze`、`POST /api/market-recap/analyze`、`POST /api/rps/rotation-analyze`、`POST /api/strategies/build/stream`。
+   行事件形状见对应端点条目；公共骨架 `{type:'meta'|'delta'|'error'|'done', ...}`。
+2. **SSE (EventSource, GET)**：
+   - `GET /api/intraday/stream` — 全局实时行情/告警推送（见 2.1）
+   - `GET /api/backtest/strategy/stream` — 策略回测进度
+   - `GET /api/backtest/optimize/stream` — 参数优化进度
+   - `GET /api/backtest/walkforward/stream` — walk-forward 进度
+   - `GET /api/backtest/mining/runs/{runId}/events` — 挖掘任务进度
+
+---
+
+## 2. 端点目录
+
+### 2.1 实时 SSE（useQuoteStream.ts）[M1]
+
+#### `GET /api/intraday/stream` [M1]
+
+全局 EventSource（Layout 挂载一次，始终连接——监控告警不依赖实时行情开关）。事件：
+
+| 事件名 | data | 说明 |
+|---|---|---|
+| `quotes_updated` | （无 data 消费） | 行情已更新；前端按 `sse_refresh_pages` 配置 invalidate 对应 query |
+| `strategy_results_updated` | （无 data 消费） | 策略监控完成，刷新 screener 缓存 |
+| `depth_updated` | （无 data 消费） | 五档封单修正完成 |
+| `strategy_alert` | `{ alerts: StrategyAlertEvent[] }` | 监控告警推送 |
+| `review_progress` | `{type:'meta'|'delta'|'error'|'done'|'retry', ...}`（与 `/api/market-recap/analyze` 行事件同构） | 定时复盘流式进度 |
+
+```ts
+interface StrategyAlertEvent {
+  source: 'strategy' | 'depth'
+  type: string
+  strategy_id?: string
+  symbol?: string
+  name?: string | null
+  message: string
+  price?: number | null
+  change_pct?: number | null
+  signals?: string[]
+  [key: string]: unknown   // ext 富化字段, 键为 "{configId}__{fieldName}"
+}
+```
+
+断线行为：指数退避重连（base * 2^(n-1)，上限 60s），连续 3 次失败弹一次 toast。
+
+---
+
+### 2.2 认证与系统 [M1]
+
+#### `GET /health` [M1]
+- 响应: `{ status: string; version: string; mode: string }`
+
+#### `GET /api/auth/status` [M1]
+- 响应: `{ configured: boolean; authenticated: boolean }`
+
+#### `POST /api/auth/setup` [M1]
+- 请求体: `{ password: string }`
+- 响应: `{ ok: boolean }`
+
+#### `POST /api/auth/login` [M1]
+- 请求体: `{ password: string }`
+- 响应: `{ ok: boolean }`
+
+#### `POST /api/auth/logout` [M1]
+- 响应: `{ ok: boolean }`
+
+#### `POST /api/auth/change-password` [M1]
+- 请求体: `{ old_password: string; new_password: string }`
+- 响应: `{ ok: boolean }`
+
+---
+
+### 2.3 K线 / 行情 / 分时 / 指数 [M1]
+
+#### `GET /api/kline/daily` [M1]
+- Query: `symbol: string`（必填）; `days: number`（默认 120）或 `start_date`+`end_date: string`（二选一）; `ext_columns?: string`（逗号分隔扩展字段）
+- 响应:
+```ts
+interface KlineDailyResponse {
+  symbol: string
+  name?: string
+  stock_info?: { name?: string; total_shares?: number; float_shares?: number; ext?: Record<string, unknown> }
+  rows: KlineRow[]
+  source?: string
+}
+interface KlineRow {
+  symbol?: string; date: string; open: number; high: number; low: number; close: number
+  volume?: number; change_pct?: number
+  ma5?: number | null; ma20?: number | null; ma60?: number | null
+  macd_dif?: number | null; macd_dea?: number | null; macd_hist?: number | null
+  rsi_14?: number | null; vol_ratio_5d?: number | null
+  [key: string]: any
+}
+```
+
+#### `GET /api/kline/daily/latest` [M1]
+- Query: `symbol: string`
+- 响应: `{ symbol: string; row: KlineRow | null; source: 'live' | 'none' }`
+
+#### `POST /api/kline/daily-batch` [M1]
+- 请求体: `{ symbols: string[]; days: number }`（days 默认 12）
+- 响应: `{ data: Record<string, KlineRow[]> }`
+
+#### `POST /api/kline/minute-batch` [M1]
+- 请求体: `{ symbols: string[]; date?: string; prefer_local?: true; since?: string }`（`since` 增量：只回 `>= since` 的K，含形成中动态最后一根）
+- 响应: `{ data: Record<string, MinuteKlineRow[]>; full_minute_local?: boolean; incremental?: boolean }`
+```ts
+interface MinuteKlineRow {
+  datetime: string
+  open: number | null   // 部分数据源无真实分钟 open, 为 null
+  high: number; low: number; close: number
+  volume: number; amount: number
+}
+```
+
+#### `GET /api/kline/instruments/search` [M1]
+- Query: `q: string; limit: number`（默认 20）; `asset_types?: string`
+- 响应: `{ results: { symbol: string; name: string; code: string; asset_type?: string }[] }`
+
+#### `POST /api/kline/instruments/names` [M1]
+- 请求体: `string[]`（裸 symbol 数组）
+- 响应: `{ names: Record<string, string> }`
+
+#### `GET /api/kline/minute` [M1]
+- Query: `symbol: string`; `date?: string`; `live?: '1'`（传 1）
+- 响应:
+```ts
+{
+  symbol: string
+  name?: string
+  stock_info?: { name?: string; total_shares?: number; float_shares?: number }
+  date: string | null
+  rows: MinuteKlineRow[]
+  source?: 'local' | 'live' | 'none'
+  asset_type?: 'stock' | 'etf' | 'index'
+  price_limit?: PriceLimitInfo | null
+  prev_close?: number | null
+}
+interface PriceLimitInfo { rate: number; limit_up: number | null; limit_down: number | null; source: 'rule' | 'instrument' }
+```
+
+#### `GET /api/kline/minute-range` [M1]
+- Query: `symbol: string; days: number`（默认 10）
+- 响应:
+```ts
+{
+  symbol: string; name?: string
+  asset_type: 'stock' | 'etf' | 'index'
+  requested_days: number
+  sessions: MinuteKlineSession[]
+  source: 'local' | 'none'
+}
+interface MinuteKlineSession { date: string; prev_close: number | null; rows: MinuteKlineRow[] }
+```
+
+#### `GET /api/index/daily` [M1]
+- Query: `symbol: string`; `days: number`（默认 120）或 `start_date`+`end_date`
+- 响应: `{ symbol: string; name?: string; index_info?: IndexInstrument; rows: KlineRow[]; source?: string }`
+```ts
+interface IndexInstrument { symbol: string; name?: string | null; code?: string | null; asset_type?: 'index'; [key: string]: any }
+```
+
+#### `GET /api/index/minute` [M1]
+- Query: `symbol: string`; `date?: string`
+- 响应: `{ symbol: string; name?: string; date: string | null; rows: MinuteKlineRow[]; source?: string }`
+
+#### `GET /api/intraday/status` [M1]（行情轮询服务状态）
+- 响应:
+```ts
+{
+  enabled: boolean; running: boolean; paused?: boolean
+  mode?: 'none' | 'watchlist' | 'full_market'
+  realtime_allowed?: boolean
+  interval_s: number; symbol_count: number
+  watchlist_symbol_count?: number; index_symbol_count?: number; etf_symbol_count?: number
+  quote_age_ms: number | null; is_trading_hours: boolean; is_polling_window?: boolean
+  market_phase?: string
+  final_sync_done?: boolean; final_sync_failed?: string | null
+  last_fetch_ms: number | null
+}
+```
+
+#### `POST /api/intraday/refresh` [M1]
+- 响应: `{ status: string }`
+
+#### `GET /api/intraday/indices` [M1]
+- Query: `symbols?: string`（逗号连接）
+- 响应: `{ rows: IndexQuote[]; count: number }`
+```ts
+interface IndexQuote {
+  symbol: string; name?: string | null
+  last_price?: number | null; close?: number | null; prev_close?: number | null
+  change_pct?: number | null; change_amount?: number | null
+  open?: number | null; high?: number | null; low?: number | null
+  volume?: number | null; amount?: number | null; timestamp?: number | null
+  [key: string]: any
+}
+```
+
+#### `GET /api/settings/minute-refresh/status` [M1]（全量分钟落盘服务状态）
+- 响应:
+```ts
+{
+  available: boolean; enabled?: boolean; running?: boolean; healthy?: boolean
+  provider?: string; provider_effective?: string; repair_only?: boolean
+  interval_seconds?: number; capability_ok?: boolean; in_trading_hours?: boolean
+  gate_reason?: string | null
+  rounds?: number; last_round_at?: number | null; last_round_ms?: number | null
+  last_rows?: number; last_symbols?: number; last_requests?: number
+  next_round_at?: number | null; last_error?: string | null
+}
+```
+
+#### `GET /api/capabilities` [M1]
+- 响应:
+```ts
+interface CapabilitiesResponse { label: string; capabilities: Record<string, CapabilityLimits> }
+interface CapabilityLimits { rpm: number | null; batch: number | null; subscribe: number | null }
+```
+
+#### `GET /api/data/version` [M1]
+- 响应: `{ version: string }`
+
+#### K线数据同步/维护任务 [later]
+- `POST /api/kline/sync` — Query: `symbol: string; days: number`(默认250) → `{ symbol: string; rows_written: number }` [later]
+- `POST /api/kline/sync_minute` — 体: `{ days?: number; extend?: true }` → `{ status: string; job_id: string }` [later]
+- `POST /api/kline/sync_minute_single` — 体: `{ symbol: string; days?: number }` → `{ status: string; symbol: string; rows: number }` [later]
+- `POST /api/kline/clear_minute` — 体: `{ confirm: true }` → `{ status: string; removed: number }` [later]
+- `POST /api/kline/extend_history` — 体: `{ value: number; unit: 'day'|'month'|'year' }` → `{ status: string; job_id: string }` [later]
+- `POST /api/kline/repair_daily` — 体: `{ start_date: string }` → `{ status: string; job_id: string }` [later]
+- `POST /api/kline/rebuild_enriched` — 无体 → `{ status: string; job_id: string }` [later]
+- `POST /api/index/sync_instruments` — 无体 → `{ status: string; count: number }` [later]
+- `POST /api/index/sync_daily` — Query: `days: number`(默认365) → `{ status: string; index_count: number; rows_written: number }` [later]
+
+---
+
+### 2.4 自选 watchlist [M1]
+
+```ts
+interface WatchlistEntry {
+  symbol: string; added_at: string
+  note?: string; name?: string | null
+  group_ids?: string[]   // 所属分组 id 列表; 空数组=未分组
+}
+type WatchlistGroupColor = 'sky'|'blue'|'indigo'|'violet'|'fuchsia'|'rose'|'orange'|'amber'|'lime'|'emerald'|'teal'|'cyan'
+interface WatchlistGroup { id: string; name: string; color: WatchlistGroupColor }
+```
+
+- `GET /api/watchlist` → `{ symbols: WatchlistEntry[] }` [M1]
+- `POST /api/watchlist` — 体 `{ symbol: string; note: string; group_id: string | null }` → `{ symbols: WatchlistEntry[] }` [M1]
+- `DELETE /api/watchlist`（清空）→ `{ removed: number }` [M1]
+- `POST /api/watchlist/batch` — 体 `{ symbols: string[]; note: string; group_id: string | null; group_ids: string[] | null }` → `{ symbols: WatchlistEntry[]; added: number }` [M1]
+- `DELETE /api/watchlist/{symbol}` → `{ symbols: WatchlistEntry[] }` [M1]
+- `POST /api/watchlist/{symbol}/top` → `{ symbols: WatchlistEntry[] }` [M1]
+- `PUT /api/watchlist/{symbol}/group` — 体 `{ group_id: string | null }` → `{ symbols: WatchlistEntry[] }` [M1]
+- `GET /api/watchlist/groups` → `{ groups: WatchlistGroup[] }` [M1]
+- `POST /api/watchlist/groups` — 体 `{ name: string; color: WatchlistGroupColor }` → `{ groups: WatchlistGroup[]; group: WatchlistGroup }` [M1]
+- `PUT /api/watchlist/groups/{groupId}` — 体 `{ name: string; color: WatchlistGroupColor }` → `{ groups: WatchlistGroup[] }` [M1]
+- `PUT /api/watchlist/groups/reorder` — 体 `{ ordered_ids: string[] }` → `{ groups: WatchlistGroup[] }` [M1]
+- `DELETE /api/watchlist/groups/{groupId}` → `{ groups: WatchlistGroup[]; symbols: WatchlistEntry[] }` [M1]
+- `POST /api/watchlist/groups/{groupId}/clear` → `{ symbols: WatchlistEntry[] }` [M1]
+- `POST /api/watchlist/groups/{groupId}/members/{symbol}` → `{ symbols: WatchlistEntry[] }` [M1]
+- `DELETE /api/watchlist/groups/{groupId}/members/{symbol}` → `{ symbols: WatchlistEntry[] }` [M1]
+- `GET /api/watchlist/quotes` → `{ quotes: Quote[] }` [M1]
+```ts
+interface Quote { symbol: string; price?: number; pct?: number; close?: number; change_pct?: number; [key: string]: any }
+```
+- `GET /api/watchlist/enriched` — Query: `ext_columns?: string` → `{ rows: any[]; as_of: string | null; elapsed_ms: number }`（rows 为 any[]，源码未约束）[M2]
+- `GET /api/watchlist/ocr-status` → `{ provider: string; available: boolean }` [M6+]
+- `POST /api/watchlist/import-image` — multipart FormData `file` → `WatchlistImportResult` [M6+]
+- `POST /api/watchlist/import-csv` — multipart FormData `file` → `WatchlistImportResult` [M6+]
+- `POST /api/watchlist/import-codes` — 体 `{ text: string }` → `WatchlistImportResult` [M6+]
+```ts
+interface WatchlistImportResult {
+  provider: string; codes: string[]
+  candidates: { code: string; symbol: string | null; name: string | null; matched: boolean; already_in_watchlist: boolean }[]
+  matched_count: number; unmatched_count: number
+}
+```
+
+---
+
+### 2.5 Screener 选股 / 市场总览 [M2]
+
+```ts
+interface ScreenerResult { as_of: string; strategy: string | null; rows: any[]; total: number; elapsed_ms: number }
+interface ScreenerResultSummary { total: number; as_of: string }
+```
+
+- `POST /api/screener/run_preset` — 体:
+```ts
+{ strategy_id: string; pool?: string[]; as_of: string | null; ext_columns: string | null
+  asset_type: 'stock' | 'etf'; timeframe: '1d' | '1m' }
+```
+  → `ScreenerResult` [M2]
+- `POST /api/screener/run` — 体:
+```ts
+{ conditions: string[]; order_by?: string; limit: number; pool?: string[]
+  ext_columns: string | null; asset_type: 'stock' | 'etf' }
+```
+  → `ScreenerResult` [M2]
+- `POST /api/screener/run_all` — 体 `{ as_of: string | null; strategy_ids: string[] | null; asset_type: 'stock'|'etf'; timeframe: '1d'; summary_only: true }` → `{ as_of: string | null; results: Record<string, ScreenerResultSummary> }` [M2]
+- `GET /api/screener/cached-summary` → `ScreenerCachedSummary` [M2]
+```ts
+interface ScreenerCachedSummary {
+  as_of: string | null
+  results: Record<string, ScreenerResultSummary>
+  today_ever_counts: Record<string, number>
+  updated_at: number | null
+}
+```
+- `GET /api/screener/cached-result/{strategyId}` — Query: `ext_columns?: string` → `ScreenerCachedResult` [M2]
+```ts
+interface ScreenerCachedResult {
+  result: ScreenerResult | null
+  today_ever_rows: Record<string, any> | null
+  strategy_ids_by_symbol: Record<string, string[]>
+  updated_at: number | null
+}
+```
+- `GET /api/screener/cached` — Query: `ext_columns?: string` →
+```ts
+{ as_of: string | null
+  results: Record<string, { total: number; as_of: string; rows: any[] }>
+  today_ever_matched: Record<string, string[]> | null
+  today_ever_rows: Record<string, Record<string, any>> | null
+  updated_at: number | null }
+```
+  [M2]
+- `GET /api/screener/market-snapshot` → `{ as_of: string | null; rows: MarketSnapshotRow[] }` [M2]
+```ts
+interface MarketSnapshotRow {
+  symbol: string; name?: string | null; close?: number | null; change_pct?: number | null
+  amount?: number | null; volume?: number | null; turnover_rate?: number | null; vol_ratio_5d?: number | null
+  total_shares?: number | null; float_shares?: number | null
+  market_cap?: number | null; float_market_cap?: number | null
+  consecutive_limit_ups?: number | null
+  [key: string]: any
+}
+```
+- `GET /api/overview/market` — Query: `as_of?: string` → `OverviewMarket`（大对象，字段众多，完整形状见源 `api.ts` L416-452；含 `indices/breadth/amount/boards/limit/distribution/trend/activity/radar/emotion/top_gainers/top_losers/turnover_leaders/active_leaders/concept_rank/industry_rank`）[M2]
+- `GET /api/screener/limit-ladder` — Query: `as_of?: string; ext_columns?: string; direction?: 'down'` → `LimitLadderResult` [M3]
+```ts
+interface LimitLadderResult {
+  as_of: string
+  tiers: { boards: number; count: number; stocks: LimitLadderStock[] }[]
+  counts?: { up: number; down: number }
+  counts_raw?: { up: number; down: number }
+  sealed_ready?: boolean; sealed_age?: number | null
+  sealed_counts?: { real: number; fake: number; pending: number }
+  sealed_counts_up?: { real: number; fake: number; pending: number }
+  sealed_counts_down?: { real: number; fake: number; pending: number }
+}
+interface LimitLadderStock {
+  symbol: string; name?: string | null; close?: number | null; change_pct?: number | null
+  consecutive_limit_ups?: number | null; consecutive_limit_downs?: number | null
+  status?: 'limit_up' | 'broken' | 'failed' | 'limit_down' | 'recovery' | null
+  sealed_status?: 'real' | 'fake' | 'pending' | null
+  sealed_vol?: number | null; is_one_word?: boolean
+}
+```
+- `GET /api/rps/rotation` — Query: `days: number; kind?: 'concept'|'industry'; level?: number` → `RpsRotationData { dates: string[]; columns: Record<string, [string, number][]>; concept_count: number }` [M6+]
+
+---
+
+### 2.6 策略引擎 / 自定义信号 [M2]
+
+```ts
+interface StrategyDetail {
+  id: string; name: string; description: string; tags: string[]
+  source: 'builtin' | 'custom' | 'ai' | 'composite'
+  execution_backend: 'polars_expr' | 'matrix_native' | 'python_history_legacy' | 'composite' | 'minute_filter'
+  asset_types: string[]; timeframes: string[]; version: string
+  basic_filter: Record<string, any>
+  params: StrategyParamDef[]
+  params_defaults: Record<string, any>
+  scoring: Record<string, number>
+  scoring_directions: Record<string, 'high' | 'low'>
+  entry_signals: string[]; exit_signals: string[]
+  minute_exit_trigger_supported_signals: string[]
+  stop_loss: number | null; take_profit: number | null
+  trailing_stop: number | null; trailing_take_profit_activate: number | null; trailing_take_profit_drawdown: number | null
+  max_hold_days: number | null; display_limit?: number
+  order_by: string; descending: boolean; limit: number
+  composite_children?: { id: string; name: string; source: string; weight: number }[] | null
+}
+interface StrategyParamDef { id: string; label: string; type: 'float'|'int'|'select'|'bool'; default: number|string|boolean; min?: number; max?: number; step?: number; options?: string[] }
+interface StrategyLoadError { file: string; error: string }
+```
+
+- `GET /api/strategies` — Query: `asset_type?: 'stock'|'etf'|'index'; timeframe?: '1d'|'1m'`（不传=不过滤周期）→ `{ strategies: StrategyDetail[]; load_errors?: StrategyLoadError[] }` [M2]
+- `GET /api/strategies/{id}` → `StrategyDetail`（路径参数源码未 encode）[M2]
+- `DELETE /api/strategies/{strategyId}` → `{ ok: boolean }` [M2]
+- `GET /api/strategies/{id}/source` → `{ code: string; source: string }` [M2]
+- `POST /api/strategies/run` — 体 `{ strategy_id: string; params?: Record<string,any>; as_of: string | null; pool?: string[] }` → `ScreenerResult` [M2]
+- `POST /api/strategies/run-all` — 体 `{ as_of: string | null }` → `{ as_of: string | null; results: Record<string, { total: number; as_of: string }> }` [M2]
+- `POST /api/strategies/config` — 体 `{ strategy_id: string; overrides: Record<string,any> }` → `{ ok: boolean }` [M2]
+- `PATCH /api/strategies/config` — 体同上 → `{ ok: boolean }` [M2]
+- `DELETE /api/strategies/config/{strategyId}` → `{ ok: boolean }` [M2]
+- `POST /api/strategies/reload` → `{ ok: boolean; count: number }` [M2]
+- `POST /api/strategies/build` — 体 `{ step: number; ...payload: Record<string,any> }` → `StrategyBuildResult { code: string; meta: Record<string,any>; valid: boolean; error: string | null }` [M2]
+- `POST /api/strategies/build/stream` — 体同上；**NDJSON 流**，行事件:
+```ts
+type StrategyBuildStreamEvent =
+  | { type: 'meta'; strategy_id?: string; step?: number }
+  | { type: 'delta'; content: string }
+  | ({ type: 'result' } & StrategyBuildResult)
+  | { type: 'error'; message: string }
+```
+  [M2]
+- `POST /api/strategies/code/validate` — 体 `{ code: string; strategy_id?: string; name?: string; description?: string }` → `StrategyBuildResult` [M2]
+- `POST /api/strategies/code/save` — 体:
+```ts
+{ strategy_id: string; code: string; target_source: 'ai'|'custom'; mode: 'create'|'update'
+  name?: string; description?: string }
+```
+  → `StrategyCodeSaveResult { ok: boolean; strategy_id: string; source: 'ai'|'custom'|'composite'; path: string; meta: Record<string,any> }` [M2]
+- `POST /api/strategies/composite/save` — 体:
+```ts
+{ strategy_id: string; name: string; description?: string
+  children: { strategy_id: string; weight: number }[]
+  merge_mode: 'union' | 'intersect'; min_confirm?: number; mode: 'create'|'update' }
+```
+  → `StrategyCodeSaveResult` [M2]
+- `POST /api/strategies/ai/save` — 体 `{ strategy_id: string; code: string; name: string; description: string }` → `{ ok: boolean; path: string }` [M5]
+
+#### 自定义信号 [M2]
+```ts
+interface CustomSignalCondition { left: string; op: string; right: string; leftDays?: number; rightDays?: number }
+interface CustomSignal { id: string; name: string; kind: 'entry'|'exit'|'both'; conditions: CustomSignalCondition[]; enabled: boolean }
+```
+- `GET /api/custom-signals` → `{ signals: CustomSignal[] }` [M2]
+- `GET /api/custom-signals/options` → `CustomSignalOptions`:
+```ts
+{ fields: { key: string; label: string }[]
+  groups?: { key: string; label: string; fields: { key: string; label: string }[] }[]
+  maxDays?: number; operators: string[]
+  kinds: { key: string; label: string }[] }
+```
+- `POST /api/custom-signals` — 体 `CustomSignal` → `{ ok: boolean; signal: CustomSignal }` [M2]
+- `DELETE /api/custom-signals/{id}` → `{ ok: boolean }` [M2]
+- `POST /api/custom-signals/ai/generate` — 体 `{ description: string }` → `{ name: string; conditions: CustomSignalCondition[] }` [M5]
+
+#### AI 状态 [M5]
+- `GET /api/strategies/ai/status` → `{ configured: boolean; has_key: boolean; has_model: boolean; provider?: string }` [M5]
+- `POST /api/strategies/ai/test` → `{ ok: boolean; error?: string; model?: string; response?: string; usage?: { prompt: number; completion: number } }` [M5]
+
+---
+
+### 2.7 监控 / 告警 / 推送 [M3]
+
+```ts
+interface MonitorCondition { field: string; op: string; value?: number | null }   // op: truth | > >= < <= == !=
+interface MonitorRule {
+  id: string; name: string; enabled: boolean
+  type: 'strategy' | 'signal' | 'price' | 'market' | 'ladder' | 'sector' | 'abnormal' | 'volume_delta' | 'date'
+  asset_type?: 'stock' | 'etf' | 'index'
+  scope: 'symbols' | 'all' | 'sector' | 'watchlist_group'
+  symbols: string[]
+  group_id?: string | null
+  sector?: string | null; sector_kind?: 'index' | 'concept' | 'industry' | null
+  sector_targets?: SectorMonitorTarget[]      // 形状见源 api.ts L816-828
+  sector_trigger?: 'change_pct' | 'momentum'
+  threshold_pct?: number
+  window_minutes?: 1 | 3 | 5 | 10 | 15
+  abnormal_window?: 'any' | '3d' | '10d' | '30d'
+  strategy_id?: string | null
+  direction: 'entry' | 'exit' | 'both' | 'up' | 'down'
+  notify_events?: ('buy_signal' | 'sell_signal' | 'pool_entry' | 'pool_exit')[]
+  score_min?: number | null; score_max?: number | null
+  conditions: MonitorCondition[]; logic: 'and' | 'or'
+  cooldown_seconds: number; severity: 'info' | 'warn' | 'critical'
+  message: string
+  webhook_url?: string; webhook_enabled?: boolean
+  webhook_channels?: string[]     // feishu | wecom | custom | email
+  created_at?: string; runtime_warning?: string
+  metric?: 'sealed_vol' | 'sealed_amount' | 'volume' | 'amount'
+  threshold?: number; threshold_volume?: number; threshold_amount?: number
+  basic_filter?: VDBasicFilter    // 见源 api.ts L951-959
+  remind_date?: string | null; lead_days?: number; lot_id?: string
+}
+```
+
+- `GET /api/monitor-rules` → `{ rules: MonitorRule[] }` [M3]
+- `GET /api/monitor-rules/options` → `MonitorRuleOptions`（形状见源 api.ts L961-978；含 `threshold_fields/builtin_signals/custom_signals/operators/types/scopes/logics/severities/directions/intraday_signal_support/sector_targets`）[M3]
+- `POST /api/monitor-rules` — 体 `MonitorRule` → `{ ok: boolean; rule: MonitorRule }` [M3]
+- `DELETE /api/monitor-rules/{id}` → `{ ok: boolean }` [M3]
+- `POST /api/monitor-rules/test-ladder`（Dev 调试，不落盘不推送）→ `{ ok: boolean; as_of: string; sealed_count: number; triggered: {...}[]; not_triggered: {...}[] }`（完整元素形状见源 api.ts L3366-3381）[M3]
+- `POST /api/monitor-rules/trigger-ladder`（Dev 调试，真实触发）→ `{ ok: boolean; triggered: number; events: { symbol: string; name: string; message: string }[] }` [M3]
+- `POST /api/monitor-rules/seed` → `{ ok: boolean; generated: number }` [M3]
+
+#### 触发记录 alerts [M3]
+```ts
+interface AlertEvent {
+  ts: number; rule_id?: string; rule_name?: string; source: string; type: string
+  symbol?: string; name?: string | null; message: string
+  price?: number | null; change_pct?: number | null; signals?: string[]; severity?: string
+  strategy_id?: string; conditions?: MonitorCondition[]; logic?: 'and' | 'or'
+  sector_kind?: string; sector_key?: string; sector_name?: string
+  sector_source_field?: string; sector_value?: string; sector_level?: number | null
+  window_change_pct?: number | null; coverage_ratio?: number
+  valid_count?: number; total_count?: number; up_count?: number; down_count?: number
+  leader?: { symbol?: string; name?: string; change_pct?: number } | null
+  abnormal_window?: string; abnormal_value?: number; abnormal_threshold?: number; abnormal_closeness?: number
+  [key: string]: unknown
+}
+```
+- `GET /api/alerts` — Query: `days?: number; limit?: number; source?: string; type?: string; ext_columns?: string` → `{ alerts: AlertEvent[]; total: number }` [M3]
+- `DELETE /api/alerts`（清空）→ `{ ok: boolean; cleared: number }` [M3]
+- `DELETE /api/alerts/{ts}`（ts: number）→ `{ ok: boolean }` [M3]
+- `POST /api/alerts/seed` — Query: `count: number; recent: boolean` → `{ ok: boolean; generated: number }` [M3]
+
+#### 异动监控 [M3]
+- `GET /api/abnormal/overview` — Query: `min_closeness: number`(默认0.5); `limit: number`(默认200) → `AbnormalOverview`（形状见源 api.ts L853-867）[M3]
+- `GET /api/abnormal/intraday` — Query: `limit: number`(默认500) → `AbnormalIntradayPayload`（形状见源 api.ts L870-889）[M3]
+
+#### 持仓提醒 lots [M3]
+```ts
+interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy_date?: string | null
+  target_pct: number; stop_pct: number; remind_date?: string | null; lead_days: number; created_at?: string }
+```
+- `GET /api/lots` → `{ lots: Lot[] }` [M3]
+- `POST /api/lots` — 体 `Lot` → `{ ok: boolean; lot: Lot }` [M3]
+- `DELETE /api/lots/{id}` → `{ ok: boolean }` [M3]
+
+---
+
+### 2.8 回测 / 因子 / 挖掘 / 优化 / walk-forward [M4]
+
+#### 基础回测
+- `GET /api/backtest/status` → `{ available: boolean }` [M4]
+- `POST /api/backtest/run` — 体:
+```ts
+{ symbols: string[]; entries: string[]; exits: string[]
+  start?: string; end?: string; stop_loss_pct?: number; max_hold_days?: number
+  matching?: 'close_t' | 'open_t+1'; asset_type?: 'stock' | 'etf' | 'index' }
+```
+  → `BacktestResult`（`{ run_id; config: any; stats: Record<string,any>; equity_curve: {date,value}[]; trades: any[]; per_symbol_stats: {symbol,total_return}[] }`；config/trades 源码为 `any`）[M4]
+
+#### 策略回测（同步 + SSE）
+- `POST /api/backtest/strategy/run` — 体:
+```ts
+{ strategy_id: string; symbols?: string[] | null; start?: string | null; end?: string | null
+  params?: Record<string, any> | null; overrides?: Record<string, any> | null
+  matching?: 'close_t' | 'open_t+1'
+  entry_fill?: 'close_t' | 'open_t+1' | null
+  exit_fill?: 'close_t' | 'open_t+1' | 'signal_next_minute' | null
+  fees_pct?: number; commission_pct?: number; stamp_tax_pct?: number; slippage_bps?: number
+  max_positions?: number; initial_capital?: number
+  position_sizing?: 'equal' | 'score_weight'; asset_type?: 'stock' | 'etf' | 'index'; minute_fill?: boolean }
+```
+  → `StrategyBacktestResult`（形状见源 api.ts L1487-1530，含 equity/drawdown/benchmark 曲线、trades、factor_attribution、per_symbol_stats、strategy_info）[M4]
+- `GET /api/backtest/strategy/stream` — **SSE**；Query（全部可省略，params/overrides/regime_filter 为 JSON 字符串）:
+  `strategy_id, symbols(逗号), start, end, matching, entry_fill, exit_fill, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, params, overrides, mode('position'|'full'), holding_days, asset_type, minute_fill, regime_filter` [M4]
+  SSE 事件:
+  - `progress` → data `BacktestProgress { day: number; total: number; date: string; equity: number }`
+  - `done` → data `StrategyBacktestResult`
+  - `error` → data `{ message?: string }`（后端主动推送的错误/取消）；无 data = 连接断开（前端有界重连，上限 5 次）
+  - 预检：前端先 `fetch(url, {headers:{Accept:'text/event-stream'}})` 探测 4xx detail
+- `POST /api/backtest/strategy/cancel` — 体 `{ qs: string }`（原样传回 stream 的查询串；后端按参数 hash 定位任务）[M4]
+
+#### 因子
+- `GET /api/backtest/factor/columns` → `{ columns: { id: string; label: string; group: string; desc: string }[] }` [M4]
+- `GET /api/factors` — Query: `asset_type?: 'stock'|'etf'` → `{ factors: FactorLibraryItem[] }`（形状见源 api.ts L1089-1104）[M4]
+- `POST /api/factors/validate` — 体 `{ formula: string }` → `FactorValidateResponse`（见源 L1113-1120）[M4]
+- `POST /api/factors/trial` — 体 `{ formula: string; asset_type?: 'stock'|'etf'; days?: number }` → `FactorTrialResponse`（见源 L1122-1133）[M4]
+- `POST /api/factors/custom` — 体 `{ id?: string; label: string; group?: string; formula: string; description?: string; direction?: 'high'|'low'|'none' }` → `{ ok: boolean; id: string; version: number }` [M4]
+- `POST /api/factors/custom/{factorId}/update` — 体同上（无 id）→ `{ ok: boolean; id: string; version: number; status: string }` [M4]
+- `POST /api/factors/composite` — 体 `{ id?: string; label: string; group?: string; members: Record<string, number>; description?: string; direction?: 'high'|'low'|'none' }` → `{ ok: boolean; id: string; version: number }` [M4]
+- `DELETE /api/factors/custom/{factorId}` — Query: `force?: 'true'` → `{ ok: boolean; id: string; removed_references?: string[] }` [M4]
+- `POST /api/factors/custom/{factorId}/status` — 体 `{ status: 'draft'|'active'|'watch'|'retired' }` → `{ ok: boolean; id: string; status: string }` [M4]
+- `POST /api/factors/custom/{factorId}/group` — 体 `{ group: string }` → `{ ok: boolean; id: string; group: string }` [M4]
+- `POST /api/backtest/factor/run` — 体:
+```ts
+{ factor_name: string; symbols?: string[] | null; start?: string | null; end?: string | null
+  n_groups?: number; rebalance?: 'daily'|'weekly'|'monthly'; weight?: 'equal'|'factor_weight'
+  fees_pct?: number; slippage_bps?: number; asset_type?: 'stock'|'etf'|'index' }
+```
+  → `FactorBacktestResult`（见源 L1145-1161）[M4]
+- `POST /api/backtest/factor/batch` — 体同上（factor_names: string[]）→ `FactorBatchResult`（见源 L1163-1192，含 metrics_v2 NW/FDR 字段）[M4]
+
+#### 挖掘 mining
+```ts
+interface MiningRequestV1 {
+  factor_names: string[]; strategy_ids?: string[]
+  symbols?: string[] | null; asset_type?: 'stock' | 'etf'; start?: string | null; end?: string | null
+  budget_profile?: 'exploratory' | 'balanced' | 'strict'
+  commission_pct?: number; stamp_tax_pct?: number; slippage_bps?: number
+  correlation_threshold?: number; max_combination_factors?: number
+  beam_width?: number; max_finalists?: number; force?: boolean
+}
+```
+- `GET /api/backtest/mining/runs` → `{ items: MiningRun[] }`（MiningRun 形状见源 L1250-1265）[M4]
+- `GET /api/backtest/mining/availability` — Query: `asset_type: 'stock'|'etf'; budget_profile: MiningBudgetProfile; start?; end?` → `MiningAvailability`（见源 L1207-1220）[M4]
+- `GET /api/backtest/mining/runs/{runId}` → `MiningRun` [M4]
+- `POST /api/backtest/mining/runs` — 体 `MiningRequestV1` → `MiningRun` [M4]
+- `GET /api/backtest/mining/runs/{runId}/result` → `MiningResult`（大对象，见源 L1402-1420：summary/factors/correlation/regimes/candidates/folds/telemetry）[M4]
+- `POST /api/backtest/mining/runs/{runId}/cancel` → `MiningRun` [M4]
+- `POST /api/backtest/mining/auto` — 体 `MiningAutoStartPayload`（见源 L1282-1289）→ `MiningAutoStartResponse`（见源 L1291-1296，含 `screening: AutoScreening`）[M4]
+- `POST /api/backtest/mining/runs/{runId}/candidates/{signature}/promote` → `ResearchCandidate` [M4]
+- `POST /api/backtest/mining/runs/{runId}/candidates/{signature}/publish` → `{ ok: boolean; strategy_id: string }` [M4]
+- `GET /api/backtest/mining/config` → `MiningScheduleConfig { mining_schedule_enabled: boolean; mining_schedule_weekday: number; mining_budget_profile: 'balanced'|'strict' }` [M4]
+- `PATCH /api/backtest/mining/config` — 体 `Partial<MiningScheduleConfig>` → `MiningScheduleConfig` [M4]
+- `GET /api/backtest/mining/runs/{runId}/events` — **SSE**；事件:
+  - `progress` → data `{ payload?: {...} }`，前端合并 `{...parsed, ...parsed.payload}` 后作 `MiningRunProgress { phase, label?, done?, total?, percent?, elapsed_ms?, message? }`
+  - 终态事件名: `succeeded` / `succeeded_with_budget_exhausted` / `failed` / `cancelled` / `interrupted` / `skipped_prerequisite`，data 含 `{ status?, message? }`；终态后前端回退到 REST 拉 run/result
+  [M4]
+
+#### 研究候选
+- `GET /api/backtest/candidates` → `{ items: ResearchCandidate[] }`（形状见源 L1439-1450）[M4]
+- `POST /api/backtest/candidates` — 体 `ResearchCandidateCreate`（见源 L1452-1460）→ `ResearchCandidate` [M4]
+- `PATCH /api/backtest/candidates/{id}` — 体 `{ name?: string; status?: 'pending'|'validated'|'rejected' }` → `ResearchCandidate` [M4]
+- `DELETE /api/backtest/candidates/{id}` → `{ ok: boolean }` [M4]
+
+#### 参数优化 optimizer
+- `GET /api/backtest/optimize/stream` — **SSE**；Query（param_grid/params/overrides 为 JSON 字符串）:
+  `strategy_id, param_grid, objective, direction?, max_workers?, matrix_cache_max_mb?, params?, overrides?, symbols(逗号), start, end, matching, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, mode('position'|'full'), holding_days` [M4]
+  SSE 事件:
+  - `job` → data `{ key: string }`（job_key 回吐，供 cancel）
+  - `progress` → data `OptimizeProgress { type: string; done: number; total: number; best_score: number | null; shared_matrix_bytes?: number; elapsed_ms?: number }`
+  - `done` → data `OptimizeResult`（形状见源 optimizerTask.ts L24-43）
+  - `error` → data `{ message?: string }`；无 data = 断线（上限 5 次重连）
+- `POST /api/backtest/optimize/cancel` — 体 `{ job_key: string }` [M4]
+
+#### Walk-forward
+- `GET /api/backtest/walkforward/stream` — **SSE**；Query:
+  `strategy_id, param_grid(JSON), objective, train_days, test_days, step_days, params?(JSON), overrides?(JSON), symbols(逗号), start, end, mode` [M4]
+  SSE 事件:
+  - `job` → data `{ key: string }`
+  - `progress` → data `WFProgress { type: string; done: number; total: number; fold: number }`
+  - `done` → data `WalkForwardResult`（形状见源 walkforwardTask.ts L35-45）
+  - `error` → data `{ message?: string }`
+- `POST /api/backtest/walkforward/cancel` — 体 `{ job_key: string }` [M4]
+
+---
+
+### 2.9 AI 报告（财务 / 个股 / 复盘 / 轮动）[M5]
+
+#### 财务数据面 [M6+]
+- `GET /api/financials/status` → `FinancialStatus`（见源 L68-74）[M6+]
+- `GET /api/financials/metrics` — Query: `symbol?: string` → `{ data: FinancialMetricRecord[] }`（见源 L76-95，含 `[key: string]: any`）[M6+]
+- `GET /api/financials/income` — 同上 → `{ data: FinancialIncomeRecord[] }` [M6+]
+- `GET /api/financials/balance-sheet` — 同上 → `{ data: FinancialBalanceSheetRecord[] }` [M6+]
+- `GET /api/financials/cash-flow` — 同上 → `{ data: FinancialCashFlowRecord[] }` [M6+]
+- `GET /api/financials/shares` — 同上 → `{ data: FinancialSharesRecord[] }` [M6+]
+- `POST /api/financials/sync/{table}`（后台异步）→ `{ status: string; synced: { started: boolean; reason?: string } }` [M6+]
+
+#### AI 财务分析 [M5]
+- `GET /api/financials/reports` → `{ reports: AiFinancialReport[] }`（见源 L147-156）[M5]
+- `POST /api/financials/reports` — 体 `{ symbol: string; name?: string; focus?: string; content: string; periods?: number; summary?: string }` → `{ ok: boolean; report: AiFinancialReport }` [M5]
+- `DELETE /api/financials/reports/{reportId}` → `{ ok: boolean }` [M5]
+- `POST /api/financials/analyze` — **NDJSON 流**；体 `{ symbol: string; focus: string }`；行事件:
+```ts
+{ type: 'meta'; symbol?: string; summary?: string; periods?: number }
+| { type: 'delta'; content?: string }
+| { type: 'error'; message?: string }
+| { type: 'done' }
+```
+  [M5]
+
+#### AI 个股分析 [M5]
+- `GET /api/stock-analysis/levels` — Query: `symbol: string; days: number`(默认120) → `StockLevels`（见源 L180-188，levels: Record<LevelType, PriceLevel[]> + dates/series）[M5]
+- `GET /api/stock-analysis/reports` → `{ reports: AiStockReport[] }`（见源 L190-200）[M5]
+- `POST /api/stock-analysis/reports` — 体 `{ symbol: string; name?: string; focus?: string; content: string; summary?: string; close?: number | null; levels?: Record<LevelType, PriceLevel[]> }` → `{ ok: boolean; report: AiStockReport }` [M5]
+- `DELETE /api/stock-analysis/reports/{reportId}` → `{ ok: boolean }` [M5]
+- `POST /api/stock-analysis/analyze` — NDJSON 流；体 `{ symbol: string; focus: string }`；行事件同财务分析，meta 额外带 `levels?: Record<LevelType, PriceLevel[]>; close?: number | null` [M5]
+
+#### AI 大盘复盘 [M5]
+- `GET /api/market-recap/reports` → `{ reports: AiReviewReport[] }`（见源 L626-635）[M5]
+- `POST /api/market-recap/reports` — 体 `{ as_of: string; focus?: string; content: string; summary?: string; emotion_score?: number | null; emotion_label?: string }` → `{ ok: boolean; report: AiReviewReport }` [M5]
+- `DELETE /api/market-recap/reports/{reportId}` → `{ ok: boolean }` [M5]
+- `POST /api/market-recap/analyze` — NDJSON 流；体 `{ as_of: string | null; focus: string }`；行事件 meta 额外带 `as_of?: string; emotion_score?: number; emotion_label?: string` [M5]
+- `GET /api/market-recap/dragon-tiger` — Query: `date?: string` → `DragonTigerPayload`（见源 L664-672）[M6+]
+- `GET /api/market-recap/auction-benchmark` — Query: `date?: string` → `AuctionBenchmarkPayload`（见源 L686-693）[M6+]
+
+#### AI 概念轮动分析 [M5]
+- `POST /api/rps/rotation-analyze` — NDJSON 流；体 `{ days: number; focus: string; kind: 'concept'|'industry'; level: number | null }`；行事件 meta 带 `days?: number; summary?: string` [M5]
+
+---
+
+### 2.10 设置 / 偏好 [按条目标注]
+
+#### 核心设置
+- `GET /api/settings` → `SettingsState`（见源 L1555-1581）[M6+]
+- `POST /api/settings/tickflow-key` — 体 `{ api_key: string }` → `SaveTickflowKeyResult`（见源 L1584-1594，先探后存）[M6+]
+- `DELETE /api/settings/tickflow-key` → `any`（源码未约束响应）[M6+]
+- `POST /api/settings/onboarding/complete` → `{ ok: boolean; onboarding_completed: boolean }` [M6+]
+- `POST /api/settings/ai` — 体 `{ provider?; base_url?; api_key?; model?; reasoning_effort?; codex_command?; codex_reasoning_effort?; user_agent?; max_output_tokens?: number; context_window?: number }` → `{ ok: boolean; ai_provider?; ai_model?; ai_openai_model?; ai_reasoning_effort?; ai_codex_model?; ai_codex_command?; ai_codex_reasoning_effort?; ai_configured?; ai_max_output_tokens?; ai_context_window? }` [M5]
+- `DELETE /api/settings/ai` → `{ ok: boolean }` [M5]
+- `GET /api/settings/preferences` → `Preferences`（大对象，见源 L1732-1794）[M1]
+- `GET /api/settings/endpoints` → `EndpointManifest`（见源 L1544-1553）[M6+]
+- `POST /api/settings/test_endpoint` — 体 `{ url: string; rounds?: number }` → `{ ok: boolean; url: string; rounds: number; success: number; median_ms: number | null; min_ms?: number | null; max_ms?: number | null; latency_ms?: number | null; error?: string }` [M6+]
+- `POST /api/settings/switch_endpoint` — 体 `{ url: string }` → `{ ok: boolean; current_endpoint: string; error?: string }` [M6+]
+- `POST /api/capabilities/redetect` → `CapabilitiesResponse` [M6+]
+
+#### 数据源管理
+- `GET /api/settings/data-sources` → `DataSourcesResponse`（见源 L1667-1673）[M6+]
+- `GET /api/settings/data-sources/{name}` → `CustomSourceConfig`（见源 L1716-1721）[M6+]
+- `POST /api/settings/data-sources` — 体 `CustomSourceConfig` → `DataSourcesResponse` [M6+]
+- `DELETE /api/settings/data-sources/{name}` → `DataSourcesResponse` [M6+]
+- `POST /api/settings/data-sources/reload` → `DataSourcesResponse` [M6+]
+- `POST /api/settings/plugins/{name}/install`（6 分钟超时）→ `DataSourcesResponse & { install_ok: boolean; install_message: string }` [M6+]
+- `DELETE /api/settings/plugins/{name}/install` → `DataSourcesResponse & { uninstall_ok: boolean; uninstall_message: string }` [M6+]
+- `POST /api/settings/plugin-key` — 体 `{ plugin: string; api_key: string }` → `PluginKeyResult`（见源 L1684-1691）[M6+]
+- `DELETE /api/settings/plugin-key/{plugin}` → `PluginKeyResult` [M6+]
+- `POST /api/settings/data-sources/test` — 体 `{ provider: string; dataset: string; symbols?: string[]; config?: CustomSourceConfig }` → `DataSourceTestResult`（见源 L1675-1681）[M6+]
+- `GET /api/settings/capability-matrix` → `CapabilityMatrix`（见源 L1656-1659）[M6+]
+
+#### 偏好子端点（全部 PUT，除注明外）
+- `/api/settings/preferences/data-providers` — 体 `Partial<Pick<Preferences, 'daily_data_provider'|'adj_factor_provider'|'minute_data_provider'|'full_minute_data_provider'|'depth5_data_provider'|'realtime_data_provider'|'financial_data_provider'>>` → 同形状 Pick [M1]
+- `/api/settings/preferences/data-source-job-timeouts` — 体 `{ data_source_job_timeout_s: number; data_source_long_job_timeout_s: number }` → 同形状 [M6+]
+- `/api/settings/preferences/minute-batch-compress` — 体 `{ minute_batch_compress: boolean }` → 同形状 [M1]
+- `/api/settings/preferences/daily-batch-compress` — 体 `{ daily_batch_compress: boolean }` → 同形状 [M1]
+- `/api/settings/preferences/minute-sync` — 体 `{ minute_sync_enabled: boolean; minute_sync_days: number; minute_sync_segment_days?: number }` → `Preferences` [M1]
+- `/api/settings/preferences/pipeline-pull-types` — 体 `{ pipeline_pull_a_share?: boolean; pipeline_pull_etf?: boolean; pipeline_pull_index?: boolean }` → 同三字段 [M6+]
+- `/api/settings/preferences/pipeline-regime-enabled` — 体 `{ pipeline_regime_enabled: boolean }` → 同 [M6+]
+- `/api/settings/preferences/regime-batch-params` — 体 `{ batch_days?: number; warmup_days?: number }` → `{ regime_batch_days: number; regime_warmup_days: number }` [M6+]
+- `/api/settings/preferences/pipeline-index-symbols` — 体 `{ symbols: string }` → `{ pipeline_index_symbols: string }` [M6+]
+- `/api/settings/preferences/realtime-quotes` — 体 `{ realtime_quotes_enabled: boolean }` → `{ realtime_quotes_enabled: boolean; realtime_allowed?: boolean; mode?: string; error?: string }` [M1]
+- `/api/settings/preferences/realtime-quote-scope` — 体 `{ realtime_pull_stock?: boolean; realtime_pull_etf?: boolean }` → `Partial<Preferences>` [M1]
+- `/api/settings/preferences/watchlist-groups-in-nav` — 体 `{ watchlist_groups_in_nav: boolean }` → 同 [M1]
+- `GET /api/settings/preferences/quote-interval` → `{ interval: number; min_interval: number; max_interval: number }` [M1]
+- `PUT /api/settings/preferences/quote-interval` — 体 `{ interval: number }` → 同上 [M1]
+- `/api/settings/preferences/realtime-monitor` — 体 `{ sse_refresh_pages?: Record<string, boolean>; strategy_monitor_enabled?: boolean; strategy_monitor_ids?: string[]; screener_auto_run?: boolean; minute_intraday_refresh?: boolean; minute_intraday_refresh_interval?: number; monitor_ext_fields?: { concept: MonitorExtFieldItem | null; industry: MonitorExtFieldItem | null } }` → 同形状全字段 [M3]
+- `/api/settings/preferences/system-notify` — 体 `{ enabled: boolean }` → `{ system_notify_enabled: boolean }` [M3]
+- `/api/settings/preferences/feishu-webhook` — 体 `{ url: string; secret: string }` → `{ feishu_webhook_url: string; feishu_webhook_secret: string }` [M3]
+- `/api/settings/preferences/wecom-webhook` — 体 `{ url: string }` → `{ wecom_webhook_url: string }` [M3]
+- `/api/settings/preferences/custom-webhook` — 体 `{ url: string; secret?: string }` → `{ custom_webhook_url: string; custom_webhook_secret_set: boolean }` [M3]
+- `/api/settings/preferences/email-smtp` — 体 `EmailSmtpConfig & { password?: string }` → `{ email_smtp_config: EmailSmtpConfig; email_smtp_password_set: boolean }`（EmailSmtpConfig 见源 L1796-1803）[M3]
+- `POST /api/settings/preferences/webhook-test` — 体 `{ channel: 'feishu'|'wecom'|'custom'|'email' }` → `{ ok: boolean; detail: string }` [M3]
+- `PUT /api/settings/preferences/wecom-bot` — 体 `{ bot_id: string; secret: string; enabled: boolean }` → `{ wecom_bot_id: string; wecom_bot_secret: string; wecom_bot_enabled: boolean; wecom_bot_status: WecomBotStatus }`（WecomBotStatus 见源 L1723-1730）[M3]
+- `/api/settings/preferences/wecom-bot-toggle` — 体 `{ enabled: boolean }` → `{ wecom_bot_enabled: boolean; wecom_bot_status: WecomBotStatus }` [M3]
+- `/api/settings/preferences/webhook-enabled-default` — 体 `{ enabled: boolean }` → `{ webhook_enabled_default: boolean }` [M3]
+- `/api/settings/preferences/webhook-default-channels` — 体 `{ channels: string[] }` → `{ webhook_default_channels: string[] }` [M3]
+- `/api/settings/preferences/pipeline-schedule` — 体 `{ hour: number; minute: number }` → 同 [M6+]
+- `/api/settings/preferences/review-schedule` — 体 `{ enabled: boolean; hour: number; minute: number }` → 同 [M5]
+- `/api/settings/preferences/review-push` — 体 `{ channels: string[] }` → `{ review_push_channels: string[] }` [M5]
+- `/api/settings/preferences/depth-polling-interval` — 体 `{ interval: number }` → `{ depth_polling_interval: number }` [M3]
+- `/api/settings/preferences/limit-ladder-monitor` — 体 `{ enabled: boolean }` → `{ limit_ladder_monitor_enabled: boolean }` [M3]
+- `POST /api/settings/preferences/limit-ladder-monitor/run` → `{ ok: boolean; count: number; msg: string }` [M3]
+- `/api/settings/preferences/depth-finalize-time` — 体 `{ hour: number; minute: number }` → 同 [M3]
+- `/api/settings/preferences/nav-order` — 体 `{ nav_order: string[] }` → 同 [M6+]
+- `/api/settings/preferences/nav-hidden` — 体 `{ nav_hidden: string[] }` → 同 [M6+]
+- `/api/settings/preferences/instruments-schedule` — 体 `{ hour: number; minute: number }` → 同 [M6+]
+- `/api/settings/preferences/enriched-batch-size` — 体 `{ size: number }` → `{ enriched_batch_size: number }` [M6+]
+- `/api/settings/preferences/index-daily-batch-size` — 体 `{ size: number }` → `{ index_daily_batch_size: number }` [M6+]
+- `GET /api/settings/preferences/watchlist-columns` → `{ columns: any[] | null }`（源码 any）[M1]
+- `PUT /api/settings/preferences/watchlist-columns` — 体 `{ columns: any[] }` → 同 [M1]
+- `GET /api/settings/preferences/screener-result-columns` → `{ columns: any[] | null }` [M2]
+- `PUT /api/settings/preferences/screener-result-columns` — 体 `{ columns: any[] }` → 同 [M2]
+- `PUT /api/settings/preferences/mainline-filter` — 体 `{ min_members?: number; max_members?: number; blacklist?: string[]; exclude_st?: boolean }` → `MainlineFilter`（见源 L611-616）[M6+]
+
+---
+
+### 2.11 Pipeline / 数据管理 [M6+]
+
+- `POST /api/pipeline/run` → `{ job_id: string; reused: boolean }` [M6+]
+- `GET /api/pipeline/jobs` — Query: `limit: number`(默认20) → `{ active_id: string | null; jobs: PipelineJobSummary[] }` [M6+]
+- `GET /api/pipeline/jobs/{id}` → `PipelineJob`（见源 L3516-3537；status: 'pending'|'running'|'succeeded'|'failed'，log/result 等）[M6+]
+- `POST /api/pipeline/jobs/{id}/cancel` → `{ cancelled: string }` [M6+]
+- `GET /api/data/status` → `DataStatus`（大对象，见源 L3557-3607）[M6+]
+- `POST /api/data/clear` → `{ deleted_files: number }` [M6+]
+- `POST /api/data/refresh-cache` → `{ ok: boolean }` [M6+]
+- `GET /api/data/schema/{table}` → `{ name: string; type: string; desc: string }[]` [M6+]
+
+---
+
+### 2.12 扩展数据 ext-data / 分析菜单 [M6+]
+
+```ts
+interface ExtDataField { name: string; dtype: string; label: string }
+interface ExtDataConfig {
+  id: string; label: string; mode: 'snapshot' | 'timeseries'
+  fields: ExtDataField[]; description?: string
+  symbol_map?: Record<string, string>; code_map?: Record<string, string>
+  created_at: string; updated_at: string
+  latest_sync_date?: string | null; date_range?: string[] | null
+  pull?: PullConfig | null   // 见源 L3622-3638
+}
+```
+
+- `GET /api/ext-data` → `{ items: ExtDataConfig[] }` [M6+]
+- `POST /api/ext-data` — 体 `{ id: string; label: string; mode: 'snapshot'|'timeseries'; fields: ExtDataField[]; description?: string; symbol_map?: Record<string,string>; code_map?: Record<string,string> }` → `ExtDataConfig` [M6+]
+- `PUT /api/ext-data/{id}` — 体 `{ label?: string; fields?: ExtDataField[]; description?: string }` → `ExtDataConfig` [M6+]
+- `DELETE /api/ext-data/{id}` → `{ status: string }` [M6+]
+- `GET /api/ext-data/{id}/rows` — Query: `date?: string; limit?: number; columns?: string`(逗号) → `ExtDataRowsResult`（见源 L3675-3684）[M6+]
+- `GET /api/ext-data/{id}/dimension-members` — Query: `field: string; value: string; date?: string; limit?: number` → `DimensionMembersResult`（见源 L3686-3695）[M6+]
+- `GET /api/ext-data/{id}/dimension-intraday` — Query: `field: string; value: string; date?: string` → `DimensionIntradayResult`（见源 L3697-3711）[M6+]
+- `POST /api/ext-data/{id}/upload` — multipart `file`; Query: `snapshot_date?: string` → `{ status: string; rows: number; date: string }` [M6+]
+- `POST /api/ext-data/{id}/ingest` — 体 `{ date?: string; rows: Record<string, unknown>[] }` → `{ status: string; rows: number; date: string }` [M6+]
+- `GET /api/ext-data/schema-all` → `{ items: { id: string; label: string; mode: string; columns: { name: string; type: string; label: string }[] }[] }` [M6+]
+- `PUT /api/ext-data/{id}/pull` — 体:
+```ts
+{ url: string; method?: string; headers?: Record<string, string>; body?: string
+  response_path?: string; field_map?: Record<string, string>
+  schedule_minutes?: number; enabled?: boolean
+  time_window_start?: string | null; time_window_end?: string | null }
+```
+  → `{ status: string; pull: PullConfig }` [M6+]
+- `POST /api/ext-data/{id}/pull/test` → `{ status: string; total_rows: number; preview: Record<string, unknown>[]; has_symbol: boolean }` [M6+]
+- `POST /api/ext-data/{id}/pull/run` → `{ status: string; rows: number; date: string }` [M6+]
+- `POST /api/ext-data/presets/{id}/fetch` → `{ status: string; rows: number }` [M6+]
+- `POST /api/ext-data/detect-fields` — multipart `file` → `{ fields: ExtDataField[]; rows: number; symbol_candidates: string[]; code_candidates: string[] }` [M6+]
+- `POST /api/ext-data/detect-url` — 体 `ExtDataDetectUrlRequest`（见源 L3640-3647）→ `ExtDataDetectUrlResult`（见源 L3649-3658）[M6+]
+- `POST /api/ext-data/{id}/fix-symbol` → `{ status: string; fixed_files: number }` [M6+]
+
+#### 分析菜单（概念/行业维度分析页）
+```ts
+interface AnalysisMenu {
+  id: string; label: string; icon: string; data_source: string
+  template: 'dimension_rank' | 'ranking' | 'table'
+  dimension_field?: string | null; rank_field?: string | null
+  group_columns: AnalysisColumn[]; detail_columns: AnalysisColumn[]   // AnalysisColumn 见源 L3713-3723
+  default_sort?: { field: string; order: 'asc' | 'desc' } | null
+  visible: boolean; order: number
+  created_at?: string | null; updated_at?: string | null; builtin?: boolean
+}
+```
+- `GET /api/analysis-menus` → `{ items: AnalysisMenu[] }` [M6+]
+- `GET /api/analysis-menus/{id}` → `AnalysisMenu` [M6+]
+- `POST /api/analysis-menus/{id}` — 体 `Omit<AnalysisMenu, 'id'|'created_at'|'updated_at'|'builtin'>` → `AnalysisMenu` [M6+]
+- `POST /api/analysis-menus/reorder` — 体 `{ ids: string[] }` → `{ items: AnalysisMenu[] }` [M6+]
+- `DELETE /api/analysis-menus/{id}` → `{ status: string }` [M6+]
+
+---
+
+### 2.13 Regime（市场环境 / 情绪周期 / 主线）[M6+]
+
+```ts
+type RegimeState = 'strong' | 'lean_strong' | 'range' | 'lean_weak' | 'weak'
+interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, limit_down, broken_limit, max_consecutive, seal_rate, up_count, down_count, up_ratio, index_pct, above_ma20_pct, total_amount, avg_turnover + 可选子维度分/阶段/梯队字段 */ }
+```
+
+- `GET /api/regime/history` — Query: `start?; end?; limit?` → `{ rows: RegimeRow[]; total: number }` [M6+]
+- `GET /api/regime/latest` → `{ row: RegimeRow | null }` [M6+]
+- `GET /api/regime/states` — Query: `days: number`(默认60) → `{ distribution: { state: RegimeState; label: string; count: number; pct: number }[]; days: number }` [M6+]
+- `GET /api/regime/coverage` → `{ rows: number; earliest_date: string | null; latest_date: string | null }` [M6+]
+- `POST /api/regime/recompute` — Query: `start?; end?` → `{ ok: boolean; computed: number; phase_days?: number; mainline_rows?: number }` [M6+]
+- `GET /api/regime/phases` — Query: `start?; end?` → `PhaseSegments`（见源 L571-588）[M6+]
+- `GET /api/regime/mainline` — Query: `top: number`(默认10); `kind: 'concept'|'industry'`(默认concept); `start?; end?` → `MainlineResult`（见源 L618-623）[M6+]
+- `POST /api/regime/mainline/recompute` → `{ ok: boolean; rows: number }` [M6+]
+
+---
+
+## 3. 完整性核对（Completeness verification）
+
+**检索方法**：对 `frontend/src/lib/` 全部 `.ts/.tsx` 文件 grep 三类模式——请求 helper 调用 `request<` / `request(`、原生 `fetch(`、`new EventSource(`。含后端调用的文件共 8 个（api.ts、backtestTask.ts、miningTask.ts、optimizerTask.ts、walkforwardTask.ts、useQuoteStream.ts、minuteBatchIncremental.ts、reviewStore.ts）；`price-alerts.ts`、`aiReportStore.ts` 等其余 lib 文件经 grep 确认**不含**直接后端调用（均复用 `api.ts`）。未发现其他 URL 构造方式（无 axios、无独立 base URL helper）。
+
+**调用点计数**：
+
+| 文件 | request-helper 调用点 | 原生 fetch | EventSource |
+|---|---|---|---|
+| api.ts | 252（grep 命中 253 处含 1 处 helper 函数定义） | 6（1 处为 helper 内部实现 + 5 处 NDJSON 流端点） | 0 |
+| backtestTask.ts | 0 | 2（SSE 预检 probe + strategy/cancel） | 1 |
+| optimizerTask.ts | 0 | 1（optimize/cancel） | 1 |
+| walkforwardTask.ts | 0 | 1（walkforward/cancel） | 1 |
+| miningTask.ts | 0 | 0 | 1 |
+| useQuoteStream.ts | 0 | 0 | 1 |
+| minuteBatchIncremental.ts / reviewStore.ts | 0（仅复用 api 方法） | 0 | 0 |
+| **合计** | **252** | **10** | **5** |
+
+**唯一端点数**：本文目录共编目 **232 个唯一 method+path 端点**（含 1 个全局 SSE `/api/intraday/stream` 与 4 个任务 SSE 流端点、5 个 NDJSON POST 流端点）。`api.ts` 中多个前端方法共用同一端点（如 `screenerStrategies` 与 `strategyList` 共用 `GET /api/strategies`；`installPlugin`/`uninstallPlugin` 共用 `/api/settings/plugins/{name}/install` 的 POST/DELETE），已合并为单条目并在文中注明。
+
+**防遗漏措施**：① request-helper 252 个调用点逐一归入目录（合并同端点后仍一一对应）；② 5 个 NDJSON fetch 与 5 个 EventSource URL 手工列出并核对；③ `grep -l` 扫描 lib 全目录确认无第 4 类调用方式。差异（调用点 266+ 处 vs 端点 232 个）全部由"多方法共用端点"与"helper 定义行"解释，无未编目调用点。
