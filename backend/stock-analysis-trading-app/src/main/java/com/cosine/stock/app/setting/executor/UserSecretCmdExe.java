@@ -50,6 +50,15 @@ public class UserSecretCmdExe implements UserSecretProvider {
         return mask;
     }
 
+    /** 删除密钥（配置删除时清理孤儿密文；审计 SECRET_DELETE）。 */
+    public void delete(long userId, String provider) {
+        secrets.findByUserIdAndProvider(userId, provider).ifPresent(entity -> {
+            secrets.delete(entity);
+            auditLogRepository.save(new AuditLog(userId, "SECRET_DELETE",
+                    "{\"provider\":\"" + sanitize(provider) + "\"}"));
+        });
+    }
+
     @Override
     public Optional<String> plainValue(long userId, String providerKey) {
         return secrets.findByUserIdAndProvider(userId, providerKey)
