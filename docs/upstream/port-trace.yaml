@@ -3,19 +3,28 @@
 # 状态: planned(规划) / ported(已移植) / adapted(改造移植) / retired(退役)
 
 traces:
-  - java_class: com.cosine.stock.infrastructure.provider.FuyaoClient
+  - java_class: com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient
     upstream:
       repo: financial-api
-      path: docs/api/            # 契约快照目录（10 个 endpoints-* + capability-map 为唯一源）
-      files: [endpoints-prices.md, endpoints-index.md, endpoints-financials.md]  # 首批对齐契约
+      path: docs/api/            # 契约快照目录（endpoints-* + README + capability-map 为唯一源）
+      files: [README.md, endpoints-prices.md, capability-map.md]  # 通用协议/错误码 + 日K与快照端点 + 能力路由
     baseline_commit: 765513c26160   # docs@2026-08-27
-    status: planned
+    status: adapted
     milestone: M1                  # 11 号票（fuyao provider + 能力路由）
     notes: >
-      契约陷阱固化清单：时间参数毫秒/日期两形态不可混用；limit/offset 与
-      page/size 两种分页模型不可混用；null=未披露禁止补零；dump 预签名 URL
-      ~5 分钟即取即用；快照 timestamp=数据就绪时间（仅作新鲜度判断）。
-      错误码策略：4001 指数退避≤3；1xxx/2xxx 不重试；3002 禁止补零。
+      手写 REST 客户端对齐契约：信封 {code,message,request_id,data}、X-api-key 头、
+      GET /api/a-share/prices/historical 与 /snapshot（endpoints-prices.md §1/§2）。
+      契约陷阱固化：时间参数毫秒/日期两形态类型层互斥（TsMillis）；limit/offset 与
+      page/size 两分页模型类型层互斥（LimitOffset/PageSize）；null=未披露禁止补零
+      （原始 data 节点透传）；快照 timestamp=数据就绪时间仅作新鲜度判断（原样透传不造时间）；
+      dump 预签名 URL ~5 分钟即取即用（能力路由矩阵已登记，实体拉取属 13 号票）。
+      错误码策略固化于客户端：4001/5xxx 指数退避（500ms×2^n，Sleeper 可注入）最多
+      3 次尝试；1xxx/2xxx 零重试直接抛 FuyaoException(callerError)；3002 返回
+      Optional.empty 未就绪语义、绝不补零。fuyao 动态限流 → 无本地限速（区别于
+      TickFlowClient 的 tiers.yaml 档位）。能力路由矩阵见 domain
+      ProviderRouting（fuyao 独有/互备[TickFlow 主]/tickflow 独有三区）。
+      契约快照可执行形态：src/test/resources/fuyao/*.json（WireMock 回放）。
+
 
   - java_class: com.cosine.stock.domain.market.MarketSessions
     upstream:

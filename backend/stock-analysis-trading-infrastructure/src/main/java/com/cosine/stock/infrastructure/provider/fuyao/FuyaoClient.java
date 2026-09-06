@@ -1,0 +1,193 @@
+package com.cosine.stock.infrastructure.provider.fuyao;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.util.UriBuilder;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
+
+/**
+ * Fuyao（同花顺金融数据服务）REST 客户端（票11）。
+ * 契约对齐 docs/api/：信封 {code, message, request_id, data}，鉴权头 X-api-key，
+ * HTTP 200 不代表业务成功（先查 code）。fuyao 为动态限流，客户端不做本地限速。
+ *
+ * <p>错误码策略（README.md 错误矩阵，固化于 {@link FuyaoException}）：
+ * <ul>
+ *   <li>4001 / 5xxx / 网络错误：指数退避（500ms × 2^n）重试，最多 3 次尝试；</li>
+ *   <li>1xxx / 2xxx：调用方错误，单次调用直接抛出，零重试；</li>
+ *   <li>3002：返回 Optional.empty（未就绪语义），绝不补零、绝不以 null 冒充空结果。</li>
+ * </ul>
+ *
+ * <p>契约陷阱的类型层固化：时间参数毫秒/日期两形态互斥（{@link TsMillis}），
+ * limit/offset 与 page/size 两分页模型互斥（{@link LimitOffset}/{@link PageSize}）。
+ * 返回原始 data 节点，null 字段原样透传（null=未披露，禁止补零）。
+ */
+public class FuyaoClient {
+
+    /** §12.11：4001 指数退避重试 ≤3 次（含首次调用共 4 次尝试）。 */
+    static final int MAX_ATTEMPTS = 4;
+    static final Duration BASE_BACKOFF = Duration.ofMillis(500);
+
+    /** 复权方式（historical 端点 adjust 参数）。 */
+    public enum Adjust { NONE("none"), FORWARD("forward"), BACKWARD("backward");
+
+        private final String wire;
+
+        Adjust(String wire) {
+            this.wire = wire;
+        }
+
+        String wire() {
+            return wire;
+        }
+    }
+
+    private final WebClient webClient;
+    private final Sleeper sleeper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public FuyaoClient(WebClient webClient, Sleeper sleeper) {
+        this.webClient = webClient;
+        this.sleeper = sleeper;
+    }
+
+    /**
+     * 历史日K（endpoints-prices.md §2）：GET /api/a-share/prices/historical，
+     * 单标的、时间窗 ≤10 年、毫秒时间戳。3002 未就绪 → empty。
+     */
+    public Optional<JsonNode> historicalDailyKline(String apiKey, String thscode,
+                                                   TsMillis start, TsMillis end, Adjust adjust) {
+        return get(apiKey, uri -> uri.path("/api/a-share/prices/historical")
+                .queryParam("thscode", thscode)
+                .queryParam("interval", "1d")
+                .queryParam("start", start.value())
+                .queryParam("end", end.value())
+                .queryParam("adjust", adjust.wire()));
+    }
+
+    /**
+     * 行情快照-批量模式（endpoints-prices.md §1）：thscodes 显式批量，忽略分页。
+     * data.timestamp 语义 = 数据就绪时间（仅作新鲜度判断），批量模式为 null，
+     * 客户端原样透传、不造时间。
+     */
+    public Optional<JsonNode> snapshot(String apiKey, List<String> thscodes) {
+        return get(apiKey, uri -> uri.path("/api/a-share/prices/snapshot")
+                .queryParam("thscodes", String.join(",", thscodes)));
+    }
+
+    /** 行情快照-全市场分页模式：limit/offset（与 page/size 模型类型层互斥）。 */
+    public Optional<JsonNode> snapshotAllMarket(String apiKey, LimitOffset page) {
+        return get(apiKey, uri -> uri.path("/api/a-share/prices/snapshot")
+                .queryParam("limit", page.limit())
+                .queryParam("offset", page.offset()));
+    }
+
+    // ------------------------------------------------------------------
+
+    private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {
+        WebClient.RequestHeadersSpec<?> spec = webClient.get()
+                .uri(uriBuilder -> {
+                    uri.accept(uriBuilder);
+                    return uriBuilder.build();
+                })
+                .header("Accept", "application/json");
+        if (apiKey != null && !apiKey.isBlank()) {
+            spec = spec.header("X-api-key", apiKey);
+        }
+
+        int attempt = 0;
+        while (true) {
+            attempt++;
+            Envelope envelope = execute(spec);
+            switch (envelope.kind()) {
+                case OK -> {
+                    return Optional.of(envelope.data);
+                }
+                case NOT_READY -> {
+                    return Optional.empty();
+                }
+                case CALLER_ERROR -> throw FuyaoException.callerError(
+                        envelope.code, envelope.message, envelope.requestId);
+                case RETRYABLE -> {
+                    if (attempt >= MAX_ATTEMPTS) {
+                        throw FuyaoException.retryExhausted(
+                                envelope.code, envelope.message, envelope.requestId, attempt);
+                    }
+                    backoff(attempt);
+                }
+            }
+        }
+    }
+
+    private Envelope execute(WebClient.RequestHeadersSpec<?> spec) {
+        String body;
+        try {
+            body = spec.retrieve().bodyToMono(String.class).block();
+        } catch (org.springframework.web.reactive.function.client.WebClientResponseException e) {
+            // fuyao 正常错误走 200 信封；HTTP 4xx 属永久性配置/凭证问题，不重试
+            if (e.getStatusCode().is4xxClientError()) {
+                return Envelope.callerError(e.getStatusCode().value(), String.valueOf(e.getStatusCode().value()), null);
+            }
+            // 5xx/网关类基础设施故障：可重试
+            return Envelope.retryable(-1, String.valueOf(e.getStatusCode().value()), null);
+        } catch (RuntimeException e) {
+            return Envelope.retryable(-1, String.valueOf(e.getMessage()), null);
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body == null ? "" : body);
+            int code = root.path("code").asInt(-1);
+            if (code == 0) {
+                return Envelope.ok(root.path("data"));
+            }
+            if (code == 3002) {
+                return Envelope.notReady();
+            }
+            if (code == 4001 || code >= 5000) {
+                return Envelope.retryable(code, root.path("message").asText(""), requestId(root));
+            }
+            // 1xxx / 2xxx / 3001 / 3004 及未知码：调用方错误，零重试
+            return Envelope.callerError(code, root.path("message").asText(""), requestId(root));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return Envelope.retryable(-1, "malformed response: " + e.getMessage(), null);
+        }
+    }
+
+    private void backoff(int attempt) {
+        try {
+            sleeper.sleep(BASE_BACKOFF.multipliedBy(1L << (attempt - 1)));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("fuyao backoff interrupted", e);
+        }
+    }
+
+    private static String requestId(JsonNode root) {
+        JsonNode id = root.path("request_id");
+        return id.isTextual() ? id.asText() : null;
+    }
+
+    private record Envelope(Kind kind, int code, String message, String requestId, JsonNode data) {
+
+        static Envelope ok(JsonNode data) {
+            return new Envelope(Kind.OK, 0, null, null, data);
+        }
+
+        static Envelope notReady() {
+            return new Envelope(Kind.NOT_READY, 3002, null, null, null);
+        }
+
+        static Envelope retryable(int code, String message, String requestId) {
+            return new Envelope(Kind.RETRYABLE, code, message, requestId, null);
+        }
+
+        static Envelope callerError(int code, String message, String requestId) {
+            return new Envelope(Kind.CALLER_ERROR, code, message, requestId, null);
+        }
+
+        enum Kind { OK, NOT_READY, RETRYABLE, CALLER_ERROR }
+    }
+}

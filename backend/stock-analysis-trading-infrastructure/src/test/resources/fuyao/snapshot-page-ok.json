@@ -1,0 +1,24 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-snap-002",
+  "data": {
+    "timestamp": 1757150400000,
+    "total": 5412,
+    "item": [
+      {
+        "thscode": "000001.SZ",
+        "ticker": "000001",
+        "last_price": 11.32,
+        "price_change": 0.05,
+        "price_change_ratio_pct": 0.44,
+        "open_price": 11.27,
+        "high_price": 11.40,
+        "low_price": 11.25,
+        "prev_price": 11.27,
+        "volume": 82000000.0,
+        "turnover": 926000000.0
+      }
+    ]
+  }
+}

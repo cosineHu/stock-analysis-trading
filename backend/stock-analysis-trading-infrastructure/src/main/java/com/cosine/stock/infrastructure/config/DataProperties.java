@@ -13,6 +13,8 @@ public class DataProperties {
 
     private final Tickflow tickflow = new Tickflow();
 
+    private final Fuyao fuyao = new Fuyao();
+
     public String getDir() {
         return dir;
     }
@@ -23,6 +25,25 @@ public class DataProperties {
 
     public Tickflow getTickflow() {
         return tickflow;
+    }
+
+    public Fuyao getFuyao() {
+        return fuyao;
+    }
+
+    /** Fuyao 上游（同花顺金融数据服务，ADR-0003 双主源之一）。 */
+    public static class Fuyao {
+
+        /** 契约 base url（docs/api/README.md）。 */
+        private String baseUrl = "https://fuyao.aicubes.cn";
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
     }
 
     /** TickFlow 上游（none/free 档运行时应指向 free-api 服务器）。 */

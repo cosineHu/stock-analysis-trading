@@ -1,0 +1,28 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-hist-001",
+  "data": {
+    "timestamp": 1747641600000,
+    "item": [
+      {
+        "date_ms": 1747555200000,
+        "open_price": 1480.0,
+        "high_price": 1510.5,
+        "low_price": 1477.1,
+        "close_price": 1501.2,
+        "volume": 5138300.0,
+        "turnover": null
+      },
+      {
+        "date_ms": 1747641600000,
+        "open_price": 1501.0,
+        "high_price": 1508.0,
+        "low_price": 1495.0,
+        "close_price": 1498.8,
+        "volume": 4210000.0,
+        "turnover": 6311000000.0
+      }
+    ]
+  }
+}

@@ -31,6 +31,9 @@ app:
       # none/free 档部署时改指 https://free-api.tickflow.org（历史日K免费通道）
       base-url: ${TICKFLOW_BASE_URL:https://api.tickflow.org}
       tier: ${TICKFLOW_TIER:none}
+    fuyao:
+      # 同花顺金融数据服务（契约 docs/api/，鉴权 X-api-key，动态限流）
+      base-url: ${FUYAO_BASE_URL:https://fuyao.aicubes.cn}
   # user_secrets 主密钥（§12.2）：生产必须替换（openssl rand -base64 32）；
   # 丢失 = 全部用户密钥不可恢复，须离线备份。默认值仅本地开发。
   secret:
