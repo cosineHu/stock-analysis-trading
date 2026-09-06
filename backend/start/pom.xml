@@ -65,11 +65,16 @@
             <artifactId>testcontainers-junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
-            <!--SB4：starter-test 不带 jackson，S1 测试解析响应用-->
+        <!--
+            SB4：webflux starter 只带 Jackson 3（tools.jackson）。
+            此处必须保持默认（compile）scope：infrastructure 的 TickFlow 解析依赖
+            Jackson 2 databind（compile 传递）；Maven 最近优先会把传递依赖整体替换，
+            若声明成 test 则 fat jar 运行时缺 databind-2（票19 打包启动 LinkageError）。
+            测试与运行时共用同一 artifact（版本由 BOM 托管）。
+        -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <scope>test</scope>
         </dependency>
         <!--S2：LLM 调用路径用 WireMock 假端点（standalone 内嵌 Jetty，CI 不依赖真实 key）-->
         <dependency>

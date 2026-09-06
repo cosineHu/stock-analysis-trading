@@ -69,6 +69,27 @@ public class MinuteKlineQryExe {
         return new Result(data, allLocal && preferLocal, since != null);
     }
 
+    /**
+     * 最近 N 个有本地分区的分时交易日会话（升序，票19 GET /api/kline/minute-range）。
+     * 与 TSP 语义一致仅读本地（响应 source: 'local'|'none'），不回源。
+     */
+    public List<Session> range(String symbol, int days) {
+        String thscode = Thscode.normalize(symbol);
+        List<Session> sessions = new ArrayList<>();
+        for (LocalDate date : repository.partitionDatesDesc()) {
+            if (sessions.size() >= days) {
+                break;
+            }
+            List<MinuteKlineRow> rows = repository.readDay(thscode, date);
+            if (rows.isEmpty()) {
+                continue;
+            }
+            sessions.add(new Session(date.toString(), null, rows));
+        }
+        java.util.Collections.reverse(sessions);
+        return sessions;
+    }
+
     /** 回源单标的当日分钟K → Parquet 落盘 → 读回（按 (symbol,ts_ms) 去重合并）。 */
     private List<MinuteKlineRow> fetchAndPersist(String thscode, LocalDate date) {
         ZoneId cn = ZoneId.of("Asia/Shanghai");
@@ -112,5 +133,9 @@ public class MinuteKlineQryExe {
      * @param incremental     since 增量模式
      */
     public record Result(Map<String, List<MinuteKlineRow>> data, boolean fullMinuteLocal, boolean incremental) {
+    }
+
+    /** 单日分时会话（GET /api/kline/minute-range 的 sessions 项）；prevClose M1 未推导恒 null。 */
+    public record Session(String date, Double prevClose, List<MinuteKlineRow> rows) {
     }
 }

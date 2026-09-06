@@ -1,20 +1,16 @@
 package com.cosine.stock.adapter.web.workbench;
 
 import com.alibaba.cola.dto.SingleResponse;
-import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.user.executor.LoginQryExe;
 import com.cosine.stock.app.user.executor.UserRegisterCmdExe;
 import com.cosine.stock.client.dto.LoginCmd;
 import com.cosine.stock.client.dto.RegisterCmd;
 import com.cosine.stock.client.dto.UserVO;
+import com.cosine.stock.adapter.web.security.SessionAuthenticator;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContext;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -22,10 +18,16 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.security.Principal;
-import java.util.List;
 
 /**
  * 工作台认证端点（COLA Response 风格；TSP 兼容端点族见 adapter.web.tsp）。
+ *
+ * <p>POST /api/auth/login 按「请求体形态」双模承接（票19，api-contract §2.2 桥接）：
+ * <ul>
+ *   <li>{username,password} → COLA 形态 SingleResponse&lt;UserVO&gt;（工作台前端）；</li>
+ *   <li>{password}（TSP 单密码形态）→ 以桥接账号（app.auth.tsp-bridge-username，默认 admin）
+ *       走同一统一登录链（LoginQryExe + 会话），返回 TSP 裸 {ok:true}。</li>
+ * </ul>
  */
 @RestController
 @RequestMapping("/api/auth")
@@ -33,13 +35,16 @@ public class AuthController {
 
     private final UserRegisterCmdExe registerCmdExe;
     private final LoginQryExe loginQryExe;
-    private final SecurityContextRepository securityContextRepository;
+    private final SessionAuthenticator sessionAuthenticator;
+    private final String tspBridgeUsername;
 
     public AuthController(UserRegisterCmdExe registerCmdExe, LoginQryExe loginQryExe,
-                          SecurityContextRepository securityContextRepository) {
+                          SessionAuthenticator sessionAuthenticator,
+                          @Value("${app.auth.tsp-bridge-username:admin}") String tspBridgeUsername) {
         this.registerCmdExe = registerCmdExe;
         this.loginQryExe = loginQryExe;
-        this.securityContextRepository = securityContextRepository;
+        this.sessionAuthenticator = sessionAuthenticator;
+        this.tspBridgeUsername = tspBridgeUsername;
     }
 
     @PostMapping("/register")
@@ -48,17 +53,17 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public SingleResponse<UserVO> login(@RequestBody LoginCmd cmd,
-                                        HttpServletRequest request, HttpServletResponse response) {
-        UserVO user = loginQryExe.execute(cmd, clientIp(request));
-        Authentication authentication = new UsernamePasswordAuthenticationToken(
-                user.username(), null,
-                List.of(new SimpleGrantedAuthority("ROLE_" + user.role())));
-        SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(authentication);
-        SecurityContextHolder.setContext(context);
-        securityContextRepository.saveContext(context, request, response);
-        return SingleResponse.of(user);
+    public Object login(@RequestBody LoginCmd cmd,
+                        HttpServletRequest request, HttpServletResponse response) {
+        boolean tspPasswordOnly = cmd.username() == null || cmd.username().isBlank();
+        LoginCmd effective = tspPasswordOnly
+                ? new LoginCmd(tspBridgeUsername, cmd.password())
+                : cmd;
+        UserVO user = loginQryExe.execute(effective, clientIp(request));
+        sessionAuthenticator.establish(user, request, response);
+        return tspPasswordOnly
+                ? (Object) java.util.Map.of("ok", true)
+                : SingleResponse.of(user);
     }
 
     @PostMapping("/logout")
@@ -70,7 +75,7 @@ public class AuthController {
 
     @GetMapping("/me")
     public SingleResponse<UserVO> me(Principal principal) {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
         String role = authentication.getAuthorities().stream()
                 .map(a -> a.getAuthority())
                 .filter(a -> a.startsWith("ROLE_"))

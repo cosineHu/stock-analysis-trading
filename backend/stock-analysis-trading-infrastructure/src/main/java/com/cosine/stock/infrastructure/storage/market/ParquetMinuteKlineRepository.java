@@ -75,6 +75,31 @@ public class ParquetMinuteKlineRepository {
         return readPartitionFile(file, thscode);
     }
 
+    /** 全部分区日期（新在前）——GET /api/kline/minute-range 定位最近 N 个分时交易日（票19）。 */
+    public List<java.time.LocalDate> partitionDatesDesc() {
+        if (!Files.isDirectory(klineDir)) {
+            return List.of();
+        }
+        try (Stream<Path> partitions = Files.list(klineDir)) {
+            return partitions
+                    .filter(Files::isDirectory)
+                    .map(p -> p.getFileName().toString())
+                    .filter(name -> name.startsWith("date="))
+                    .map(name -> {
+                        try {
+                            return java.time.LocalDate.parse(name.substring("date=".length()));
+                        } catch (RuntimeException e) {
+                            return null;
+                        }
+                    })
+                    .filter(d -> d != null)
+                    .sorted(Comparator.reverseOrder())
+                    .toList();
+        } catch (IOException e) {
+            throw new IllegalStateException("minute partition list failed: " + klineDir, e);
+        }
+    }
+
     private int upsertPartition(java.time.LocalDate date, List<MinuteKlineRow> incoming) {
         Path partition = klineDir.resolve("date=" + date);
         Path target = partition.resolve("part.parquet");

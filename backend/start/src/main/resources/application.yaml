@@ -43,6 +43,9 @@ app:
     invite-code: ""
     max-failed-attempts: 5
     lock-minutes: 15
+    # TSP 单密码桥接账号（票19）：vendored 前端登录体仅 {password}，
+    # 以该统一账号名走统一登录链（首用户注册自动 ADMIN，见 api-contract §2.2 偏差表）
+    tsp-bridge-username: admin
   # SSE 实时推送（票12，GET /api/intraday/stream）
   realtime:
     heartbeat-sec: 15              # 心跳注释行间隔（防中间层空闲断连）

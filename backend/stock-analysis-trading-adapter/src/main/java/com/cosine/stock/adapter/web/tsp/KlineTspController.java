@@ -17,12 +17,19 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * TSP 兼容 K线端点（ADR-0006 双风格：本包返回原生 JSON，不走 COLA Response 包装）。
  * GET  /api/kline/daily?symbol=&days= | &start_date=&end_date
+ * GET  /api/kline/daily/latest?symbol=          （票19）
+ * POST /api/kline/daily-batch  体 {symbols, days=12}（票19）
  * POST /api/kline/minute-batch  体 {symbols, date?, prefer_local?, since?}
+ * GET  /api/kline/minute?symbol=&date?=&live?   （票19；live 仅兼容透传，行为同本地优先）
+ * GET  /api/kline/minute-range?symbol=&days=10  （票19，仅本地分区）
+ * GET  /api/kline/instruments/search?q=&limit=20&asset_types?（票19，名称以 symbol 兜底）
+ * POST /api/kline/instruments/names 体 [symbol...]（票19）
  * 响应形状见 docs/api-contract.md §2.3；symbol 出入参均为 thscode。
  */
 @RestController
@@ -34,10 +41,14 @@ public class KlineTspController {
 
     private final KlineDailyQryExe klineDailyQryExe;
     private final MinuteKlineQryExe minuteKlineQryExe;
+    private final TspInstrumentCatalog instrumentCatalog;
 
-    public KlineTspController(KlineDailyQryExe klineDailyQryExe, MinuteKlineQryExe minuteKlineQryExe) {
+    public KlineTspController(KlineDailyQryExe klineDailyQryExe,
+                              MinuteKlineQryExe minuteKlineQryExe,
+                              TspInstrumentCatalog instrumentCatalog) {
         this.klineDailyQryExe = klineDailyQryExe;
         this.minuteKlineQryExe = minuteKlineQryExe;
+        this.instrumentCatalog = instrumentCatalog;
     }
 
     @GetMapping("/daily")
@@ -57,25 +68,40 @@ public class KlineTspController {
                 ? klineDailyQryExe.query(symbol, days)
                 : klineDailyQryExe.query(symbol, start_date, end_date);
 
-        List<Map<String, Object>> rows = new ArrayList<>();
-        for (KlineRow r : result.rows()) {
-            // 保持 TSP 字段顺序；null 字段不输出（原生 JSON 语义：未披露不补零）
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("symbol", r.symbol());
-            row.put("date", r.date().toString());
-            row.put("open", r.open());
-            row.put("high", r.high());
-            row.put("low", r.low());
-            row.put("close", r.close());
-            if (r.volume() != null) {
-                row.put("volume", r.volume());
-            }
-            if (r.amount() != null) {
-                row.put("amount", r.amount());
-            }
-            rows.add(row);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("symbol", result.symbol());
+        body.put("rows", dailyRows(result.rows()));
+        return body;
+    }
+
+    /**
+     * GET /api/kline/daily/latest（票19，api-contract §2.3）。
+     * 本地最新一行为「当前已知最新」；无数据 → {row:null, source:'none'}。
+     */
+    @GetMapping("/daily/latest")
+    public Map<String, Object> dailyLatest(@RequestParam String symbol) {
+        KlineDailyQryExe.Result result = klineDailyQryExe.query(symbol, 1);
+        KlineRow last = result.rows().isEmpty() ? null : result.rows().get(result.rows().size() - 1);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("symbol", result.symbol());
+        body.put("row", last == null ? null : dailyRow(last));
+        body.put("source", last == null ? "none" : "live");
+        return body;
+    }
+
+    /** POST /api/kline/daily-batch（票19）：{data: Record<symbol, KlineRow[]>}。 */
+    @PostMapping("/daily-batch")
+    public Map<String, Object> dailyBatch(@RequestBody DailyBatchCmd cmd) {
+        if (cmd == null || cmd.symbols() == null || cmd.symbols().isEmpty()) {
+            throw new com.alibaba.cola.exception.BizException("KLINE-003", "symbols is required");
         }
-        return Map.of("symbol", result.symbol(), "rows", rows);
+        int days = cmd.days() == null ? 12 : cmd.days();
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (String symbol : cmd.symbols()) {
+            KlineDailyQryExe.Result result = klineDailyQryExe.query(symbol, days);
+            data.put(result.symbol(), dailyRows(result.rows()));
+        }
+        return Map.of("data", data);
     }
 
     /**
@@ -102,6 +128,125 @@ public class KlineTspController {
         return body;
     }
 
+    /**
+     * GET /api/kline/minute（票19）：单标的单日分时；缺 date 即当日。
+     * 本地优先，未命中回源 TickFlow 并落盘；live 参数仅兼容透传（行为一致）。
+     */
+    @GetMapping("/minute")
+    public Map<String, Object> minute(@RequestParam String symbol,
+                                      @RequestParam(required = false) LocalDate date,
+                                      @RequestParam(required = false) String live) {
+        MinuteKlineQryExe.Result result = minuteKlineQryExe.batch(List.of(symbol), date, true, null);
+        Map.Entry<String, List<MinuteKlineRow>> entry = result.data().isEmpty()
+                ? Map.entry(symbol, List.<MinuteKlineRow>of())
+                : result.data().entrySet().iterator().next();
+        LocalDate targetDate = date != null ? date : LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("symbol", entry.getKey());
+        body.put("date", entry.getValue().isEmpty() ? null : targetDate.toString());
+        body.put("rows", minuteRows(entry.getValue()));
+        body.put("source", entry.getValue().isEmpty() ? "none" : "local");
+        body.put("asset_type", "stock");
+        body.put("price_limit", null);
+        body.put("prev_close", null);
+        return body;
+    }
+
+    /** GET /api/kline/minute-range（票19）：最近 N 个有本地分区的分时交易日，仅本地不回源。 */
+    @GetMapping("/minute-range")
+    public Map<String, Object> minuteRange(@RequestParam String symbol,
+                                           @RequestParam(required = false) Integer days) {
+        int requestedDays = days == null ? 10 : days;
+        List<MinuteKlineQryExe.Session> sessions = minuteKlineQryExe.range(symbol, requestedDays);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("symbol", symbol);
+        body.put("asset_type", "stock");
+        body.put("requested_days", requestedDays);
+        List<Map<String, Object>> sessionMaps = new ArrayList<>();
+        for (MinuteKlineQryExe.Session s : sessions) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("date", s.date());
+            m.put("prev_close", s.prevClose());
+            m.put("rows", minuteRows(s.rows()));
+            sessionMaps.add(m);
+        }
+        body.put("sessions", sessionMaps);
+        body.put("source", sessionMaps.isEmpty() ? "none" : "local");
+        return body;
+    }
+
+    /** GET /api/kline/instruments/search（票19）：本地目录 contains 过滤；asset_types M1 忽略。 */
+    @GetMapping("/instruments/search")
+    public Map<String, Object> instrumentSearch(@RequestParam String q,
+                                                @RequestParam(required = false) Integer limit,
+                                                @RequestParam(required = false) String asset_types) {
+        String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        int cap = limit == null ? 20 : limit;
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (TspInstrumentCatalog.Entry e : instrumentCatalog.entries()) {
+            if (results.size() >= cap) {
+                break;
+            }
+            if (!needle.isEmpty()
+                    && !e.symbol().toLowerCase(Locale.ROOT).contains(needle)
+                    && !e.name().toLowerCase(Locale.ROOT).contains(needle)) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("symbol", e.symbol());
+            item.put("name", e.name());
+            item.put("code", e.code());
+            item.put("asset_type", e.assetType());
+            results.add(item);
+        }
+        return Map.of("results", results);
+    }
+
+    /** POST /api/kline/instruments/names（票19）：体为裸 symbol 数组 → {names:{sym:name}}。 */
+    @PostMapping("/instruments/names")
+    public Map<String, Object> instrumentNames(@RequestBody List<String> symbols) {
+        Map<String, String> names = new LinkedHashMap<>();
+        if (symbols != null) {
+            Map<String, TspInstrumentCatalog.Entry> bySymbol = new LinkedHashMap<>();
+            for (TspInstrumentCatalog.Entry e : instrumentCatalog.entries()) {
+                bySymbol.put(e.symbol(), e);
+            }
+            for (String symbol : symbols) {
+                TspInstrumentCatalog.Entry e = bySymbol.get(symbol);
+                names.put(symbol, e == null ? symbol : e.name());
+            }
+        }
+        return Map.of("names", names);
+    }
+
+    private static List<Map<String, Object>> dailyRows(List<KlineRow> rows) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (KlineRow r : rows) {
+            out.add(dailyRow(r));
+        }
+        return out;
+    }
+
+    private static Map<String, Object> dailyRow(KlineRow r) {
+        // 保持 TSP 字段顺序；null 字段不输出（原生 JSON 语义：未披露不补零）
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("symbol", r.symbol());
+        row.put("date", r.date().toString());
+        row.put("open", r.open());
+        row.put("high", r.high());
+        row.put("low", r.low());
+        row.put("close", r.close());
+        if (r.volume() != null) {
+            row.put("volume", r.volume());
+        }
+        if (r.amount() != null) {
+            row.put("amount", r.amount());
+        }
+        return row;
+    }
+
     private static List<Map<String, Object>> minuteRows(List<MinuteKlineRow> rows) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (MinuteKlineRow r : rows) {
@@ -119,5 +264,8 @@ public class KlineTspController {
     }
 
     record MinuteBatchCmd(List<String> symbols, LocalDate date, Boolean prefer_local, String since) {
+    }
+
+    record DailyBatchCmd(List<String> symbols, Integer days) {
     }
 }

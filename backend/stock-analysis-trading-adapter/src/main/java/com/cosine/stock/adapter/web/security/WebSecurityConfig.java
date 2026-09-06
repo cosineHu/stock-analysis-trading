@@ -27,7 +27,10 @@ public class WebSecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(csrf -> csrf.disable())          // 纯 JSON API + 会话认证
             .authorizeHttpRequests(auth -> auth
-                    .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
+                    .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/setup",
+                            "/api/auth/status", "/health").permitAll()
+                    // /api/auth/status + /health 放行为票19（TSP 登录页须未登录可探状态；
+                    // setup 为首用户引导，重复调用后端业务校验拒绝）
                     // 全市场 dump 导入为管理面操作（票13），仅 ADMIN
                     .requestMatchers("/api/data/dump/**").hasRole("ADMIN")
                     // 复权双源同步为管理面操作（票14），仅 ADMIN；差异查询仅认证即可
