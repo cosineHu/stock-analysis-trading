@@ -3,6 +3,7 @@ package com.cosine.stock.infrastructure.provider.tickflow;
 import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
+import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -40,5 +41,11 @@ public class TickFlowBeans {
     @Bean
     public ParquetMinuteKlineRepository parquetMinuteKlineRepository(DataProperties properties) {
         return new ParquetMinuteKlineRepository(properties.getDir());
+    }
+
+    /** 复权因子存储（票14，TSP 兼容 {dir}/adj_factor/all.parquet）。 */
+    @Bean
+    public ParquetAdjFactorRepository parquetAdjFactorRepository(DataProperties properties) {
+        return new ParquetAdjFactorRepository(properties.getDir());
     }
 }

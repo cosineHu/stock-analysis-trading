@@ -30,6 +30,8 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
                     // 全市场 dump 导入为管理面操作（票13），仅 ADMIN
                     .requestMatchers("/api/data/dump/**").hasRole("ADMIN")
+                    // 复权双源同步为管理面操作（票14），仅 ADMIN；差异查询仅认证即可
+                    .requestMatchers("/api/data/adjustment/sync").hasRole("ADMIN")
                     .anyRequest().authenticated())
             .exceptionHandling(handling -> handling
                     .authenticationEntryPoint((request, response, ex) ->

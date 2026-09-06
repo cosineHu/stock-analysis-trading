@@ -26,6 +26,8 @@ public class TickFlowClient {
     public static final String CAP_KLINE_DAILY_BATCH = "kline.daily.batch";
     public static final String CAP_KLINE_MINUTE_BATCH = "kline.minute.batch";
     public static final String CAP_QUOTE_BATCH = "quote.batch";
+    /** 复权因子能力（tiers.yaml starter+ 档 adj_factor，票14）。 */
+    public static final String CAP_ADJ_FACTOR = "adj_factor";
 
     private final WebClient webClient;
     private final RateLimitTierTable tierTable;
@@ -80,6 +82,41 @@ public class TickFlowClient {
             if (page.isArray()) {
                 page.forEach(merged::add);
             }
+        }
+        return merged;
+    }
+
+    /**
+     * 批量复权因子（票14）：GET /v1/klines/ex_factors（SDK klines.ex_factors 语义）。
+     * 返回原始 data 节点：{symbol: [{timestamp|trade_date, adj_factor|ex_factor}, ...]}，
+     * adj_factor 为单事件比值（非累积）。限速能力 adj_factor 仅 starter+ 档登记
+     * （none/free 无复权因子——fail-closed 抛错）。
+     */
+    public JsonNode adjFactorsBatch(String apiKey, List<String> symbols, Long startMs, Long endMs) {
+        if (symbols.isEmpty()) {
+            return objectMapper.createObjectNode();
+        }
+        RateLimitRule rule = tierTable.require(tier, CAP_ADJ_FACTOR);
+        List<List<String>> chunks = chunk(symbols, rule.batch());
+
+        ObjectNode merged = objectMapper.createObjectNode();
+        for (List<String> chunk : chunks) {
+            acquireSlot(rule, CAP_ADJ_FACTOR);
+            WebClient.RequestHeadersSpec<?> spec = webClient.get()
+                    .uri(uri -> {
+                        uri.path("/v1/klines/ex_factors")
+                                .queryParam("symbols", String.join(",", chunk));
+                        if (startMs != null) {
+                            uri.queryParam("start_time", startMs);
+                        }
+                        if (endMs != null) {
+                            uri.queryParam("end_time", endMs);
+                        }
+                        return uri.build();
+                    })
+                    .header("Accept", "application/json");
+            JsonNode data = executeForData(spec, apiKey);
+            data.fields().forEachRemaining(e -> merged.set(e.getKey(), e.getValue()));
         }
         return merged;
     }

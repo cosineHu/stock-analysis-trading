@@ -121,6 +121,25 @@ public class FuyaoClient {
                 .queryParam("offset", page.offset()));
     }
 
+    /**
+     * 复权因子事件流（endpoints-prices.md §3，票14）：
+     * GET /api/a-share/corporate-actions/adjustment-factors，单标的（不接受逗号），
+     * item[] 按除权日降序。from/to 可空（YYYY-MM-DD）。
+     */
+    public Optional<JsonNode> adjustmentFactors(String apiKey, String thscode,
+                                                String from, String to) {
+        return get(apiKey, uri -> {
+            uri.path("/api/a-share/corporate-actions/adjustment-factors")
+                    .queryParam("thscode", thscode);
+            if (from != null && !from.isBlank()) {
+                uri.queryParam("from", from);
+            }
+            if (to != null && !to.isBlank()) {
+                uri.queryParam("to", to);
+            }
+        });
+    }
+
     // ------------------------------------------------------------------
 
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {
