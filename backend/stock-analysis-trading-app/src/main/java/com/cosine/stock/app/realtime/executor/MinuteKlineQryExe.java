@@ -1,0 +1,116 @@
+package com.cosine.stock.app.realtime.executor;
+
+import com.cosine.stock.app.setting.executor.UserSecretProvider;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.domain.data.DataSet;
+import com.cosine.stock.domain.data.ProviderRouting;
+import com.cosine.stock.domain.market.InstrumentTable;
+import com.cosine.stock.domain.market.MinuteKlineRow;
+import com.cosine.stock.domain.market.Thscode;
+import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.provider.tickflow.TickFlowMinuteNormalizer;
+import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 分钟K批量查询（票12）：api-contract §2.3 POST /api/kline/minute-batch。
+ * MINUTE_KLINE=TickFlow 独有（路由矩阵 fail-fast 校验）。
+ * prefer_local → 本地 Parquet 优先，命中即不回源；未命中回源拉取并落盘。
+ * since 增量：只回 datetime >= since 的行（含形成中动态最后一根）。
+ */
+@Component
+public class MinuteKlineQryExe {
+
+    static final String ENV_TICKFLOW_KEY = "TICKFLOW_API_KEY";
+    /** 单日 A 股分钟K上限（4 小时 × 60）。 */
+    static final int MAX_MINUTES_PER_DAY = 240;
+
+    private final TickFlowClient tickFlow;
+    private final ParquetMinuteKlineRepository repository;
+    private final UserSecretProvider userSecrets;
+    private final UserContextResolver userContext;
+    private final TickFlowMinuteNormalizer normalizer = new TickFlowMinuteNormalizer();
+
+    public MinuteKlineQryExe(TickFlowClient tickFlow, ParquetMinuteKlineRepository repository,
+                             UserSecretProvider userSecrets, UserContextResolver userContext) {
+        this.tickFlow = tickFlow;
+        this.repository = repository;
+        this.userSecrets = userSecrets;
+        this.userContext = userContext;
+    }
+
+    public Result batch(List<String> symbols, LocalDate date, boolean preferLocal, LocalDateTime since) {
+        if (ProviderRouting.route(DataSet.MINUTE_KLINE)
+                != com.cosine.stock.domain.data.ProviderRoute.TICKFLOW_ONLY) {
+            throw new IllegalStateException("MINUTE_KLINE route changed: tickflow-only contract violated");
+        }
+        LocalDate targetDate = date != null ? date : LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        Map<String, List<MinuteKlineRow>> data = new LinkedHashMap<>();
+        boolean allLocal = true;
+        for (String symbol : InstrumentTable.of(symbols).thscodes()) {
+            List<MinuteKlineRow> rows = preferLocal
+                    ? repository.readDay(symbol, targetDate)
+                    : List.of();
+            if (rows.isEmpty()) {
+                allLocal = false;
+                rows = fetchAndPersist(symbol, targetDate);
+            }
+            data.put(symbol, filterSince(rows, since));
+        }
+        return new Result(data, allLocal && preferLocal, since != null);
+    }
+
+    /** 回源单标的当日分钟K → Parquet 落盘 → 读回（按 (symbol,ts_ms) 去重合并）。 */
+    private List<MinuteKlineRow> fetchAndPersist(String thscode, LocalDate date) {
+        ZoneId cn = ZoneId.of("Asia/Shanghai");
+        long startMs = date.atStartOfDay(cn).toInstant().toEpochMilli();
+        long endMs = date.plusDays(1).atStartOfDay(cn).toInstant().toEpochMilli() - 1;
+        var raw = tickFlow.minuteBatch(apiKey(), List.of(thscode), MAX_MINUTES_PER_DAY, startMs, endMs);
+        List<MinuteKlineRow> rows = normalizer.normalize(raw);
+        if (!rows.isEmpty()) {
+            repository.upsert(rows);
+        }
+        return rows;
+    }
+
+    private static List<MinuteKlineRow> filterSince(List<MinuteKlineRow> rows, LocalDateTime since) {
+        if (since == null) {
+            return rows;
+        }
+        List<MinuteKlineRow> filtered = new ArrayList<>();
+        for (MinuteKlineRow r : rows) {
+            if (!r.datetime().isBefore(since)) {
+                filtered.add(r);
+            }
+        }
+        return filtered;
+    }
+
+    private String apiKey() {
+        try {
+            Optional<String> userKey = userSecrets.plainValue(userContext.currentUserId(), "tickflow");
+            if (userKey.isPresent()) {
+                return userKey.get();
+            }
+        } catch (RuntimeException ignored) {
+            // 无用户上下文（后台任务）→ 环境变量
+        }
+        return System.getenv(ENV_TICKFLOW_KEY);
+    }
+
+    /**
+     * @param fullMinuteLocal 本次响应全部命中本地（prefer_local 生效且未回源）
+     * @param incremental     since 增量模式
+     */
+    public record Result(Map<String, List<MinuteKlineRow>> data, boolean fullMinuteLocal, boolean incremental) {
+    }
+}

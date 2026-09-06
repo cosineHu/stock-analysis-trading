@@ -1,0 +1,71 @@
+package com.cosine.stock.adapter.web.tsp;
+
+import com.cosine.stock.adapter.web.realtime.SseEmitterRegistry;
+import com.cosine.stock.app.realtime.IntradayQuotePoller;
+import com.cosine.stock.app.realtime.executor.SnapshotCache;
+import com.cosine.stock.infrastructure.config.RealtimeProperties;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * TSP 兼容盘中实时端点（票12，api-contract §2.1/§2.3，原生 JSON 无 COLA 包装）：
+ * GET  /api/intraday/stream  全局实时 SSE（quotes_updated / 心跳；连接级认证走统一安全链）
+ * GET  /api/intraday/status  轮询服务状态
+ * POST /api/intraday/refresh 手动触发一轮拉取
+ */
+@RestController
+@RequestMapping("/api/intraday")
+public class IntradayTspController {
+
+    private final SseEmitterRegistry emitters;
+    private final IntradayQuotePoller poller;
+    private final SnapshotCache cache;
+    private final RealtimeProperties properties;
+
+    public IntradayTspController(SseEmitterRegistry emitters, IntradayQuotePoller poller,
+                                 SnapshotCache cache, RealtimeProperties properties) {
+        this.emitters = emitters;
+        this.poller = poller;
+        this.cache = cache;
+        this.properties = properties;
+    }
+
+    /** SSE 握手：未登录在安全过滤链即被 401 拒绝；单用户超并发上限 → 429。 */
+    @GetMapping(path = "/stream", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(Authentication authentication) {
+        String username = authentication.getName();
+        // 握手（connected 注释 + retry 锚点）由 registry 在锁内完成，避免与心跳/推送交错
+        return emitters.register(username)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                        "SSE connection limit exceeded for user " + username));
+    }
+
+    @GetMapping("/status")
+    public Map<String, Object> status() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("enabled", true);
+        body.put("running", poller.isRunning());
+        body.put("interval_s", properties.getPoll().getIntervalSec());
+        body.put("symbol_count", properties.getPoll().getSymbols().size());
+        body.put("quote_age_ms", cache.quoteAgeMs());
+        body.put("is_trading_hours", poller.isTradingHoursNow());
+        body.put("last_fetch_ms", cache.lastFetchMillis() < 0 ? null : cache.lastFetchMillis());
+        body.put("sse_connections", emitters.totalConnections());
+        return body;
+    }
+
+    @PostMapping("/refresh")
+    public Map<String, Object> refresh() {
+        int pushed = poller.runOnce().size();
+        return Map.of("status", "ok", "quotes", pushed);
+    }
+}

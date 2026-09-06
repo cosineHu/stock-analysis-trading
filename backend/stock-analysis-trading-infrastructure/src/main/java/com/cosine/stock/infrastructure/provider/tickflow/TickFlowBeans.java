@@ -2,7 +2,9 @@ package com.cosine.stock.infrastructure.provider.tickflow;
 
 import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.infrastructure.config.DataProperties;
+import com.cosine.stock.infrastructure.config.RealtimeProperties;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,10 +14,10 @@ import java.time.Clock;
 
 /**
  * 数据面装配（票10）：TickFlow 客户端（限速走 tiers.yaml 档位表）
- * + TSP 兼容 Parquet 日K存储。
+ * + TSP 兼容 Parquet 日K存储。票12：实时配置属性 + 分钟K存储。
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(DataProperties.class)
+@EnableConfigurationProperties({DataProperties.class, RealtimeProperties.class})
 public class TickFlowBeans {
 
     @Bean
@@ -33,5 +35,10 @@ public class TickFlowBeans {
     @Bean
     public ParquetKlineRepository parquetKlineRepository(DataProperties properties) {
         return new ParquetKlineRepository(properties.getDir());
+    }
+
+    @Bean
+    public ParquetMinuteKlineRepository parquetMinuteKlineRepository(DataProperties properties) {
+        return new ParquetMinuteKlineRepository(properties.getDir());
     }
 }

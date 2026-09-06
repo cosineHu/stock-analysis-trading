@@ -43,3 +43,12 @@ app:
     invite-code: ""
     max-failed-attempts: 5
     lock-minutes: 15
+  # SSE 实时推送（票12，GET /api/intraday/stream）
+  realtime:
+    heartbeat-sec: 15              # 心跳注释行间隔（防中间层空闲断连）
+    max-connections-per-user: 5    # 单用户并发 SSE 上限，超出 429
+  # 盘中行情轮询全局单例（票12）：不随用户数放大，订阅者共享广播
+  poll:
+    interval-sec: 10               # fixedDelay 语义：上一轮结束后再计时
+    symbols: 600519.SH,000001.SZ   # 轮询标的池（thscode，后续接 watchlist）
+    trading-hours-gate: true       # 仅连续竞价+工作日轮询（节假日探针待 15 号票接入）

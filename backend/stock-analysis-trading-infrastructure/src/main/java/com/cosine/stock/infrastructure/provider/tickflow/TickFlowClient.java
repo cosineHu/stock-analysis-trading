@@ -5,6 +5,7 @@ import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.domain.market.SlidingWindowRateLimiter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -23,6 +24,8 @@ import java.util.List;
 public class TickFlowClient {
 
     public static final String CAP_KLINE_DAILY_BATCH = "kline.daily.batch";
+    public static final String CAP_KLINE_MINUTE_BATCH = "kline.minute.batch";
+    public static final String CAP_QUOTE_BATCH = "quote.batch";
 
     private final WebClient webClient;
     private final RateLimitTierTable tierTable;
@@ -30,7 +33,7 @@ public class TickFlowClient {
     private final Clock clock;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Object rateLock = new Object();
-    private SlidingWindowRateLimiter limiter;
+    private final java.util.Map<String, SlidingWindowRateLimiter> limiters = new java.util.HashMap<>();
 
     public TickFlowClient(WebClient webClient, RateLimitTierTable tierTable, String tier, Clock clock) {
         this.webClient = webClient;
@@ -47,40 +50,74 @@ public class TickFlowClient {
      * @param count  拉取根数
      */
     public JsonNode dailyBatch(String apiKey, List<String> symbols, int count, Long startMs, Long endMs) {
+        return klineBatch(CAP_KLINE_DAILY_BATCH, "1d", apiKey, symbols, count, startMs, endMs);
+    }
+
+    /**
+     * 批量分钟K（票12）：同 /v1/klines/batch 端点，period=1m（SDK klines.batch 语义）。
+     * 限速能力 kline.minute.batch 仅 pro/expert 档登记（分钟K为 TickFlow 独有付费能力）。
+     */
+    public JsonNode minuteBatch(String apiKey, List<String> symbols, int count, Long startMs, Long endMs) {
+        return klineBatch(CAP_KLINE_MINUTE_BATCH, "1m", apiKey, symbols, count, startMs, endMs);
+    }
+
+    /**
+     * 批量实时快照（票12）：POST /v1/quotes 体 {symbols:[...]}（SDK quotes.get_by_symbols）。
+     * 返回原始 data 数组节点：[{symbol, last_price, prev_close, open, high, low, volume, amount, ...}]。
+     * 档位缺 quote.batch（none/free）时按限速缺失 fail-closed 抛错——实时行情为付费能力。
+     */
+    public JsonNode quotesBatch(String apiKey, List<String> symbols) {
+        if (symbols.isEmpty()) {
+            return objectMapper.createArrayNode();
+        }
+        RateLimitRule rule = tierTable.require(tier, CAP_QUOTE_BATCH);
+        List<List<String>> chunks = chunk(symbols, rule.batch());
+
+        ArrayNode merged = objectMapper.createArrayNode();
+        for (List<String> chunk : chunks) {
+            acquireSlot(rule, CAP_QUOTE_BATCH);
+            JsonNode page = postQuotes(apiKey, chunk);
+            if (page.isArray()) {
+                page.forEach(merged::add);
+            }
+        }
+        return merged;
+    }
+
+    private JsonNode klineBatch(String capability, String period, String apiKey,
+                                List<String> symbols, int count, Long startMs, Long endMs) {
         if (symbols.isEmpty()) {
             return objectMapper.createObjectNode();
         }
-        RateLimitRule rule = tierTable.require(tier, CAP_KLINE_DAILY_BATCH);
+        RateLimitRule rule = tierTable.require(tier, capability);
         List<List<String>> chunks = chunk(symbols, rule.batch());
 
         ObjectNode merged = objectMapper.createObjectNode();
         for (List<String> chunk : chunks) {
-            acquireSlot(rule);
-            JsonNode data = fetchChunk(apiKey, chunk, count, startMs, endMs);
+            acquireSlot(rule, capability);
+            JsonNode data = fetchChunk(period, apiKey, chunk, count, startMs, endMs);
             data.fields().forEachRemaining(e -> merged.set(e.getKey(), e.getValue()));
         }
         return merged;
     }
 
-    private void acquireSlot(RateLimitRule rule) {
+    private void acquireSlot(RateLimitRule rule, String capability) {
         Instant now = clock.instant();
         synchronized (rateLock) {
-            if (limiter == null) {
-                limiter = new SlidingWindowRateLimiter(rule);
-            }
+            SlidingWindowRateLimiter limiter = limiters.computeIfAbsent(capability, c -> new SlidingWindowRateLimiter(rule));
             if (!limiter.tryAcquire(now)) {
                 throw TickFlowException.rateLimited(
-                        limiter.nextAvailableAt(now).orElse(now), tier, CAP_KLINE_DAILY_BATCH);
+                        limiter.nextAvailableAt(now).orElse(now), tier, capability);
             }
         }
     }
 
-    private JsonNode fetchChunk(String apiKey, List<String> symbols, int count, Long startMs, Long endMs) {
+    private JsonNode fetchChunk(String period, String apiKey, List<String> symbols, int count, Long startMs, Long endMs) {
         WebClient.RequestHeadersSpec<?> spec = webClient.get()
                 .uri(uri -> {
                     uri.path("/v1/klines/batch")
                             .queryParam("symbols", String.join(",", symbols))
-                            .queryParam("period", "1d")
+                            .queryParam("period", period)
                             .queryParam("count", count)
                             .queryParam("adjust", "none");
                     if (startMs != null) {
@@ -92,6 +129,21 @@ public class TickFlowClient {
                     return uri.build();
                 })
                 .header("Accept", "application/json");
+        return executeForData(spec, apiKey);
+    }
+
+    private JsonNode postQuotes(String apiKey, List<String> symbols) {
+        ObjectNode requestBody = objectMapper.createObjectNode();
+        ArrayNode arr = requestBody.putArray("symbols");
+        symbols.forEach(arr::add);
+        WebClient.RequestHeadersSpec<?> spec = webClient.post()
+                .uri(uri -> uri.path("/v1/quotes").build())
+                .header("Accept", "application/json")
+                .bodyValue(requestBody.toString());
+        return executeForData(spec, apiKey);
+    }
+
+    private JsonNode executeForData(WebClient.RequestHeadersSpec<?> spec, String apiKey) {
         if (apiKey != null && !apiKey.isBlank()) {
             spec = spec.header("x-api-key", apiKey);
         }

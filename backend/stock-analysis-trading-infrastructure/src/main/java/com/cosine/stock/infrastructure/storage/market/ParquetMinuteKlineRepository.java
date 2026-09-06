@@ -1,0 +1,157 @@
+package com.cosine.stock.infrastructure.storage.market;
+
+import com.cosine.stock.domain.market.MinuteKlineRow;
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+/**
+ * TSP 兼容 Parquet 分钟K存储（票12）。
+ * 布局：{dataDir}/kline_minute/date=YYYY-MM-DD/part.parquet（date=北京交易日），
+ * 列：symbol(string), ts_ms(long, UTC 毫秒), open/high/low/close/volume/amount(double, 可空)。
+ * 写入：按交易日分区 merge（按 symbol+ts_ms 去重）→ 临时文件 → 原子替换（同日K仓库模式）。
+ */
+public class ParquetMinuteKlineRepository {
+
+    static final ZoneId TRADE_ZONE = ZoneId.of("Asia/Shanghai");
+
+    static final Schema SCHEMA = new Schema.Parser().parse("""
+            {"type":"record","name":"kline_minute","fields":[
+              {"name":"symbol","type":"string"},
+              {"name":"ts_ms","type":"long"},
+              {"name":"open","type":["null","double"],"default":null},
+              {"name":"high","type":"double"},
+              {"name":"low","type":"double"},
+              {"name":"close","type":"double"},
+              {"name":"volume","type":["null","double"],"default":null},
+              {"name":"amount","type":["null","double"],"default":null}
+            ]}""");
+
+    private final Path klineDir;
+
+    public ParquetMinuteKlineRepository(String dataDir) {
+        this.klineDir = Paths.get(dataDir, "kline_minute");
+    }
+
+    /** 追加/覆盖写入；按 (symbol,ts_ms) 去重，返回分区文件最终行数合计。 */
+    public int upsert(List<MinuteKlineRow> rows) {
+        Map<java.time.LocalDate, List<MinuteKlineRow>> byDate = new HashMap<>();
+        for (MinuteKlineRow row : rows) {
+            byDate.computeIfAbsent(row.datetime().toLocalDate(), d -> new ArrayList<>()).add(row);
+        }
+        int written = 0;
+        for (Map.Entry<java.time.LocalDate, List<MinuteKlineRow>> e : byDate.entrySet()) {
+            written += upsertPartition(e.getKey(), e.getValue());
+        }
+        return written;
+    }
+
+    /** 某交易日某标的的分钟K（按时间升序）。 */
+    public List<MinuteKlineRow> readDay(String thscode, java.time.LocalDate date) {
+        Path partition = klineDir.resolve("date=" + date);
+        Path file = partition.resolve("part.parquet");
+        if (!Files.exists(file)) {
+            return List.of();
+        }
+        return readPartitionFile(file, thscode);
+    }
+
+    private int upsertPartition(java.time.LocalDate date, List<MinuteKlineRow> incoming) {
+        Path partition = klineDir.resolve("date=" + date);
+        Path target = partition.resolve("part.parquet");
+        Map<String, MinuteKlineRow> merged = new HashMap<>();
+        if (Files.exists(target)) {
+            readPartitionFile(target, null).forEach(r -> merged.put(key(r), r));
+        }
+        incoming.forEach(r -> merged.put(key(r), r));
+        try {
+            Files.createDirectories(partition);
+            Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
+            writeParquet(tmp, merged.values().stream()
+                    .sorted(Comparator.comparing(MinuteKlineRow::tsMs).thenComparing(MinuteKlineRow::symbol))
+                    .toList());
+            try {
+                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            return merged.size();
+        } catch (IOException e) {
+            throw new IllegalStateException("parquet minute upsert failed for partition " + date, e);
+        }
+    }
+
+    private static String key(MinuteKlineRow r) {
+        return r.symbol() + "@" + r.tsMs();
+    }
+
+    private void writeParquet(Path file, List<MinuteKlineRow> rows) throws IOException {
+        try (ParquetWriter<GenericRecord> writer = AvroParquetWriter.<GenericRecord>builder(
+                        new LocalOutputFile(file))
+                .withSchema(SCHEMA)
+                .config("parquet.avro.write-old-list-structure", "false")
+                .build()) {
+            for (MinuteKlineRow r : rows) {
+                GenericRecord rec = new GenericData.Record(SCHEMA);
+                rec.put("symbol", r.symbol());
+                rec.put("ts_ms", r.tsMs());
+                rec.put("open", r.open());
+                rec.put("high", r.high());
+                rec.put("low", r.low());
+                rec.put("close", r.close());
+                rec.put("volume", r.volume());
+                rec.put("amount", r.amount());
+                writer.write(rec);
+            }
+        }
+    }
+
+    private List<MinuteKlineRow> readPartitionFile(Path file, String thscode) {
+        List<MinuteKlineRow> rows = new ArrayList<>();
+        try (ParquetReader<GenericRecord> reader = AvroParquetReader.<GenericRecord>builder(
+                new LocalInputFile(file)).build()) {
+            GenericRecord rec;
+            while ((rec = reader.read()) != null) {
+                String symbol = String.valueOf(rec.get("symbol"));
+                if (thscode != null && !symbol.equals(thscode)) {
+                    continue;
+                }
+                long tsMs = (Long) rec.get("ts_ms");
+                LocalDateTime datetime = java.time.Instant.ofEpochMilli(tsMs).atZone(TRADE_ZONE).toLocalDateTime();
+                rows.add(new MinuteKlineRow(
+                        symbol,
+                        datetime,
+                        (Double) rec.get("open"),
+                        (Double) rec.get("high"),
+                        (Double) rec.get("low"),
+                        (Double) rec.get("close"),
+                        (Double) rec.get("volume"),
+                        (Double) rec.get("amount")));
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("parquet minute read failed: " + file, e);
+        }
+        rows.sort(Comparator.comparing(MinuteKlineRow::datetime));
+        return rows;
+    }
+}

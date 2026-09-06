@@ -164,7 +164,7 @@ interface MinuteKlineRow {
   datetime: string
   open: number | null   // 部分数据源无真实分钟 open, 为 null
   high: number; low: number; close: number
-  volume: number; amount: number
+  volume: number | null; amount: number | null   // 未披露时为 null, 不补零
 }
 ```
 
