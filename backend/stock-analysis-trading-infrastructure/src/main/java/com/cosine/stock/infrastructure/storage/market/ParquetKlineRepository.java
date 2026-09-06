@@ -1,0 +1,207 @@
+package com.cosine.stock.infrastructure.storage.market;
+
+import com.cosine.stock.domain.market.KlineRow;
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+
+
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+/**
+ * TSP 兼容 Parquet 日K存储（票10）。
+ * 布局：{dataDir}/kline_daily/date=YYYY-MM-DD/part.parquet，
+ * 列：symbol(string), date(date32), open/high/low/close/volume/amount(double)
+ * ——与 TSP polars 落盘完全同构（直读直写互证）。
+ * 写入：按交易日分区 merge（按 symbol+date 去重）→ 临时文件 → 原子替换。
+ */
+public class ParquetKlineRepository {
+
+    /** TSP kline_daily 契约 schema（volume/amount 可空）。 */
+    static final Schema SCHEMA = new Schema.Parser().parse("""
+            {"type":"record","name":"kline_daily","fields":[
+              {"name":"symbol","type":"string"},
+              {"name":"date","type":{"type":"int","logicalType":"date"}},
+              {"name":"open","type":"double"},
+              {"name":"high","type":"double"},
+              {"name":"low","type":"double"},
+              {"name":"close","type":"double"},
+              {"name":"volume","type":["null","double"],"default":null},
+              {"name":"amount","type":["null","double"],"default":null}
+            ]}""");
+
+    private final java.nio.file.Path klineDir;
+
+    public ParquetKlineRepository(String dataDir) {
+        this.klineDir = Paths.get(dataDir, "kline_daily");
+    }
+
+    /** 追加/覆盖写入；按 (symbol,date) 去重，返回分区文件最终行数合计。 */
+    public int upsert(List<KlineRow> rows) {
+        Map<LocalDate, List<KlineRow>> byDate = new HashMap<>();
+        for (KlineRow row : rows) {
+            byDate.computeIfAbsent(row.date(), d -> new ArrayList<>()).add(row);
+        }
+        int written = 0;
+        for (Map.Entry<LocalDate, List<KlineRow>> e : byDate.entrySet()) {
+            written += upsertPartition(e.getKey(), e.getValue());
+        }
+        return written;
+    }
+
+    /** 最近 days 个交易日的日K（按日期升序）。 */
+    public List<KlineRow> readDaily(String thscode, int days) {
+        return read(thscode, null, null, days);
+    }
+
+    /** [start,end] 闭区间的日K（按日期升序）。 */
+    public List<KlineRow> readDaily(String thscode, LocalDate start, LocalDate end) {
+        return read(thscode, start, end, Integer.MAX_VALUE);
+    }
+
+    private List<KlineRow> read(String thscode, LocalDate start, LocalDate end, int days) {
+        List<KlineRow> rows = new ArrayList<>();
+        int partitionsRead = 0;
+        for (java.nio.file.Path partition : listPartitionsDesc()) {
+            LocalDate date = partitionDate(partition);
+            if (start == null) {
+                // days 模式：只扫最近 days 个分区（分区=交易日）
+                if (partitionsRead >= days) {
+                    break;
+                }
+                partitionsRead++;
+            } else {
+                if (date.isBefore(start)) {
+                    continue;
+                }
+                if (date.isAfter(end)) {
+                    continue;
+                }
+            }
+            rows.addAll(readPartition(partition, thscode));
+        }
+        rows.sort(Comparator.comparing(KlineRow::date));
+        return rows;
+    }
+
+    private int upsertPartition(LocalDate date, List<KlineRow> incoming) {
+        java.nio.file.Path partition = klineDir.resolve("date=" + date);
+        java.nio.file.Path target = partition.resolve("part.parquet");
+        Map<String, KlineRow> merged = new HashMap<>();
+        if (Files.exists(target)) {
+            readPartitionFile(target, null).forEach(r -> merged.put(r.symbol(), r));
+        }
+        incoming.forEach(r -> merged.put(r.symbol(), r));
+        try {
+            Files.createDirectories(partition);
+            java.nio.file.Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
+            writeParquet(tmp, merged.values().stream()
+                    .sorted(Comparator.comparing(KlineRow::symbol))
+                    .toList());
+            // 目标存在时先原子移动替换（ATOMIC_MOVE 语义即覆盖）
+            try {
+                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            return merged.size();
+        } catch (IOException e) {
+            throw new IllegalStateException("parquet upsert failed for partition " + date, e);
+        }
+    }
+
+    private void writeParquet(java.nio.file.Path file, List<KlineRow> rows) throws IOException {
+        try (ParquetWriter<GenericRecord> writer = AvroParquetWriter.<GenericRecord>builder(
+                        new LocalOutputFile(file))
+                .withSchema(SCHEMA)
+                .config("parquet.avro.write-old-list-structure", "false")
+                .build()) {
+            for (KlineRow r : rows) {
+                GenericRecord rec = new GenericData.Record(SCHEMA);
+                rec.put("symbol", r.symbol());
+                rec.put("date", (int) r.date().toEpochDay());
+                rec.put("open", r.open());
+                rec.put("high", r.high());
+                rec.put("low", r.low());
+                rec.put("close", r.close());
+                rec.put("volume", r.volume());
+                rec.put("amount", r.amount());
+                writer.write(rec);
+            }
+        }
+    }
+
+    private List<KlineRow> readPartition(java.nio.file.Path partition, String thscode) {
+        java.nio.file.Path file = partition.resolve("part.parquet");
+        if (!Files.exists(file)) {
+            return List.of();
+        }
+        return readPartitionFile(file, thscode);
+    }
+
+    private List<KlineRow> readPartitionFile(java.nio.file.Path file, String thscode) {
+        List<KlineRow> rows = new ArrayList<>();
+        try (ParquetReader<GenericRecord> reader = AvroParquetReader.<GenericRecord>builder(
+                new LocalInputFile(file)).build()) {
+            GenericRecord rec;
+            while ((rec = reader.read()) != null) {
+                String symbol = String.valueOf(rec.get("symbol"));
+                if (thscode != null && !symbol.equals(thscode)) {
+                    continue;
+                }
+                Integer epochDay = (Integer) rec.get("date");
+                Double volume = (Double) rec.get("volume");
+                Double amount = (Double) rec.get("amount");
+                rows.add(new KlineRow(
+                        symbol,
+                        LocalDate.ofEpochDay(epochDay),
+                        (Double) rec.get("open"),
+                        (Double) rec.get("high"),
+                        (Double) rec.get("low"),
+                        (Double) rec.get("close"),
+                        volume == null ? null : volume,
+                        amount == null ? null : amount));
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("parquet read failed: " + file, e);
+        }
+        return rows;
+    }
+
+    /** date= 分区目录按日期倒序（最新在前）。 */
+    private List<java.nio.file.Path> listPartitionsDesc() {
+        if (!Files.isDirectory(klineDir)) {
+            return List.of();
+        }
+        try (Stream<java.nio.file.Path> stream = Files.list(klineDir)) {
+            return stream
+                    .filter(p -> p.getFileName().toString().startsWith("date="))
+                    .sorted(Comparator.comparing(this::partitionDate).reversed())
+                    .toList();
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to list " + klineDir, e);
+        }
+    }
+
+    private LocalDate partitionDate(java.nio.file.Path partition) {
+        String name = partition.getFileName().toString();
+        return LocalDate.parse(name.substring("date=".length()));
+    }
+}

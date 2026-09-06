@@ -54,3 +54,20 @@ traces:
     milestone: M1                  # 05 号票
     notes: rpm×batch 档位语义 + 60s 滑动窗口限流（SlidingWindowRateLimiter）；
       YAML 解析属 infrastructure（TickFlowClient），domain 只承载规则与窗口。
+
+  - java_class: com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/tickflow/client.py
+      files: [backend/app/tickflow/client.py, tiers.yaml, backend/app/data_providers/tickflow_provider.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M1                  # 10 号票（TickFlow 主链 tracer bullet）
+    notes: >
+      端点形状对齐 tickflow Python SDK（resources/klines.py）：GET /v1/klines/batch
+      (symbols/period/count/adjust/start_time/end_time) + x-api-key 头；tiers.yaml
+      以 vendored 副本（classpath tiers/tickflow-tiers.yaml）解析进 domain
+      RateLimitTierTable，限速语义（rpm×batch、60s 滑窗）复用票05 domain 原语。
+      差异：Python SDK 异步并发+SDK 内建重试 → Java 侧 WebClient 阻塞语义 +
+      本地 fail-fast 限速（超限抛异常带 retryAt，不隐式等待）；none/free 档
+      free-api 服务器切换留配置项（app.data.tickflow.base-url）。

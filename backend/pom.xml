@@ -108,6 +108,24 @@
                 <artifactId>wiremock-standalone</artifactId>
                 <version>3.13.2</version>
             </dependency>
+
+            <!--Parquet 落盘（票10：TSP 兼容 kline_daily 布局）-->
+            <dependency>
+                <groupId>org.apache.parquet</groupId>
+                <artifactId>parquet-avro</artifactId>
+                <version>1.15.2</version>
+            </dependency>
+            <!--仅取 builder API 签名（Path/Configuration）；本地读写走 parquet NIO LocalInputFile/LocalOutputFile-->
+            <dependency>
+                <groupId>org.apache.hadoop</groupId>
+                <artifactId>hadoop-client-api</artifactId>
+                <version>3.4.1</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.hadoop</groupId>
+                <artifactId>hadoop-client-runtime</artifactId>
+                <version>3.4.1</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
