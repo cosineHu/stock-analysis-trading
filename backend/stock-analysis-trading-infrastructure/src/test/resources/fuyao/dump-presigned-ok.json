@@ -1,0 +1,9 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-dump-001",
+  "data": {
+    "presigned_url": "http://127.0.0.1:1/s3/daily-k.parquet?sig=placeholder",
+    "presigned_url_expires_at": "2026-09-06T00:05:00Z"
+  }
+}

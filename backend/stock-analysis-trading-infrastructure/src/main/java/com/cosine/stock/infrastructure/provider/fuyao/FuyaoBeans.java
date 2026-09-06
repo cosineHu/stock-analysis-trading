@@ -19,4 +19,10 @@ public class FuyaoBeans {
         WebClient client = WebClient.builder().baseUrl(properties.getFuyao().getBaseUrl()).build();
         return new FuyaoClient(client, Sleeper.threadSleep());
     }
+
+    /** dump 预签名下载（票13）：即取即用 + 403 过期重签一次。 */
+    @Bean
+    public DumpDownloadService dumpDownloadService(FuyaoClient fuyaoClient) {
+        return new DumpDownloadService(fuyaoClient);
+    }
 }

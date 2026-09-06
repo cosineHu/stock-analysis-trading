@@ -83,6 +83,44 @@ class ParquetKlineRepositoryTest {
     }
 
     @Test
+    void upsertKeepingExistingDoesNotClobberLocalNewerRowsAndIsIdempotent() {
+        ParquetKlineRepository repo = new ParquetKlineRepository(dataDir.toString());
+        // 本地已有（假想来自更及时的 TickFlow 增量），close 与 dump 不同
+        repo.upsert(List.of(row("600519.SH", LocalDate.of(2026, 1, 5), 1502.5, 9.9)));
+
+        // dump 导入：同键旧值 + 新键新行
+        repo.upsertKeepingExisting(List.of(
+                row("600519.SH", LocalDate.of(2026, 1, 5), 1499.0, 1.0),
+                row("600519.SH", LocalDate.of(2026, 1, 6), 1500.0, 2.0)));
+        // 重复导入同一 dump：仍不产生重复行、不覆盖
+        repo.upsertKeepingExisting(List.of(
+                row("600519.SH", LocalDate.of(2026, 1, 5), 1499.0, 1.0),
+                row("600519.SH", LocalDate.of(2026, 1, 6), 1500.0, 2.0)));
+
+        List<KlineRow> rows = repo.readDaily("600519.SH", 10);
+        assertThat(rows).hasSize(2);
+        // 已有行（更新的修订）不被旧 dump 覆盖
+        assertThat(rows.get(0).date()).isEqualTo(LocalDate.of(2026, 1, 5));
+        assertThat(rows.get(0).close()).isEqualTo(1502.5);
+        assertThat(rows.get(0).volume()).isEqualTo(9.9);
+        // dump 独有的新日期正常插入
+        assertThat(rows.get(1).date()).isEqualTo(LocalDate.of(2026, 1, 6));
+        assertThat(rows.get(1).close()).isEqualTo(1500.0);
+    }
+
+    @Test
+    void latestPartitionDateReflectsNewestDatePartition() {
+        ParquetKlineRepository repo = new ParquetKlineRepository(dataDir.toString());
+        assertThat(repo.latestPartitionDate()).isNull();
+
+        repo.upsert(List.of(
+                row("600519.SH", LocalDate.of(2026, 1, 2), 1.0, 1.0),
+                row("600519.SH", LocalDate.of(2026, 1, 5), 2.0, 1.0)));
+
+        assertThat(repo.latestPartitionDate()).isEqualTo(LocalDate.of(2026, 1, 5));
+    }
+
+    @Test
     void readsRealTspPartitionsDirectly() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(Files.isDirectory(REAL_TSP_DATA),
                 "real TSP data dir not present: " + REAL_TSP_DATA);

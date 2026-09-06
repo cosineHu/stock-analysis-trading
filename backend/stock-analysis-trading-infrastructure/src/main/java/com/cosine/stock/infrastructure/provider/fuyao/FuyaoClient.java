@@ -55,6 +55,41 @@ public class FuyaoClient {
         this.sleeper = sleeper;
     }
 
+    /** dump 通道类型（endpoints-market-dumps.md：/api/dump/market-dumps/{type}/download-url）。 */
+    public enum DumpType {
+        DAILY_K("daily-k"), DAILY_K_10D("daily-k-10d"), ADJUSTMENT_FACTORS("adjustment-factors");
+
+        private final String wire;
+
+        DumpType(String wire) {
+            this.wire = wire;
+        }
+
+        public String wire() {
+            return wire;
+        }
+    }
+
+    /** 预签名下载 URL（时效约 5 分钟，即取即用，禁止缓存/跨天复用）。 */
+    public record PresignedDump(String url, java.time.Instant expiresAt) {
+    }
+
+    /**
+     * 全市场 dump 预签名 URL（endpoints-market-dumps.md）：
+     * GET /api/dump/market-dumps/{type}/download-url。
+     * code 4040（数据尚未就绪）→ Optional.empty；URL 有效期约 5 分钟。
+     */
+    public Optional<PresignedDump> presignedDumpUrl(String apiKey, DumpType type) {
+        return get(apiKey, uri -> uri.path("/api/dump/market-dumps/" + type.wire() + "/download-url"))
+                .map(data -> new PresignedDump(
+                        data.path("presigned_url").asText(),
+                        parseInstant(data.path("presigned_url_expires_at").asText(null))));
+    }
+
+    private static java.time.Instant parseInstant(String iso) {
+        return iso == null || iso.isBlank() ? null : java.time.Instant.parse(iso);
+    }
+
     /**
      * 历史日K（endpoints-prices.md §2）：GET /api/a-share/prices/historical，
      * 单标的、时间窗 ≤10 年、毫秒时间戳。3002 未就绪 → empty。
@@ -143,7 +178,8 @@ public class FuyaoClient {
             if (code == 0) {
                 return Envelope.ok(root.path("data"));
             }
-            if (code == 3002) {
+            if (code == 3002 || code == 4040) {
+                // 3002 行情未就绪 / 4040 dump 数据尚未就绪：同一未就绪语义
                 return Envelope.notReady();
             }
             if (code == 4001 || code >= 5000) {

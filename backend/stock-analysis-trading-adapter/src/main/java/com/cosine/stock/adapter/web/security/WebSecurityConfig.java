@@ -28,6 +28,8 @@ public class WebSecurityConfig {
         http.csrf(csrf -> csrf.disable())          // 纯 JSON API + 会话认证
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
+                    // 全市场 dump 导入为管理面操作（票13），仅 ADMIN
+                    .requestMatchers("/api/data/dump/**").hasRole("ADMIN")
                     .anyRequest().authenticated())
             .exceptionHandling(handling -> handling
                     .authenticationEntryPoint((request, response, ex) ->

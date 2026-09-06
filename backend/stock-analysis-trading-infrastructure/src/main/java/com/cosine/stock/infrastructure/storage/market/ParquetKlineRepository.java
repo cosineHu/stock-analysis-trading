@@ -29,7 +29,12 @@ import java.util.stream.Stream;
  * 布局：{dataDir}/kline_daily/date=YYYY-MM-DD/part.parquet，
  * 列：symbol(string), date(date32), open/high/low/close/volume/amount(double)
  * ——与 TSP polars 落盘完全同构（直读直写互证）。
+ * 复权语义：本表存【未复权】原始 OHLCV（TickFlow adjust=none 与 fuyao dump
+ * adjusted='none' 同口径）；前复权在读取侧按 adj_factor 推导（票14）。
  * 写入：按交易日分区 merge（按 symbol+date 去重）→ 临时文件 → 原子替换。
+ * UPSERT 两种冲突策略：upsert（incoming 胜，TickFlow 增量路径）与
+ * upsertKeepingExisting（存量胜，dump 批量快照路径——dump 无修订信息，
+ * 不覆盖本地更新的行）。
  */
 public class ParquetKlineRepository {
 
@@ -54,15 +59,37 @@ public class ParquetKlineRepository {
 
     /** 追加/覆盖写入；按 (symbol,date) 去重，返回分区文件最终行数合计。 */
     public int upsert(List<KlineRow> rows) {
+        return upsert(rows, (existing, incoming) -> incoming);
+    }
+
+    /**
+     * keep-existing UPSERT（票13 dump 导入用）：(symbol,date) 冲突时保留本地已有行。
+     * 策略依据：dump 是无修订信息的大批量快照，本地行若来自更及时的
+     * TickFlow 增量（或更晚的 dump 轮次），不应被旧 dump 覆盖——
+     * 「不覆盖更新的行」；新 (symbol,date) 键正常插入；重复导入幂等。
+     */
+    public int upsertKeepingExisting(List<KlineRow> rows) {
+        return upsert(rows, (existing, incoming) -> existing);
+    }
+
+    /** 通用合并 UPSERT：conflict 决定同键时取已有行还是传入行。 */
+    public int upsert(List<KlineRow> rows,
+                      java.util.function.BinaryOperator<KlineRow> conflict) {
         Map<LocalDate, List<KlineRow>> byDate = new HashMap<>();
         for (KlineRow row : rows) {
             byDate.computeIfAbsent(row.date(), d -> new ArrayList<>()).add(row);
         }
         int written = 0;
         for (Map.Entry<LocalDate, List<KlineRow>> e : byDate.entrySet()) {
-            written += upsertPartition(e.getKey(), e.getValue());
+            written += upsertPartition(e.getKey(), e.getValue(), conflict);
         }
         return written;
+    }
+
+    /** 本地最新交易日（最新 date= 分区）；无数据时 null（冷启动判定用）。 */
+    public LocalDate latestPartitionDate() {
+        List<java.nio.file.Path> partitions = listPartitionsDesc();
+        return partitions.isEmpty() ? null : partitionDate(partitions.get(0));
     }
 
     /** 最近 days 个交易日的日K（按日期升序）。 */
@@ -100,14 +127,15 @@ public class ParquetKlineRepository {
         return rows;
     }
 
-    private int upsertPartition(LocalDate date, List<KlineRow> incoming) {
+    private int upsertPartition(LocalDate date, List<KlineRow> incoming,
+                                java.util.function.BinaryOperator<KlineRow> conflict) {
         java.nio.file.Path partition = klineDir.resolve("date=" + date);
         java.nio.file.Path target = partition.resolve("part.parquet");
         Map<String, KlineRow> merged = new HashMap<>();
         if (Files.exists(target)) {
             readPartitionFile(target, null).forEach(r -> merged.put(r.symbol(), r));
         }
-        incoming.forEach(r -> merged.put(r.symbol(), r));
+        incoming.forEach(r -> merged.merge(r.symbol(), r, conflict));
         try {
             Files.createDirectories(partition);
             java.nio.file.Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
