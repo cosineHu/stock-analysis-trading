@@ -1,3 +1,9 @@
 spring:
   application:
     name: stock-analysis-trading
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/stock?stringtype=unspecified}
+    username: ${DB_USER:stock}
+    password: ${DB_PASSWORD:stock}
+  flyway:
+    locations: classpath:db/migration

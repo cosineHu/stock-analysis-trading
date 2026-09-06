@@ -104,6 +104,8 @@
                     <artifactId>maven-compiler-plugin</artifactId>
                     <version>3.13.0</version>
                     <configuration>
+                        <!--Spring Data 持久化构造器需要参数名（等价 spring-boot-starter-parent 默认）-->
+                        <parameters>true</parameters>
                         <!--
                             显式声明 lombok 注解处理器：
                             JDK 23+ 默认禁用 classpath 隐式注解处理
