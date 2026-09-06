@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""upstream-sync —— 六上游 checkpoint 差异侦察（ADR-0002 Tier A/B/C）。
+
+对 docs/upstream/upstream-lock.yaml 与 port-trace.yaml 计算：
+  Tier A 制品级：lock 版本/commit vs 上游当前 release/branch HEAD；
+  Tier B subtree vendor：TSP subtree 落后 commit 数；
+  Tier C 移植追溯：port-trace 每条 基线..上游HEAD 的 diff，按数据口径关键词分级 P0/P1/P2。
+
+用法（需已 git remote add 各上游并 fetch）：
+  python scripts/upstream-sync [--fetch] [-o report.md]
+
+退出码：0 正常（含空 trace 优雅退出）；2 配置缺失/远端不可达。
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover
+    print("error: PyYAML required (pip install pyyaml)", file=sys.stderr)
+    sys.exit(2)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+LOCK_FILE = REPO_ROOT / "docs/upstream/upstream-lock.yaml"
+TRACE_FILE = REPO_ROOT / "docs/upstream/port-trace.yaml"
+
+# Tier C 分级规则：数据口径类上游文件属 P0（INTEGRATION-PLAN §七-7）
+P0_PATTERNS = ("price_limit", "trading_day", "calendar", "tiers.yaml",
+               "market_time", "financial", "pit", "adj", "除权", "涨跌停", "交易日", "限速")
+P2_PATTERNS = ("refactor", "test", "docs/", "readme", "chore", "style")
+
+
+def run(cmd: list[str], check: bool = True) -> str:
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO_ROOT, encoding="utf-8")
+    if check and proc.returncode != 0:
+        raise RuntimeError(f"command failed: {' '.join(cmd)}\n{proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def run_rc(cmd: list[str]) -> tuple[str, int]:
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO_ROOT, encoding="utf-8")
+    return proc.stdout.strip(), proc.returncode
+
+
+def head_of(remote: str, ref: str = "HEAD") -> str | None:
+    out = run(["git", "ls-remote", remote, ref], check=False)
+    return out.split()[0] if out else None
+
+
+def latest_tag(remote: str) -> str | None:
+    """ls-remote tags，剥 v 前缀后按 semver 排序取最大。"""
+    out = run(["git", "ls-remote", "--tags", "--refs", remote], check=False)
+    names = [line.split("refs/tags/")[-1].strip() for line in out.splitlines() if "refs/tags/" in line]
+    names = [n.lstrip("vV") for n in names if n and n.lstrip("vV")[0:1].isdigit()]
+    return max(names, key=lambda t: [int(p) for p in t.split(".") if p.isdigit()]) if names else None
+
+
+def behind_count(base: str, remote: str, ref: str = "main") -> int | None:
+    """base..remote/ref 的 commit 数（需已 fetch）。"""
+    run(["git", "fetch", remote, ref], check=False)
+    out = run(["git", "rev-list", "--count", f"{base}..{remote}/{ref}"], check=False)
+    try:
+        return int(out)
+    except ValueError:
+        return None
+
+
+def tier_a_lines(lock: dict) -> list[str]:
+    lines = []
+    for name, sidecar in (lock.get("sidecars") or {}).items():
+        pinned = sidecar.get("pinned_commit", "?")
+        upstream_head = head_of(sidecar["repo"])
+        state = "同步" if upstream_head and upstream_head.startswith(pinned[:12]) else "落后"
+        lines.append(f"| sidecar | {name} | `{pinned[:12]}` | {state} | 评估 pinned_commit 之后的变更后升级镜像 |")
+    for name, fw in (lock.get("frameworks") or {}).items():
+        pinned = fw.get("pinned_commit") or fw.get("tag_commit") or "?"
+        remote = fw["repo"]
+        version = str(fw.get("version", ""))
+        is_semver = version[:1].isdigit() and "tag_commit" in fw
+        if "branch" in fw:  # cola：分支 HEAD 对比
+            upstream_head = head_of(remote, fw["branch"])
+            state = "同步" if upstream_head and upstream_head.startswith(pinned[:12]) else "落后"
+            advice = "重 install 组件并跑编译+上下文冒烟"
+        elif is_semver:  # agentscope：tag 版本锁定
+            newest = latest_tag(remote)
+            state = "同步" if newest == version else f"落后（最新 {newest}）"
+            advice = "更新 BOM 后跑 /ai/ping 冒烟"
+        else:  # pinned_commit 对 HEAD：subtree（tsp）/文档快照（financial-api）
+            upstream_head = head_of(remote)
+            state = "同步" if upstream_head and upstream_head.startswith(pinned[:12]) else "落后"
+            advice = ("subtree pull 后跑 vendored 前端 tsc" if name == "tick-stock-panel"
+                      else "刷新 docs 契约快照并核对 FuyaoClient 条目")
+        lines.append(f"| framework | {name} | `{str(pinned)[:12]}` | {state} | {advice} |")
+    return lines
+
+
+def tier_b_line(lock: dict) -> str:
+    tsp = (lock.get("frameworks") or {}).get("tick-stock-panel") or {}
+    pinned = tsp.get("pinned_commit", "?")
+    count = behind_count(pinned, "tsp") if not pinned.startswith("?") else None
+    lag = f"{count} commits" if count is not None else "未知（fetch 失败）"
+    return f"| Tier B | tick-stock-panel subtree | `{pinned[:12]}` | 落后 {lag} | `git subtree pull --prefix=external/tick-stock-panel tsp main --squash` 后跑 vendored 前端 tsc |"
+
+
+def classify(changed_files: list[str], notes: str) -> tuple[str, str]:
+    blob = "\n".join(changed_files).lower() + " " + (notes or "").lower()
+    if any(p in blob for p in P0_PATTERNS):
+        return "P0", "数据口径变更——优先回移植并跑对拍"
+    only_py = changed_files and all(f.endswith(".py") for f in changed_files)
+    if only_py or any(p in blob for p in P2_PATTERNS):
+        return "P2", "重构/文档——按需批量处理"
+    return "P1", "功能新增——排入里程碑评估"
+
+
+def tier_c_lines(trace: dict) -> list[list[str]]:
+    rows = []
+    for entry in trace.get("traces") or []:
+        java_class = entry.get("java_class", "?")
+        upstream = entry.get("upstream") or {}
+        repo = upstream.get("repo", "")
+        base = entry.get("baseline_commit", "?")
+        remote_name = {"financial-api": "financial-api", "tick-stock-panel": "tsp"}.get(repo, repo)
+        paths = upstream.get("path", "")
+        status = entry.get("status", "planned")
+        if status in ("planned",):
+            rows.append([java_class, repo, base[:12], "planned", "—", f"按 {entry.get('milestone', 'M1')} 计划移植"])
+            continue
+        if base.startswith("?") or not paths:
+            rows.append([java_class, repo, "?", status, "—", "补全 trace 基线"])
+            continue
+        # 显式建立 remote-tracking 引用；diff 失败与「无差异」区分
+        run(["git", "fetch", remote_name, "+refs/heads/main:refs/remotes/%s/main" % remote_name], check=False)
+        out, rc = run_rc(["git", "diff", "--name-only", base, f"{remote_name}/main", "--", paths])
+        if rc != 0:
+            rows.append([java_class, repo, base[:12], status, "未知（diff 失败）", "检查远端 fetch 与基线 commit"])
+            continue
+        changed = [l for l in out.splitlines() if l.strip()]
+        if not changed:
+            rows.append([java_class, repo, base[:12], status, "无变更", "保持"])
+            continue
+        priority, advice = classify(changed, entry.get("notes", ""))
+        rows.append([java_class, repo, base[:12], status,
+                     f"{priority}（{len(changed)} 文件）", advice])
+    return rows
+
+
+def build_report(fetch: bool) -> str:
+    lock = yaml.safe_load(LOCK_FILE.read_text(encoding="utf-8"))
+    trace = yaml.safe_load(TRACE_FILE.read_text(encoding="utf-8")) if TRACE_FILE.exists() else {"traces": []}
+
+    if fetch:
+        for remote in ("tsp", "vt", "dsa", "agentscope", "cola", "financial-api"):
+            run(["git", "fetch", remote], check=False)
+
+    lines = [
+        f"# 上游同步周报（{date.today().isoformat()}）",
+        "",
+        "## Tier A/B — 制品与 vendor 状态",
+        "",
+        "| 层 | 上游 | checkpoint | 状态 | 建议动作 |",
+        "|---|---|---|---|---|",
+        *tier_a_lines(lock),
+        tier_b_line(lock),
+        "",
+        "## Tier C — 移植追溯差异",
+        "",
+    ]
+    rows = tier_c_lines(trace)
+    if not (trace.get("traces") or []):
+        lines += ["（port-trace 为空：尚无已登记移植，优雅退出本节）"]
+    elif not rows:
+        lines += ["（无差异）"]
+    else:
+        lines += [
+            "| Java 类 | 上游 | 基线 | trace 状态 | 差异 | 建议动作 |",
+            "|---|---|---|---|---|---|",
+            *(f"| {r[0]} | {r[1]} | `{r[2]}` | {r[3]} | {r[4]} | {r[5]} |" for r in rows),
+        ]
+    lines += ["", "---", "*生成：scripts/upstream-sync（ADR-0002）*"]
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fetch", action="store_true", help="先 fetch 全部上游")
+    parser.add_argument("-o", "--output", help="报告输出文件（默认 stdout）")
+    args = parser.parse_args()
+
+    if not LOCK_FILE.exists():
+        print(f"error: lock file missing: {LOCK_FILE}", file=sys.stderr)
+        return 2
+    report = build_report(args.fetch)
+    if args.output:
+        Path(args.output).write_text(report, encoding="utf-8")
+        print(f"report written to {args.output}")
+    else:
+        print(report)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

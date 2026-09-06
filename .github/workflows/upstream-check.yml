@@ -1,0 +1,52 @@
+name: upstream-check
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'   # 每周一 03:00 UTC（北京 11:00）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  weekly-report:
+    name: Six-upstream diff report
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # subtree 落后计数与 port-trace diff 需全历史
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install deps
+        run: pip install pyyaml
+
+      - name: Register upstream remotes
+        run: |
+          git remote add tsp https://github.com/shy3130/tick-stock-panel.git || true
+          git remote add vt https://github.com/HKUDS/Vibe-Trading.git || true
+          git remote add dsa https://github.com/ZhuLinsen/daily_stock_analysis.git || true
+          git remote add agentscope https://github.com/agentscope-ai/agentscope-java.git || true
+          git remote add cola https://github.com/alibaba/COLA.git || true
+          git remote add financial-api https://github.com/HiThink-Tech/Financial-API.git || true
+
+      - name: Generate report
+        run: python scripts/upstream-sync --fetch -o upstream-report.md
+
+      - name: Publish issue (idempotent)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="上游同步周报"
+          gh label create upstream --color 5319e7 --description "上游同步周报" || true   # 标签不存在时 gh issue create 会失败
+          EXISTING=$(gh issue list --state open --search "in:title $TITLE" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "open issue #$EXISTING exists -> comment and keep single ticket"
+            gh issue comment "$EXISTING" --body-file upstream-report.md
+          else
+            gh issue create --title "$TITLE" --body-file upstream-report.md --label upstream
+          fi
