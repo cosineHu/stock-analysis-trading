@@ -71,6 +71,12 @@
             <artifactId>jackson-databind</artifactId>
             <scope>test</scope>
         </dependency>
+        <!--S2：LLM 调用路径用 WireMock 假端点（standalone 内嵌 Jetty，CI 不依赖真实 key）-->
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
+            <scope>test</scope>
+        </dependency>
 </dependencies>
 
     <build>

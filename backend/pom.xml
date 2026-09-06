@@ -91,9 +91,23 @@
                 <scope>import</scope>
             </dependency>
             <!--
-                AgentScope（io.agentscope:agentscope-bom）M5/M6 接入 ai 域时引入，
-                置于 spring-boot-dependencies 之后由 SB 收敛公共依赖（reactor/jackson）
+                AgentScope BOM（ADR-0005）：置于 spring-boot-dependencies 之后，
+                由 SB 收敛公共依赖（reactor/jackson）
             -->
+            <dependency>
+                <groupId>io.agentscope</groupId>
+                <artifactId>agentscope-bom</artifactId>
+                <version>2.0.2</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!--测试工具（版本统一管理）-->
+            <dependency>
+                <groupId>org.wiremock</groupId>
+                <artifactId>wiremock-standalone</artifactId>
+                <version>3.13.2</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 

@@ -35,3 +35,6 @@ build/
 
 ### Project ###
 .scratch/
+
+### Local secrets (scripts/configure-ai.sh) ###
+.env

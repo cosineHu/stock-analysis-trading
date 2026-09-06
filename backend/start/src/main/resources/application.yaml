@@ -14,6 +14,15 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+agentscope:
+  model:
+    provider: openai            # openai starter 装配 Model bean 的开关
+  openai:
+    api-key: ${AI_API_KEY:}
+    base-url: ${AI_BASE_URL:}
+    model-name: ${AI_MODEL_NAME:gpt-4.1-mini}
+    stream: true
+
 app:
   auth:
     registration-strategy: OPEN    # OPEN / INVITE / CLOSED

@@ -33,6 +33,12 @@
             <artifactId>hibernate-validator</artifactId>
         </dependency>
         <!--JSR 303 Validation End-->
+
+        <!--AgentScope 运行时（ADR-0005）：OpenAI 兼容端点自动装配 Model bean-->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-openai-spring-boot-starter</artifactId>
+        </dependency>
     </dependencies>
 
 </project>

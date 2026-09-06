@@ -7,18 +7,14 @@ import com.cosine.stock.app.user.executor.UserRegisterCmdExe;
 import com.cosine.stock.client.dto.LoginCmd;
 import com.cosine.stock.client.dto.RegisterCmd;
 import com.cosine.stock.client.dto.UserVO;
-import com.cosine.stock.client.exception.AuthErrors;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,7 +23,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.security.Principal;
 import java.util.List;
-import java.util.Set;
 
 /**
  * 工作台认证端点（COLA Response 风格；TSP 兼容端点族见 adapter.web.tsp）。
@@ -35,10 +30,6 @@ import java.util.Set;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
-
-    /** 凭证类错误码 → HTTP 401；其余 BizException → 400 */
-    private static final Set<String> CREDENTIALS_ERROR_CODES =
-            Set.of(AuthErrors.CREDENTIALS_INVALID, AuthErrors.ACCOUNT_LOCKED);
 
     private final UserRegisterCmdExe registerCmdExe;
     private final LoginQryExe loginQryExe;
@@ -87,15 +78,6 @@ public class AuthController {
                 .findFirst()
                 .orElse("USER");
         return SingleResponse.of(new UserVO(null, principal.getName(), null, role));
-    }
-
-    @ExceptionHandler(BizException.class)
-    public ResponseEntity<SingleResponse<Void>> onBizException(BizException e) {
-        HttpStatus status = CREDENTIALS_ERROR_CODES.contains(e.getErrCode())
-                ? HttpStatus.UNAUTHORIZED
-                : HttpStatus.BAD_REQUEST;
-        return ResponseEntity.status(status)
-                .body(SingleResponse.buildFailure(e.getErrCode(), e.getMessage()));
     }
 
     private static String clientIp(HttpServletRequest request) {
