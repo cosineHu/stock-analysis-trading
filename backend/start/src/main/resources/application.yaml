@@ -2,12 +2,12 @@ spring:
   application:
     name: stock-analysis-trading
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/stock?stringtype=unspecified}
+    url: ${DB_URL:jdbc:postgresql://127.0.0.1:5432/stock?stringtype=unspecified}
     username: ${DB_USER:postgres}
     password: ${DB_PASSWORD:postgres}
   data:
     redis:
-      host: ${REDIS_HOST:localhost}
+      host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:6379}
       # 无密码本地 Redis；生产经 REDIS_PASSWORD 注入
       password: ${REDIS_PASSWORD:}
@@ -24,6 +24,10 @@ agentscope:
     stream: true
 
 app:
+  # user_secrets 主密钥（§12.2）：生产必须替换（openssl rand -base64 32）；
+  # 丢失 = 全部用户密钥不可恢复，须离线备份。默认值仅本地开发。
+  secret:
+    master-key: ${APP_SECRET_MASTER_KEY:ZGV2LW9ubHktLW1hc3Rlci1rZXkhITMyYnl0ZXMhISE=}
   auth:
     registration-strategy: OPEN    # OPEN / INVITE / CLOSED
     invite-code: ""
