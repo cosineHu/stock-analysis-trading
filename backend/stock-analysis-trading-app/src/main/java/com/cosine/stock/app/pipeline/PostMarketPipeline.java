@@ -53,7 +53,8 @@ public class PostMarketPipeline implements MarketPipeline {
         int klineRows = step("kline-sync", () -> dailyKlineSync.sync(symbols, KLINE_BACKFILL_DAYS));
         log.info("post-market kline sync: {} rows for {} symbols", klineRows, symbols.size());
 
-        step("adjustment-sync", () -> adjustmentSync.sync(symbols));
+        // 管道上下文：全局键链（env → sys pool），绝不触碰用户凭证（§9.7-C，票18）
+        step("adjustment-sync", () -> adjustmentSync.syncForPipeline(symbols));
 
         qualityCheck.check();   // 质量校验自身失败同样记 error_summary
 

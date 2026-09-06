@@ -160,6 +160,14 @@ class PipelineFlowTest {
         return c;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    long sourceIdByName(String name) {
+        return jdbc.queryForObject(
+                "SELECT id FROM user_data_sources WHERE name = ?", Long.class, name);
+    }
+
     @Test
     @Order(1)
     void unauthenticatedRejected401() throws Exception {
@@ -179,11 +187,13 @@ class PipelineFlowTest {
     @Test
     @Order(3)
     void postMarketRerunSucceedsAndQualityIsQueryable() throws Exception {
-        // 复权同步需要 fuyao key（借用 ADMIN 身份的用户密钥）
-        Resp putSecret = call(admin, "PUT", "/api/settings/secrets/fuyao", "{\"value\":\"fy-key\"}");
-        assertThat(putSecret.status()).isEqualTo(200);
-        assertThat(putSecret.body().at("/data/masked").asText()).isNotEmpty();
-
+        // 复权同步在管道上下文走全局键链（票18 §9.7-C）：把 fuyao key 捐入系统池
+        Resp createSource = call(admin, "POST", "/api/settings/datasources",
+                "{\"name\":\"fy-pool\",\"provider\":\"fuyao\",\"tier\":\"standard\",\"apiKey\":\"fy-key\"}");
+        assertThat(createSource.status()).isEqualTo(200);
+        Resp donate = call(admin, "POST", "/api/settings/datasources/"
+                + sourceIdByName("fy-pool") + "/donate", null);
+        assertThat(donate.status()).isEqualTo(200);
         Resp rerun = call(admin, "POST", "/api/data/pipeline/post-market/rerun", null);
         assertThat(rerun.status()).isEqualTo(200);
         JsonNode result = rerun.body().at("/data");

@@ -28,6 +28,12 @@ public final class RateLimitTierTable {
         return tiers.keySet();
     }
 
+    /** 某档位登记的全部限速能力名（票18 probe 能力清单用）；未知档位返回空集。 */
+    public Set<String> capabilities(String tier) {
+        Map<String, RateLimitRule> capabilities = tiers.get(tier);
+        return capabilities == null ? Set.of() : Set.copyOf(capabilities.keySet());
+    }
+
     /** fail-closed 查找：档位或能力缺失即抛错，不静默回退默认限速。 */
     public RateLimitRule require(String tier, String capability) {
         return tryResolve(tier, capability)

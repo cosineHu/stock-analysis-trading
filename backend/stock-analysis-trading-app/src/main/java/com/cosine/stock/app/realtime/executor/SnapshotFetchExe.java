@@ -1,8 +1,9 @@
 package com.cosine.stock.app.realtime.executor;
 
-import com.cosine.stock.app.setting.executor.UserSecretProvider;
-import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.app.data.executor.GlobalKeyResolution;
+import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.domain.data.DataSet;
+import com.cosine.stock.domain.data.ProviderRoute;
 import com.cosine.stock.domain.data.ProviderRouting;
 import com.cosine.stock.domain.market.InstrumentTable;
 import com.cosine.stock.domain.market.SnapshotQuote;
@@ -17,12 +18,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Optional;
 
 /**
  * 快照拉取（票12）：按能力路由矩阵 SNAPSHOT=FAILOVER——TickFlow 主（POST /v1/quotes），
- * 失败落 Fuyao snapshot 批量模式。API Key：请求上下文（用户 secret → 环境变量）
- * → 纯环境变量（全局轮询无用户上下文时）。
+ * 失败落 Fuyao snapshot 批量模式。API Key 走 SYSTEM 链（票18 边界修复 §9.7-C）：
+ * 环境变量 → sys_data_source_pool（SYSTEM 凭证池）。
+ * <b>本类服务全局轮询单例（IntradayQuotePoller），绝不读取用户 user_secrets</b>——
+ * 快照缓存与 SSE 广播全局共享，不随用户数放大，用户凭证仅用于用户触发的按需取数。
  */
 @Component
 public class SnapshotFetchExe implements SnapshotFetcher {
@@ -34,24 +36,22 @@ public class SnapshotFetchExe implements SnapshotFetcher {
 
     private final TickFlowClient tickFlow;
     private final FuyaoClient fuyao;
-    private final UserSecretProvider userSecrets;
-    private final UserContextResolver userContext;
+    private final SystemDataSourceKeys systemKeys;
     private final TickFlowQuoteNormalizer tickFlowNormalizer = new TickFlowQuoteNormalizer();
     private final FuyaoSnapshotNormalizer fuyaoNormalizer = new FuyaoSnapshotNormalizer();
 
     public SnapshotFetchExe(TickFlowClient tickFlow, FuyaoClient fuyao,
-                            UserSecretProvider userSecrets, UserContextResolver userContext) {
+                            SystemDataSourceKeys systemKeys) {
         this.tickFlow = tickFlow;
         this.fuyao = fuyao;
-        this.userSecrets = userSecrets;
-        this.userContext = userContext;
+        this.systemKeys = systemKeys;
     }
 
     /** 拉一批标的快照（出入参 symbol 均可为裸代码，内部归一 thscode）。 */
     @Override
     public List<SnapshotQuote> fetch(List<String> symbols) {
         // 路由矩阵断言：SNAPSHOT 必为互备（TickFlow 主 → Fuyao 备）；编码错误 fail-fast
-        if (ProviderRouting.route(DataSet.SNAPSHOT) != com.cosine.stock.domain.data.ProviderRoute.FAILOVER) {
+        if (ProviderRouting.route(DataSet.SNAPSHOT) != ProviderRoute.FAILOVER) {
             throw new IllegalStateException("SNAPSHOT route changed: failover contract violated");
         }
         List<String> thscodes = InstrumentTable.of(symbols).thscodes().stream().toList();
@@ -68,21 +68,14 @@ public class SnapshotFetchExe implements SnapshotFetcher {
         }
     }
 
-    /** 请求上下文有登录用户 → 用户 secret 优先；全局轮询（无上下文）→ 仅环境变量。 */
+    /** SYSTEM 链（票18 AC4）：env 优先 → 凭证池兜底；无用户密钥层。 */
     String tickFlowKey() {
-        return currentUserKey("tickflow").orElseGet(() -> System.getenv(ENV_TICKFLOW_KEY));
+        return GlobalKeyResolution.envThenPool(System.getenv(ENV_TICKFLOW_KEY),
+                () -> systemKeys.plainValue("tickflow"));
     }
 
     String fuyaoKey() {
-        return currentUserKey("fuyao").orElseGet(() -> System.getenv(ENV_FUYAO_KEY));
-    }
-
-    private Optional<String> currentUserKey(String provider) {
-        try {
-            long userId = userContext.currentUserId();
-            return userSecrets.plainValue(userId, provider);
-        } catch (RuntimeException noAuthContext) {
-            return Optional.empty();
-        }
+        return GlobalKeyResolution.envThenPool(System.getenv(ENV_FUYAO_KEY),
+                () -> systemKeys.plainValue("fuyao"));
     }
 }

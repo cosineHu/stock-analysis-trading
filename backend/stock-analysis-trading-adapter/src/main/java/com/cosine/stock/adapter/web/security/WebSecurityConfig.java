@@ -34,6 +34,8 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/data/adjustment/sync").hasRole("ADMIN")
                     // 管道手动重跑为管理面操作（票15），仅 ADMIN；job 历史/质量指标仅认证
                     .requestMatchers("/api/data/pipeline/*/rerun").hasRole("ADMIN")
+                    // SYSTEM 凭证池只读查询为管理面操作（票18），仅 ADMIN
+                    .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     .anyRequest().authenticated())
             .exceptionHandling(handling -> handling
                     .authenticationEntryPoint((request, response, ex) ->

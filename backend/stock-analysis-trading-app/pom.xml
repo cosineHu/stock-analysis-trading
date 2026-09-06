@@ -50,6 +50,12 @@
             <artifactId>assertj-core</artifactId>
             <scope>test</scope>
         </dependency>
+        <!--S2 缝（票18）：probe 端到端用 WireMock 假上游按档位返回不同能力集（版本父 POM 托管）-->
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
 </project>

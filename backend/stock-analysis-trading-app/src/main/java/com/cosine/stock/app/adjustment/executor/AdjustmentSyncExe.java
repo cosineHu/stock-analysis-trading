@@ -69,13 +69,15 @@ public class AdjustmentSyncExe {
     private final UserContextResolver userContext;
     private final AuditLogRepository auditLogs;
     private final AdjustmentDiscrepancyStore discrepancyStore;
+    private final com.cosine.stock.app.data.executor.SystemDataSourceKeys systemKeys;
 
     public AdjustmentSyncExe(FuyaoClient fuyaoClient, TickFlowClient tickFlowClient,
                              ParquetKlineRepository klineRepository,
                              ParquetAdjFactorRepository adjFactorRepository,
                              SettingResolveQryExe settings, UserSecretProvider userSecrets,
                              UserContextResolver userContext, AuditLogRepository auditLogs,
-                             AdjustmentDiscrepancyStore discrepancyStore) {
+                             AdjustmentDiscrepancyStore discrepancyStore,
+                             com.cosine.stock.app.data.executor.SystemDataSourceKeys systemKeys) {
         this.fuyaoClient = fuyaoClient;
         this.tickFlowClient = tickFlowClient;
         this.klineRepository = klineRepository;
@@ -85,6 +87,7 @@ public class AdjustmentSyncExe {
         this.userContext = userContext;
         this.auditLogs = auditLogs;
         this.discrepancyStore = discrepancyStore;
+        this.systemKeys = systemKeys;
     }
 
     /** 同步结果摘要（sync 端点响应）。 */
@@ -92,18 +95,30 @@ public class AdjustmentSyncExe {
                              int exceededCount, int withinCount, int thresholdBps) {
     }
 
+    /**
+     * 管道上下文同步（PostMarketPipeline 调用）：§9.7-C 全局键链 env → sys_data_source_pool，
+     * 绝不触碰用户凭证；审计/配置按 SYSTEM（user_id=0）解析。
+     */
+    public SyncResult syncForPipeline(List<String> symbols) {
+        return doSync(symbols, 0L, false);
+    }
+
+    /** 管理员交互同步：用户凭证优先（按需取数），回退全局键链。 */
     public SyncResult sync(List<String> symbols) {
+        return doSync(symbols, userContext.currentUserId(), true);
+    }
+
+    private SyncResult doSync(List<String> symbols, long userId, boolean preferUserKeys) {
         if (symbols == null || symbols.isEmpty()) {
             throw new BizException("ADJ-001", "symbols 不能为空");
         }
-        long userId = userContext.currentUserId();
         List<String> thscodes = InstrumentTable.of(symbols).thscodes().stream().toList();
         int thresholdBps = resolveThresholdBps(userId);
 
         // 拉双源 + 归一
-        List<AdjustmentEvent> fuyaoEvents = fetchFuyaoEvents(userId, thscodes);
+        List<AdjustmentEvent> fuyaoEvents = fetchFuyaoEvents(userId, thscodes, preferUserKeys);
         List<AdjustmentEvent> tickflowEvents = new TickFlowAdjFactorNormalizer()
-                .normalize(tickFlowClient.adjFactorsBatch(resolveTickFlowKey(userId), thscodes, null, null));
+                .normalize(tickFlowClient.adjFactorsBatch(resolveTickFlowKey(userId, preferUserKeys), thscodes, null, null));
 
         // fuyao 主基准因子推导：本地日K回看除权前收盘（缺价事件因子留 null）
         List<AdjustmentEvent> fuyaoWithFactors = deriveFuyaoFactors(fuyaoEvents);
@@ -152,11 +167,13 @@ public class AdjustmentSyncExe {
         }
     }
 
-    private List<AdjustmentEvent> fetchFuyaoEvents(long userId, List<String> thscodes) {
-        String apiKey = userSecrets.plainValue(userId, FUYAO_PROVIDER)
-                .orElseGet(() -> System.getenv(FUYAO_ENV_KEY));
+    private List<AdjustmentEvent> fetchFuyaoEvents(long userId, List<String> thscodes, boolean preferUserKeys) {
+        String apiKey = preferUserKeys
+                ? userSecrets.plainValue(userId, FUYAO_PROVIDER)
+                        .orElseGet(() -> systemKeys.plainValue(FUYAO_PROVIDER).orElse(null))
+                : systemKeys.plainValue(FUYAO_PROVIDER).orElse(null);
         if (apiKey == null || apiKey.isBlank()) {
-            throw new BizException("ADJ-003", "未配置 fuyao API Key（user_secrets 或 FUYAO_API_KEY）");
+            throw new BizException("ADJ-003", "未配置 fuyao API Key（user_secrets/FUYAO_API_KEY/系统密钥池）");
         }
         FuyaoAdjustmentNormalizer normalizer = new FuyaoAdjustmentNormalizer();
         List<AdjustmentEvent> events = new ArrayList<>();
@@ -167,9 +184,14 @@ public class AdjustmentSyncExe {
         return events;
     }
 
-    private String resolveTickFlowKey(long userId) {
-        return userSecrets.plainValue(userId, TICKFLOW_PROVIDER)
-                .orElseGet(() -> System.getenv("TICKFLOW_API_KEY"));
+    private String resolveTickFlowKey(long userId, boolean preferUserKeys) {
+        if (preferUserKeys) {
+            String userKey = userSecrets.plainValue(userId, TICKFLOW_PROVIDER).orElse(null);
+            if (userKey != null && !userKey.isBlank()) {
+                return userKey;
+            }
+        }
+        return systemKeys.plainValue(TICKFLOW_PROVIDER).orElseGet(() -> System.getenv("TICKFLOW_API_KEY"));
     }
 
     /** fuyao 事件 → 带因子事件（前收盘回看本地日K；缺价事件因子 null 保留）。 */
