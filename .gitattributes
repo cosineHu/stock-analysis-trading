@@ -1,2 +1,5 @@
 backend/mvnw text eol=lf
 *.cmd text eol=crlf
+
+# 上游 subtree vendor 树：GitHub 语言统计忽略（ADR-0002 Tier B）
+external/** linguist-vendored

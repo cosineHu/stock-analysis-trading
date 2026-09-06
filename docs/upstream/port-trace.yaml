@@ -1,0 +1,18 @@
+# 移植追溯（ADR-0002 Tier C）
+# 记录 Java 类 ↔ 上游源文件 + 基线 commit；scripts/upstream-sync 依此计算待回移植清单
+# 状态: planned(规划) / ported(已移植) / adapted(改造移植) / retired(退役)
+
+traces:
+  - java_class: com.cosine.stock.infrastructure.provider.FuyaoClient
+    upstream:
+      repo: financial-api
+      path: docs/api/            # 契约快照目录（10 个 endpoints-* + capability-map 为唯一源）
+      files: [endpoints-prices.md, endpoints-index.md, endpoints-financials.md]  # 首批对齐契约
+    baseline_commit: 765513c26160   # docs@2026-08-27
+    status: planned
+    milestone: M1                  # 11 号票（fuyao provider + 能力路由）
+    notes: >
+      契约陷阱固化清单：时间参数毫秒/日期两形态不可混用；limit/offset 与
+      page/size 两种分页模型不可混用；null=未披露禁止补零；dump 预签名 URL
+      ~5 分钟即取即用；快照 timestamp=数据就绪时间（仅作新鲜度判断）。
+      错误码策略：4001 指数退避≤3；1xxx/2xxx 不重试；3002 禁止补零。

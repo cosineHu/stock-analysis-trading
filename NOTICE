@@ -7,7 +7,7 @@ NOTICE
 1. tick-stock-panel
    https://github.com/shy3130/tick-stock-panel
    MIT License — Copyright (c) 2026 tickflow-stock-panel contributors
-   用途：frontend/desktop 计划以 git subtree 引入其前端（external/tick-stock-panel）；
+   用途：frontend/desktop 以 git subtree 引入（external/tick-stock-panel）；
    策略 / 指标 / 回测等模块参照其实现移植（见 docs/INTEGRATION-PLAN.md port-trace）。
 
 2. Vibe-Trading

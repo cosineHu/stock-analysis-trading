@@ -1,0 +1,40 @@
+# 上游制品锁定（ADR-0002 Tier A）
+# 升级流程统一：fetch → 比对 checkpoint 以来变更 → 更新本文件 → 升级 → 冒烟
+# sidecars 冒烟 = 运行时连通；frameworks 冒烟 = 编译级验证（cola 需重 install 组件）
+
+sidecars:                        # 运行时容器（本地构建/镜像）
+  vibe-trading:
+    repo: https://github.com/HKUDS/Vibe-Trading
+    pinned_commit: 5c2766f9eca2  # 本地集成基线（M5/M6 消费）
+    integration: [mcp://vibe-trading-mcp, rest+sse://127.0.0.1:8899]
+  daily_stock_analysis:
+    repo: https://github.com/ZhuLinsen/daily_stock_analysis
+    pinned_commit: 303f4e1c18b7
+    integration: [rest://127.0.0.1:8081]
+    note: 过渡期 sidecar；Java ai 域成熟后退役（M5 评估）
+
+frameworks:                      # 构建期依赖
+  tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
+    repo: https://github.com/shy3130/tick-stock-panel
+    pinned_commit: e9359c4fa77e  # subtree add 基线（squash 来源 commit）
+    verify: [vendor 前端 tsc（CI PR 探测）]
+    cadence: 每 checkpoint
+  agentscope-java:
+    repo: https://github.com/agentscope-ai/agentscope-java
+    version: 2.0.2               # BOM 锁定（M0-04 票接入）
+    tag_commit: 6070cb6ce2de     # v2.0.2
+    verify: [编译+Agent冒烟 /ai/ping]
+    cadence: 月度
+  cola:
+    repo: https://github.com/alibaba/COLA
+    version: 6.x-SNAPSHOT
+    branch: spring-boot-4        # 使用者维护的 JDK25+SB4 改造分支
+    pinned_commit: cfe7f74b7252  # 本地 install 的组件构建基线
+    note: Central 5.0.0 不可用于 SB4; 升级需重 install 组件并跑编译+上下文冒烟
+    cadence: 跟随使用者分支
+  financial-api:                 # Tier C 文档契约快照（docs 唯一源）
+    repo: https://github.com/HiThink-Tech/Financial-API
+    version: docs@2026-08-27
+    pinned_commit: 765513c26160  # docs/api 契约快照基线（FuyaoClient port-trace 指向此）
+    note: Java 按契约手写 REST 客户端; 官方 MCP 直挂; 10 个契约文件为唯一源
+    cadence: 每 checkpoint
