@@ -28,6 +28,13 @@
             <artifactId>cola-component-exception</artifactId>
         </dependency>
         <!--COLA components End-->
+
+        <!--test（版本由 spring-boot-dependencies 管理；不向下游泄漏）-->
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
 </project>

@@ -16,3 +16,41 @@ traces:
       page/size 两种分页模型不可混用；null=未披露禁止补零；dump 预签名 URL
       ~5 分钟即取即用；快照 timestamp=数据就绪时间（仅作新鲜度判断）。
       错误码策略：4001 指数退避≤3；1xxx/2xxx 不重试；3002 禁止补零。
+
+  - java_class: com.cosine.stock.domain.market.MarketSessions
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/market_time.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M1                  # 05 号票
+    notes: 市场时段判定 + 已交易分钟数（周末=240 口径）；Clock 可注入化改造。
+
+  - java_class: com.cosine.stock.domain.market.TradingDayProbe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/services/trading_day.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M1                  # 05 号票
+    notes: 三态探针 + TTL 缓存（1h/30m/5m）+ 9:40 竞价缓冲；
+      探测源抽象为 TradingCalendar/QuoteTimestampProbe 接口（infrastructure 实现）。
+
+  - java_class: com.cosine.stock.domain.market.PriceLimits
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/price_limits.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M1                  # 05 号票
+    notes: 板块涨跌幅 + 2026-07-06 主板 ST 5%→10% 切换 + 整数分半进位涨停价。
+
+  - java_class: com.cosine.stock.domain.market.RateLimitRule
+    upstream:
+      repo: tick-stock-panel
+      path: tiers.yaml
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M1                  # 05 号票
+    notes: rpm×batch 档位语义 + 60s 滑动窗口限流（SlidingWindowRateLimiter）；
+      YAML 解析属 infrastructure（TickFlowClient），domain 只承载规则与窗口。
