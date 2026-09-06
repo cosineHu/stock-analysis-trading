@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.cosine</groupId>
+        <artifactId>stock-analysis-trading-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>stock-analysis-trading-domain</artifactId>
+    <name>stock-analysis-trading-domain</name>
+    <description>领域层：纯 Java 领域逻辑 + Gateway 防腐层接口（仅依赖 client）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.cosine</groupId>
+            <artifactId>stock-analysis-trading-client</artifactId>
+        </dependency>
+
+        <!--COLA components-->
+        <dependency>
+            <groupId>com.alibaba.cola</groupId>
+            <artifactId>cola-component-domain-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.cola</groupId>
+            <artifactId>cola-component-exception</artifactId>
+        </dependency>
+        <!--COLA components End-->
+    </dependencies>
+
+</project>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.cosine</groupId>
+        <artifactId>stock-analysis-trading-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>stock-analysis-trading-infrastructure</artifactId>
+    <name>stock-analysis-trading-infrastructure</name>
+    <description>基础设施层：GatewayImpl——数据源客户端/存储/推送/外部系统适配（仅依赖 domain）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.cosine</groupId>
+            <artifactId>stock-analysis-trading-domain</artifactId>
+        </dependency>
+
+        <!--出站 HTTP（fuyao/TickFlow/VT/DSA 客户端、推送 webhook 走 WebClient）-->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!--
+            M1 数据层接入时补充：spring-boot-starter-data-jdbc + postgresql(runtime)
+            + parquet/duckdb（见 docs/INTEGRATION-PLAN.md §9/§12.11）
+        -->
+    </dependencies>
+
+</project>

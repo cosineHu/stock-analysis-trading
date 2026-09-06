@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.cosine</groupId>
+        <artifactId>stock-analysis-trading-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>stock-analysis-trading-app</artifactId>
+    <name>stock-analysis-trading-app</name>
+    <description>应用层：按业务域分包的用例编排（CmdExe/QryExe），依赖 client + infrastructure</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.cosine</groupId>
+            <artifactId>stock-analysis-trading-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cosine</groupId>
+            <artifactId>stock-analysis-trading-infrastructure</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.alibaba.cola</groupId>
+            <artifactId>cola-component-catchlog-starter</artifactId>
+        </dependency>
+
+        <!--JSR 303 Validation-->
+        <dependency>
+            <groupId>org.hibernate.validator</groupId>
+            <artifactId>hibernate-validator</artifactId>
+        </dependency>
+        <!--JSR 303 Validation End-->
+    </dependencies>
+
+</project>

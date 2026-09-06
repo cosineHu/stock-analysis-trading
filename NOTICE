@@ -1,0 +1,40 @@
+NOTICE
+======
+
+本项目（stock-analysis-trading）在设计与实现过程中参考、集成或移植了下列开源项目。
+本文件不改变各项目的许可条款，仅作归属声明。
+
+1. tick-stock-panel
+   https://github.com/shy3130/tick-stock-panel
+   MIT License — Copyright (c) 2026 tickflow-stock-panel contributors
+   用途：frontend/desktop 计划以 git subtree 引入其前端（external/tick-stock-panel）；
+   策略 / 指标 / 回测等模块参照其实现移植（见 docs/INTEGRATION-PLAN.md port-trace）。
+
+2. Vibe-Trading
+   https://github.com/HKUDS/Vibe-Trading
+   MIT License — Copyright (c) 2026 Vibe-Trading Contributors
+   用途：AI 量化研究能力参照；计划集成 vibe-trading-mcp。
+
+3. daily_stock_analysis
+   https://github.com/ZhuLinsen/daily_stock_analysis
+   MIT License — Copyright (c) 2026 ZhuLinsen
+   用途：多智能体分析流程与专家 Agent 提示词资产参照。
+
+4. Financial-API (fuyao)
+   https://github.com/HiThink-Tech/Financial-API
+   MIT License — Copyright (c) 2026 HiThink-Tech
+   用途：同花顺金融数据服务官方 API/MCP 文档契约快照（docs/upstream/）。
+
+5. COLA (Clean Object-oriented and Layered Architecture)
+   https://github.com/alibaba/COLA
+   GNU Lesser General Public License v2.1 (LGPL-2.1)
+   用途：后端架构框架（cola-components 6.x-SNAPSHOT，spring-boot-4 分支），
+   依赖方向与模块划分遵循 cola-archetype-web。
+
+6. agentscope-java
+   https://github.com/agentscope-ai/agentscope-java
+   Apache License, Version 2.0
+   用途：LLM 智能体运行时框架（ReActAgent / Toolkit / MCP / 状态存储）。
+
+另：同花顺 fuyao 金融数据服务（API/MCP/CLI）为商业数据产品，
+须以用户自有的订阅账号按其服务条款访问。
