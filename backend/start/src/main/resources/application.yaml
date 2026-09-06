@@ -51,4 +51,11 @@ app:
   poll:
     interval-sec: 10               # fixedDelay 语义：上一轮结束后再计时
     symbols: 600519.SH,000001.SZ   # 轮询标的池（thscode，后续接 watchlist）
-    trading-hours-gate: true       # 仅连续竞价+工作日轮询（节假日探针待 15 号票接入）
+    trading-hours-gate: true       # 仅连续竞价+工作日轮询（节假日由下方探针剔除）
+    trading-day-probe: true        # 节假日探针（票15）：NOT_TRADING 剔除轮询，UNKNOWN 不阻塞
+  # 盘前盘后管道（票15）：fixedDelay 窗口检查 + 交易日+任务名幂等键
+  pipeline:
+    enabled: true                  # 总开关
+    check-interval-sec: 60         # 窗口检查间隔（fixedDelay 语义）
+    pre-market-start: "09:00"      # 盘前窗口起点（北京时区）：交易日历探针预热（引号防 YAML 六十进制误解析）
+    post-market-start: "15:30"     # 盘后窗口起点（北京时区）：日K/复权同步+质量校验

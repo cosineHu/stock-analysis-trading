@@ -4,6 +4,8 @@ import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.realtime.executor.SnapshotFetcher;
 import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.SnapshotQuote;
+import com.cosine.stock.domain.market.TradingDayProbe;
+import com.cosine.stock.domain.market.TradingDayVerdict;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -46,6 +48,7 @@ public class IntradayQuotePoller {
     private final QuotePushPort push;
     private final RealtimeProperties properties;
     private final Clock clock;
+    private final Optional<TradingDayProbe> tradingDayProbe;
 
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean ticking = new AtomicBoolean();
@@ -56,11 +59,20 @@ public class IntradayQuotePoller {
 
     public IntradayQuotePoller(SnapshotFetcher fetcher, SnapshotCache cache,
                                Optional<QuotePushPort> push, RealtimeProperties properties, Clock clock) {
+        this(fetcher, cache, push, properties, clock, Optional.empty());
+    }
+
+    /** 票15：注入交易日探针后，NOT_TRADING（节假日）在周几近似之上剔除轮询。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public IntradayQuotePoller(SnapshotFetcher fetcher, SnapshotCache cache,
+                               Optional<QuotePushPort> push, RealtimeProperties properties,
+                               Clock clock, Optional<TradingDayProbe> tradingDayProbe) {
         this.fetcher = fetcher;
         this.cache = cache;
         this.push = push.orElse(quotes -> { });
         this.properties = properties;
         this.clock = clock;
+        this.tradingDayProbe = tradingDayProbe;
     }
 
     @PostConstruct
@@ -113,7 +125,28 @@ public class IntradayQuotePoller {
             return false;
         }
         ZonedDateTime now = ZonedDateTime.now(clock);
+        if (isKnownNotTradingDay()) {
+            return true;   // 权威判定休市：不轮询（探针仅用于降档）
+        }
+        // TRADING / UNKNOWN / 探针不可用：维持周几近似 + 连续竞价口径
         return !MarketSessions.isContinuousSession(now.withZoneSameInstant(MarketSessions.CN_TZ));
+    }
+
+    /** 节假日探针（票15 接入）：仅 NOT_TRADING 剔除；UNKNOWN 保持原行为不阻塞。 */
+    private boolean isKnownNotTradingDay() {
+        if (!properties.getPoll().isTradingDayProbe()) {
+            return false;
+        }
+        TradingDayProbe probe = tradingDayProbe.orElse(null);
+        if (probe == null) {
+            return false;
+        }
+        try {
+            return probe.isTradingDay() == TradingDayVerdict.NOT_TRADING;
+        } catch (RuntimeException e) {
+            log.warn("trading day probe failed (weekday approximation stays): {}", e.getMessage());
+            return false;
+        }
     }
 
     @PreDestroy

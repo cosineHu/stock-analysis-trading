@@ -79,10 +79,20 @@ class IntradayQuotePollerTest {
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         try {
             List<Future<?>> futures = new java.util.ArrayList<>();
+            // 其余线程须在持锁轮次结束前完成 tickSafe（否则释放后晚到线程可再次进入——
+            // fixedDelay 语义下调度面不会出现，这里消除提交时序不确定性）
+            CountDownLatch othersDone = new CountDownLatch(threads - 1);
             for (int i = 0; i < threads; i++) {
-                futures.add(pool.submit(poller::tickSafe));
+                futures.add(pool.submit(() -> {
+                    try {
+                        poller.tickSafe();
+                    } finally {
+                        othersDone.countDown();
+                    }
+                }));
             }
             assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(othersDone.await(5, TimeUnit.SECONDS)).isTrue();   // 7 个跳过线程已返回
             release.countDown();
             for (Future<?> f : futures) {
                 f.get(5, TimeUnit.SECONDS);

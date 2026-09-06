@@ -92,6 +92,17 @@ public class ParquetKlineRepository {
         return partitions.isEmpty() ? null : partitionDate(partitions.get(0));
     }
 
+    /** 全部分区日期（新在前）——盘后质量校验用于定位上一分区（票15）。 */
+    public List<LocalDate> partitionDatesDesc() {
+        return listPartitionsDesc().stream().map(this::partitionDate).toList();
+    }
+
+    /** 读取指定分区的全量行（全部标的）——质量校验的缺失/异常检测输入（票15）。 */
+    public List<KlineRow> readPartitionAll(LocalDate date) {
+        java.nio.file.Path partition = klineDir.resolve("date=" + date);
+        return readPartition(partition, null);
+    }
+
     /** 最近 days 个交易日的日K（按日期升序）。 */
     public List<KlineRow> readDaily(String thscode, int days) {
         return read(thscode, null, null, days);

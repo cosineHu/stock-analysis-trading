@@ -105,6 +105,14 @@ public class FuyaoClient {
     }
 
     /**
+     * 交易日历（endpoints-calendar.md）：GET /api/a-share/calendar/trading-days，
+     * 近一年交易日序列，item[] 升序；非交易日不在列表中属正常行为。
+     */
+    public Optional<JsonNode> tradingDays(String apiKey) {
+        return get(apiKey, uri -> uri.path("/api/a-share/calendar/trading-days"));
+    }
+
+    /**
      * 行情快照-批量模式（endpoints-prices.md §1）：thscodes 显式批量，忽略分页。
      * data.timestamp 语义 = 数据就绪时间（仅作新鲜度判断），批量模式为 null，
      * 客户端原样透传、不造时间。

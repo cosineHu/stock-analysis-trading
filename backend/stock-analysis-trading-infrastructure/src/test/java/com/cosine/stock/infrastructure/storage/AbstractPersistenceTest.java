@@ -4,18 +4,20 @@ import org.junit.jupiter.api.Tag;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * 持久化缝基类（spec 三缝体系的 S3 持久化缝，§12.6 测试体系第 2 环）：
  * 真实 PostgreSQL + Redis 容器，供仓储与迁移测试复用。本地与 CI 均需 Docker。
+ *
+ * <p>单例容器（static 手动 start，非 JUnit @Container 每类生命周期）：
+ * @DataJdbcTest 的 Spring 上下文会跨测试类缓存，若容器随测试类停止，
+ * 后续类复用缓存上下文的 ConnectionDetails 会连到已死端口（票15 引入
+ * 第二个持久化测试类 PipelineJobStoreTest 时暴露）。单例容器整个
+ * surefire JVM 存活；RYUK 禁用环境下用 shutdown hook 显式回收。
  */
-@Testcontainers
 @Tag("integration")
 public abstract class AbstractPersistenceTest {
 
-    @Container
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("pgvector/pgvector:pg18-trixie")
             .withUrlParam("stringtype", "unspecified");
@@ -25,7 +27,15 @@ public abstract class AbstractPersistenceTest {
      * @DataJdbcTest 切片无 Redis 自动配置，会抛 ConnectionDetailsNotFoundException；
      * 需要连接注入的全上下文测试（start 模块）自行声明。
      */
-    @Container
     static final GenericContainer<?> REDIS =
             new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+
+    static {
+        POSTGRES.start();
+        REDIS.start();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            POSTGRES.stop();
+            REDIS.stop();
+        }, "persistence-test-containers-stop"));
+    }
 }

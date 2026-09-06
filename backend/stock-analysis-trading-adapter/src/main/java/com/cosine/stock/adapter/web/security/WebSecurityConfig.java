@@ -32,6 +32,8 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/data/dump/**").hasRole("ADMIN")
                     // 复权双源同步为管理面操作（票14），仅 ADMIN；差异查询仅认证即可
                     .requestMatchers("/api/data/adjustment/sync").hasRole("ADMIN")
+                    // 管道手动重跑为管理面操作（票15），仅 ADMIN；job 历史/质量指标仅认证
+                    .requestMatchers("/api/data/pipeline/*/rerun").hasRole("ADMIN")
                     .anyRequest().authenticated())
             .exceptionHandling(handling -> handling
                     .authenticationEntryPoint((request, response, ex) ->
