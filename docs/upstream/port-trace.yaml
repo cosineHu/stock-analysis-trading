@@ -534,3 +534,65 @@ traces:
     milestone: M2                  # 06 号票
     notes: 量价齐升：close 上穿 ma20 + 量比≥2.0 + 收阳；出场=下穿 ma20。
       对拍 entry=37/exit=246 全等。
+
+
+  # ── 票 M3-01：watchlist 自选族（§2.4 核心，M2 deviations D3 收口）──────────
+  # 端点族语义逐条镜像 TSP services/api watchlist 源文件；存储上收为 PG V12 三表
+  # （watchlists/watchlist_items/watchlist_groups，user_id 全覆盖）。
+
+  - java_class: com.cosine.stock.app.watchlist.WatchlistExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/services/watchlist.py   # 列表序/幂等重加/M:N 成员/分组栏语义
+      files: [backend/app/services/watchlist.py, backend/app/api/watchlist.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-01（核心 CRUD/batch/top/group/groups 全族）
+    notes: >
+      §2.4 核心 15 端点语义逐条镜像：新加在前（列表序 = sort 升序的序数化投影）、
+      置顶=提前且余序不变、批加逐标的插 0 位（净效果=批内末位输入者居首）、
+      重复添加幂等（保留全部分组+并入新组、note 重写、added_at 刷新、added 只数
+      净新增）、group_ids 多值成员关系（空数组=未分组）、PUT {symbol}/group 互斥
+      设定 vs members 增/摘单组标签、删组/清组=全员 array_remove 摘标签（删组另
+      移除定义）、分组 12 色 + casefold 唯一名 + 24 字上限、reorder 全量一致校验
+      （不一致 400）、KeyError→404（GlobalExceptionHandler 按码映射，
+      WATCHLIST-010/011）。差异（记录）：存储 data/user_data/watchlist.parquet +
+      watchlist_groups.json → PG V12 三表 per-user（UNIQUE(watchlist_id,symbol)
+      防重兜底）；symbol 入参经 domain Thscode 归一（裸 6 位代码→canonical 入库，
+      不合法 400 fail-closed——TSP 无此校验）；分组 id 由 uuid4 hex → BIGSERIAL
+      字符串出参。api/watchlist.py 的 ocr-status/import-image/import-csv/
+      import-codes（[M6+]）未做。
+
+  - java_class: com.cosine.stock.app.watchlist.WatchlistQuoteQryExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/services/watchlist.py   # fetch_quotes（tickflow quote 批量）
+      files: [backend/app/services/watchlist.py, backend/app/api/watchlist.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-01（GET /api/watchlist/quotes）
+    notes: >
+      GET /quotes 契约形状 {symbol,name,price,pct,close,change_pct}（price=
+      last_price、pct=change_pct、close=prev_close）。差异（记录）：TSP 直拉
+      tickflow quote.batch/by_symbol → 本侧读既有全局快照缓存（票12 SnapshotCache，
+      轮询单例共享读，不新拉上游、不随用户放大）；只出缓存命中标的、按自选序；
+      空/盘外空集 200 不报错；缺源字段 null 不补零（ADR-0003）。
+
+  - java_class: com.cosine.stock.app.watchlist.WatchlistEnrichedQryExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/watchlist.py        # watchlist_enriched（自选 × enriched）
+      files: [backend/app/api/watchlist.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-01（GET /api/watchlist/enriched）
+    notes: >
+      语义镜像：自选为主表 LEFT JOIN enriched（缺行照出、指标 null 前端渲染 —，
+      修复向注释同源）、行序=自选序（新加在前）、as_of=enriched 最新交易日、
+      NaN/Inf→null 清洗。差异（记录）：列投影复用票 M2-07 ScreenerRows.row
+      （symbol/date/name + ScreenerFields bar 列全量；_WATCHLIST_COLS 的
+      signal_*/momentum_Nd/deviate_Nd/high_60d/low_60d 等扩展列不在 M2 数据面，
+      缺列不臆造）；ext_columns 由 ext_{config_id} DuckDB 动态 JOIN → 白名单
+      守卫（ScreenerFields.supported()，未知列 400 fail-closed；估值列经票
+      M2-08 ValuationQueryExe 附加，无观测 null）；asset_type/float_shares/
+      ETF·指数缓存分支无数据面不出。
