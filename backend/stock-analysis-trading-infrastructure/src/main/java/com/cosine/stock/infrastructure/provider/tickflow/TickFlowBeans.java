@@ -6,6 +6,7 @@ import com.cosine.stock.infrastructure.config.RealtimeProperties;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -54,5 +55,11 @@ public class TickFlowBeans {
     @Bean
     public ParquetEnrichedRepository parquetEnrichedRepository(DataProperties properties) {
         return new ParquetEnrichedRepository(properties.getDir());
+    }
+
+    /** 市场级派生指标存储（票 M2-05，{dir}/market_indicators/date=YYYY-MM-DD/part.parquet 每日单行）。 */
+    @Bean
+    public ParquetMarketIndicatorsRepository parquetMarketIndicatorsRepository(DataProperties properties) {
+        return new ParquetMarketIndicatorsRepository(properties.getDir());
     }
 }

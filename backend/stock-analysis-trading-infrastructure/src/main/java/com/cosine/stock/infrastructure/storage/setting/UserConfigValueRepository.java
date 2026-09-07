@@ -29,20 +29,41 @@ public class UserConfigValueRepository {
                 .map(UserConfigValueRepository::stripJsonQuotes);   // jsonb 字符串形态读回带引号
     }
 
+    /**
+     * jsonb 字符串形态读回修复：写入侧 to_jsonb(?::text) 把任意文本存成 jsonb
+     * 字符串，读回文本 = JSON 字符串字面量（外围引号 + 内容转义）。反转义必须
+     * 单遍扫描——顺序 replace 对「反斜杠+引号」(\\\") 序列不正确。PG jsonb
+     * 文本转义对可见字符只产生 \" 与 \\ 两种（控制字符走反斜杠 u 转义形式，本表不存）。
+     */
     private static String stripJsonQuotes(String raw) {
-        if (raw == null || raw.length() < 2) {
+        if (raw == null || raw.length() < 2 || !raw.startsWith("\"") || !raw.endsWith("\"")) {
             return raw;
         }
-        return (raw.startsWith("\"") && raw.endsWith("\""))
-                ? raw.substring(1, raw.length() - 1) : raw;
+        String unquoted = raw.substring(1, raw.length() - 1);
+        StringBuilder out = new StringBuilder(unquoted.length());
+        for (int i = 0; i < unquoted.length(); i++) {
+            char c = unquoted.charAt(i);
+            if (c == '\\' && i + 1 < unquoted.length()) {
+                // \" -> " ；\\ -> \ ；未知转义原样保留（反斜杠+字符）
+                char next = unquoted.charAt(++i);
+                out.append(next);
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     public void upsert(long userId, String configKey, String rawValue) {
+        // ON CONFLICT 分支必须直取 EXCLUDED.value（已是本插入 to_jsonb 后的 jsonb）：
+        // 若写 to_jsonb(EXCLUDED.value::text)，::text 会把 jsonb 字符串标量还原成
+        // 带引号转义的 JSON 文本、再被 to_jsonb 包一层——二次写入起双重编码
+        // （票 M2-05 首个 JSON 类配置 + 二次 PUT 覆盖暴露）。
         jdbc.update("""
                 INSERT INTO user_config_values (user_id, config_key, value, updated_at)
                 VALUES (?, ?, to_jsonb(?::text), now())
                 ON CONFLICT (user_id, config_key)
-                DO UPDATE SET value = to_jsonb(EXCLUDED.value::text), updated_at = now()
+                DO UPDATE SET value = EXCLUDED.value, updated_at = now()
                 """, userId, configKey, rawValue);
     }
 
