@@ -250,4 +250,56 @@ public class ParquetEnrichedRepository {
         String name = partition.getFileName().toString();
         return LocalDate.parse(name.substring("date=".length()));
     }
+
+    /**
+     * 存储统计（票 M2-09）：分区数 + 全表行数 + 分区文件字节合计。行数走
+     * Parquet footer 元数据（不读数据页，全表统计 O(分区数) 次 footer IO）；
+     * enriched 目录整体缺席 → 全零（冷启动降级）。<b>损坏分区跳过不阻断</b>
+     * （计入 corrupted——TSP polars 写分区非原子，管道并发写时 footer 读到
+     * 半写文件是现实场景，状态面板不得因单分区裸 500，票07 损坏快照同语义）。
+     * /api/data/status 消费。
+     */
+    public EnrichedStorageStats storageStats() {
+        long rows = 0L;
+        long bytes = 0L;
+        int corrupted = 0;
+        List<java.nio.file.Path> partitions = listPartitionsDesc();
+        for (java.nio.file.Path partition : partitions) {
+            java.nio.file.Path file = partition.resolve("part.parquet");
+            if (!Files.exists(file)) {
+                continue;
+            }
+            try {
+                bytes += Files.size(file);
+                try (org.apache.parquet.hadoop.ParquetFileReader reader =
+                             org.apache.parquet.hadoop.ParquetFileReader.open(new LocalInputFile(file))) {
+                    rows += reader.getRecordCount();
+                }
+            } catch (IOException e) {
+                corrupted++;   // 半写/损坏分区跳过，不拖垮状态面板
+            }
+        }
+        return new EnrichedStorageStats(partitions.size(), rows, bytes, corrupted);
+    }
+
+    /** 最新分区的行数（footer 元数据，不读数据页；损坏/缺席 → null——
+     * symbols_covered 的降级语义，调用方透 null 由前端容错）。 */
+    public Long latestPartitionRowCount() {
+        List<java.nio.file.Path> partitions = listPartitionsDesc();
+        if (partitions.isEmpty()) {
+            return null;
+        }
+        java.nio.file.Path file = partitions.get(0).resolve("part.parquet");
+        try (org.apache.parquet.hadoop.ParquetFileReader reader =
+                     org.apache.parquet.hadoop.ParquetFileReader.open(new LocalInputFile(file))) {
+            return reader.getRecordCount();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** {@link #storageStats()} 结果（partitions = date= 分区数即交易日数；
+     * corrupted = footer 不可读被跳过的分区数）。 */
+    public record EnrichedStorageStats(int partitions, long rows, long bytes, int corrupted) {
+    }
 }

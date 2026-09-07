@@ -90,7 +90,11 @@ public class ScreenerTspController {
         return body;
     }
 
-    private static Map<String, Object> presetEntry(BuiltinStrategy strategy) {
+    /**
+     * 策略目录条目（票07 共享构造：{@link StrategyTspController} 的
+     * §2.6 StrategyDetail 形状在本条目之上增量补键，故包内可见）。
+     */
+    static Map<String, Object> presetEntry(BuiltinStrategy strategy) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("id", strategy.id());
         entry.put("name", strategy.name());
