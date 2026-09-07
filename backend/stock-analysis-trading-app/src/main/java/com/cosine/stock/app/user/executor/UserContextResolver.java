@@ -28,4 +28,13 @@ public class UserContextResolver {
                 .orElseThrow(() -> new IllegalStateException("authenticated user missing in store: " + username))
                 .getId();
     }
+
+    /** 当前登录 username（SSE 定向推送等按 username 键控的通道使用）。 */
+    public String currentUsername() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new IllegalStateException("no authenticated user in context");
+        }
+        return authentication.getName();
+    }
 }

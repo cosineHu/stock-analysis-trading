@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.exception.AlertErrors;
 import com.cosine.stock.client.exception.AuthErrors;
 import com.cosine.stock.client.exception.WatchlistErrors;
 import org.springframework.http.HttpStatus;
@@ -25,9 +26,11 @@ public class GlobalExceptionHandler {
     private static final Set<String> CREDENTIALS_ERROR_CODES =
             Set.of(AuthErrors.CREDENTIALS_INVALID, AuthErrors.ACCOUNT_LOCKED);
 
-    /** 路径定位资源不存在（票 M3-01：TSP watchlist KeyError → HTTPException 404）。 */
+    /** 路径定位资源不存在（票 M3-01：TSP watchlist KeyError → HTTPException 404；
+     *  票 M3-04：alerts 按 ts 删除未命中（TSP HTTPException 404「记录不存在」）。 */
     private static final Set<String> NOT_FOUND_ERROR_CODES =
-            Set.of(WatchlistErrors.SYMBOL_NOT_FOUND, WatchlistErrors.GROUP_NOT_FOUND);
+            Set.of(WatchlistErrors.SYMBOL_NOT_FOUND, WatchlistErrors.GROUP_NOT_FOUND,
+                    AlertErrors.ALERT_NOT_FOUND);
 
     @ExceptionHandler(BizException.class)
     public ResponseEntity<Map<String, Object>> onBizException(BizException e) {

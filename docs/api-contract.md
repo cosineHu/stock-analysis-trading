@@ -550,8 +550,8 @@ interface MonitorRule {
 - `GET /api/monitor-rules/options` → `MonitorRuleOptions`（形状见源 api.ts L961-978；含 `threshold_fields/builtin_signals/custom_signals/operators/types/scopes/logics/severities/directions/intraday_signal_support/sector_targets`）[M3]
 - `POST /api/monitor-rules` — 体 `MonitorRule` → `{ ok: boolean; rule: MonitorRule }` [M3]
 - `DELETE /api/monitor-rules/{id}` → `{ ok: boolean }` [M3]
-- `POST /api/monitor-rules/test-ladder`（Dev 调试，不落盘不推送）→ `{ ok: boolean; as_of: string; sealed_count: number; triggered: {...}[]; not_triggered: {...}[] }`（完整元素形状见源 api.ts L3366-3381）[M3]
-- `POST /api/monitor-rules/trigger-ladder`（Dev 调试，真实触发）→ `{ ok: boolean; triggered: number; events: { symbol: string; name: string; message: string }[] }` [M3]
+- `POST /api/monitor-rules/test-ladder`（Dev 调试，不落盘不推送）— <b>体: 完整 MonitorRule</b>（本站口径：对请求体中的单条 ladder 规则演练求值，TSP 无体遍历存量规则为单人自托管语义；非 ladder 类型/scope 非 symbols/all → 400）→ `{ ok: boolean; as_of: string; sealed_count: number; triggered: {...}[]; not_triggered: {...}[] }`（完整元素形状见源 api.ts L3366-3381）[M3]
+- `POST /api/monitor-rules/trigger-ladder`（Dev 调试，真实触发）— 体同上（真实全链：落库+SSE 定向推送+MONITOR_HIT 路由外推；单请求命中上限 50；无命中 → 400）→ `{ ok: boolean; triggered: number; events: { symbol: string; name: string; message: string }[] }` [M3]
 - `POST /api/monitor-rules/seed` → `{ ok: boolean; generated: number }` [M3]
 
 #### 触发记录 alerts [M3]
@@ -570,7 +570,7 @@ interface AlertEvent {
   [key: string]: unknown
 }
 ```
-- `GET /api/alerts` — Query: `days?: number; limit?: number; source?: string; type?: string; ext_columns?: string` → `{ alerts: AlertEvent[]; total: number }` [M3]
+- `GET /api/alerts` — Query: `days?: number; limit?: number; source?: string; type?: string; ext_columns?: string`（本站 ext_columns 静默忽略——无 `{configId}__{fieldName}` 扩展数据面）` → `{ alerts: AlertEvent[]; total: number }`（total=未过滤计数，TSP 同语义）[M3]
 - `DELETE /api/alerts`（清空）→ `{ ok: boolean; cleared: number }` [M3]
 - `DELETE /api/alerts/{ts}`（ts: number）→ `{ ok: boolean }` [M3]
 - `POST /api/alerts/seed` — Query: `count: number; recent: boolean` → `{ ok: boolean; generated: number }` [M3]

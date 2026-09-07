@@ -1,5 +1,6 @@
 package com.cosine.stock.adapter.web.realtime;
 
+import com.cosine.stock.app.realtime.AlertPushPort;
 import com.cosine.stock.app.realtime.QuotePushPort;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
@@ -24,9 +25,12 @@ import java.util.concurrent.TimeUnit;
  * 心跳：每 heartbeat-sec 广播注释行（: heartbeat），防中间层空闲断连；
  * 断连（onCompletion/onTimeout/onError）即注销——重连退避由客户端负责，
  * 服务端只需保证注销后可重新注册、同一用户重连不丢会话语义。
+ * 票 M3-04：同表推送 {@code strategy_alert} 监控告警事件（§2.1，<b>按用户定向</b>：
+ * 告警含用户自定义文本，只推归属用户连接——多用户隔离红线，TSP 全局扇出为
+ * 单人自托管语义不沿用）。
  */
 @Component
-public class SseEmitterRegistry implements QuotePushPort {
+public class SseEmitterRegistry implements QuotePushPort, AlertPushPort {
 
     private static final Logger log = LoggerFactory.getLogger(SseEmitterRegistry.class);
 
@@ -98,6 +102,47 @@ public class SseEmitterRegistry implements QuotePushPort {
     public void pushQuotesUpdated(List<SnapshotQuote> quotes) {
         broadcast(SseEmitter.event().name("quotes_updated")
                 .data(toJson(quotes), MediaType.APPLICATION_JSON));
+    }
+
+    /** Jackson 树写告警事件（元素为任意 Map 形状，手拼 JSON 不划算；只读序列化）。 */
+    private static final com.fasterxml.jackson.databind.ObjectMapper ALERT_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /**
+     * 向 {@code username} 本人连接推送一轮 strategy_alert（票 M3-04，api-contract
+     * §2.1：data = {alerts: StrategyAlertEvent[]}——AlertEvent 契约键全集、缺源
+     * null 保留）。<b>按用户定向</b>（多用户隔离红线：告警含用户自定义文本，
+     * 不做跨用户扇出——TSP 全局扇出是单人自托管语义）。无活跃连接 → no-op。
+     * 序列化失败（理论不可达：输入为 Map）按空数据静默降级，不影响已落库告警。
+     */
+    @Override
+    public void pushStrategyAlerts(String username, List<Map<String, Object>> alerts) {
+        String json;
+        try {
+            json = ALERT_JSON.writeValueAsString(Map.of("alerts", alerts == null ? List.of() : alerts));
+        } catch (Exception e) {
+            log.warn("strategy_alert serialization failed: {}", e.getMessage());
+            return;
+        }
+        sendToUser(username, SseEmitter.event().name("strategy_alert")
+                .data(json, MediaType.APPLICATION_JSON));
+    }
+
+    /** 定向发送到单个用户的活跃连接（断连即注销，语义同 broadcast 单元）。 */
+    private void sendToUser(String username, SseEmitter.SseEventBuilder event) {
+        List<SseEmitter> emitters = byUser.get(username);
+        if (emitters == null) {
+            return;
+        }
+        for (SseEmitter emitter : List.copyOf(emitters)) {
+            try {
+                synchronized (emitter) {
+                    emitter.send(event);
+                }
+            } catch (IOException | IllegalStateException e) {
+                emitter.completeWithError(e);
+            }
+        }
     }
 
     private void heartbeatAll() {

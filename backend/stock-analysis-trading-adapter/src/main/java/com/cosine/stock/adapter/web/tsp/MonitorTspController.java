@@ -1,5 +1,6 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.cosine.stock.app.monitor.LadderDevExe;
 import com.cosine.stock.app.monitor.MonitorOptionsExe;
 import com.cosine.stock.app.monitor.MonitorRuleExe;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -26,10 +27,20 @@ import java.util.Map;
  * POST   /api/monitor-rules/seed      → {ok, generated}（幂等演示规则，固定 demo_monitor_* id）
  * </pre>
  *
+ * <p>票 M3-04 追加 dev 端点（求值面归 app/monitor LadderDevExe，与 alerts/
+ * SSE/外推发布链同票收口；鉴权不豁免）：
+ * <pre>
+ * POST   /api/monitor-rules/test-ladder     体 MonitorRule(ladder) → {ok, as_of, sealed_count,
+ *                                                   triggered[], not_triggered[]}（零落库零推送零 SSE）
+ * POST   /api/monitor-rules/trigger-ladder  体 MonitorRule(ladder) → {ok, triggered, events[]}（真实全链）
+ * </pre>
+ * 注意 TSP 同名端点无请求体（遍历存量规则）；本仓契约为「对请求体中的
+ * ladder 规则演练求值/真实触发」（工单明示），完整 normalize+validate
+ * 但不持久化。
+ *
  * <p>请求体以原始 Map 透传（MonitorRule 全形状经 app 层 normalize/validate 后
- * jsonb 完整保真落库，未知键不静默丢弃）；test-ladder / trigger-ladder 属票05
- * 引擎链路，不在本票。鉴权走统一 Spring Security 会话链（未登录 401）；
- * 数据按当前登录用户隔离。
+ * jsonb 完整保真落库，未知键不静默丢弃）。鉴权走统一 Spring Security 会话链
+ * （未登录 401）；数据按当前登录用户隔离。
  */
 @RestController
 @RequestMapping("/api/monitor-rules")
@@ -37,10 +48,13 @@ public class MonitorTspController {
 
     private final MonitorRuleExe ruleExe;
     private final MonitorOptionsExe optionsExe;
+    private final LadderDevExe ladderDevExe;
 
-    public MonitorTspController(MonitorRuleExe ruleExe, MonitorOptionsExe optionsExe) {
+    public MonitorTspController(MonitorRuleExe ruleExe, MonitorOptionsExe optionsExe,
+                                LadderDevExe ladderDevExe) {
         this.ruleExe = ruleExe;
         this.optionsExe = optionsExe;
+        this.ladderDevExe = ladderDevExe;
     }
 
     @GetMapping
@@ -75,6 +89,18 @@ public class MonitorTspController {
         body.put("ok", true);
         body.put("generated", ruleExe.seed());
         return body;
+    }
+
+    /** Dev 演练求值：不落库不推送不 SSE（LadderDevExe 断言面）。 */
+    @PostMapping("/test-ladder")
+    public Map<String, Object> testLadder(@RequestBody Map<String, Object> rule) {
+        return ladderDevExe.testLadder(rule);
+    }
+
+    /** Dev 真实触发全链：落库 → SSE strategy_alert → MONITOR_HIT 外推。 */
+    @PostMapping("/trigger-ladder")
+    public Map<String, Object> triggerLadder(@RequestBody Map<String, Object> rule) {
+        return ladderDevExe.triggerLadder(rule);
     }
 
     private static Map<String, Object> rules(List<Map<String, Object>> entries) {

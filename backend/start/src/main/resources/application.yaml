@@ -56,6 +56,12 @@ app:
   # 监控规则（票 M3-03）：per-user 规则数上限（§9.5 引擎单轮评估负载上界，防风暴打底）
   monitor:
     max-rules-per-user: 50
+    # 告警保留窗口天数（票 M3-04）：写时惰性清理（插入后顺手删同用户超期行，
+    # 不建定时任务——工单明示二选一）；TSP alert_store 7 天滚动的宽化默认
+    alert-retention-days: 30
+    # 每用户告警条数上限（票 M3-04，TSP MAX_RECORDS 镜像；与天数窗口取交集，
+    # 同为写时惰性清理）
+    alert-max-records: 5000
   # SSE 实时推送（票12，GET /api/intraday/stream）
   realtime:
     heartbeat-sec: 15              # 心跳注释行间隔（防中间层空闲断连）

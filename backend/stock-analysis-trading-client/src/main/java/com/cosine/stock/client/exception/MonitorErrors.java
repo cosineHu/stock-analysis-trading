@@ -34,6 +34,8 @@ public final class MonitorErrors {
     public static final String RULE_NOT_FOUND = "MONITOR-010";
     /** 规则序列化体积超护栏（单条 ≤ 64KB，防超大 jsonb 存储与响应放大）。 */
     public static final String RULE_TOO_LARGE = "MONITOR-011";
+    /** dev 端点（test/trigger-ladder）求值数据面缺失/不适用（TSP HTTPException 400 同语义）。 */
+    public static final String DEV_EVAL_UNAVAILABLE = "MONITOR-012";
 
     private MonitorErrors() {
     }
