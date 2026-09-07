@@ -1,0 +1,85 @@
+package com.cosine.stock.adapter.web.tsp;
+
+import com.cosine.stock.app.monitor.MonitorOptionsExe;
+import com.cosine.stock.app.monitor.MonitorRuleExe;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * TSP 兼容 monitor-rules 端点族（票 M3-03，ADR-0006 原生 JSON、无 COLA 包装；
+ * 语义逐条镜像 TSP app/api/monitor_rules.py，port-trace 同票登记）。
+ * 路径/形状保持 TSP 蛇形；响应形状见 docs/api-contract §2.7：
+ * <pre>
+ * GET    /api/monitor-rules           → {rules: MonitorRule[]}（仅本人，created_at 倒序）
+ * GET    /api/monitor-rules/options   → MonitorRuleOptions（vendored api.ts L961-978 形状）
+ * POST   /api/monitor-rules           体 MonitorRule → {ok, rule}（upsert；校验失败 400）
+ * DELETE /api/monitor-rules/{id}      → {ok:true}（未知/他人 id 400 MONITOR-010）
+ * POST   /api/monitor-rules/seed      → {ok, generated}（幂等演示规则，固定 demo_monitor_* id）
+ * </pre>
+ *
+ * <p>请求体以原始 Map 透传（MonitorRule 全形状经 app 层 normalize/validate 后
+ * jsonb 完整保真落库，未知键不静默丢弃）；test-ladder / trigger-ladder 属票05
+ * 引擎链路，不在本票。鉴权走统一 Spring Security 会话链（未登录 401）；
+ * 数据按当前登录用户隔离。
+ */
+@RestController
+@RequestMapping("/api/monitor-rules")
+public class MonitorTspController {
+
+    private final MonitorRuleExe ruleExe;
+    private final MonitorOptionsExe optionsExe;
+
+    public MonitorTspController(MonitorRuleExe ruleExe, MonitorOptionsExe optionsExe) {
+        this.ruleExe = ruleExe;
+        this.optionsExe = optionsExe;
+    }
+
+    @GetMapping
+    public Map<String, Object> list() {
+        return rules(ruleExe.list());
+    }
+
+    @GetMapping("/options")
+    public Map<String, Object> options() {
+        return optionsExe.options();
+    }
+
+    @PostMapping
+    public Map<String, Object> save(@RequestBody Map<String, Object> rule) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("rule", ruleExe.save(rule));
+        return body;
+    }
+
+    @DeleteMapping("/{id}")
+    public Map<String, Object> delete(@PathVariable String id) {
+        ruleExe.delete(id);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        return body;
+    }
+
+    @PostMapping("/seed")
+    public Map<String, Object> seed() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("generated", ruleExe.seed());
+        return body;
+    }
+
+    private static Map<String, Object> rules(List<Map<String, Object>> entries) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("rules", entries);
+        return body;
+    }
+}

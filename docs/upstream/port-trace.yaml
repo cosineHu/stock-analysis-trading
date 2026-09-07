@@ -624,3 +624,62 @@ traces:
       守卫（ScreenerFields.supported()，未知列 400 fail-closed；估值列经票
       M2-08 ValuationQueryExe 附加，无观测 null）；asset_type/float_shares/
       ETF·指数缓存分支无数据面不出。
+
+
+  # ── 票 M3-03：monitor-rules CRUD 族 + options + seed（§2.7 模型面）─────────
+  # 端点语义/校验镜像 TSP api/monitor_rules.py，规则模型/字段语义镜像
+  # strategy/monitor_rules.py；存储上收为 PG V13 单表（rule jsonb 完整形状 +
+  # (user_id,id) 主键 + created_at 倒序）。本票只做模型+CRUD+options+seed，
+  # 评估引擎为票05。
+
+  - java_class: com.cosine.stock.app.monitor.MonitorRuleExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/monitor_rules.py   # 端点语义：save upsert 保留 created_at/分组存在性校验/seed
+      files: [backend/app/api/monitor_rules.py, backend/app/strategy/monitor_rules.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-03（CRUD/校验/runtime_warning/seed/上限）
+    notes: >
+      模型面全量镜像（domain MonitorRules/MonitorRuleFields + infra
+      MonitorRuleRepository + adapter MonitorTspController 同票）：normalize
+      缺省补全序逐条镜像（scope 默认、direction per-type 默认、strategy
+      notify_events 迁移、volume_delta cooldown 300s + basic_filter 合并、
+      date cooldown 86400、webhook_channels 向后兼容）；validate fail-closed
+      （type 9/scope 4/op 7/severity 3/direction 5/logic 2、conditions ≤8、
+      cooldown ≥0、strategy_id/ladder/sector/abnormal/volume_delta/date
+      type 专属校验、分时信号仅 scope=symbols）。差异（记录）：id 保持 TSP
+      ID_RE ^[a-z0-9_]{1,40}$（客户端提供或服务端 uuid hex 兜底），存储 id
+      出参字符串、PG 主键 (user_id,id)（TSP 每用户目录同构投影）；POST=upsert
+      保留 created_at（TSP save_rule 同语义）；DELETE 未知/他人 id 契约定 400
+      （MONITOR-010，偏离 TSP 404，工单明示）；scope=sector 由 TSP 拒收改为
+      可存 + runtime_warning（工单契约）；阈值字段白名单取本仓 M2 指标真实面
+      （MonitorRuleFields ≈ ScreenerFields.barColumns，非 TSP 全量
+      ALLOWED_FIELDS，未接线列 400）；strategy_id 经 StrategyRegistry 存在性
+      校验（TSP strategy_engine.get 同语义 400）；watchlist_group 分组存在性
+      保存面 400 + 读取面绑定失效动态告警（TSP 同文案）；runtime_warning 静态
+      触发面 = sector/全市场快照对比缺位（volume_delta）/truth 信号列未物化，
+      文案稳定可断言；per-user 上限 app.monitor.max-rules-per-user（默认 50，
+      §9.5 引擎防风暴打底，仅新建计数）；seed = 固定 demo_monitor_* id 幂等
+      upsert（TSP demo_{ts} 每次新建的偏差，工单授权自行定义），8 type ×
+      symbols/all/sector 覆盖，容量不足整批拒绝。
+
+  - java_class: com.cosine.stock.app.monitor.MonitorOptionsExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/monitor_rules.py   # get_options：字段/信号/枚举/分时支持/板块对象
+      files: [backend/app/api/monitor_rules.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-03（GET /api/monitor-rules/options）
+    notes: >
+      形状对齐 vendored api.ts L961-978 MonitorRuleOptions（11 键全出）。
+      最小真实集：threshold_fields = 本仓 M2 指标面（与校验白名单同源——options
+      能选出的字段 POST 必然接受）；builtin_signals/custom_signals 空集
+      （signal_* 布尔列未物化、csg_ 属 M5/M6，键保留形状完整）；operators/
+      types/scopes/logics/severities/directions 文案镜像 TSP 表（types 8 项
+      不含 ladder——TSP 封单规则由天梯页托管；directions 3 项，up/down 为
+      ladder/sector/abnormal 专用位）；intraday_signal_support = 不可用声明
+      （available=false/source=null/max_symbols=0/reason 固定文案，TSP
+      intraday_monitor_support 不可用分支同形状）；sector_targets 三类空集
+      （THS 板块面未接入，spec Out of Scope）。
