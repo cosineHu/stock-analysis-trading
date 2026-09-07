@@ -55,6 +55,18 @@ final class Fixtures {
             "symbol", "date", "ma5", "ma10", "ma20", "ma30", "ma60",
             "vol_ma5", "vol_ratio_5d", "change_pct");
 
+    /**
+     * 计算态指标期望列（票03 振荡/波动族；同一 expected/indicators/part.parquet）。
+     * TSP 实际列名：rsi_6/rsi_14/rsi_24（<b>无 rsi_12</b>）、boll_upper/boll_lower
+     * （<b>无 boll_mid</b>——mid 即 ma20）；口径以 pipeline.py 为准。
+     */
+    static final List<String> OSCILLATOR_VOLATILITY_COLUMNS = List.of(
+            "symbol", "date", "macd_dif", "macd_dea", "macd_hist",
+            "rsi_6", "rsi_14", "rsi_24",
+            "boll_upper", "boll_lower",
+            "kdj_k", "kdj_d", "kdj_j",
+            "atr_14");
+
     private static Path cachedRoot;
 
     private Fixtures() {
@@ -130,6 +142,23 @@ final class Fixtures {
                     rec.get("ma5"), rec.get("ma10"), rec.get("ma20"), rec.get("ma30"),
                     rec.get("ma60"), rec.get("vol_ma5"), rec.get("vol_ratio_5d"),
                     rec.get("change_pct"));
+        }
+        return builder.build();
+    }
+
+    /** 期望计算态指标 golden 表（票03 振荡/波动族，同一 parquet 的新增列）。 */
+    static GoldenTable expectedOscillatorIndicators() {
+        Path file = root().resolve("expected/indicators/part.parquet");
+        GoldenTable.Builder builder = GoldenTable.builder(OSCILLATOR_VOLATILITY_COLUMNS);
+        for (GenericRecord rec : readAll(file)) {
+            String symbol = String.valueOf(rec.get("symbol"));
+            LocalDate date = LocalDate.ofEpochDay(((Number) rec.get("date")).longValue());
+            builder.row(key(symbol, date), symbol, date,
+                    rec.get("macd_dif"), rec.get("macd_dea"), rec.get("macd_hist"),
+                    rec.get("rsi_6"), rec.get("rsi_14"), rec.get("rsi_24"),
+                    rec.get("boll_upper"), rec.get("boll_lower"),
+                    rec.get("kdj_k"), rec.get("kdj_d"), rec.get("kdj_j"),
+                    rec.get("atr_14"));
         }
         return builder.build();
     }

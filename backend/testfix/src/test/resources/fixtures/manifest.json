@@ -2470,8 +2470,8 @@
     },
     "expected/indicators/part.parquet": {
       "rows": 4684,
-      "bytes": 325600,
-      "sha256_16": "511cd6a8293c761e"
+      "bytes": 857034,
+      "sha256_16": "b5d38ab74b04011f"
     }
   },
   "expected_indicators": {
@@ -2484,7 +2484,19 @@
       "ma60",
       "vol_ma5",
       "vol_ratio_5d",
-      "change_pct"
+      "change_pct",
+      "macd_dif",
+      "macd_dea",
+      "macd_hist",
+      "rsi_6",
+      "rsi_14",
+      "rsi_24",
+      "boll_upper",
+      "boll_lower",
+      "kdj_k",
+      "kdj_d",
+      "kdj_j",
+      "atr_14"
     ],
     "engine": "vendored compute_enriched (polars 1.44.1), cold-start",
     "cross_check_vs_stored": "passed",

@@ -104,6 +104,43 @@ traces:
       对拍：testfix expected/indicators fixture = vendored compute_enriched 真跑产出
       （冷启动口径，窗口头部 null 参与 golden）。
 
+  - java_class: com.cosine.stock.domain.indicator.OscillatorVolatilityIndicatorCalculator
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/indicators/pipeline.py   # compute_indicators 振荡/波动段（Pass1-5）
+      files: [backend/app/indicators/pipeline.py]   # _ema12/_ema26/_boll_std/_kdj_ln/_kdj_hn/_tr/_rsi_avg_* 段
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 03 号票（指标流水线·振荡与波动族）
+    notes: >
+      振荡/波动族逐列镜像（复权价上计算，同文件前复权/停牌过滤复用票02 约定）：
+      macd_dif = EMA12−EMA26（ewm α=2/(N+1), adjust=False，种子=首个 close，行 0
+      即产出 dif₀=0）；macd_dea = dif 的 EMA9（种子=dif₀）；macd_hist = (dif−dea)×2。
+      rsi_6/14/24（TSP 实际窗口 6/14/24，无 rsi_12）：gain/loss 的 Wilder 平滑
+      ewm α=1/N——首行 diff=null → gain=loss=0（polars when(null)→otherwise(0)），
+      故 avg_gain/avg_loss 种子 0、RSI 行 0 = 0 无预热 null；avg_loss==0 分母以
+      1e-12 替代；rsi = 100−100/(1+avg_gain/avg_loss')。
+      boll_upper/lower = ma20 ± 2×rolling_std(20)（样本标准差 ddof=1；TSP 无
+      boll_mid 列）；行数<20 → null。注意（记录）：TSP 实时增量路径 BOLL 用
+      总体方差 ddof=0（_boll_partial_sq_sum/20−ma²）与批量路径 ddof=1 不一致，
+      本镜像以批量路径（golden 来源）为准。
+      kdj_k/d/j：RSV = 100×(close−ln9)/(hn9−ln9)（9 日窗=实时路径 _kdj_8d_low/high
+      tail(8)+当日，同批量 rolling_min/max(9)）；K = EMA(RSV, α=1/3) 种子=首个
+      RSV（非经典 50）、D = EMA(K, α=1/3) 种子=首个 K、J = 3K−2D；行数<9 → null
+      （头部 8 行）；9 日窗 high==low → 分母 0（fill_null 只填 null）→ 0/0=NaN →
+      NaN 经 EMA 递推永久污染 K/D/J（镜像 polars NaN 传播），逐行清洗为 null。
+      atr_14 = TR 的 Wilder 平滑 ewm α=1/14（种子=首个 TR，行 0 即产出）；
+      TR = max(high−low, |high−prev_close|, |low−prev_close|)，首行 prev_close
+      null → max_horizontal 忽略 null → TR = high−low。
+      全部浮点列 NaN/Inf → null（compute_all 落盘前清洗镜像，票02 clean 同语义）。
+      组合决策：与票02 TrendBasic 族并列的族级计算器/状态（LimitStreakCalculator
+      嵌套 State 型——EMA/Wilder/K/D/ATR 递推标量以原值含 NaN 存于 State、仅产出侧
+      清洗），两族窗口/递推状态不共享，全量/增量/便捷路径约定复用。
+      增量 append 与全量折叠共享同一算术 → 逐位相等（随机序列 × 随机切分点
+      不变量测试）。对拍：testfix expected/indicators fixture 新增 12 列 =
+      vendored compute_enriched 真跑产出（冷启动口径，boll 头 19 行/kdj 头 8 行
+      null 参与 golden，20 标的全量逐列通过）。
+
   - java_class: com.cosine.stock.domain.indicator.LimitStreakCalculator
     upstream:
       repo: tick-stock-panel

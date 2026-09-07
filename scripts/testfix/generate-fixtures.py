@@ -8,8 +8,9 @@
       seed/adj_factor/all.parquet                     种子标的全历史复权因子
       seed/instruments/instruments.parquet            种子标的名称/涨跌停价/股本切片
       expected/kline_daily_enriched/date=…/part.parquet  TSP compute_enriched 落盘 15 列切片
-      expected/indicators/part.parquet                计算态指标列（票02 起趋势/基础族，
-                                                       vendored compute_enriched 真跑产出）
+      expected/indicators/part.parquet                计算态指标列（票02 趋势/基础族 +
+                                                       票03 振荡/波动族，vendored
+                                                       compute_enriched 真跑产出）
       manifest.json                                   种子构成/窗口/校验结果/文件清单
 
 期望产物来源说明（决策记录）：
@@ -89,9 +90,16 @@ ENRICHED_COLS = ["symbol", "date", "open", "high", "low", "close", "volume", "am
                  "raw_close", "raw_high", "raw_low", "turnover_rate",
                  "consecutive_limit_ups", "consecutive_limit_downs", "quote_ts"]
 
-# 计算态指标期望列（票02：趋势/基础族；pipeline.compute_indicators 产出、不落盘）。
+# 计算态指标期望列（票02 趋势/基础族 + 票03 振荡/波动族；pipeline.compute_indicators
+# 产出、不落盘）。票03 注意：TSP 实际列名是 rsi_6/rsi_14/rsi_24（无 rsi_12）；
+# BOLL 只有 upper/lower（无 mid——mid 即 ma20）；口径以 pipeline.py 为准。
 INDICATOR_COLS = ["symbol", "date", "ma5", "ma10", "ma20", "ma30", "ma60",
-                  "vol_ma5", "vol_ratio_5d", "change_pct"]
+                  "vol_ma5", "vol_ratio_5d", "change_pct",
+                  "macd_dif", "macd_dea", "macd_hist",
+                  "rsi_6", "rsi_14", "rsi_24",
+                  "boll_upper", "boll_lower",
+                  "kdj_k", "kdj_d", "kdj_j",
+                  "atr_14"]
 EXPECTED_INDICATORS_REL = "expected/indicators/part.parquet"
 
 # 与 Java 侧 testfix 口径一致的复核阈值（相对容差，spec Testing Decisions）。
@@ -216,7 +224,7 @@ def verify_slices(kline, enriched, adj, inst) -> list[str]:
 
 def generate_indicator_expectations(kline: pa.Table, adj: pa.Table,
                                     enriched: pa.Table) -> tuple[pa.Table, list[str], dict]:
-    """真跑 vendored compute_enriched 产出计算态指标期望（票02 趋势/基础族）。
+    """真跑 vendored compute_enriched 产出计算态指标期望（票02 趋势/基础族 + 票03 振荡/波动族）。
 
     - 输入 = seed kline 切片（未复权 8 列）+ seed adj_factor（与 Java 侧完全同一份）；
     - instruments 不传：涨跌停信号/换手率不在本族期望列内；
