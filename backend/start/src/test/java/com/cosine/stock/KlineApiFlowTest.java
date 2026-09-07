@@ -1,6 +1,7 @@
 package com.cosine.stock;
 
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,15 +34,18 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * S1（票10）：TickFlow 主链 tracer bullet 的 HTTP 端到端。
- * 注册登录 → GET /api/kline/daily（原生 JSON、无 COLA 包装、thscode 出参）→
- * 未登录 401（统一认证链）；数据目录由自身 Parquet writer 落盘（回环证明）
+ * S1（票10；票 M2-04 扩展指标列）：TickFlow 主链 tracer bullet 的 HTTP 端到端。
+ * 注册登录 → GET /api/kline/daily（原生 JSON、无 COLA 包装、thscode 出参、
+ * 指标列与 domain 计算器逐值对拍、缺失列省略）→ enriched 优先路径
+ * （enriched 独有分区出窗）→ 未登录 401（统一认证链）；
+ * 数据目录由自身 Parquet writer 落盘（回环证明）
  * + 直读真实 TSP 分区拷贝（布局兼容的直接证明）。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -83,6 +87,9 @@ class KlineApiFlowTest {
 
     @Autowired
     ParquetKlineRepository repository;
+
+    @Autowired
+    ParquetEnrichedRepository enrichedRepository;
 
     @BeforeAll
     void seed() throws Exception {
@@ -229,5 +236,98 @@ class KlineApiFlowTest {
         assertThat(rows.size()).isGreaterThanOrEqualTo(1);
         assertThat(rows.get(0).get("date").asText()).isEqualTo("2025-09-08");
         assertThat(rows.get(0).get("close").asDouble()).isEqualTo(1501.23);
+    }
+
+    /**
+     * 票 M2-04 AC3：kline 端点指标列（api-contract §2.3 KlineRow 形状）。
+     * 期望值取 domain 计算器对<b>仓库实际全历史</b>（含可能的真实 TSP 拷贝行）
+     * 的全量输出末窗——期望驱动「缺失列省略」（期望 null ⇔ 字段缺席）。
+     */
+    @Test
+    @Order(7)
+    void dailyRowsCarryIndicatorColumnsOmittedWhenNull() throws Exception {
+        HttpClient c = loginClient();
+        JsonNode resp = callGet(c, "/api/kline/daily?symbol=600519.SH&days=3");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+
+        List<KlineRow> history = symbolHistory("600519.SH");
+        List<KlineRow> input = com.cosine.stock.domain.indicator.HaltDayFilter.filter(history);
+        var trend = com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator.compute(input);
+        var osc = com.cosine.stock.domain.indicator.OscillatorVolatilityIndicatorCalculator.compute(input);
+        int n = input.size();
+        int first = n - 3;
+
+        JsonNode rows = resp.at("/body/rows");
+        assertThat(rows.size()).isEqualTo(3);
+        for (int i = 0; i < 3; i++) {
+            KlineRow k = input.get(first + i);
+            JsonNode row = rows.get(i);
+            assertThat(row.get("date").asText()).isEqualTo(k.date().toString());
+            assertThat(row.get("close").asDouble()).isEqualTo(k.close());
+            // 期望驱动：期望 null ⇔ 缺失列省略；非 null ⇔ 逐值相等
+            assertIndicatorOmittedOrEqual(row, "ma5", trend.get(first + i).ma5());
+            assertIndicatorOmittedOrEqual(row, "ma20", trend.get(first + i).ma20());
+            assertIndicatorOmittedOrEqual(row, "ma60", trend.get(first + i).ma60());
+            assertIndicatorOmittedOrEqual(row, "change_pct", trend.get(first + i).changePct());
+            assertIndicatorOmittedOrEqual(row, "vol_ratio_5d", trend.get(first + i).volRatio5d());
+            assertIndicatorOmittedOrEqual(row, "macd_dif", osc.get(first + i).macdDif());
+            assertIndicatorOmittedOrEqual(row, "macd_dea", osc.get(first + i).macdDea());
+            assertIndicatorOmittedOrEqual(row, "macd_hist", osc.get(first + i).macdHist());
+            assertIndicatorOmittedOrEqual(row, "rsi_14", osc.get(first + i).rsi14());
+        }
+        // 首窗行（全历史首行场景因 TSP 拷贝行存在而不定）：rsi_14 契约点名列必在
+        assertThat(rows.get(2).has("rsi_14")).isTrue();
+    }
+
+    /**
+     * 票 M2-04 AC4：优先 enriched、缺失回退计算——enriched <b>领先</b> raw 一个
+     * 分区（raw 无该 date），端点从 enriched 分区出窗即优先路径的直接证据。
+     */
+    @Test
+    @Order(8)
+    void enrichedPreferredPathServesEnrichedAheadPartition() throws Exception {
+        LocalDate aheadDate = LocalDate.of(2026, 1, 8);
+        KlineRow ahead = new KlineRow("600519.SH", aheadDate, 1520.0, 1530.0, 1515.0, 1525.0,
+                61000.0, 9.3e9);
+        enrichedRepository.upsert(List.of(com.cosine.stock.domain.indicator.EnrichedRow
+                .builder(ahead, ahead)
+                .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+                .build()));
+
+        HttpClient c = loginClient();
+        JsonNode resp = callGet(c, "/api/kline/daily?symbol=600519.SH&days=1");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        JsonNode row = resp.at("/body/rows/0");
+        assertThat(row.get("date").asText()).isEqualTo(aheadDate.toString());
+        assertThat(row.get("close").asDouble()).isEqualTo(1525.0);
+        // enriched 单行窗（首行）：dif=0/rsi=0 在，change_pct/ma5 预热不足省略
+        assertThat(row.has("macd_dif")).isTrue();
+        assertThat(row.has("rsi_14")).isTrue();
+        assertThat(row.has("change_pct")).isFalse();
+        assertThat(row.has("ma5")).isFalse();
+    }
+
+    /** 仓库内该标的全部原始行（date 升序）。 */
+    List<KlineRow> symbolHistory(String symbol) {
+        List<KlineRow> rows = new ArrayList<>();
+        for (LocalDate d : repository.partitionDatesDesc()) {
+            for (KlineRow r : repository.readPartitionAll(d)) {
+                if (r.symbol().equals(symbol)) {
+                    rows.add(r);
+                }
+            }
+        }
+        rows.sort(java.util.Comparator.comparing(KlineRow::date));
+        return rows;
+    }
+
+    /** 期望 null ⇔ 字段缺席；期望非 null ⇔ 逐值相等（缺失列省略语义）。 */
+    static void assertIndicatorOmittedOrEqual(JsonNode row, String field, Double expected) {
+        if (expected == null) {
+            assertThat(row.has(field)).as("field %s should be omitted", field).isFalse();
+        } else {
+            assertThat(row.has(field)).as("field %s should be present", field).isTrue();
+            assertThat(row.get(field).asDouble()).isEqualTo(expected);
+        }
     }
 }

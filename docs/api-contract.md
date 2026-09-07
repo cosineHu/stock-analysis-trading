@@ -147,6 +147,15 @@ interface KlineRow {
   [key: string]: any
 }
 ```
+- [M2] 票 M2-04：`rows` OHLC 为<b>前复权价</b>（无复权因子时等于原始价），并输出
+  指标列：ma5/ma10/ma20/ma30/ma60、vol_ma5、vol_ratio_5d、change_pct、
+  macd_dif/dea/hist、rsi_6/rsi_14/rsi_24、boll_upper/boll_lower、kdj_k/d/j、atr_14。
+  取数路径：enriched 分区（kline_daily_enriched）覆盖完整时优先读 enriched，
+  否则回退即时计算（adj_factor 前复权）；指标值两路径逐位一致。
+  null/窗口不足的指标列<b>省略</b>（不补零）；预热：窗口前回看 120 分区
+  （封顶于本地可用历史）。注意：enriched 路径的预热深度取决于 enriched
+  分区自身的覆盖史——首次全量管道跑完后与回退路径逐位一致；灰度初期若
+  enriched 分区短于窗口+回看，指标预热可能浅于回退路径（已知限制）。
 
 #### `GET /api/kline/daily/latest` [M1]
 - Query: `symbol: string`

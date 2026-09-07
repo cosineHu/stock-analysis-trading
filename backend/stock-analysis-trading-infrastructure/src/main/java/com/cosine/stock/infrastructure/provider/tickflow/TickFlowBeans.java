@@ -4,6 +4,7 @@ import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -47,5 +48,11 @@ public class TickFlowBeans {
     @Bean
     public ParquetAdjFactorRepository parquetAdjFactorRepository(DataProperties properties) {
         return new ParquetAdjFactorRepository(properties.getDir());
+    }
+
+    /** enriched 日K存储（票 M2-04，TSP 兼容 {dir}/kline_daily_enriched/date=YYYY-MM-DD/part.parquet）。 */
+    @Bean
+    public ParquetEnrichedRepository parquetEnrichedRepository(DataProperties properties) {
+        return new ParquetEnrichedRepository(properties.getDir());
     }
 }

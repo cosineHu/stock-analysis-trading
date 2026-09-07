@@ -207,7 +207,23 @@ class PipelineFlowTest {
         assertThat(klineRepo.latestPartitionDate()).isEqualTo(DAY2);
         assertThat(klineRepo.readPartitionAll(DAY2)).hasSize(2);
 
-        // 质量指标可查询（管道步骤 3）：缺失率 0、异常值 1（600519 +12%）、差异率 0
+        // enriched 15 列落盘（管道步骤 3，票 M2-04）：同日两标的均有 enriched 行
+        var enrichedRepo = new com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository(
+                dataDir.toAbsolutePath().toString());
+        assertThat(enrichedRepo.latestPartitionDate()).isEqualTo(DAY2);
+        assertThat(enrichedRepo.readPartitionAll(DAY2)).hasSize(2);
+        // 无复权因子：adjusted == raw；未接线列 null。
+        // 600519 日2 +12% 触主板涨停 → consecutive_limit_ups=1（与质量校验异常值同源）；
+        // 000001 +1% 未触板 → 0
+        assertThat(enrichedRepo.readPartitionAll(DAY2)).allSatisfy(r -> {
+            assertThat(r.close()).isEqualTo(r.rawClose());
+            assertThat(r.turnoverRate()).isNull();
+            assertThat(r.quoteTs()).isNull();
+        });
+        assertThat(enrichedRepo.readDaily("600519.SH", 1).get(0).consecutiveLimitUps()).isEqualTo(1);
+        assertThat(enrichedRepo.readDaily("000001.SZ", 1).get(0).consecutiveLimitUps()).isZero();
+
+        // 质量指标可查询（管道步骤 4）：缺失率 0、异常值 1（600519 +12%）、差异率 0
         Resp quality = call(admin, "GET", "/api/data/quality/latest", null);
         assertThat(quality.status()).isEqualTo(200);
         JsonNode snapshot = quality.body().at("/data");

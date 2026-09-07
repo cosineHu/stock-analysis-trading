@@ -44,6 +44,15 @@ public record EnrichedRow(
         return builder(raw, adjusted).streaks(streaks).build();
     }
 
+    /**
+     * 前复权行情视图（票 M2-04 读取侧）：open/high/low/close 已是前复权价，
+     * volume/amount 直通——kline 端点 enriched 优先路径以本视图直接供
+     * 指标计算（无需再复权）。raw_* 列不在视图内（端点契约无此列）。
+     */
+    public KlineRow adjusted() {
+        return new KlineRow(symbol, date, open, high, low, close, volume, amount);
+    }
+
     /** 组装 builder：raw 与 adjusted 须同 symbol/date；缺省 streaks=(0,0)。 */
     public static Builder builder(KlineRow raw, KlineRow adjusted) {
         if (!raw.symbol().equals(adjusted.symbol()) || !raw.date().equals(adjusted.date())) {

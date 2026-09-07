@@ -2,6 +2,8 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
 import com.cosine.stock.app.realtime.executor.MinuteKlineQryExe;
+import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicators;
+import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.MinuteKlineRow;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -81,7 +83,8 @@ public class KlineTspController {
     @GetMapping("/daily/latest")
     public Map<String, Object> dailyLatest(@RequestParam String symbol) {
         KlineDailyQryExe.Result result = klineDailyQryExe.query(symbol, 1);
-        KlineRow last = result.rows().isEmpty() ? null : result.rows().get(result.rows().size() - 1);
+        KlineDailyQryExe.Row last = result.rows().isEmpty()
+                ? null : result.rows().get(result.rows().size() - 1);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("symbol", result.symbol());
         body.put("row", last == null ? null : dailyRow(last));
@@ -221,30 +224,66 @@ public class KlineTspController {
         return Map.of("names", names);
     }
 
-    private static List<Map<String, Object>> dailyRows(List<KlineRow> rows) {
+    private static List<Map<String, Object>> dailyRows(List<KlineDailyQryExe.Row> rows) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (KlineRow r : rows) {
+        for (KlineDailyQryExe.Row r : rows) {
             out.add(dailyRow(r));
         }
         return out;
     }
 
-    private static Map<String, Object> dailyRow(KlineRow r) {
+    /**
+     * KlineRow 输出（api-contract §2.3）：前复权 OHLCV + 指标列
+     * （票 M2-04：ma5/10/20/30/60、vol_ma5/vol_ratio_5d/change_pct、
+     * macd_dif/dea/hist、rsi_6/14/24（契约点名 rsi_14）、boll_upper/lower、
+     * kdj_k/d/j、atr_14）。null 字段不输出（原生 JSON 语义：未披露不补零，
+     * 契约「缺失列省略」）。
+     */
+    private static Map<String, Object> dailyRow(KlineDailyQryExe.Row r) {
+        KlineRow k = r.kline();
         // 保持 TSP 字段顺序；null 字段不输出（原生 JSON 语义：未披露不补零）
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("symbol", r.symbol());
-        row.put("date", r.date().toString());
-        row.put("open", r.open());
-        row.put("high", r.high());
-        row.put("low", r.low());
-        row.put("close", r.close());
-        if (r.volume() != null) {
-            row.put("volume", r.volume());
+        row.put("symbol", k.symbol());
+        row.put("date", k.date().toString());
+        row.put("open", k.open());
+        row.put("high", k.high());
+        row.put("low", k.low());
+        row.put("close", k.close());
+        if (k.volume() != null) {
+            row.put("volume", k.volume());
         }
-        if (r.amount() != null) {
-            row.put("amount", r.amount());
+        if (k.amount() != null) {
+            row.put("amount", k.amount());
         }
+        TrendBasicIndicators t = r.trend();
+        putIfNotNull(row, "change_pct", t.changePct());
+        putIfNotNull(row, "ma5", t.ma5());
+        putIfNotNull(row, "ma10", t.ma10());
+        putIfNotNull(row, "ma20", t.ma20());
+        putIfNotNull(row, "ma30", t.ma30());
+        putIfNotNull(row, "ma60", t.ma60());
+        putIfNotNull(row, "vol_ma5", t.volMa5());
+        putIfNotNull(row, "vol_ratio_5d", t.volRatio5d());
+        OscillatorVolatilityIndicators o = r.oscillator();
+        putIfNotNull(row, "macd_dif", o.macdDif());
+        putIfNotNull(row, "macd_dea", o.macdDea());
+        putIfNotNull(row, "macd_hist", o.macdHist());
+        putIfNotNull(row, "rsi_6", o.rsi6());
+        putIfNotNull(row, "rsi_14", o.rsi14());
+        putIfNotNull(row, "rsi_24", o.rsi24());
+        putIfNotNull(row, "boll_upper", o.bollUpper());
+        putIfNotNull(row, "boll_lower", o.bollLower());
+        putIfNotNull(row, "kdj_k", o.kdjK());
+        putIfNotNull(row, "kdj_d", o.kdjD());
+        putIfNotNull(row, "kdj_j", o.kdjJ());
+        putIfNotNull(row, "atr_14", o.atr14());
         return row;
+    }
+
+    private static void putIfNotNull(Map<String, Object> row, String key, Double value) {
+        if (value != null) {
+            row.put(key, value);
+        }
     }
 
     private static List<Map<String, Object>> minuteRows(List<MinuteKlineRow> rows) {
