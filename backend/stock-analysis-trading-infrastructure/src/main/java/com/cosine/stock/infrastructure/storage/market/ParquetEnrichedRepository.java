@@ -10,6 +10,8 @@ import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.hadoop.ParquetReader;
 import org.apache.parquet.hadoop.ParquetWriter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,6 +38,8 @@ import java.util.stream.Stream;
  * 临时文件 → 原子替换（ParquetKlineRepository 同模式）。
  */
 public class ParquetEnrichedRepository {
+
+    private static final Logger log = LoggerFactory.getLogger(ParquetEnrichedRepository.class);
 
     /** TSP kline_daily_enriched 契约 schema（ENRICHED_STORAGE_COLS 同序同型）。 */
     static final Schema SCHEMA = new Schema.Parser().parse("""
@@ -256,12 +260,13 @@ public class ParquetEnrichedRepository {
      * Parquet footer 元数据（不读数据页，全表统计 O(分区数) 次 footer IO）；
      * enriched 目录整体缺席 → 全零（冷启动降级）。<b>损坏分区跳过不阻断</b>
      * （计入 corrupted——TSP polars 写分区非原子，管道并发写时 footer 读到
-     * 半写文件是现实场景，状态面板不得因单分区裸 500，票07 损坏快照同语义）。
-     * /api/data/status 消费。
+     * 半写文件是现实场景，状态面板不得因单分区裸 500，票07 损坏快照同语义；
+     * corrupted > 0 时 WARN 留痕，行数少报可观测）。/api/data/status 消费。
      */
     public EnrichedStorageStats storageStats() {
         long rows = 0L;
         long bytes = 0L;
+        int files = 0;
         int corrupted = 0;
         List<java.nio.file.Path> partitions = listPartitionsDesc();
         for (java.nio.file.Path partition : partitions) {
@@ -269,6 +274,7 @@ public class ParquetEnrichedRepository {
             if (!Files.exists(file)) {
                 continue;
             }
+            files++;
             try {
                 bytes += Files.size(file);
                 try (org.apache.parquet.hadoop.ParquetFileReader reader =
@@ -279,7 +285,11 @@ public class ParquetEnrichedRepository {
                 corrupted++;   // 半写/损坏分区跳过，不拖垮状态面板
             }
         }
-        return new EnrichedStorageStats(partitions.size(), rows, bytes, corrupted);
+        if (corrupted > 0) {
+            log.warn("enriched storage stats skipped {} corrupt partition(s): rows={}, bytes={}",
+                    corrupted, rows, bytes);
+        }
+        return new EnrichedStorageStats(partitions.size(), files, rows, bytes, corrupted);
     }
 
     /** 最新分区的行数（footer 元数据，不读数据页；损坏/缺席 → null——
@@ -298,8 +308,9 @@ public class ParquetEnrichedRepository {
         }
     }
 
-    /** {@link #storageStats()} 结果（partitions = date= 分区数即交易日数；
-     * corrupted = footer 不可读被跳过的分区数）。 */
-    public record EnrichedStorageStats(int partitions, long rows, long bytes, int corrupted) {
+    /** {@link #storageStats()} 结果（partitions = date= 分区目录数；files = 含
+     * part.parquet 的分区数；corrupted = footer 不可读被跳过的分区数）。 */
+    public record EnrichedStorageStats(int partitions, int files, long rows, long bytes,
+                                       int corrupted) {
     }
 }

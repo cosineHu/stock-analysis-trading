@@ -72,10 +72,10 @@ public class StrategyTspController {
         return body;
     }
 
-    /** GET /api/strategies/{id}：单策略 StrategyDetail（未知 id fail-closed 400）。 */
+    /** GET /api/strategies/{id}：单策略 StrategyDetail（未知/research_only id fail-closed 400）。 */
     @GetMapping("/api/strategies/{id}")
     public Map<String, Object> detail(@PathVariable String id) {
-        return detail(find(id));
+        return detail(findCatalog(id));
     }
 
     /**
@@ -84,7 +84,7 @@ public class StrategyTspController {
      */
     @GetMapping("/api/strategies/{id}/source")
     public Map<String, Object> source(@PathVariable String id) {
-        BuiltinStrategy strategy = find(id);
+        BuiltinStrategy strategy = findCatalog(id);
         String code = "// Java matrix_native builtin strategy (compiled into the backend,\n"
                 + "// no Python source file). id=" + strategy.id()
                 + ", params=" + strategy.paramsSchema().size() + "\n";
@@ -109,7 +109,7 @@ public class StrategyTspController {
     /** POST /api/strategies/config：参数覆盖保存——校验后回 {ok:true}（不持久化，见类注释）。 */
     @PostMapping("/api/strategies/config")
     public Map<String, Object> saveConfig(@RequestBody ConfigCmd cmd) {
-        find(cmd.strategy_id());
+        findCatalog(cmd == null ? null : cmd.strategy_id());
         return ok();
     }
 
@@ -122,7 +122,7 @@ public class StrategyTspController {
     /** DELETE /api/strategies/config/{strategyId}：覆盖重置——校验后回 {ok:true}（同上）。 */
     @DeleteMapping("/api/strategies/config/{strategyId}")
     public Map<String, Object> resetConfig(@PathVariable String strategyId) {
-        find(strategyId);
+        findCatalog(strategyId);
         return ok();
     }
 
@@ -137,8 +137,24 @@ public class StrategyTspController {
     // --------------------------------------------------------------- 辅助
 
     private BuiltinStrategy find(String id) {
+        if (id == null || id.isBlank()) {
+            throw new BizException("STRATEGY-001", "strategy id is required");
+        }
         return registry.find(id)
                 .orElseThrow(() -> new BizException("STRATEGY-001", "unknown strategy id: " + id));
+    }
+
+    /**
+     * 目录可达性校验（detail/source/config 共用）：未知 id、空 id、research_only
+     * （不入目录——目录外策略无运行/配置面，TSP 同语义）均 fail-closed 400。
+     */
+    private BuiltinStrategy findCatalog(String id) {
+        BuiltinStrategy strategy = find(id);
+        if (strategy instanceof CrossSectionalStrategy) {
+            throw new BizException("STRATEGY-001",
+                    "research_only strategy is not addressable: " + id);
+        }
+        return strategy;
     }
 
     private static Map<String, Object> ok() {

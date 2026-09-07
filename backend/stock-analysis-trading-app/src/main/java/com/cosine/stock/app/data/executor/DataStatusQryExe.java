@@ -73,7 +73,7 @@ public class DataStatusQryExe {
         Map<String, Object> storage = new LinkedHashMap<>();
         storage.put("daily_files", 0);
         storage.put("daily_size_mb", 0);
-        storage.put("enriched_files", dates.size());
+        storage.put("enriched_files", stats.files());
         storage.put("enriched_size_mb", Math.round(stats.bytes() / 1024.0 / 1024.0 * 100) / 100.0);
         storage.put("minute_files", 0);
         storage.put("minute_size_mb", 0);

@@ -14,7 +14,7 @@ Screener 页策略卡真实消费源是 §2.6 的 `GET /api/strategies`（前端
 | A1 | `GET /api/strategies` | 后端原缺（票07 仅 `/api/screener/strategies`）。新增：`{strategies: StrategyDetail[], load_errors}`；条目 = 票07 目录条目 + §2.6 其余键契约默认值（scoring_directions/entry_signals/exit_signals/风控/持仓/composite_children 恒空或 null——Java 侧 META 未接线，不臆造） | 后端对齐（`adapter.web.tsp.StrategyTspController`） | META 元数据（tags/scoring/entry_exit 信号）随策略引擎后续票接线 |
 | A2 | 工单 AC「26 个可见」 | 实际可见 **25 条**：26 注册 builtin − research_only（factor_rank_research，截面研究策略无默认参数不可直接运行）。TSP 同语义（research_only 不入目录） | [勘误] 按 TSP 实际语义收口，AC 数值勘误 | — |
 | A3 | `GET /api/strategies?asset_type/timeframe` | 过滤语义 = 条目声明列表不含该值 → 剔除（etf/1m/index → 空目录而非报错），TSP 同语义。asset_type 仅 `stock` 有内容（etf 数据面 M2 未接线） | 后端对齐（内存过滤） | etf 数据面随数据面票排期 |
-| A4 | `GET /api/strategies/{id}`（含 `/source`） | 未知 id → **400 代 404**（票07 已定偏差沿用，COLA BizException 统一映射）。research_only id **可读**（200，`research_only:true`）——仅不入目录（TSP 语义详情可读）；票07 的 400 偏差仅指 run_preset 未知策略 | [勘误] 收口如左 | — |
+| A4 | `GET /api/strategies/{id}`（含 `/source` 与 config 写族） | 未知/空 id → **400 代 404**（票07 已定偏差沿用，COLA BizException 统一映射）。research_only id → **400（目录外无详情/配置面）**：不入目录的策略同样不可经详情/source/config 寻址（TSP 语义 research_only 无运行面） | 后端对齐（`findCatalog` fail-closed） | — |
 | A5 | `POST/PATCH /api/strategies/config`、`DELETE /api/strategies/config/{id}` | **[shim] 校验策略存在后回 `{ok:true}`，但不持久化、不影响运行**（M2 运行链恒默认参数，per-user 参数覆盖属后续票；且给 run_preset 接覆盖会改票07 已定语义）。前端降级行为：设置对话框保存/重置闭环完整（对话框关闭、卡片按 display_limit 重跑），但参数改动对后续运行结果无效应 | [shim] + [前端降级] | per-user 覆盖持久化 + 运行链接线属后续票 |
 | A6 | `GET /api/strategies/{id}/source` | M2 策略为编译期内置 Java 类，无 Python 源文件 → code 为合成说明文本、`source:"builtin"`。前端降级行为：「AI 修改」入口可读取后跳转 builder，但 builder 的 build/save 族（D1）未实现 | [shim] + [前端降级] | 随 AI 建策略族排期 |
 | A7 | `POST /api/strategies/reload` | 策略目录无文件系统来源（编译期内置）→ reload 为 no-op 计数 `{ok:true,count:26}`；前端「重载」按钮的 runAll 重跑语义由 run_all 承接 | [shim] | — |
@@ -49,7 +49,7 @@ Screener 页策略卡真实消费源是 §2.6 的 `GET /api/strategies`（前端
 
 ## E. 本票新增/触碰面汇总
 
-- 后端新增：`adapter/web/tsp/StrategyTspController.java`（A1/A3–A8）、`adapter/web/tsp/DataTspController.java`（B1）、`app/data/executor/DataStatusQryExe.java`（B1）、`ParquetEnrichedRepository.storageStats()`（B1 聚合）。
+- 后端新增：`adapter/web/tsp/StrategyTspController.java`（A1/A3–A8）、`adapter/web/tsp/DataTspController.java`（B1）、`app/data/executor/DataStatusQryExe.java`（B1）、`ParquetEnrichedRepository.storageStats()` + `latestPartitionRowCount()`（B1 聚合；corrupted > 0 时 WARN 留痕）。
 - 后端触碰：`ScreenerTspController.presetEntry` 包内可见化（供 StrategyDetail 复用，票07 输出形状零变化，`ScreenerApiFlowTest` 回归守护）。
 - S1：`start/src/test/.../StrategyCatalogApiFlowTest.java`（7 用例：目录形状/过滤、详情/400、source/reload/config shim、data/status 统计与冷启动降级、目录→run_preset 贯通链）。
 - E2E：`scripts/dev/e2e-screener.mjs`（13 步 = 12 断言 + 1 INFO，BACKEND_BASE/FRONTEND_BASE/E2E_PASSWORD 环境变量，[PASS]/[FAIL] 逐行）。

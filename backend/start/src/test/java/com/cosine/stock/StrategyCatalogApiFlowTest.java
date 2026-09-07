@@ -277,6 +277,11 @@ class StrategyCatalogApiFlowTest {
         assertThat(unknown.get("status").asInt()).isEqualTo(400);
         assertThat(unknown.at("/body/errCode").asText()).isEqualTo("STRATEGY-001");
 
+        // research_only 不入目录 → 目录外无详情面（TSP 同语义，偏差文档 A4）
+        JsonNode research = callGet(client, "/api/strategies/factor_rank_research");
+        assertThat(research.get("status").asInt()).isEqualTo(400);
+        assertThat(research.at("/body/errCode").asText()).isEqualTo("STRATEGY-001");
+
         JsonNode source = callGet(client, "/api/strategies/consecutive_limit_ups/source");
         assertThat(source.get("status").asInt()).isEqualTo(200);
         assertThat(source.at("/body/source").asText()).isEqualTo("builtin");
@@ -286,7 +291,7 @@ class StrategyCatalogApiFlowTest {
     @Test
     @Order(4)
     void configShimsReloadAndBuiltinDelete() throws Exception {
-        // config 保存/重置：校验策略存在 → {ok:true}（M2 不持久化，偏差文档 D 节）
+        // config 保存/重置：校验策略存在 → {ok:true}（M2 不持久化，偏差文档 A5）
         JsonNode save = callPost(client, "/api/strategies/config",
                 "{\"strategy_id\":\"consecutive_limit_ups\",\"overrides\":{\"min_boards\":3}}");
         assertThat(save.get("status").asInt()).isEqualTo(200);
@@ -298,6 +303,11 @@ class StrategyCatalogApiFlowTest {
 
         JsonNode reset = callDelete(client, "/api/strategies/config/consecutive_limit_ups");
         assertThat(reset.at("/body/ok").asBoolean()).isTrue();
+
+        // 缺 strategy_id fail-closed 400（非 NPE 500）
+        JsonNode missing = callPost(client, "/api/strategies/config", "{\"overrides\":{}}");
+        assertThat(missing.get("status").asInt()).isEqualTo(400);
+        assertThat(missing.at("/body/errCode").asText()).isEqualTo("STRATEGY-001");
 
         // 未知策略 fail-closed 400
         JsonNode unknown = callPost(client, "/api/strategies/config",
