@@ -8,6 +8,7 @@
 >
 > | 版本 | 日期 | 变更 |
 > |---|---|---|
+> | v2.9 | 2026-09-06 | M2 首票勘误（vendored TSP 实测口径）：指标流水线「68 列」→ enriched 落盘 15 列 + 计算态指标列约 20（§三/§六/§12.6）；builtin 策略「28」→ 26；`backend/testfix/` 对拍模块落地（§12.6） |
 > | v2.8 | 2026-09-06 | M0 主体实施：COLA 6.x-SNAPSHOT（spring-boot-4 分支）接入完成；cola-archetype-web 六模块骨架落地并编译/上下文测试通过；工程按 TSP 惯例重组为 frontend/ + backend/ 双目录 |
 > | v2.7 | 2026-09-06 | 二次审视：新增 §12.11 数据规范与数据质量（canonical 标识/Normalizer/双源复权合并/契约陷阱/保留归档）；补 Agent 的 MCP 密钥归属（per-user Toolkit）；§10.6 借鉴 fuyao Agent Skill 资产 |
 > | v2.6 | 2026-09-06 | 吸收 fuyao（同花顺 Financial-API）深度调研：fuyao 升并列主源 + dump 冷启动通道；新增估值/指数板块/竞价/热榜/涨停官方口径/异动解释层/基金可选域；Agent 工具经 fuyao 官方 MCP 直挂；checkpoint 扩至 6 上游 |
@@ -137,8 +138,8 @@ stock-analysis-trading/
     │   └── com.cosine.stock.domain          ★纯 Java，不依赖 Spring Web/框架
     │       ├── user/                         User/Config/Secret 聚合与仓储接口（§9.8）
     │       ├── market/                       交易日历三级探针、市场时段、涨跌停价、TickFlow 5档限速口径
-    │       ├── indicator/                    68 列指标流水线（double[] 增量计算）
-    │       ├── strategy/                     策略接口 + 28 个 builtin（移植自 TSP）+ 评分
+    │       ├── indicator/                    指标流水线（enriched 落盘 15 列 + 计算态指标列约 20，double[] 增量计算）
+    │       ├── strategy/                     策略接口 + 26 个 builtin（移植自 TSP）+ 评分
     │       ├── backtest/                     T+1 撮合、费用/滑点、指标统计、蒙卡回撤
     │       ├── factor/                       因子算子注册表（一期）、IC/IR/分层检验
     │       ├── monitor/                      规则条件树（AND/OR + cooldown）、异动三类
@@ -332,7 +333,7 @@ git subtree pull --prefix=external/tick-stock-panel tsp main --squash   # 每个
 |---|---|---|
 | **M0 基建+checkpoint** | COLA 迁移分支固化并 install 组件；六模块骨架创建（scanBasePackages 含 com.alibaba.cola）；agentscope BOM + Model bean + 最小 ReActAgent 冒烟（LLM 一问一答走通）；6 个上游 remotes（含 Financial-API）+ subtree TSP + lock/trace/sync 脚本 + 周报 Action；api-contract.md | 骨架可启动；`/ai/ping` 返回 LLM 应答；sync 产出差异报告 |
 | **M1 数据层+用户体系基础** | domain/market（交易日历探针/时段/涨跌停/限速口径）；infrastructure/provider（fuyao 并列主源 + 能力路由矩阵重画 §9.7-C，TickFlow 补分钟K/depth5）+ MarketDumpImporter（全市场日K/复权 dump Parquet 冷启动：预签名 ~5min 时效、(thscode,date_ms) UPSERT、落后>7 交易日走 10 日增量否则全量）；Parquet+DuckDB；轮询+SSE；盘前盘后管道；users/auth/Redis 会话、配置中心注册表、user_secrets 加密、PostgreSQL+Flyway、设置中心骨架（§9.7/§9.8）、数据规范与双源归一（§12.11） | vendor 前端 Dashboard/分时页点亮；直读已有 TSP 数据；登录/配置/密钥三件套可用 |
-| **M2 指标+选股** | domain/indicator（68 列增量流水线 + 市场级派生指标组 §10.1）+ strategy（28 builtin）；app/screener 两阶段编排；估值域接入（fuyao valuations：选股/监控估值条件） | Screener 页点亮；与 TSP 对拍一致 |
+| **M2 指标+选股** | domain/indicator（enriched 落盘 15 列 + 计算态指标列约 20 的增量流水线 + 市场级派生指标组 §10.1）+ strategy（26 builtin）；app/screener 两阶段编排；估值域接入（fuyao valuations：选股/监控估值条件） | Screener 页点亮；与 TSP 对拍一致 |
 | **M3 监控+推送** | domain/monitor 规则树/异动 + 异动原因解释层（§10.10）+ 竞价类规则（fuyao auction）；infrastructure/notify 四渠道 | 盘中触发→SSE 弹窗+带原因外推送 |
 | **M4 回测+因子** | domain/backtest T+1 引擎；因子一期（含热度因子 §10.1）；SSE 进度；策略持续观察·注册跟踪模式（§10.3） | Backtest/Factors 页点亮；口径对拍 |
 | **M5 AI 多专家分析** | AgentScope fan-out/fan-in 四专家 + 结构化输出；三时段日报（盘前/午盘/盘后 §10.2）；DSA prompt/模板移植 + 可信度披露规范（§10.7）；报告页+推送；RedisAgentStateStore | 每日报告可用；DSA sidecar 退役评估 |
@@ -656,7 +657,7 @@ TickFlow/fuyao 等个人订阅 key 供全局管道服务多用户，用户量增
 
 三环测试体系：
 
-1. **domain 纯单元 + golden 对拍**：同一份 Parquet fixtures 双跑（TSP Python 产物 vs Java 输出），指标 68 列与回测口径逐列比对；复权计算以 fuyao marketdb 公式（含配股 ratio：`prev_close×(1+s+r) / (prev_close−d+r×p)` 累乘）为第二对拍基准；对拍 harness 独立成 `testfix/` 模块，M2 起强制——任何口径变更必须附对拍证据。
+1. **domain 纯单元 + golden 对拍**：同一份 Parquet fixtures 双跑（TSP Python 产物 vs Java 输出），指标列（enriched 落盘 15 列 + 计算态指标列）与回测口径逐列比对；复权计算以 fuyao marketdb 公式（含配股 ratio：`prev_close×(1+s+r) / (prev_close−d+r×p)` 累乘）为第二对拍基准；对拍 harness 独立成 `testfix/` 模块，M2 起强制——任何口径变更必须附对拍证据。
 2. **integration**：Testcontainers（PostgreSQL/Redis）+ provider 层 WireMock 录制回放（不依赖真实上游跑 CI）。
 3. **契约测试**：api-contract 驱动 schema 校验/TS 类型生成，PR 上对 vendored 前端跑 tsc 作契约破损探测器。
 

@@ -28,6 +28,8 @@
         <module>stock-analysis-trading-app</module>
         <module>stock-analysis-trading-domain</module>
         <module>stock-analysis-trading-infrastructure</module>
+        <!--golden 对拍模块（§12.6）：只在 reactor 内跑 fixture 比对，不进生产 jar-->
+        <module>testfix</module>
         <module>start</module>
     </modules>
 

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.cosine</groupId>
+        <artifactId>stock-analysis-trading-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>testfix</artifactId>
+    <name>testfix</name>
+    <description>golden 对拍模块（INTEGRATION-PLAN §12.6，M2 起强制）：TSP Python 产物 vs Java 输出
+        ——同一份 fixture 双跑、逐列容差比对；仅测试资产，不进生产 jar（start 不依赖本模块）</description>
+
+    <dependencies>
+        <!--复用 M1 parquet 读取（ParquetKlineRepository/ParquetAdjFactorRepository/KlineRow）
+            与 domain 纯逻辑（ForwardAdjustmentCalculator/PriceLimits）-->
+        <dependency>
+            <groupId>com.cosine</groupId>
+            <artifactId>stock-analysis-trading-infrastructure</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

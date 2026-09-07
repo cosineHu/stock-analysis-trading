@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""testfix golden 对拍 fixture 生成（M2 票01，spec §对拍体系 / INTEGRATION-PLAN §12.6）。
+
+从真实 TSP 数据目录切片产出对拍 fixtures（期望值 = TSP Python 流水线的真实落盘产物）：
+
+    fixtures/
+      seed/kline_daily/date=YYYY-MM-DD/part.parquet   原始日K切片（8 列，未复权）
+      seed/adj_factor/all.parquet                     种子标的全历史复权因子
+      seed/instruments/instruments.parquet            种子标的名称/涨跌停价/股本切片
+      expected/kline_daily_enriched/date=…/part.parquet  TSP compute_enriched 落盘 15 列切片
+      manifest.json                                   种子构成/窗口/校验结果/文件清单
+
+期望产物来源说明（决策记录）：
+  TSP `compute_enriched` 直接调用的依赖链（polars + pydantic-settings 等）不在本仓库
+  Python 基线环境内；而 kline_daily_enriched 分区本身就是 vendored TSP 流水线
+  （external/tick-stock-panel/backend/app/indicators/pipeline.py）的真实落盘输出，
+  以其锁定版本依赖计算——比本机临时装 polars 重算更忠实。故默认「切片真实产物」，
+  `--cross-check` 在具备 polars 环境时额外调用 vendored compute_enriched 复核。
+
+用法：
+    python scripts/testfix/generate-fixtures.py [--tsp-data DIR] [--cross-check]
+
+仅依赖 pyarrow（--cross-check 额外需要 polars/pydantic-settings，缺失时自动跳过）。
+生成步骤是显式动作（CI 不执行 Python，只跑已入库 fixture 的 Java 比对）；
+上游 checkpoint 掐进或口径变更时重新生成并提交（见 backend/testfix/README.md）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import shutil
+import sys
+from datetime import date as Date
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
+
+REPO = Path(__file__).resolve().parents[2]
+DEFAULT_TSP_DATA = Path(r"D:\MyCode\PycharmProjects\tick-stock-panel\data")
+VENDORED_BACKEND = REPO / "external" / "tick-stock-panel" / "backend"
+OUT_DIR = REPO / "backend" / "testfix" / "src" / "test" / "resources" / "fixtures"
+
+# 窗口 = 最近 N 个交易日分区（实际可用 241 个，N 取 min(250, 可用数)）。
+WINDOW_DAYS = 250
+
+# 种子标的（~20 × ≤250 交易日；形态覆盖：主板/创业板/科创板/北交所、ST/*ST、
+# 停牌缺口=窗口内缺失交易日、窗口内除权事件、连板形态）。
+# 选种依据见 manifest.json 与 backend/testfix/README.md。
+SEED_SYMBOLS: dict[str, str] = {
+    "600519.SH": "主板蓝筹（贵州茅台）；窗口内 2 次除权——前复权对拍主力",
+    "000001.SZ": "主板（平安银行）；窗口内 2 次除权",
+    "600036.SH": "主板（招商银行）；窗口内 2 次除权",
+    "601318.SH": "主板（中国平安）；窗口内 2 次除权",
+    "000651.SZ": "主板（格力电器）；窗口内 2 次除权",
+    "601899.SH": "主板（紫金矿业）；窗口内 3 次除权",
+    "002415.SZ": "深主板（海康威视）；窗口内 3 次除权",
+    "001331.SZ": "主板（胜通能源）；停牌缺口 29 个交易日 + 14 连板形态",
+    "002931.SZ": "深主板（锋龙股份）；停牌缺口 17 个交易日 + 连板形态",
+    "003018.SZ": "深主板（金富科技）；连板形态",
+    "603618.SH": "主板（杭电股份）；16 天连板形态（非 ST）",
+    "600735.SH": "主板 ST（ST新华锦）；ST 5% 历史口径 + 停牌缺口 42 交易日 + 连板",
+    "000609.SZ": "主板 *ST（*ST中迪）；22 天连板（ST 历史口径窗口内）",
+    "000078.SZ": "主板 ST（ST海王）；ST 5% 历史口径",
+    "688121.SH": "科创板 *ST（*ST卓然）；20% 涨跌幅 + 停牌缺口 43 交易日",
+    "688001.SH": "科创板（华兴源创）；20% 涨跌幅 + 窗口内除权",
+    "300750.SZ": "创业板（宁德时代）；20% 涨跌幅 + 窗口内除权",
+    "300059.SZ": "创业板（东方财富）；20% 涨跌幅 + 窗口内除权",
+    "920992.BJ": "北交所（中科美菱）；30% 涨跌幅 + 窗口内除权",
+    "920982.BJ": "北交所（锦波生物）；30% 涨跌幅 + 窗口内 2 次除权",
+}
+
+KLINE_COLS = ["symbol", "date", "open", "high", "low", "close", "volume", "amount"]
+ENRICHED_COLS = ["symbol", "date", "open", "high", "low", "close", "volume", "amount",
+                 "raw_close", "raw_high", "raw_low", "turnover_rate",
+                 "consecutive_limit_ups", "consecutive_limit_downs", "quote_ts"]
+
+# 与 Java 侧 testfix 口径一致的复核阈值（相对容差，spec Testing Decisions）。
+REL_TOL = 1e-9
+
+ST_LIMIT_CHANGE = Date(2026, 7, 6)  # TSP price_limits.MAIN_BOARD_ST_LIMIT_CHANGE_DATE
+
+
+def load_tables(tsp_data: Path):
+    hive = ds.partitioning(pa.schema([pa.field("date", pa.date32())]), flavor="hive")
+    kline = ds.dataset(tsp_data / "kline_daily", format="parquet", partitioning=hive).to_table()
+    enriched = ds.dataset(tsp_data / "kline_daily_enriched", format="parquet",
+                          partitioning=hive).to_table()
+    inst = pq.read_table(tsp_data / "instruments" / "instruments.parquet")
+    adj = pq.read_table(tsp_data / "adj_factor" / "all.parquet")
+    return kline, enriched, inst, adj
+
+
+def limit_price(previous: float, pct: float, up: bool) -> float:
+    """整数分半进位涨跌停价（TSP price_limits.polars_limit_price 同口径）。"""
+    sign = 1 if up else -1
+    numerator = math.floor((1 + sign * pct) * 100 + 0.5)
+    cents = math.floor(previous * 100 + 0.5)
+    return ((cents * numerator + 50) // 100) / 100
+
+
+def limit_pct(symbol: str, d: Date, is_st: bool) -> float:
+    if symbol.endswith(".BJ"):
+        return 0.30
+    if symbol.startswith(("300", "301", "688", "689")):
+        return 0.20
+    if is_st and d < ST_LIMIT_CHANGE:
+        return 0.05
+    return 0.10
+
+
+def verify_slices(kline, enriched, adj, inst) -> list[str]:
+    """落盘前复核：真实产物必须能被「种子 + 因子 + 名称」重推导，否则中止生成。
+
+    复核口径 = Java 侧 testfix 测试将实现的同一套语义（TSP pipeline
+    _apply_adj_factor / compute_limit_signals / filter_halt_days 的读取侧镜像）：
+      1. kline 与 enriched 的 (symbol,date) 键集一致；
+      2. raw_close/raw_high/raw_low、volume/amount 精确直通；
+      3. 前复权 OHLC = 原始 × 1/∏(date 之后事件因子)，相对误差 ≤ REL_TOL；
+      4. 连板/连跌计数可重推导（除权日参考价切换、±0.005 触板容差、
+         主板 ST 5% 历史口径、窗口头部继承中的连板段跳过——TSP 状态全历史推进）。
+    """
+    problems: list[str] = []
+    names = {r["symbol"]: r["name"] for r in inst.to_pylist()}
+
+    for sym in SEED_SYMBOLS:
+        k_rows = sorted((r for r in kline.to_pylist() if r["symbol"] == sym),
+                        key=lambda r: r["date"])
+        e_rows = sorted((r for r in enriched.to_pylist() if r["symbol"] == sym),
+                        key=lambda r: r["date"])
+        f_rows = sorted((r for r in adj.to_pylist() if r["symbol"] == sym),
+                        key=lambda r: r["trade_date"])
+        name = names.get(sym) or ""
+        is_st = "ST" in name.upper()
+
+        if len(k_rows) != len(e_rows) or any(
+                kr["date"] != er["date"] for kr, er in zip(k_rows, e_rows)):
+            problems.append(f"{sym}: kline/enriched 键集不一致")
+            continue
+        if not k_rows:
+            problems.append(f"{sym}: 窗口内无数据")
+            continue
+
+        def kfac(d: Date) -> float:
+            divide = 1.0
+            for f in f_rows:
+                if f["trade_date"] > d:
+                    divide *= f["ex_factor"]
+            return 1.0 / divide
+
+        max_rel = 0.0
+        for kr, er in zip(k_rows, e_rows):
+            k = kfac(kr["date"])
+            for col in ("open", "high", "low", "close"):
+                exp, got = kr[col] * k, er[col]
+                if exp != got:
+                    max_rel = max(max_rel, abs(got - exp) / max(abs(exp), abs(got), 1e-300))
+            if (er["raw_close"], er["raw_high"], er["raw_low"]) != (
+                    kr["close"], kr["high"], kr["low"]):
+                problems.append(f"{sym} {kr['date']}: raw_* 非精确直通")
+            if (er["volume"], er["amount"]) != (kr["volume"], kr["amount"]):
+                problems.append(f"{sym} {kr['date']}: volume/amount 非精确直通")
+        if max_rel > REL_TOL:
+            problems.append(f"{sym}: 前复权重推导相对误差 {max_rel:.2e} > {REL_TOL}")
+
+        # 连板/连跌重推导
+        first_zero = next((i for i, r in enumerate(e_rows)
+                           if r["consecutive_limit_ups"] == 0), None)
+        cnt_up = cnt_down = 0
+        for i, (kr, er) in enumerate(zip(k_rows, e_rows)):
+            if i == 0:
+                sig_up = sig_down = False
+            else:
+                prev = k_rows[i - 1]
+                k_today, k_yest = kfac(kr["date"]), kfac(prev["date"])
+                # 除权日（复权比变化 >1e-6）以「前复权昨收」为交易所参考价，否则原始昨收
+                prev_ref = (prev["close"] * k_yest
+                            if abs(k_today - k_yest) > 1e-6 else prev["close"])
+                if prev_ref > 0 and kr["close"] > 0:
+                    pct = limit_pct(sym, kr["date"], is_st)
+                    sig_up = kr["close"] >= limit_price(prev_ref, pct, True) - 0.005
+                    sig_down = kr["close"] <= limit_price(prev_ref, pct, False) + 0.005
+                else:
+                    sig_up = sig_down = False
+            cnt_up = cnt_up + 1 if sig_up else 0
+            cnt_down = cnt_down + 1 if sig_down else 0
+            # 窗口头部可能继承窗口前的连板段（TSP 状态自全历史推进），首个 0 值起才可比
+            if first_zero is not None and i >= first_zero:
+                if er["consecutive_limit_ups"] != cnt_up:
+                    problems.append(
+                        f"{sym} {kr['date']}: 连板推导 {cnt_up} != 期望 {er['consecutive_limit_ups']}")
+                if er["consecutive_limit_downs"] != cnt_down:
+                    problems.append(
+                        f"{sym} {kr['date']}: 连跌推导 {cnt_down} != 期望 {er['consecutive_limit_downs']}")
+    return problems
+
+
+def cross_check_with_vendored_pipeline(seed_kline_table: pa.Table) -> str:
+    """可选：在具备 polars 的环境中直接调用 vendored compute_enriched 复核期望产物。"""
+    try:
+        sys.path.insert(0, str(VENDORED_BACKEND))
+        import polars as pl  # noqa: F401  (缺失即跳过)
+        from app.indicators.pipeline import compute_enriched
+    except Exception as e:  # pragma: no cover - 环境缺失属预期路径
+        return f"skipped ({type(e).__name__}: {e})"
+
+    raw = pl.from_arrow(seed_kline_table.select(KLINE_COLS))
+    out = compute_enriched(raw).sort(["symbol", "date"])
+    print("    cross-check: compute_enriched 产出", out.height, "行,",
+          len(out.columns), "列（详比对随 Java golden 测试落地）")
+    return f"ok ({out.height} rows, {len(out.columns)} cols)"
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()[:16]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--tsp-data", type=Path, default=DEFAULT_TSP_DATA,
+                    help="真实 TSP 数据目录（含 kline_daily/ kline_daily_enriched/ 等）")
+    ap.add_argument("--cross-check", action="store_true",
+                    help="尝试调用 vendored compute_enriched 复核（需 polars 环境）")
+    args = ap.parse_args()
+
+    print(f"读取 TSP 数据: {args.tsp_data}")
+    kline_all, enriched_all, inst_all, adj_all = load_tables(args.tsp_data)
+
+    syms = pa.array(list(SEED_SYMBOLS))
+    all_dates = sorted(set(kline_all["date"].to_pylist()))
+    window = all_dates[-min(WINDOW_DAYS, len(all_dates)):]
+    win_lo, win_hi = pa.scalar(window[0]), pa.scalar(window[-1])
+    in_win = (pc.field("date") >= win_lo) & (pc.field("date") <= win_hi)
+    seed_sym = pc.is_in(pc.field("symbol"), value_set=syms)
+
+    kline = kline_all.filter(in_win & seed_sym).select(KLINE_COLS)
+    enriched = enriched_all.filter(in_win & seed_sym).select(ENRICHED_COLS)
+    adj = adj_all.filter(pc.is_in(pc.field("symbol"), value_set=syms))
+    inst = inst_all.filter(pc.is_in(pc.field("symbol"), value_set=syms))
+    print(f"窗口: {window[0]} ~ {window[-1]}（{len(window)} 交易日），种子 {len(SEED_SYMBOLS)} 标的，"
+          f"kline {kline.num_rows} 行 / enriched {enriched.num_rows} 行 / 因子 {adj.num_rows} 行")
+
+    print("复核切片（种子+因子+名称 可重推导真实产物）…")
+    problems = verify_slices(kline, enriched, adj, inst)
+    if problems:
+        print("复核失败——中止（上游口径可能已变，先排查再生成）：", file=sys.stderr)
+        for p in problems[:20]:
+            print("  -", p, file=sys.stderr)
+        return 1
+    print("复核通过：键集/直通列/前复权/连板计数 全部一致")
+
+    cross_check = "not requested"
+    if args.cross_check:
+        print("cross-check（vendored compute_enriched）…")
+        cross_check = cross_check_with_vendored_pipeline(kline)
+
+    # ---- 落盘（先清空，避免残留旧分区）----
+    if OUT_DIR.exists():
+        shutil.rmtree(OUT_DIR)
+
+    def sorted_by(table: pa.Table) -> pa.Table:
+        idx = pc.sort_indices(table, sort_keys=[("symbol", "ascending"), ("date", "ascending")])
+        return table.take(idx)
+
+    files: dict[str, dict] = {}
+
+    def write_part(rel_dir: str, table: pa.Table, rows: int) -> None:
+        path = OUT_DIR / rel_dir / "part.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(table, path)
+        files[rel_dir + "/part.parquet"] = {"rows": rows, "bytes": path.stat().st_size}
+
+    kline = sorted_by(kline)
+    enriched = sorted_by(enriched)
+    for d in window:
+        dsel = pc.equal(pc.field("date"), pa.scalar(d))
+        write_part(f"seed/kline_daily/date={d}", kline.filter(dsel).select(KLINE_COLS),
+                   kline.filter(dsel).num_rows)
+        write_part(f"expected/kline_daily_enriched/date={d}", enriched.filter(dsel).select(ENRICHED_COLS),
+                   enriched.filter(dsel).num_rows)
+
+    adj_path = OUT_DIR / "seed" / "adj_factor" / "all.parquet"
+    adj_sorted = adj.take(pc.sort_indices(
+        adj, sort_keys=[("symbol", "ascending"), ("trade_date", "ascending")]))
+    adj_path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(adj_sorted, adj_path)
+    files["seed/adj_factor/all.parquet"] = {"rows": adj_sorted.num_rows,
+                                            "bytes": adj_path.stat().st_size}
+
+    inst_path = OUT_DIR / "seed" / "instruments" / "instruments.parquet"
+    inst_path.parent.mkdir(parents=True, exist_ok=True)
+    inst_sorted = inst.take(pc.sort_indices(inst, sort_keys=[("symbol", "ascending")]))
+    pq.write_table(inst_sorted, inst_path)
+    files["seed/instruments/instruments.parquet"] = {"rows": inst_sorted.num_rows,
+                                                     "bytes": inst_path.stat().st_size}
+
+    for rel, meta in files.items():
+        meta["sha256_16"] = sha256(OUT_DIR / rel)
+
+    manifest = {
+        "generated_by": "scripts/testfix/generate-fixtures.py",
+        "source_data_dir": str(args.tsp_data),
+        "expectation_source": ("真实 TSP kline_daily_enriched 落盘切片（vendored "
+                               "compute_enriched 的真实产物，见脚本 docstring 决策记录）"),
+        "window": {"first": str(window[0]), "last": str(window[-1]),
+                   "trading_days": len(window), "cap": WINDOW_DAYS},
+        "symbols": SEED_SYMBOLS,
+        "rows": {"kline": kline.num_rows, "enriched": enriched.num_rows,
+                 "adj_factor": adj_sorted.num_rows, "instruments": inst_sorted.num_rows},
+        "verify": {"rel_tol": REL_TOL, "result": "passed",
+                   "checks": ["key-set", "raw/volume/amount passthrough",
+                              "forward-adjusted OHLC", "consecutive limit up/down"]},
+        "cross_check": cross_check,
+        "files": dict(sorted(files.items())),
+    }
+    (OUT_DIR / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    total = sum(m["bytes"] for m in files.values())
+    print(f"写入 {len(files)} 个 parquet（{total / 1024:.0f} KiB）→ {OUT_DIR}")
+    print("manifest.json 已写入。请 git add 整个 fixtures/ 目录并提交（显式动作）。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

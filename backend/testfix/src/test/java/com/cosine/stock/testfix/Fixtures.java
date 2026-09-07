@@ -1,0 +1,146 @@
+package com.cosine.stock.testfix;
+
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
+import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+/**
+ * testfix fixtures 装载（票01）：fixtures/ 随模块入库，classpath 定位根目录。
+ *
+ * <p>布局（scripts/testfix/generate-fixtures.py 产出）：
+ * <pre>
+ * fixtures/seed/kline_daily/date=YYYY-MM-DD/part.parquet    原始日K（未复权，8 列）
+ * fixtures/seed/adj_factor/all.parquet                       复权因子（种子标的全历史）
+ * fixtures/seed/instruments/instruments.parquet              名称/涨跌停价（ST 标记来源）
+ * fixtures/expected/kline_daily_enriched/date=YYYY-MM-DD/…   TSP compute_enriched 落盘 15 列
+ * </pre>
+ *
+ * <p>seed kline/adj_factor 复用 M1 infrastructure 读取器（直读直写互证的同一条代码路径）；
+ * enriched/instruments 含 uint32/int64/nullable 列，走 parquet-avro 的 generic 读取
+ * （avro schema 由 parquet 文件 schema 推导，值经 Number 取数，避免投影兼容矩阵）。
+ */
+final class Fixtures {
+
+    /** TSP kline_daily_enriched 落盘 15 列（pipeline.ENRICHED_STORAGE_COLS 同序）。 */
+    static final List<String> ENRICHED_BASELINE_COLUMNS = List.of(
+            "symbol", "date", "open", "high", "low", "close", "volume", "amount",
+            "raw_close", "raw_high", "raw_low", "turnover_rate",
+            "consecutive_limit_ups", "consecutive_limit_downs", "quote_ts");
+
+    /** enriched 15 列中由数值承载的列（键列 symbol/date 之外）。 */
+    static final List<String> ENRICHED_VALUE_COLUMNS = ENRICHED_BASELINE_COLUMNS.subList(2, 15);
+
+    private static Path cachedRoot;
+
+    private Fixtures() {
+    }
+
+    /** fixtures 根目录（classpath 资源 → 路径）。 */
+    static Path root() {
+        if (cachedRoot == null) {
+            URL url = Fixtures.class.getClassLoader().getResource("fixtures/manifest.json");
+            if (url == null) {
+                throw new IllegalStateException("classpath 上找不到 fixtures/manifest.json"
+                        + "（fixtures 未入库或资源未拷贝）");
+            }
+            try {
+                cachedRoot = Paths.get(url.toURI()).getParent();
+            } catch (java.net.URISyntaxException e) {
+                throw new IllegalStateException("invalid fixtures resource url: " + url, e);
+            }
+        }
+        return cachedRoot;
+    }
+
+    /** seed 原始日K（全部种子标的，按 symbol/date 升序）——M1 读取器直读 TSP 布局。 */
+    static List<KlineRow> seedKline() {
+        ParquetKlineRepository repo = new ParquetKlineRepository(
+                root().resolve("seed").toString());
+        List<KlineRow> rows = new ArrayList<>();
+        for (LocalDate date : repo.partitionDatesDesc()) {
+            rows.addAll(repo.readPartitionAll(date));
+        }
+        rows.sort(Comparator.comparing(KlineRow::date).thenComparing(KlineRow::symbol));
+        return rows;
+    }
+
+    /** seed 复权因子（全历史，升序）。 */
+    static List<AdjustmentFactor> adjFactors() {
+        return new ParquetAdjFactorRepository(root().resolve("seed").toString()).readAll();
+    }
+
+    /** seed instruments 名称表（ST 风险警示标记来源；TSP 以当前名称回溯全历史——同口径）。 */
+    static Map<String, String> instrumentNames() {
+        Path file = root().resolve("seed/instruments/instruments.parquet");
+        Map<String, String> names = new HashMap<>();
+        for (GenericRecord rec : readAll(file)) {
+            names.put(String.valueOf(rec.get("symbol")),
+                    rec.get("name") == null ? null : String.valueOf(rec.get("name")));
+        }
+        return names;
+    }
+
+    /** 期望 enriched 全量 15 列 golden 表。 */
+    static GoldenTable enrichedExpected() {
+        GoldenTable.Builder builder = GoldenTable.builder(ENRICHED_BASELINE_COLUMNS);
+        Path base = root().resolve("expected/kline_daily_enriched");
+        try (Stream<Path> partitions = Files.list(base)) {
+            partitions.filter(p -> p.getFileName().toString().startsWith("date="))
+                    .sorted()
+                    .forEach(p -> readEnrichedPartition(p.resolve("part.parquet"), builder));
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to list " + base, e);
+        }
+        return builder.build();
+    }
+
+    private static void readEnrichedPartition(Path file, GoldenTable.Builder builder) {
+        for (GenericRecord rec : readAll(file)) {
+            String symbol = String.valueOf(rec.get("symbol"));
+            LocalDate date = LocalDate.ofEpochDay(((Number) rec.get("date")).longValue());
+            Object[] values = new Object[ENRICHED_BASELINE_COLUMNS.size()];
+            values[0] = symbol;
+            values[1] = date;
+            for (int i = 0; i < ENRICHED_VALUE_COLUMNS.size(); i++) {
+                values[i + 2] = rec.get(ENRICHED_VALUE_COLUMNS.get(i));
+            }
+            builder.row(key(symbol, date), values);
+        }
+    }
+
+    private static List<GenericRecord> readAll(Path file) {
+        List<GenericRecord> records = new ArrayList<>();
+        try (org.apache.parquet.hadoop.ParquetReader<GenericRecord> reader = AvroParquetReader
+                .<GenericRecord>builder(new org.apache.parquet.io.LocalInputFile(file))
+                .build()) {
+            GenericRecord rec;
+            while ((rec = reader.read()) != null) {
+                records.add(rec);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("parquet read failed: " + file, e);
+        }
+        return records;
+    }
+
+    static String key(String symbol, LocalDate date) {
+        return symbol + "|" + date;
+    }
+}

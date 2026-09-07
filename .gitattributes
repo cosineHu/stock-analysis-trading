@@ -3,3 +3,6 @@ backend/mvnw text eol=lf
 
 # 上游 subtree vendor 树：GitHub 语言统计忽略（ADR-0002 Tier B）
 external/** linguist-vendored
+
+# parquet 为二进制 fixture（testfix golden 对拍产物，禁做行级 diff/换行归一）
+*.parquet binary

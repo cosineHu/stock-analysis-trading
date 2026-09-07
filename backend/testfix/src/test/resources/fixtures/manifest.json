@@ -1,0 +1,2472 @@
+{
+  "generated_by": "scripts/testfix/generate-fixtures.py",
+  "source_data_dir": "D:\\MyCode\\PycharmProjects\\tick-stock-panel\\data",
+  "expectation_source": "真实 TSP kline_daily_enriched 落盘切片（vendored compute_enriched 的真实产物，见脚本 docstring 决策记录）",
+  "window": {
+    "first": "2025-09-08",
+    "last": "2026-09-04",
+    "trading_days": 241,
+    "cap": 250
+  },
+  "symbols": {
+    "600519.SH": "主板蓝筹（贵州茅台）；窗口内 2 次除权——前复权对拍主力",
+    "000001.SZ": "主板（平安银行）；窗口内 2 次除权",
+    "600036.SH": "主板（招商银行）；窗口内 2 次除权",
+    "601318.SH": "主板（中国平安）；窗口内 2 次除权",
+    "000651.SZ": "主板（格力电器）；窗口内 2 次除权",
+    "601899.SH": "主板（紫金矿业）；窗口内 3 次除权",
+    "002415.SZ": "深主板（海康威视）；窗口内 3 次除权",
+    "001331.SZ": "主板（胜通能源）；停牌缺口 29 个交易日 + 14 连板形态",
+    "002931.SZ": "深主板（锋龙股份）；停牌缺口 17 个交易日 + 连板形态",
+    "003018.SZ": "深主板（金富科技）；连板形态",
+    "603618.SH": "主板（杭电股份）；16 天连板形态（非 ST）",
+    "600735.SH": "主板 ST（ST新华锦）；ST 5% 历史口径 + 停牌缺口 42 交易日 + 连板",
+    "000609.SZ": "主板 *ST（*ST中迪）；22 天连板（ST 历史口径窗口内）",
+    "000078.SZ": "主板 ST（ST海王）；ST 5% 历史口径",
+    "688121.SH": "科创板 *ST（*ST卓然）；20% 涨跌幅 + 停牌缺口 43 交易日",
+    "688001.SH": "科创板（华兴源创）；20% 涨跌幅 + 窗口内除权",
+    "300750.SZ": "创业板（宁德时代）；20% 涨跌幅 + 窗口内除权",
+    "300059.SZ": "创业板（东方财富）；20% 涨跌幅 + 窗口内除权",
+    "920992.BJ": "北交所（中科美菱）；30% 涨跌幅 + 窗口内除权",
+    "920982.BJ": "北交所（锦波生物）；30% 涨跌幅 + 窗口内 2 次除权"
+  },
+  "rows": {
+    "kline": 4684,
+    "enriched": 4684,
+    "adj_factor": 26,
+    "instruments": 20
+  },
+  "verify": {
+    "rel_tol": 1e-09,
+    "result": "passed",
+    "checks": [
+      "key-set",
+      "raw/volume/amount passthrough",
+      "forward-adjusted OHLC",
+      "consecutive limit up/down"
+    ]
+  },
+  "cross_check": "not requested",
+  "files": {
+    "expected/kline_daily_enriched/date=2025-09-08/part.parquet": {
+      "rows": 20,
+      "bytes": 7328,
+      "sha256_16": "3cfbd81835b0e015"
+    },
+    "expected/kline_daily_enriched/date=2025-09-09/part.parquet": {
+      "rows": 20,
+      "bytes": 7353,
+      "sha256_16": "110230d1bf138eda"
+    },
+    "expected/kline_daily_enriched/date=2025-09-10/part.parquet": {
+      "rows": 20,
+      "bytes": 7340,
+      "sha256_16": "0d0893e3faf8ac06"
+    },
+    "expected/kline_daily_enriched/date=2025-09-11/part.parquet": {
+      "rows": 20,
+      "bytes": 7352,
+      "sha256_16": "4c63839edf38ddc0"
+    },
+    "expected/kline_daily_enriched/date=2025-09-12/part.parquet": {
+      "rows": 20,
+      "bytes": 7338,
+      "sha256_16": "31f734e75e35398a"
+    },
+    "expected/kline_daily_enriched/date=2025-09-15/part.parquet": {
+      "rows": 20,
+      "bytes": 7356,
+      "sha256_16": "6a45ced15add7319"
+    },
+    "expected/kline_daily_enriched/date=2025-09-16/part.parquet": {
+      "rows": 20,
+      "bytes": 7367,
+      "sha256_16": "1252473260b305ac"
+    },
+    "expected/kline_daily_enriched/date=2025-09-17/part.parquet": {
+      "rows": 20,
+      "bytes": 7344,
+      "sha256_16": "d954e291e8a67940"
+    },
+    "expected/kline_daily_enriched/date=2025-09-18/part.parquet": {
+      "rows": 20,
+      "bytes": 7358,
+      "sha256_16": "8a8e55dbc2e0258c"
+    },
+    "expected/kline_daily_enriched/date=2025-09-19/part.parquet": {
+      "rows": 20,
+      "bytes": 7371,
+      "sha256_16": "a836e4d53574b7e4"
+    },
+    "expected/kline_daily_enriched/date=2025-09-22/part.parquet": {
+      "rows": 20,
+      "bytes": 7361,
+      "sha256_16": "f1bc4ba307f1e8fc"
+    },
+    "expected/kline_daily_enriched/date=2025-09-23/part.parquet": {
+      "rows": 20,
+      "bytes": 7358,
+      "sha256_16": "30e902583cc33c4b"
+    },
+    "expected/kline_daily_enriched/date=2025-09-24/part.parquet": {
+      "rows": 20,
+      "bytes": 7361,
+      "sha256_16": "b9a660b396567fba"
+    },
+    "expected/kline_daily_enriched/date=2025-09-25/part.parquet": {
+      "rows": 20,
+      "bytes": 7348,
+      "sha256_16": "31eeeb5dc642cdd7"
+    },
+    "expected/kline_daily_enriched/date=2025-09-26/part.parquet": {
+      "rows": 20,
+      "bytes": 7346,
+      "sha256_16": "6bf7c3e1e07ea620"
+    },
+    "expected/kline_daily_enriched/date=2025-09-29/part.parquet": {
+      "rows": 19,
+      "bytes": 7277,
+      "sha256_16": "a7b097b5b7392b00"
+    },
+    "expected/kline_daily_enriched/date=2025-09-30/part.parquet": {
+      "rows": 20,
+      "bytes": 7352,
+      "sha256_16": "4ced297271edaf10"
+    },
+    "expected/kline_daily_enriched/date=2025-10-09/part.parquet": {
+      "rows": 20,
+      "bytes": 7361,
+      "sha256_16": "c1cc4b5ef982d86b"
+    },
+    "expected/kline_daily_enriched/date=2025-10-10/part.parquet": {
+      "rows": 20,
+      "bytes": 7360,
+      "sha256_16": "e6eca3f9079358b3"
+    },
+    "expected/kline_daily_enriched/date=2025-10-13/part.parquet": {
+      "rows": 20,
+      "bytes": 7351,
+      "sha256_16": "d7b64591e77dfc03"
+    },
+    "expected/kline_daily_enriched/date=2025-10-14/part.parquet": {
+      "rows": 20,
+      "bytes": 7352,
+      "sha256_16": "66bfc56c759c19f8"
+    },
+    "expected/kline_daily_enriched/date=2025-10-15/part.parquet": {
+      "rows": 20,
+      "bytes": 7361,
+      "sha256_16": "6f9f4f23000a23b7"
+    },
+    "expected/kline_daily_enriched/date=2025-10-16/part.parquet": {
+      "rows": 20,
+      "bytes": 7350,
+      "sha256_16": "bbfbd4f8318eaa11"
+    },
+    "expected/kline_daily_enriched/date=2025-10-17/part.parquet": {
+      "rows": 20,
+      "bytes": 7350,
+      "sha256_16": "fe7ab61c8f543e47"
+    },
+    "expected/kline_daily_enriched/date=2025-10-20/part.parquet": {
+      "rows": 20,
+      "bytes": 7347,
+      "sha256_16": "02bae6b089f6aea5"
+    },
+    "expected/kline_daily_enriched/date=2025-10-21/part.parquet": {
+      "rows": 20,
+      "bytes": 7331,
+      "sha256_16": "bac70c6ccb0b6e95"
+    },
+    "expected/kline_daily_enriched/date=2025-10-22/part.parquet": {
+      "rows": 20,
+      "bytes": 7344,
+      "sha256_16": "f9c6bc2aae5a6a83"
+    },
+    "expected/kline_daily_enriched/date=2025-10-23/part.parquet": {
+      "rows": 20,
+      "bytes": 7358,
+      "sha256_16": "6f2c1bee7e574d7b"
+    },
+    "expected/kline_daily_enriched/date=2025-10-24/part.parquet": {
+      "rows": 20,
+      "bytes": 7353,
+      "sha256_16": "4a5054e651428149"
+    },
+    "expected/kline_daily_enriched/date=2025-10-27/part.parquet": {
+      "rows": 20,
+      "bytes": 7370,
+      "sha256_16": "af89e490d1e8c824"
+    },
+    "expected/kline_daily_enriched/date=2025-10-28/part.parquet": {
+      "rows": 20,
+      "bytes": 7350,
+      "sha256_16": "063ba1f8d871a642"
+    },
+    "expected/kline_daily_enriched/date=2025-10-29/part.parquet": {
+      "rows": 20,
+      "bytes": 7360,
+      "sha256_16": "204018a9a3b3ba34"
+    },
+    "expected/kline_daily_enriched/date=2025-10-30/part.parquet": {
+      "rows": 20,
+      "bytes": 7377,
+      "sha256_16": "889599e0b9f87ac0"
+    },
+    "expected/kline_daily_enriched/date=2025-10-31/part.parquet": {
+      "rows": 20,
+      "bytes": 7349,
+      "sha256_16": "5dda6ab84926f6e5"
+    },
+    "expected/kline_daily_enriched/date=2025-11-03/part.parquet": {
+      "rows": 20,
+      "bytes": 7362,
+      "sha256_16": "bb398d1e6bfc4e3d"
+    },
+    "expected/kline_daily_enriched/date=2025-11-04/part.parquet": {
+      "rows": 20,
+      "bytes": 7356,
+      "sha256_16": "a189777b9b1e30ce"
+    },
+    "expected/kline_daily_enriched/date=2025-11-05/part.parquet": {
+      "rows": 20,
+      "bytes": 7366,
+      "sha256_16": "1fa69800ae0b6072"
+    },
+    "expected/kline_daily_enriched/date=2025-11-06/part.parquet": {
+      "rows": 20,
+      "bytes": 7356,
+      "sha256_16": "410958da7fb9b3ed"
+    },
+    "expected/kline_daily_enriched/date=2025-11-07/part.parquet": {
+      "rows": 20,
+      "bytes": 7354,
+      "sha256_16": "33831634db9681fb"
+    },
+    "expected/kline_daily_enriched/date=2025-11-10/part.parquet": {
+      "rows": 20,
+      "bytes": 7368,
+      "sha256_16": "28db26a3a776bcd3"
+    },
+    "expected/kline_daily_enriched/date=2025-11-11/part.parquet": {
+      "rows": 20,
+      "bytes": 7348,
+      "sha256_16": "0359e24143fb7e16"
+    },
+    "expected/kline_daily_enriched/date=2025-11-12/part.parquet": {
+      "rows": 20,
+      "bytes": 7364,
+      "sha256_16": "cee9c3ea8316c0c6"
+    },
+    "expected/kline_daily_enriched/date=2025-11-13/part.parquet": {
+      "rows": 19,
+      "bytes": 7283,
+      "sha256_16": "bd3cb0f447d21a98"
+    },
+    "expected/kline_daily_enriched/date=2025-11-14/part.parquet": {
+      "rows": 19,
+      "bytes": 7287,
+      "sha256_16": "405fdc71155a8a09"
+    },
+    "expected/kline_daily_enriched/date=2025-11-17/part.parquet": {
+      "rows": 19,
+      "bytes": 7284,
+      "sha256_16": "e7ecf34a4765477d"
+    },
+    "expected/kline_daily_enriched/date=2025-11-18/part.parquet": {
+      "rows": 20,
+      "bytes": 7354,
+      "sha256_16": "5f972558b69c7606"
+    },
+    "expected/kline_daily_enriched/date=2025-11-19/part.parquet": {
+      "rows": 20,
+      "bytes": 7332,
+      "sha256_16": "70ecb36a22a2c94e"
+    },
+    "expected/kline_daily_enriched/date=2025-11-20/part.parquet": {
+      "rows": 20,
+      "bytes": 7352,
+      "sha256_16": "cba1b34644067eb1"
+    },
+    "expected/kline_daily_enriched/date=2025-11-21/part.parquet": {
+      "rows": 20,
+      "bytes": 7347,
+      "sha256_16": "7bb599f18761157c"
+    },
+    "expected/kline_daily_enriched/date=2025-11-24/part.parquet": {
+      "rows": 20,
+      "bytes": 7358,
+      "sha256_16": "3088565016f8e125"
+    },
+    "expected/kline_daily_enriched/date=2025-11-25/part.parquet": {
+      "rows": 20,
+      "bytes": 7352,
+      "sha256_16": "ff8c788cd09cf537"
+    },
+    "expected/kline_daily_enriched/date=2025-11-26/part.parquet": {
+      "rows": 20,
+      "bytes": 7377,
+      "sha256_16": "f6dcc8cf745889c7"
+    },
+    "expected/kline_daily_enriched/date=2025-11-27/part.parquet": {
+      "rows": 20,
+      "bytes": 7383,
+      "sha256_16": "005604fa2fcdd18c"
+    },
+    "expected/kline_daily_enriched/date=2025-11-28/part.parquet": {
+      "rows": 20,
+      "bytes": 7373,
+      "sha256_16": "a8952ff09f3eb0f1"
+    },
+    "expected/kline_daily_enriched/date=2025-12-01/part.parquet": {
+      "rows": 20,
+      "bytes": 7365,
+      "sha256_16": "58d0fef7631e9bf7"
+    },
+    "expected/kline_daily_enriched/date=2025-12-02/part.parquet": {
+      "rows": 20,
+      "bytes": 7354,
+      "sha256_16": "b658c08e6232e07d"
+    },
+    "expected/kline_daily_enriched/date=2025-12-03/part.parquet": {
+      "rows": 20,
+      "bytes": 7352,
+      "sha256_16": "2438705c2084ef30"
+    },
+    "expected/kline_daily_enriched/date=2025-12-04/part.parquet": {
+      "rows": 20,
+      "bytes": 7349,
+      "sha256_16": "777061fa872c70d1"
+    },
+    "expected/kline_daily_enriched/date=2025-12-05/part.parquet": {
+      "rows": 19,
+      "bytes": 7292,
+      "sha256_16": "6a3ed7d0db68f7fa"
+    },
+    "expected/kline_daily_enriched/date=2025-12-08/part.parquet": {
+      "rows": 19,
+      "bytes": 7274,
+      "sha256_16": "33761b7b901800ab"
+    },
+    "expected/kline_daily_enriched/date=2025-12-09/part.parquet": {
+      "rows": 19,
+      "bytes": 7276,
+      "sha256_16": "9fb8a9c91a34aafd"
+    },
+    "expected/kline_daily_enriched/date=2025-12-10/part.parquet": {
+      "rows": 19,
+      "bytes": 7288,
+      "sha256_16": "c18c7e116e8454ab"
+    },
+    "expected/kline_daily_enriched/date=2025-12-11/part.parquet": {
+      "rows": 19,
+      "bytes": 7290,
+      "sha256_16": "5d301c3a0bfca205"
+    },
+    "expected/kline_daily_enriched/date=2025-12-12/part.parquet": {
+      "rows": 20,
+      "bytes": 7354,
+      "sha256_16": "740ea7c897b6fb37"
+    },
+    "expected/kline_daily_enriched/date=2025-12-15/part.parquet": {
+      "rows": 20,
+      "bytes": 7343,
+      "sha256_16": "9dd9aa83709d91a8"
+    },
+    "expected/kline_daily_enriched/date=2025-12-16/part.parquet": {
+      "rows": 20,
+      "bytes": 7352,
+      "sha256_16": "b45560668965d2fa"
+    },
+    "expected/kline_daily_enriched/date=2025-12-17/part.parquet": {
+      "rows": 20,
+      "bytes": 7356,
+      "sha256_16": "87cd650d19ec0f27"
+    },
+    "expected/kline_daily_enriched/date=2025-12-18/part.parquet": {
+      "rows": 19,
+      "bytes": 7280,
+      "sha256_16": "4371516da8c2e67c"
+    },
+    "expected/kline_daily_enriched/date=2025-12-19/part.parquet": {
+      "rows": 19,
+      "bytes": 7268,
+      "sha256_16": "c5ac9b1ca3fbc2dd"
+    },
+    "expected/kline_daily_enriched/date=2025-12-22/part.parquet": {
+      "rows": 19,
+      "bytes": 7279,
+      "sha256_16": "4c565335e1cfbaaa"
+    },
+    "expected/kline_daily_enriched/date=2025-12-23/part.parquet": {
+      "rows": 19,
+      "bytes": 7276,
+      "sha256_16": "0e8e5b86ef35852b"
+    },
+    "expected/kline_daily_enriched/date=2025-12-24/part.parquet": {
+      "rows": 19,
+      "bytes": 7275,
+      "sha256_16": "947776e48419111c"
+    },
+    "expected/kline_daily_enriched/date=2025-12-25/part.parquet": {
+      "rows": 20,
+      "bytes": 7369,
+      "sha256_16": "6bbe790b0da11794"
+    },
+    "expected/kline_daily_enriched/date=2025-12-26/part.parquet": {
+      "rows": 20,
+      "bytes": 7349,
+      "sha256_16": "1ea07e97b8d76b0f"
+    },
+    "expected/kline_daily_enriched/date=2025-12-29/part.parquet": {
+      "rows": 20,
+      "bytes": 7357,
+      "sha256_16": "367a932130374473"
+    },
+    "expected/kline_daily_enriched/date=2025-12-30/part.parquet": {
+      "rows": 19,
+      "bytes": 7279,
+      "sha256_16": "827b1428d51f0c47"
+    },
+    "expected/kline_daily_enriched/date=2025-12-31/part.parquet": {
+      "rows": 19,
+      "bytes": 7251,
+      "sha256_16": "15b0012674a62542"
+    },
+    "expected/kline_daily_enriched/date=2026-01-05/part.parquet": {
+      "rows": 19,
+      "bytes": 7298,
+      "sha256_16": "9ce070e6bb0962c1"
+    },
+    "expected/kline_daily_enriched/date=2026-01-06/part.parquet": {
+      "rows": 20,
+      "bytes": 7376,
+      "sha256_16": "dc8d544999a71bfc"
+    },
+    "expected/kline_daily_enriched/date=2026-01-07/part.parquet": {
+      "rows": 20,
+      "bytes": 7364,
+      "sha256_16": "572d6c02050b2e66"
+    },
+    "expected/kline_daily_enriched/date=2026-01-08/part.parquet": {
+      "rows": 20,
+      "bytes": 7361,
+      "sha256_16": "7f527b2587d3c6f5"
+    },
+    "expected/kline_daily_enriched/date=2026-01-09/part.parquet": {
+      "rows": 20,
+      "bytes": 7363,
+      "sha256_16": "154c88fd39cf4320"
+    },
+    "expected/kline_daily_enriched/date=2026-01-12/part.parquet": {
+      "rows": 20,
+      "bytes": 7371,
+      "sha256_16": "e3efb3032be29672"
+    },
+    "expected/kline_daily_enriched/date=2026-01-13/part.parquet": {
+      "rows": 20,
+      "bytes": 7369,
+      "sha256_16": "a71258542a4b7320"
+    },
+    "expected/kline_daily_enriched/date=2026-01-14/part.parquet": {
+      "rows": 19,
+      "bytes": 7279,
+      "sha256_16": "09d9732a17b9bb3a"
+    },
+    "expected/kline_daily_enriched/date=2026-01-15/part.parquet": {
+      "rows": 19,
+      "bytes": 7269,
+      "sha256_16": "5539378f9f483b70"
+    },
+    "expected/kline_daily_enriched/date=2026-01-16/part.parquet": {
+      "rows": 19,
+      "bytes": 7274,
+      "sha256_16": "910b27bf9db27b8b"
+    },
+    "expected/kline_daily_enriched/date=2026-01-19/part.parquet": {
+      "rows": 20,
+      "bytes": 7358,
+      "sha256_16": "4e89e6708b4f95db"
+    },
+    "expected/kline_daily_enriched/date=2026-01-20/part.parquet": {
+      "rows": 20,
+      "bytes": 7361,
+      "sha256_16": "1c0f685e46d47ad6"
+    },
+    "expected/kline_daily_enriched/date=2026-01-21/part.parquet": {
+      "rows": 20,
+      "bytes": 7367,
+      "sha256_16": "8302436f3840e823"
+    },
+    "expected/kline_daily_enriched/date=2026-01-22/part.parquet": {
+      "rows": 20,
+      "bytes": 7351,
+      "sha256_16": "35f10c79450ac36b"
+    },
+    "expected/kline_daily_enriched/date=2026-01-23/part.parquet": {
+      "rows": 20,
+      "bytes": 7366,
+      "sha256_16": "9fc3b74e20fd5048"
+    },
+    "expected/kline_daily_enriched/date=2026-01-26/part.parquet": {
+      "rows": 19,
+      "bytes": 7287,
+      "sha256_16": "6a2ab0eaf42c1734"
+    },
+    "expected/kline_daily_enriched/date=2026-01-27/part.parquet": {
+      "rows": 19,
+      "bytes": 7269,
+      "sha256_16": "d84ce01f0977f0a1"
+    },
+    "expected/kline_daily_enriched/date=2026-01-28/part.parquet": {
+      "rows": 19,
+      "bytes": 7284,
+      "sha256_16": "4eb0c71d03c63912"
+    },
+    "expected/kline_daily_enriched/date=2026-01-29/part.parquet": {
+      "rows": 19,
+      "bytes": 7272,
+      "sha256_16": "e6fb9c115523f369"
+    },
+    "expected/kline_daily_enriched/date=2026-01-30/part.parquet": {
+      "rows": 19,
+      "bytes": 7266,
+      "sha256_16": "acd0a6739c14b60b"
+    },
+    "expected/kline_daily_enriched/date=2026-02-02/part.parquet": {
+      "rows": 20,
+      "bytes": 7368,
+      "sha256_16": "558aff408b6be28c"
+    },
+    "expected/kline_daily_enriched/date=2026-02-03/part.parquet": {
+      "rows": 20,
+      "bytes": 7337,
+      "sha256_16": "3f72be97d6d314e7"
+    },
+    "expected/kline_daily_enriched/date=2026-02-04/part.parquet": {
+      "rows": 20,
+      "bytes": 7358,
+      "sha256_16": "764e8c709939c592"
+    },
+    "expected/kline_daily_enriched/date=2026-02-05/part.parquet": {
+      "rows": 20,
+      "bytes": 7352,
+      "sha256_16": "e574dbf6231f062f"
+    },
+    "expected/kline_daily_enriched/date=2026-02-06/part.parquet": {
+      "rows": 20,
+      "bytes": 7382,
+      "sha256_16": "f16e36c4cbc8ef3d"
+    },
+    "expected/kline_daily_enriched/date=2026-02-09/part.parquet": {
+      "rows": 20,
+      "bytes": 7369,
+      "sha256_16": "7e726b748bb3a822"
+    },
+    "expected/kline_daily_enriched/date=2026-02-10/part.parquet": {
+      "rows": 20,
+      "bytes": 7333,
+      "sha256_16": "ca14bc72b1bc5b22"
+    },
+    "expected/kline_daily_enriched/date=2026-02-11/part.parquet": {
+      "rows": 20,
+      "bytes": 7355,
+      "sha256_16": "29669060d7cf657e"
+    },
+    "expected/kline_daily_enriched/date=2026-02-12/part.parquet": {
+      "rows": 20,
+      "bytes": 7368,
+      "sha256_16": "5a652319946f7dc8"
+    },
+    "expected/kline_daily_enriched/date=2026-02-13/part.parquet": {
+      "rows": 20,
+      "bytes": 7362,
+      "sha256_16": "637842a3099951c8"
+    },
+    "expected/kline_daily_enriched/date=2026-02-24/part.parquet": {
+      "rows": 20,
+      "bytes": 7335,
+      "sha256_16": "02e404dc8c7203a9"
+    },
+    "expected/kline_daily_enriched/date=2026-02-25/part.parquet": {
+      "rows": 20,
+      "bytes": 7347,
+      "sha256_16": "448aa8d1e5a2db22"
+    },
+    "expected/kline_daily_enriched/date=2026-02-26/part.parquet": {
+      "rows": 19,
+      "bytes": 7245,
+      "sha256_16": "063a37dc37a211a3"
+    },
+    "expected/kline_daily_enriched/date=2026-02-27/part.parquet": {
+      "rows": 19,
+      "bytes": 7281,
+      "sha256_16": "5da7d2e058cd9fda"
+    },
+    "expected/kline_daily_enriched/date=2026-03-02/part.parquet": {
+      "rows": 19,
+      "bytes": 7287,
+      "sha256_16": "b95322e9c4e8dea3"
+    },
+    "expected/kline_daily_enriched/date=2026-03-03/part.parquet": {
+      "rows": 19,
+      "bytes": 7290,
+      "sha256_16": "94ad156ec546bee8"
+    },
+    "expected/kline_daily_enriched/date=2026-03-04/part.parquet": {
+      "rows": 19,
+      "bytes": 7286,
+      "sha256_16": "438da82acfe17ef6"
+    },
+    "expected/kline_daily_enriched/date=2026-03-05/part.parquet": {
+      "rows": 19,
+      "bytes": 7265,
+      "sha256_16": "6bb3daea8284df95"
+    },
+    "expected/kline_daily_enriched/date=2026-03-06/part.parquet": {
+      "rows": 19,
+      "bytes": 7295,
+      "sha256_16": "2b67444e569c9044"
+    },
+    "expected/kline_daily_enriched/date=2026-03-09/part.parquet": {
+      "rows": 19,
+      "bytes": 7254,
+      "sha256_16": "940914e44cc81d36"
+    },
+    "expected/kline_daily_enriched/date=2026-03-10/part.parquet": {
+      "rows": 19,
+      "bytes": 7250,
+      "sha256_16": "c1e070d7d253871b"
+    },
+    "expected/kline_daily_enriched/date=2026-03-11/part.parquet": {
+      "rows": 19,
+      "bytes": 7277,
+      "sha256_16": "e46be63adb9319b9"
+    },
+    "expected/kline_daily_enriched/date=2026-03-12/part.parquet": {
+      "rows": 19,
+      "bytes": 7276,
+      "sha256_16": "d8499164d47705fb"
+    },
+    "expected/kline_daily_enriched/date=2026-03-13/part.parquet": {
+      "rows": 19,
+      "bytes": 7278,
+      "sha256_16": "54e8e9001cc376ef"
+    },
+    "expected/kline_daily_enriched/date=2026-03-16/part.parquet": {
+      "rows": 19,
+      "bytes": 7270,
+      "sha256_16": "6ae5fa26006e2a61"
+    },
+    "expected/kline_daily_enriched/date=2026-03-17/part.parquet": {
+      "rows": 19,
+      "bytes": 7267,
+      "sha256_16": "c73acffa088cfe0c"
+    },
+    "expected/kline_daily_enriched/date=2026-03-18/part.parquet": {
+      "rows": 19,
+      "bytes": 7274,
+      "sha256_16": "82ab413d431c94ec"
+    },
+    "expected/kline_daily_enriched/date=2026-03-19/part.parquet": {
+      "rows": 19,
+      "bytes": 7271,
+      "sha256_16": "949b14cddf99abf7"
+    },
+    "expected/kline_daily_enriched/date=2026-03-20/part.parquet": {
+      "rows": 19,
+      "bytes": 7276,
+      "sha256_16": "417f6eacd990a88d"
+    },
+    "expected/kline_daily_enriched/date=2026-03-23/part.parquet": {
+      "rows": 19,
+      "bytes": 7299,
+      "sha256_16": "ef5f06b3fd54d922"
+    },
+    "expected/kline_daily_enriched/date=2026-03-24/part.parquet": {
+      "rows": 19,
+      "bytes": 7274,
+      "sha256_16": "ab7416166ddeab2c"
+    },
+    "expected/kline_daily_enriched/date=2026-03-25/part.parquet": {
+      "rows": 19,
+      "bytes": 7283,
+      "sha256_16": "fa482a047899265d"
+    },
+    "expected/kline_daily_enriched/date=2026-03-26/part.parquet": {
+      "rows": 19,
+      "bytes": 7281,
+      "sha256_16": "7b5f8dd2331f8abf"
+    },
+    "expected/kline_daily_enriched/date=2026-03-27/part.parquet": {
+      "rows": 19,
+      "bytes": 7269,
+      "sha256_16": "73d43c74d5f0efad"
+    },
+    "expected/kline_daily_enriched/date=2026-03-30/part.parquet": {
+      "rows": 19,
+      "bytes": 7274,
+      "sha256_16": "791acf0161195a6e"
+    },
+    "expected/kline_daily_enriched/date=2026-03-31/part.parquet": {
+      "rows": 19,
+      "bytes": 7293,
+      "sha256_16": "f6c761fb46cfd25b"
+    },
+    "expected/kline_daily_enriched/date=2026-04-01/part.parquet": {
+      "rows": 19,
+      "bytes": 7294,
+      "sha256_16": "d5235eccca88fb14"
+    },
+    "expected/kline_daily_enriched/date=2026-04-02/part.parquet": {
+      "rows": 19,
+      "bytes": 7248,
+      "sha256_16": "c828adc9fdbb0e34"
+    },
+    "expected/kline_daily_enriched/date=2026-04-03/part.parquet": {
+      "rows": 19,
+      "bytes": 7283,
+      "sha256_16": "a08859c630c79ac6"
+    },
+    "expected/kline_daily_enriched/date=2026-04-07/part.parquet": {
+      "rows": 19,
+      "bytes": 7258,
+      "sha256_16": "fba3369685ba188f"
+    },
+    "expected/kline_daily_enriched/date=2026-04-08/part.parquet": {
+      "rows": 19,
+      "bytes": 7276,
+      "sha256_16": "e5dfe784deaaa964"
+    },
+    "expected/kline_daily_enriched/date=2026-04-09/part.parquet": {
+      "rows": 19,
+      "bytes": 7273,
+      "sha256_16": "2bf4e5a6dd7e5bbe"
+    },
+    "expected/kline_daily_enriched/date=2026-04-10/part.parquet": {
+      "rows": 19,
+      "bytes": 7296,
+      "sha256_16": "4ec9f4fe83b850cc"
+    },
+    "expected/kline_daily_enriched/date=2026-04-13/part.parquet": {
+      "rows": 19,
+      "bytes": 7258,
+      "sha256_16": "d3eaa62fd2c0ac81"
+    },
+    "expected/kline_daily_enriched/date=2026-04-14/part.parquet": {
+      "rows": 19,
+      "bytes": 7278,
+      "sha256_16": "f57603187224b9e9"
+    },
+    "expected/kline_daily_enriched/date=2026-04-15/part.parquet": {
+      "rows": 19,
+      "bytes": 7284,
+      "sha256_16": "e445e32cb1454382"
+    },
+    "expected/kline_daily_enriched/date=2026-04-16/part.parquet": {
+      "rows": 19,
+      "bytes": 7286,
+      "sha256_16": "9e389b3bb7924def"
+    },
+    "expected/kline_daily_enriched/date=2026-04-17/part.parquet": {
+      "rows": 19,
+      "bytes": 7282,
+      "sha256_16": "1bb6b915beece116"
+    },
+    "expected/kline_daily_enriched/date=2026-04-20/part.parquet": {
+      "rows": 19,
+      "bytes": 7264,
+      "sha256_16": "84012c3df4667228"
+    },
+    "expected/kline_daily_enriched/date=2026-04-21/part.parquet": {
+      "rows": 18,
+      "bytes": 7209,
+      "sha256_16": "319b3d7fa3048a16"
+    },
+    "expected/kline_daily_enriched/date=2026-04-22/part.parquet": {
+      "rows": 17,
+      "bytes": 7136,
+      "sha256_16": "21f37fc1f6542a35"
+    },
+    "expected/kline_daily_enriched/date=2026-04-23/part.parquet": {
+      "rows": 18,
+      "bytes": 7196,
+      "sha256_16": "a88bf0df6d072296"
+    },
+    "expected/kline_daily_enriched/date=2026-04-24/part.parquet": {
+      "rows": 18,
+      "bytes": 7187,
+      "sha256_16": "fd95aca0edc2f7ba"
+    },
+    "expected/kline_daily_enriched/date=2026-04-27/part.parquet": {
+      "rows": 20,
+      "bytes": 7359,
+      "sha256_16": "7bd7c6a7cf190b29"
+    },
+    "expected/kline_daily_enriched/date=2026-04-28/part.parquet": {
+      "rows": 20,
+      "bytes": 7342,
+      "sha256_16": "aef67fe8657cb65e"
+    },
+    "expected/kline_daily_enriched/date=2026-04-29/part.parquet": {
+      "rows": 20,
+      "bytes": 7380,
+      "sha256_16": "2780183f85cc3a49"
+    },
+    "expected/kline_daily_enriched/date=2026-04-30/part.parquet": {
+      "rows": 19,
+      "bytes": 7301,
+      "sha256_16": "fb491de6e4ba43e0"
+    },
+    "expected/kline_daily_enriched/date=2026-05-06/part.parquet": {
+      "rows": 19,
+      "bytes": 7282,
+      "sha256_16": "c2d64a748612c3dc"
+    },
+    "expected/kline_daily_enriched/date=2026-05-07/part.parquet": {
+      "rows": 19,
+      "bytes": 7279,
+      "sha256_16": "ac4cbc55a1756242"
+    },
+    "expected/kline_daily_enriched/date=2026-05-08/part.parquet": {
+      "rows": 19,
+      "bytes": 7289,
+      "sha256_16": "dafb7c48e7eda1c7"
+    },
+    "expected/kline_daily_enriched/date=2026-05-11/part.parquet": {
+      "rows": 19,
+      "bytes": 7278,
+      "sha256_16": "771010d11415ee46"
+    },
+    "expected/kline_daily_enriched/date=2026-05-12/part.parquet": {
+      "rows": 19,
+      "bytes": 7303,
+      "sha256_16": "8d30d4a0708dfb78"
+    },
+    "expected/kline_daily_enriched/date=2026-05-13/part.parquet": {
+      "rows": 19,
+      "bytes": 7269,
+      "sha256_16": "ec9140270af9b50d"
+    },
+    "expected/kline_daily_enriched/date=2026-05-14/part.parquet": {
+      "rows": 19,
+      "bytes": 7274,
+      "sha256_16": "bfbe56a734699a9f"
+    },
+    "expected/kline_daily_enriched/date=2026-05-15/part.parquet": {
+      "rows": 19,
+      "bytes": 7287,
+      "sha256_16": "00b4b44a67bf20b8"
+    },
+    "expected/kline_daily_enriched/date=2026-05-18/part.parquet": {
+      "rows": 19,
+      "bytes": 7271,
+      "sha256_16": "e8c3d0566e949b00"
+    },
+    "expected/kline_daily_enriched/date=2026-05-19/part.parquet": {
+      "rows": 19,
+      "bytes": 7261,
+      "sha256_16": "d26bdc0550911ce6"
+    },
+    "expected/kline_daily_enriched/date=2026-05-20/part.parquet": {
+      "rows": 19,
+      "bytes": 7287,
+      "sha256_16": "88f4b8c20755f11c"
+    },
+    "expected/kline_daily_enriched/date=2026-05-21/part.parquet": {
+      "rows": 19,
+      "bytes": 7296,
+      "sha256_16": "7f6e829bc92ac250"
+    },
+    "expected/kline_daily_enriched/date=2026-05-22/part.parquet": {
+      "rows": 19,
+      "bytes": 7292,
+      "sha256_16": "e9722fb9c666806e"
+    },
+    "expected/kline_daily_enriched/date=2026-05-25/part.parquet": {
+      "rows": 19,
+      "bytes": 7270,
+      "sha256_16": "40bab22ef195e216"
+    },
+    "expected/kline_daily_enriched/date=2026-05-26/part.parquet": {
+      "rows": 19,
+      "bytes": 7277,
+      "sha256_16": "7b66ee603339fed8"
+    },
+    "expected/kline_daily_enriched/date=2026-05-27/part.parquet": {
+      "rows": 19,
+      "bytes": 7279,
+      "sha256_16": "bd257f5a29534d6a"
+    },
+    "expected/kline_daily_enriched/date=2026-05-28/part.parquet": {
+      "rows": 18,
+      "bytes": 7206,
+      "sha256_16": "fe8b9877d169e4a4"
+    },
+    "expected/kline_daily_enriched/date=2026-05-29/part.parquet": {
+      "rows": 18,
+      "bytes": 7194,
+      "sha256_16": "de9bbc71c9f5eab7"
+    },
+    "expected/kline_daily_enriched/date=2026-06-01/part.parquet": {
+      "rows": 18,
+      "bytes": 7213,
+      "sha256_16": "28119aac1643f1f3"
+    },
+    "expected/kline_daily_enriched/date=2026-06-02/part.parquet": {
+      "rows": 18,
+      "bytes": 7190,
+      "sha256_16": "ca8bc8e5a8478253"
+    },
+    "expected/kline_daily_enriched/date=2026-06-03/part.parquet": {
+      "rows": 18,
+      "bytes": 7192,
+      "sha256_16": "38591ed39b66dc3b"
+    },
+    "expected/kline_daily_enriched/date=2026-06-04/part.parquet": {
+      "rows": 18,
+      "bytes": 7204,
+      "sha256_16": "49673ada6417135e"
+    },
+    "expected/kline_daily_enriched/date=2026-06-05/part.parquet": {
+      "rows": 18,
+      "bytes": 7224,
+      "sha256_16": "93f177be26877a3d"
+    },
+    "expected/kline_daily_enriched/date=2026-06-08/part.parquet": {
+      "rows": 18,
+      "bytes": 7195,
+      "sha256_16": "c7263354b027ea23"
+    },
+    "expected/kline_daily_enriched/date=2026-06-09/part.parquet": {
+      "rows": 18,
+      "bytes": 7196,
+      "sha256_16": "2d01ead4c57ed9b4"
+    },
+    "expected/kline_daily_enriched/date=2026-06-10/part.parquet": {
+      "rows": 18,
+      "bytes": 7191,
+      "sha256_16": "6431b476559cf0f0"
+    },
+    "expected/kline_daily_enriched/date=2026-06-11/part.parquet": {
+      "rows": 18,
+      "bytes": 7206,
+      "sha256_16": "c8451578380aaf2e"
+    },
+    "expected/kline_daily_enriched/date=2026-06-12/part.parquet": {
+      "rows": 18,
+      "bytes": 7197,
+      "sha256_16": "731464b68f67b3d7"
+    },
+    "expected/kline_daily_enriched/date=2026-06-15/part.parquet": {
+      "rows": 18,
+      "bytes": 7193,
+      "sha256_16": "0c5f7320fb9258ea"
+    },
+    "expected/kline_daily_enriched/date=2026-06-16/part.parquet": {
+      "rows": 18,
+      "bytes": 7201,
+      "sha256_16": "018409a119117bb9"
+    },
+    "expected/kline_daily_enriched/date=2026-06-17/part.parquet": {
+      "rows": 18,
+      "bytes": 7191,
+      "sha256_16": "d3434ce00f749171"
+    },
+    "expected/kline_daily_enriched/date=2026-06-18/part.parquet": {
+      "rows": 18,
+      "bytes": 7212,
+      "sha256_16": "4b99ede553356295"
+    },
+    "expected/kline_daily_enriched/date=2026-06-22/part.parquet": {
+      "rows": 18,
+      "bytes": 7184,
+      "sha256_16": "627ad0fd29487ffe"
+    },
+    "expected/kline_daily_enriched/date=2026-06-23/part.parquet": {
+      "rows": 18,
+      "bytes": 7195,
+      "sha256_16": "9ed55539910e0709"
+    },
+    "expected/kline_daily_enriched/date=2026-06-24/part.parquet": {
+      "rows": 18,
+      "bytes": 7202,
+      "sha256_16": "7134eb5008518987"
+    },
+    "expected/kline_daily_enriched/date=2026-06-25/part.parquet": {
+      "rows": 18,
+      "bytes": 7193,
+      "sha256_16": "2ee9d73d4cf6c325"
+    },
+    "expected/kline_daily_enriched/date=2026-06-26/part.parquet": {
+      "rows": 18,
+      "bytes": 7196,
+      "sha256_16": "e992fdc03b280160"
+    },
+    "expected/kline_daily_enriched/date=2026-06-29/part.parquet": {
+      "rows": 19,
+      "bytes": 7267,
+      "sha256_16": "accc129069eae252"
+    },
+    "expected/kline_daily_enriched/date=2026-06-30/part.parquet": {
+      "rows": 19,
+      "bytes": 7250,
+      "sha256_16": "bc763d91af0c982a"
+    },
+    "expected/kline_daily_enriched/date=2026-07-01/part.parquet": {
+      "rows": 19,
+      "bytes": 7269,
+      "sha256_16": "428bb7c7f9b262f4"
+    },
+    "expected/kline_daily_enriched/date=2026-07-02/part.parquet": {
+      "rows": 19,
+      "bytes": 7246,
+      "sha256_16": "c4973fd21b1db441"
+    },
+    "expected/kline_daily_enriched/date=2026-07-03/part.parquet": {
+      "rows": 19,
+      "bytes": 7283,
+      "sha256_16": "8303d9ab951941f6"
+    },
+    "expected/kline_daily_enriched/date=2026-07-06/part.parquet": {
+      "rows": 19,
+      "bytes": 7267,
+      "sha256_16": "5c3cafc9d114b5cd"
+    },
+    "expected/kline_daily_enriched/date=2026-07-07/part.parquet": {
+      "rows": 20,
+      "bytes": 7338,
+      "sha256_16": "b8e3e07ff3ff0d46"
+    },
+    "expected/kline_daily_enriched/date=2026-07-08/part.parquet": {
+      "rows": 20,
+      "bytes": 7311,
+      "sha256_16": "8fae97a397409364"
+    },
+    "expected/kline_daily_enriched/date=2026-07-09/part.parquet": {
+      "rows": 20,
+      "bytes": 7307,
+      "sha256_16": "86b88e527c64ee82"
+    },
+    "expected/kline_daily_enriched/date=2026-07-10/part.parquet": {
+      "rows": 20,
+      "bytes": 7309,
+      "sha256_16": "0e1a02d2b9646d38"
+    },
+    "expected/kline_daily_enriched/date=2026-07-13/part.parquet": {
+      "rows": 20,
+      "bytes": 7308,
+      "sha256_16": "eefdd534b7c235da"
+    },
+    "expected/kline_daily_enriched/date=2026-07-14/part.parquet": {
+      "rows": 20,
+      "bytes": 7288,
+      "sha256_16": "87b3eb6771107262"
+    },
+    "expected/kline_daily_enriched/date=2026-07-15/part.parquet": {
+      "rows": 20,
+      "bytes": 7273,
+      "sha256_16": "192c62b7dd645844"
+    },
+    "expected/kline_daily_enriched/date=2026-07-16/part.parquet": {
+      "rows": 20,
+      "bytes": 7311,
+      "sha256_16": "1b3085834418009c"
+    },
+    "expected/kline_daily_enriched/date=2026-07-17/part.parquet": {
+      "rows": 20,
+      "bytes": 7275,
+      "sha256_16": "e948273456f9fe35"
+    },
+    "expected/kline_daily_enriched/date=2026-07-20/part.parquet": {
+      "rows": 20,
+      "bytes": 7284,
+      "sha256_16": "6029457efb0af724"
+    },
+    "expected/kline_daily_enriched/date=2026-07-21/part.parquet": {
+      "rows": 20,
+      "bytes": 7316,
+      "sha256_16": "00d006dff7a1710c"
+    },
+    "expected/kline_daily_enriched/date=2026-07-22/part.parquet": {
+      "rows": 20,
+      "bytes": 7311,
+      "sha256_16": "cc8f3a9d7146dc12"
+    },
+    "expected/kline_daily_enriched/date=2026-07-23/part.parquet": {
+      "rows": 20,
+      "bytes": 7303,
+      "sha256_16": "8718901d5f9a621f"
+    },
+    "expected/kline_daily_enriched/date=2026-07-24/part.parquet": {
+      "rows": 20,
+      "bytes": 7294,
+      "sha256_16": "f6ccf6299b6f083a"
+    },
+    "expected/kline_daily_enriched/date=2026-07-27/part.parquet": {
+      "rows": 20,
+      "bytes": 7318,
+      "sha256_16": "f0d3312d20566d8b"
+    },
+    "expected/kline_daily_enriched/date=2026-07-28/part.parquet": {
+      "rows": 20,
+      "bytes": 7289,
+      "sha256_16": "c0beed015811bf96"
+    },
+    "expected/kline_daily_enriched/date=2026-07-29/part.parquet": {
+      "rows": 20,
+      "bytes": 7289,
+      "sha256_16": "602780cb8b5bddd5"
+    },
+    "expected/kline_daily_enriched/date=2026-07-30/part.parquet": {
+      "rows": 20,
+      "bytes": 7273,
+      "sha256_16": "0c962e372effa714"
+    },
+    "expected/kline_daily_enriched/date=2026-07-31/part.parquet": {
+      "rows": 20,
+      "bytes": 7326,
+      "sha256_16": "ba7fd83dba03ce35"
+    },
+    "expected/kline_daily_enriched/date=2026-08-03/part.parquet": {
+      "rows": 20,
+      "bytes": 7290,
+      "sha256_16": "753c5d906654e6c4"
+    },
+    "expected/kline_daily_enriched/date=2026-08-04/part.parquet": {
+      "rows": 20,
+      "bytes": 7325,
+      "sha256_16": "9ff273b4582b8d68"
+    },
+    "expected/kline_daily_enriched/date=2026-08-05/part.parquet": {
+      "rows": 20,
+      "bytes": 7291,
+      "sha256_16": "5844f763d9def738"
+    },
+    "expected/kline_daily_enriched/date=2026-08-06/part.parquet": {
+      "rows": 20,
+      "bytes": 7252,
+      "sha256_16": "bf20e939f556b7bd"
+    },
+    "expected/kline_daily_enriched/date=2026-08-07/part.parquet": {
+      "rows": 20,
+      "bytes": 7283,
+      "sha256_16": "e086564ca0bd5170"
+    },
+    "expected/kline_daily_enriched/date=2026-08-10/part.parquet": {
+      "rows": 20,
+      "bytes": 7297,
+      "sha256_16": "71f4f0dd94124651"
+    },
+    "expected/kline_daily_enriched/date=2026-08-11/part.parquet": {
+      "rows": 20,
+      "bytes": 7275,
+      "sha256_16": "3c69c492e95e9dc7"
+    },
+    "expected/kline_daily_enriched/date=2026-08-12/part.parquet": {
+      "rows": 20,
+      "bytes": 7280,
+      "sha256_16": "7e08a22d9e2a0b30"
+    },
+    "expected/kline_daily_enriched/date=2026-08-13/part.parquet": {
+      "rows": 20,
+      "bytes": 7273,
+      "sha256_16": "eec23e82b2e34965"
+    },
+    "expected/kline_daily_enriched/date=2026-08-14/part.parquet": {
+      "rows": 20,
+      "bytes": 7289,
+      "sha256_16": "856bc09602a37613"
+    },
+    "expected/kline_daily_enriched/date=2026-08-17/part.parquet": {
+      "rows": 20,
+      "bytes": 7283,
+      "sha256_16": "4e744b46f848ac1b"
+    },
+    "expected/kline_daily_enriched/date=2026-08-18/part.parquet": {
+      "rows": 20,
+      "bytes": 7268,
+      "sha256_16": "134304bc3733c9f9"
+    },
+    "expected/kline_daily_enriched/date=2026-08-19/part.parquet": {
+      "rows": 20,
+      "bytes": 7298,
+      "sha256_16": "2e0b7003694e901f"
+    },
+    "expected/kline_daily_enriched/date=2026-08-20/part.parquet": {
+      "rows": 20,
+      "bytes": 7263,
+      "sha256_16": "6c66904a1ea344e9"
+    },
+    "expected/kline_daily_enriched/date=2026-08-21/part.parquet": {
+      "rows": 20,
+      "bytes": 7268,
+      "sha256_16": "3e6e0c0f72ca88d7"
+    },
+    "expected/kline_daily_enriched/date=2026-08-24/part.parquet": {
+      "rows": 20,
+      "bytes": 7254,
+      "sha256_16": "590f8bad07523a2d"
+    },
+    "expected/kline_daily_enriched/date=2026-08-25/part.parquet": {
+      "rows": 20,
+      "bytes": 7260,
+      "sha256_16": "319c8038fe675d15"
+    },
+    "expected/kline_daily_enriched/date=2026-08-26/part.parquet": {
+      "rows": 20,
+      "bytes": 7285,
+      "sha256_16": "c6f538e4cc72cc06"
+    },
+    "expected/kline_daily_enriched/date=2026-08-27/part.parquet": {
+      "rows": 20,
+      "bytes": 7253,
+      "sha256_16": "ae9d21c95f0b012b"
+    },
+    "expected/kline_daily_enriched/date=2026-08-28/part.parquet": {
+      "rows": 20,
+      "bytes": 7278,
+      "sha256_16": "1be01ec2b89a6bd9"
+    },
+    "expected/kline_daily_enriched/date=2026-08-31/part.parquet": {
+      "rows": 20,
+      "bytes": 7273,
+      "sha256_16": "8b2efa09839f9880"
+    },
+    "expected/kline_daily_enriched/date=2026-09-01/part.parquet": {
+      "rows": 20,
+      "bytes": 7257,
+      "sha256_16": "949d9c097f4e067f"
+    },
+    "expected/kline_daily_enriched/date=2026-09-02/part.parquet": {
+      "rows": 20,
+      "bytes": 7278,
+      "sha256_16": "1aac644920cedbd6"
+    },
+    "expected/kline_daily_enriched/date=2026-09-03/part.parquet": {
+      "rows": 20,
+      "bytes": 7262,
+      "sha256_16": "72f67ddf8fb74399"
+    },
+    "expected/kline_daily_enriched/date=2026-09-04/part.parquet": {
+      "rows": 20,
+      "bytes": 7258,
+      "sha256_16": "fd4c90dec998a314"
+    },
+    "seed/adj_factor/all.parquet": {
+      "rows": 26,
+      "bytes": 1738,
+      "sha256_16": "54150b666922e346"
+    },
+    "seed/instruments/instruments.parquet": {
+      "rows": 20,
+      "bytes": 6084,
+      "sha256_16": "1c898b0dd603ff77"
+    },
+    "seed/kline_daily/date=2025-09-08/part.parquet": {
+      "rows": 20,
+      "bytes": 4082,
+      "sha256_16": "75aca7806ff5576e"
+    },
+    "seed/kline_daily/date=2025-09-09/part.parquet": {
+      "rows": 20,
+      "bytes": 4104,
+      "sha256_16": "c12f976b2b45fed2"
+    },
+    "seed/kline_daily/date=2025-09-10/part.parquet": {
+      "rows": 20,
+      "bytes": 4090,
+      "sha256_16": "a3d8be0e4f20b60f"
+    },
+    "seed/kline_daily/date=2025-09-11/part.parquet": {
+      "rows": 20,
+      "bytes": 4111,
+      "sha256_16": "f032defc0002e06d"
+    },
+    "seed/kline_daily/date=2025-09-12/part.parquet": {
+      "rows": 20,
+      "bytes": 4084,
+      "sha256_16": "c2ceb5c634554604"
+    },
+    "seed/kline_daily/date=2025-09-15/part.parquet": {
+      "rows": 20,
+      "bytes": 4091,
+      "sha256_16": "0e4309374168c599"
+    },
+    "seed/kline_daily/date=2025-09-16/part.parquet": {
+      "rows": 20,
+      "bytes": 4112,
+      "sha256_16": "783e11ee35ef819c"
+    },
+    "seed/kline_daily/date=2025-09-17/part.parquet": {
+      "rows": 20,
+      "bytes": 4092,
+      "sha256_16": "fcccb16fbef0c903"
+    },
+    "seed/kline_daily/date=2025-09-18/part.parquet": {
+      "rows": 20,
+      "bytes": 4103,
+      "sha256_16": "8bad56998f3d667d"
+    },
+    "seed/kline_daily/date=2025-09-19/part.parquet": {
+      "rows": 20,
+      "bytes": 4100,
+      "sha256_16": "19a9ec42df75f886"
+    },
+    "seed/kline_daily/date=2025-09-22/part.parquet": {
+      "rows": 20,
+      "bytes": 4088,
+      "sha256_16": "254b68ea3ecebc65"
+    },
+    "seed/kline_daily/date=2025-09-23/part.parquet": {
+      "rows": 20,
+      "bytes": 4087,
+      "sha256_16": "08fec766b45bba80"
+    },
+    "seed/kline_daily/date=2025-09-24/part.parquet": {
+      "rows": 20,
+      "bytes": 4106,
+      "sha256_16": "7b6013256981b4b5"
+    },
+    "seed/kline_daily/date=2025-09-25/part.parquet": {
+      "rows": 20,
+      "bytes": 4089,
+      "sha256_16": "52b5afc6ab338c7b"
+    },
+    "seed/kline_daily/date=2025-09-26/part.parquet": {
+      "rows": 20,
+      "bytes": 4094,
+      "sha256_16": "697b7343b41fbe11"
+    },
+    "seed/kline_daily/date=2025-09-29/part.parquet": {
+      "rows": 19,
+      "bytes": 4061,
+      "sha256_16": "012b4a08c9e6edf4"
+    },
+    "seed/kline_daily/date=2025-09-30/part.parquet": {
+      "rows": 20,
+      "bytes": 4117,
+      "sha256_16": "b6e88e6759a6b53f"
+    },
+    "seed/kline_daily/date=2025-10-09/part.parquet": {
+      "rows": 20,
+      "bytes": 4091,
+      "sha256_16": "2811c8fe379fbcac"
+    },
+    "seed/kline_daily/date=2025-10-10/part.parquet": {
+      "rows": 20,
+      "bytes": 4096,
+      "sha256_16": "7a7cae65138925f4"
+    },
+    "seed/kline_daily/date=2025-10-13/part.parquet": {
+      "rows": 20,
+      "bytes": 4094,
+      "sha256_16": "d875398773ba88c3"
+    },
+    "seed/kline_daily/date=2025-10-14/part.parquet": {
+      "rows": 20,
+      "bytes": 4099,
+      "sha256_16": "7f22960cdf7becba"
+    },
+    "seed/kline_daily/date=2025-10-15/part.parquet": {
+      "rows": 20,
+      "bytes": 4109,
+      "sha256_16": "e523f9b8a8d55453"
+    },
+    "seed/kline_daily/date=2025-10-16/part.parquet": {
+      "rows": 20,
+      "bytes": 4094,
+      "sha256_16": "8ef5b7b33a619f39"
+    },
+    "seed/kline_daily/date=2025-10-17/part.parquet": {
+      "rows": 20,
+      "bytes": 4080,
+      "sha256_16": "e4a49dce1642b3c4"
+    },
+    "seed/kline_daily/date=2025-10-20/part.parquet": {
+      "rows": 20,
+      "bytes": 4087,
+      "sha256_16": "74d61b7508536769"
+    },
+    "seed/kline_daily/date=2025-10-21/part.parquet": {
+      "rows": 20,
+      "bytes": 4081,
+      "sha256_16": "1b0063d4ae7e9697"
+    },
+    "seed/kline_daily/date=2025-10-22/part.parquet": {
+      "rows": 20,
+      "bytes": 4095,
+      "sha256_16": "1987860590c2f718"
+    },
+    "seed/kline_daily/date=2025-10-23/part.parquet": {
+      "rows": 20,
+      "bytes": 4107,
+      "sha256_16": "2cd1aa05d59ca667"
+    },
+    "seed/kline_daily/date=2025-10-24/part.parquet": {
+      "rows": 20,
+      "bytes": 4107,
+      "sha256_16": "35460401899a5ee1"
+    },
+    "seed/kline_daily/date=2025-10-27/part.parquet": {
+      "rows": 20,
+      "bytes": 4113,
+      "sha256_16": "b5c9f55e69d08f30"
+    },
+    "seed/kline_daily/date=2025-10-28/part.parquet": {
+      "rows": 20,
+      "bytes": 4083,
+      "sha256_16": "f973a28be5e22ec4"
+    },
+    "seed/kline_daily/date=2025-10-29/part.parquet": {
+      "rows": 20,
+      "bytes": 4104,
+      "sha256_16": "7f0d0ed21c64f5b3"
+    },
+    "seed/kline_daily/date=2025-10-30/part.parquet": {
+      "rows": 20,
+      "bytes": 4105,
+      "sha256_16": "99b420335091bc9e"
+    },
+    "seed/kline_daily/date=2025-10-31/part.parquet": {
+      "rows": 20,
+      "bytes": 4093,
+      "sha256_16": "77fe961dc4e926c7"
+    },
+    "seed/kline_daily/date=2025-11-03/part.parquet": {
+      "rows": 20,
+      "bytes": 4104,
+      "sha256_16": "20ef2b90570e324e"
+    },
+    "seed/kline_daily/date=2025-11-04/part.parquet": {
+      "rows": 20,
+      "bytes": 4099,
+      "sha256_16": "8ec6ca158ba04f71"
+    },
+    "seed/kline_daily/date=2025-11-05/part.parquet": {
+      "rows": 20,
+      "bytes": 4111,
+      "sha256_16": "f1d0aa9dece15ee2"
+    },
+    "seed/kline_daily/date=2025-11-06/part.parquet": {
+      "rows": 20,
+      "bytes": 4081,
+      "sha256_16": "954669f284c9cfe1"
+    },
+    "seed/kline_daily/date=2025-11-07/part.parquet": {
+      "rows": 20,
+      "bytes": 4103,
+      "sha256_16": "dd4cc20739c8c709"
+    },
+    "seed/kline_daily/date=2025-11-10/part.parquet": {
+      "rows": 20,
+      "bytes": 4107,
+      "sha256_16": "c28f4f7f82d4d21c"
+    },
+    "seed/kline_daily/date=2025-11-11/part.parquet": {
+      "rows": 20,
+      "bytes": 4088,
+      "sha256_16": "b5b3e7fa3fbd9dfd"
+    },
+    "seed/kline_daily/date=2025-11-12/part.parquet": {
+      "rows": 20,
+      "bytes": 4092,
+      "sha256_16": "a019809b88113570"
+    },
+    "seed/kline_daily/date=2025-11-13/part.parquet": {
+      "rows": 19,
+      "bytes": 4065,
+      "sha256_16": "ebd6e97a5f397489"
+    },
+    "seed/kline_daily/date=2025-11-14/part.parquet": {
+      "rows": 19,
+      "bytes": 4052,
+      "sha256_16": "63953690beab5f98"
+    },
+    "seed/kline_daily/date=2025-11-17/part.parquet": {
+      "rows": 19,
+      "bytes": 4060,
+      "sha256_16": "f408c9f370842c77"
+    },
+    "seed/kline_daily/date=2025-11-18/part.parquet": {
+      "rows": 20,
+      "bytes": 4105,
+      "sha256_16": "f8cc48df4d603855"
+    },
+    "seed/kline_daily/date=2025-11-19/part.parquet": {
+      "rows": 20,
+      "bytes": 4072,
+      "sha256_16": "7d31be95a6d6f1d5"
+    },
+    "seed/kline_daily/date=2025-11-20/part.parquet": {
+      "rows": 20,
+      "bytes": 4093,
+      "sha256_16": "d6e1975cc710154f"
+    },
+    "seed/kline_daily/date=2025-11-21/part.parquet": {
+      "rows": 20,
+      "bytes": 4101,
+      "sha256_16": "5b9e45b4dd1ba321"
+    },
+    "seed/kline_daily/date=2025-11-24/part.parquet": {
+      "rows": 20,
+      "bytes": 4097,
+      "sha256_16": "93488cd277bc0ce3"
+    },
+    "seed/kline_daily/date=2025-11-25/part.parquet": {
+      "rows": 20,
+      "bytes": 4097,
+      "sha256_16": "3db237378eb5cb1c"
+    },
+    "seed/kline_daily/date=2025-11-26/part.parquet": {
+      "rows": 20,
+      "bytes": 4108,
+      "sha256_16": "ce4c6b739a989b73"
+    },
+    "seed/kline_daily/date=2025-11-27/part.parquet": {
+      "rows": 20,
+      "bytes": 4103,
+      "sha256_16": "e11f7887a45464bd"
+    },
+    "seed/kline_daily/date=2025-11-28/part.parquet": {
+      "rows": 20,
+      "bytes": 4108,
+      "sha256_16": "6f971920d56de21b"
+    },
+    "seed/kline_daily/date=2025-12-01/part.parquet": {
+      "rows": 20,
+      "bytes": 4108,
+      "sha256_16": "6787e5beee822a8d"
+    },
+    "seed/kline_daily/date=2025-12-02/part.parquet": {
+      "rows": 20,
+      "bytes": 4083,
+      "sha256_16": "96be88a6eec95385"
+    },
+    "seed/kline_daily/date=2025-12-03/part.parquet": {
+      "rows": 20,
+      "bytes": 4090,
+      "sha256_16": "485ec1a59e1d2fbd"
+    },
+    "seed/kline_daily/date=2025-12-04/part.parquet": {
+      "rows": 20,
+      "bytes": 4088,
+      "sha256_16": "e93abe39f07dcde2"
+    },
+    "seed/kline_daily/date=2025-12-05/part.parquet": {
+      "rows": 19,
+      "bytes": 4055,
+      "sha256_16": "a3a9842dc560a75f"
+    },
+    "seed/kline_daily/date=2025-12-08/part.parquet": {
+      "rows": 19,
+      "bytes": 4061,
+      "sha256_16": "1f743233ac514adc"
+    },
+    "seed/kline_daily/date=2025-12-09/part.parquet": {
+      "rows": 19,
+      "bytes": 4048,
+      "sha256_16": "ee48b5bd1ab73cbf"
+    },
+    "seed/kline_daily/date=2025-12-10/part.parquet": {
+      "rows": 19,
+      "bytes": 4059,
+      "sha256_16": "e5072afb09817cc1"
+    },
+    "seed/kline_daily/date=2025-12-11/part.parquet": {
+      "rows": 19,
+      "bytes": 4072,
+      "sha256_16": "53c074283affc33c"
+    },
+    "seed/kline_daily/date=2025-12-12/part.parquet": {
+      "rows": 20,
+      "bytes": 4092,
+      "sha256_16": "f5142f2ffb566a52"
+    },
+    "seed/kline_daily/date=2025-12-15/part.parquet": {
+      "rows": 20,
+      "bytes": 4089,
+      "sha256_16": "5ba29e503af2311f"
+    },
+    "seed/kline_daily/date=2025-12-16/part.parquet": {
+      "rows": 20,
+      "bytes": 4093,
+      "sha256_16": "4d348e3e2f9c0fb7"
+    },
+    "seed/kline_daily/date=2025-12-17/part.parquet": {
+      "rows": 20,
+      "bytes": 4098,
+      "sha256_16": "be7d04fd7cecf66f"
+    },
+    "seed/kline_daily/date=2025-12-18/part.parquet": {
+      "rows": 19,
+      "bytes": 4056,
+      "sha256_16": "40d6d9ede734681f"
+    },
+    "seed/kline_daily/date=2025-12-19/part.parquet": {
+      "rows": 19,
+      "bytes": 4057,
+      "sha256_16": "f945946434365cde"
+    },
+    "seed/kline_daily/date=2025-12-22/part.parquet": {
+      "rows": 19,
+      "bytes": 4055,
+      "sha256_16": "7ebb761ea3a2093d"
+    },
+    "seed/kline_daily/date=2025-12-23/part.parquet": {
+      "rows": 19,
+      "bytes": 4057,
+      "sha256_16": "d628ce462c9a01c0"
+    },
+    "seed/kline_daily/date=2025-12-24/part.parquet": {
+      "rows": 19,
+      "bytes": 4044,
+      "sha256_16": "6d664e9a0b79fb25"
+    },
+    "seed/kline_daily/date=2025-12-25/part.parquet": {
+      "rows": 20,
+      "bytes": 4104,
+      "sha256_16": "8ca934671652772e"
+    },
+    "seed/kline_daily/date=2025-12-26/part.parquet": {
+      "rows": 20,
+      "bytes": 4102,
+      "sha256_16": "bfb7b0d2828b33f1"
+    },
+    "seed/kline_daily/date=2025-12-29/part.parquet": {
+      "rows": 20,
+      "bytes": 4103,
+      "sha256_16": "b6f892fb5774c78d"
+    },
+    "seed/kline_daily/date=2025-12-30/part.parquet": {
+      "rows": 19,
+      "bytes": 4046,
+      "sha256_16": "670f4ac439073d63"
+    },
+    "seed/kline_daily/date=2025-12-31/part.parquet": {
+      "rows": 19,
+      "bytes": 4037,
+      "sha256_16": "502d0a029eb79df4"
+    },
+    "seed/kline_daily/date=2026-01-05/part.parquet": {
+      "rows": 19,
+      "bytes": 4073,
+      "sha256_16": "78d16eed0d38d549"
+    },
+    "seed/kline_daily/date=2026-01-06/part.parquet": {
+      "rows": 20,
+      "bytes": 4102,
+      "sha256_16": "4cfcc1ddf7057adc"
+    },
+    "seed/kline_daily/date=2026-01-07/part.parquet": {
+      "rows": 20,
+      "bytes": 4101,
+      "sha256_16": "23c662dadd6a3983"
+    },
+    "seed/kline_daily/date=2026-01-08/part.parquet": {
+      "rows": 20,
+      "bytes": 4106,
+      "sha256_16": "2fc957b270857d2f"
+    },
+    "seed/kline_daily/date=2026-01-09/part.parquet": {
+      "rows": 20,
+      "bytes": 4098,
+      "sha256_16": "7b272418409cdf81"
+    },
+    "seed/kline_daily/date=2026-01-12/part.parquet": {
+      "rows": 20,
+      "bytes": 4104,
+      "sha256_16": "a11539393f622cbf"
+    },
+    "seed/kline_daily/date=2026-01-13/part.parquet": {
+      "rows": 20,
+      "bytes": 4098,
+      "sha256_16": "8f1153127fb8b07f"
+    },
+    "seed/kline_daily/date=2026-01-14/part.parquet": {
+      "rows": 19,
+      "bytes": 4067,
+      "sha256_16": "ac4f93c3bd415184"
+    },
+    "seed/kline_daily/date=2026-01-15/part.parquet": {
+      "rows": 19,
+      "bytes": 4046,
+      "sha256_16": "1e5007f5984d6409"
+    },
+    "seed/kline_daily/date=2026-01-16/part.parquet": {
+      "rows": 19,
+      "bytes": 4055,
+      "sha256_16": "536c718edb2cefc8"
+    },
+    "seed/kline_daily/date=2026-01-19/part.parquet": {
+      "rows": 20,
+      "bytes": 4098,
+      "sha256_16": "f5df27307598f64b"
+    },
+    "seed/kline_daily/date=2026-01-20/part.parquet": {
+      "rows": 20,
+      "bytes": 4108,
+      "sha256_16": "6a082a6e121451b4"
+    },
+    "seed/kline_daily/date=2026-01-21/part.parquet": {
+      "rows": 20,
+      "bytes": 4103,
+      "sha256_16": "aae0126436b51be9"
+    },
+    "seed/kline_daily/date=2026-01-22/part.parquet": {
+      "rows": 20,
+      "bytes": 4101,
+      "sha256_16": "c5c2b61f737d9fff"
+    },
+    "seed/kline_daily/date=2026-01-23/part.parquet": {
+      "rows": 20,
+      "bytes": 4103,
+      "sha256_16": "f8bbf489d4282076"
+    },
+    "seed/kline_daily/date=2026-01-26/part.parquet": {
+      "rows": 19,
+      "bytes": 4053,
+      "sha256_16": "3e4863a6fe2db690"
+    },
+    "seed/kline_daily/date=2026-01-27/part.parquet": {
+      "rows": 19,
+      "bytes": 4057,
+      "sha256_16": "eff10bb6ea85ae30"
+    },
+    "seed/kline_daily/date=2026-01-28/part.parquet": {
+      "rows": 19,
+      "bytes": 4061,
+      "sha256_16": "ca352a9e83ebb1d2"
+    },
+    "seed/kline_daily/date=2026-01-29/part.parquet": {
+      "rows": 19,
+      "bytes": 4063,
+      "sha256_16": "b6ee800bac76f355"
+    },
+    "seed/kline_daily/date=2026-01-30/part.parquet": {
+      "rows": 19,
+      "bytes": 4042,
+      "sha256_16": "3215564891e0d32a"
+    },
+    "seed/kline_daily/date=2026-02-02/part.parquet": {
+      "rows": 20,
+      "bytes": 4112,
+      "sha256_16": "b14ba04b5f68036d"
+    },
+    "seed/kline_daily/date=2026-02-03/part.parquet": {
+      "rows": 20,
+      "bytes": 4084,
+      "sha256_16": "74fd1524c903275a"
+    },
+    "seed/kline_daily/date=2026-02-04/part.parquet": {
+      "rows": 20,
+      "bytes": 4107,
+      "sha256_16": "519f98ff3b2fe101"
+    },
+    "seed/kline_daily/date=2026-02-05/part.parquet": {
+      "rows": 20,
+      "bytes": 4091,
+      "sha256_16": "40cf41f9ce227a69"
+    },
+    "seed/kline_daily/date=2026-02-06/part.parquet": {
+      "rows": 20,
+      "bytes": 4115,
+      "sha256_16": "bec2919cfd4c834d"
+    },
+    "seed/kline_daily/date=2026-02-09/part.parquet": {
+      "rows": 20,
+      "bytes": 4104,
+      "sha256_16": "e901ea0278f3070f"
+    },
+    "seed/kline_daily/date=2026-02-10/part.parquet": {
+      "rows": 20,
+      "bytes": 4085,
+      "sha256_16": "d853b072d409a4f8"
+    },
+    "seed/kline_daily/date=2026-02-11/part.parquet": {
+      "rows": 20,
+      "bytes": 4099,
+      "sha256_16": "87e5246d0dc7e856"
+    },
+    "seed/kline_daily/date=2026-02-12/part.parquet": {
+      "rows": 20,
+      "bytes": 4113,
+      "sha256_16": "c503fcdb7d03b110"
+    },
+    "seed/kline_daily/date=2026-02-13/part.parquet": {
+      "rows": 20,
+      "bytes": 4103,
+      "sha256_16": "0ff91fbb3eb4bc54"
+    },
+    "seed/kline_daily/date=2026-02-24/part.parquet": {
+      "rows": 20,
+      "bytes": 4084,
+      "sha256_16": "82194ecd1b08a27d"
+    },
+    "seed/kline_daily/date=2026-02-25/part.parquet": {
+      "rows": 20,
+      "bytes": 4098,
+      "sha256_16": "5ccd33deda012335"
+    },
+    "seed/kline_daily/date=2026-02-26/part.parquet": {
+      "rows": 19,
+      "bytes": 4026,
+      "sha256_16": "3f75793e6da4ce9a"
+    },
+    "seed/kline_daily/date=2026-02-27/part.parquet": {
+      "rows": 19,
+      "bytes": 4058,
+      "sha256_16": "8227407196a44af4"
+    },
+    "seed/kline_daily/date=2026-03-02/part.parquet": {
+      "rows": 19,
+      "bytes": 4070,
+      "sha256_16": "a0e34f9a250ca006"
+    },
+    "seed/kline_daily/date=2026-03-03/part.parquet": {
+      "rows": 19,
+      "bytes": 4072,
+      "sha256_16": "d1947d73b2dc1b0c"
+    },
+    "seed/kline_daily/date=2026-03-04/part.parquet": {
+      "rows": 19,
+      "bytes": 4046,
+      "sha256_16": "78f6ece1449cb307"
+    },
+    "seed/kline_daily/date=2026-03-05/part.parquet": {
+      "rows": 19,
+      "bytes": 4049,
+      "sha256_16": "82bfe5cf79af43cd"
+    },
+    "seed/kline_daily/date=2026-03-06/part.parquet": {
+      "rows": 19,
+      "bytes": 4061,
+      "sha256_16": "4e088022447e19a2"
+    },
+    "seed/kline_daily/date=2026-03-09/part.parquet": {
+      "rows": 19,
+      "bytes": 4043,
+      "sha256_16": "77e8118c5dfb1b5d"
+    },
+    "seed/kline_daily/date=2026-03-10/part.parquet": {
+      "rows": 19,
+      "bytes": 4046,
+      "sha256_16": "b8a1c5618143d943"
+    },
+    "seed/kline_daily/date=2026-03-11/part.parquet": {
+      "rows": 19,
+      "bytes": 4059,
+      "sha256_16": "343447b1b79fdbae"
+    },
+    "seed/kline_daily/date=2026-03-12/part.parquet": {
+      "rows": 19,
+      "bytes": 4053,
+      "sha256_16": "603710720a4820d1"
+    },
+    "seed/kline_daily/date=2026-03-13/part.parquet": {
+      "rows": 19,
+      "bytes": 4071,
+      "sha256_16": "af06dd285e9181e1"
+    },
+    "seed/kline_daily/date=2026-03-16/part.parquet": {
+      "rows": 19,
+      "bytes": 4053,
+      "sha256_16": "78aeb2aaaad6978e"
+    },
+    "seed/kline_daily/date=2026-03-17/part.parquet": {
+      "rows": 19,
+      "bytes": 4059,
+      "sha256_16": "13d1ea213ab2910b"
+    },
+    "seed/kline_daily/date=2026-03-18/part.parquet": {
+      "rows": 19,
+      "bytes": 4055,
+      "sha256_16": "d71b00608b737d55"
+    },
+    "seed/kline_daily/date=2026-03-19/part.parquet": {
+      "rows": 19,
+      "bytes": 4044,
+      "sha256_16": "298cd0faa4473589"
+    },
+    "seed/kline_daily/date=2026-03-20/part.parquet": {
+      "rows": 19,
+      "bytes": 4065,
+      "sha256_16": "c7da6597448567af"
+    },
+    "seed/kline_daily/date=2026-03-23/part.parquet": {
+      "rows": 19,
+      "bytes": 4080,
+      "sha256_16": "71a6442488076d43"
+    },
+    "seed/kline_daily/date=2026-03-24/part.parquet": {
+      "rows": 19,
+      "bytes": 4056,
+      "sha256_16": "d4b1603fa0f9b83e"
+    },
+    "seed/kline_daily/date=2026-03-25/part.parquet": {
+      "rows": 19,
+      "bytes": 4056,
+      "sha256_16": "a6e3bac5fbe8f379"
+    },
+    "seed/kline_daily/date=2026-03-26/part.parquet": {
+      "rows": 19,
+      "bytes": 4058,
+      "sha256_16": "7834c725ed7d89b4"
+    },
+    "seed/kline_daily/date=2026-03-27/part.parquet": {
+      "rows": 19,
+      "bytes": 4044,
+      "sha256_16": "ec3d30b6b430d3c2"
+    },
+    "seed/kline_daily/date=2026-03-30/part.parquet": {
+      "rows": 19,
+      "bytes": 4052,
+      "sha256_16": "8e2ed8f2e2591bad"
+    },
+    "seed/kline_daily/date=2026-03-31/part.parquet": {
+      "rows": 19,
+      "bytes": 4067,
+      "sha256_16": "511c730e7262bdbd"
+    },
+    "seed/kline_daily/date=2026-04-01/part.parquet": {
+      "rows": 19,
+      "bytes": 4068,
+      "sha256_16": "da3cc6ac1236c368"
+    },
+    "seed/kline_daily/date=2026-04-02/part.parquet": {
+      "rows": 19,
+      "bytes": 4029,
+      "sha256_16": "3231e2314edcf8fc"
+    },
+    "seed/kline_daily/date=2026-04-03/part.parquet": {
+      "rows": 19,
+      "bytes": 4069,
+      "sha256_16": "ebbe03326e878263"
+    },
+    "seed/kline_daily/date=2026-04-07/part.parquet": {
+      "rows": 19,
+      "bytes": 4051,
+      "sha256_16": "a7a009bf6ec6a460"
+    },
+    "seed/kline_daily/date=2026-04-08/part.parquet": {
+      "rows": 19,
+      "bytes": 4045,
+      "sha256_16": "2f3a1aeff2f24c6b"
+    },
+    "seed/kline_daily/date=2026-04-09/part.parquet": {
+      "rows": 19,
+      "bytes": 4052,
+      "sha256_16": "b223a3ec2acd439f"
+    },
+    "seed/kline_daily/date=2026-04-10/part.parquet": {
+      "rows": 19,
+      "bytes": 4075,
+      "sha256_16": "edb83fd527bea233"
+    },
+    "seed/kline_daily/date=2026-04-13/part.parquet": {
+      "rows": 19,
+      "bytes": 4046,
+      "sha256_16": "e11c801a996082da"
+    },
+    "seed/kline_daily/date=2026-04-14/part.parquet": {
+      "rows": 19,
+      "bytes": 4061,
+      "sha256_16": "bbbca328bbde6dbe"
+    },
+    "seed/kline_daily/date=2026-04-15/part.parquet": {
+      "rows": 19,
+      "bytes": 4064,
+      "sha256_16": "7f8cdb236eeb2d2e"
+    },
+    "seed/kline_daily/date=2026-04-16/part.parquet": {
+      "rows": 19,
+      "bytes": 4067,
+      "sha256_16": "52f98a7d40e117d0"
+    },
+    "seed/kline_daily/date=2026-04-17/part.parquet": {
+      "rows": 19,
+      "bytes": 4067,
+      "sha256_16": "3d32facdd18bd521"
+    },
+    "seed/kline_daily/date=2026-04-20/part.parquet": {
+      "rows": 19,
+      "bytes": 4043,
+      "sha256_16": "ce73001b84ccbaf4"
+    },
+    "seed/kline_daily/date=2026-04-21/part.parquet": {
+      "rows": 18,
+      "bytes": 4001,
+      "sha256_16": "8d95ceb168f5b49b"
+    },
+    "seed/kline_daily/date=2026-04-22/part.parquet": {
+      "rows": 17,
+      "bytes": 3976,
+      "sha256_16": "fe1c0aa20e21c922"
+    },
+    "seed/kline_daily/date=2026-04-23/part.parquet": {
+      "rows": 18,
+      "bytes": 4001,
+      "sha256_16": "76a297acc87e0841"
+    },
+    "seed/kline_daily/date=2026-04-24/part.parquet": {
+      "rows": 18,
+      "bytes": 4003,
+      "sha256_16": "cc1f228ba1a66ada"
+    },
+    "seed/kline_daily/date=2026-04-27/part.parquet": {
+      "rows": 20,
+      "bytes": 4102,
+      "sha256_16": "276087c2f15ef9d3"
+    },
+    "seed/kline_daily/date=2026-04-28/part.parquet": {
+      "rows": 20,
+      "bytes": 4087,
+      "sha256_16": "c6d5c23f049aebd1"
+    },
+    "seed/kline_daily/date=2026-04-29/part.parquet": {
+      "rows": 20,
+      "bytes": 4105,
+      "sha256_16": "251bda53e563fe5d"
+    },
+    "seed/kline_daily/date=2026-04-30/part.parquet": {
+      "rows": 19,
+      "bytes": 4058,
+      "sha256_16": "f787c2a3261d48fe"
+    },
+    "seed/kline_daily/date=2026-05-06/part.parquet": {
+      "rows": 19,
+      "bytes": 4043,
+      "sha256_16": "718cf342cced2d18"
+    },
+    "seed/kline_daily/date=2026-05-07/part.parquet": {
+      "rows": 19,
+      "bytes": 4039,
+      "sha256_16": "fe5bf7d1b05e0918"
+    },
+    "seed/kline_daily/date=2026-05-08/part.parquet": {
+      "rows": 19,
+      "bytes": 4067,
+      "sha256_16": "26729b29834f0deb"
+    },
+    "seed/kline_daily/date=2026-05-11/part.parquet": {
+      "rows": 19,
+      "bytes": 4055,
+      "sha256_16": "84530e0e5e5b91d5"
+    },
+    "seed/kline_daily/date=2026-05-12/part.parquet": {
+      "rows": 19,
+      "bytes": 4070,
+      "sha256_16": "013c2c9484b951ca"
+    },
+    "seed/kline_daily/date=2026-05-13/part.parquet": {
+      "rows": 19,
+      "bytes": 4050,
+      "sha256_16": "e19763177e910af1"
+    },
+    "seed/kline_daily/date=2026-05-14/part.parquet": {
+      "rows": 19,
+      "bytes": 4045,
+      "sha256_16": "0754a1f6258b363b"
+    },
+    "seed/kline_daily/date=2026-05-15/part.parquet": {
+      "rows": 19,
+      "bytes": 4059,
+      "sha256_16": "e34fe657e61dc872"
+    },
+    "seed/kline_daily/date=2026-05-18/part.parquet": {
+      "rows": 19,
+      "bytes": 4048,
+      "sha256_16": "86c7b54d220d2229"
+    },
+    "seed/kline_daily/date=2026-05-19/part.parquet": {
+      "rows": 19,
+      "bytes": 4048,
+      "sha256_16": "2178fb712c03ff64"
+    },
+    "seed/kline_daily/date=2026-05-20/part.parquet": {
+      "rows": 19,
+      "bytes": 4060,
+      "sha256_16": "3dcafde159fdd327"
+    },
+    "seed/kline_daily/date=2026-05-21/part.parquet": {
+      "rows": 19,
+      "bytes": 4071,
+      "sha256_16": "184f71cff42ba1c3"
+    },
+    "seed/kline_daily/date=2026-05-22/part.parquet": {
+      "rows": 19,
+      "bytes": 4052,
+      "sha256_16": "c46b3d396f435d98"
+    },
+    "seed/kline_daily/date=2026-05-25/part.parquet": {
+      "rows": 19,
+      "bytes": 4048,
+      "sha256_16": "c34a99ca1cd4e100"
+    },
+    "seed/kline_daily/date=2026-05-26/part.parquet": {
+      "rows": 19,
+      "bytes": 4055,
+      "sha256_16": "0e8561d3fc8c7f59"
+    },
+    "seed/kline_daily/date=2026-05-27/part.parquet": {
+      "rows": 19,
+      "bytes": 4060,
+      "sha256_16": "994b5ff9d5b80f99"
+    },
+    "seed/kline_daily/date=2026-05-28/part.parquet": {
+      "rows": 18,
+      "bytes": 4014,
+      "sha256_16": "9056ffc023b27ff1"
+    },
+    "seed/kline_daily/date=2026-05-29/part.parquet": {
+      "rows": 18,
+      "bytes": 4002,
+      "sha256_16": "2cbdc1669b107c35"
+    },
+    "seed/kline_daily/date=2026-06-01/part.parquet": {
+      "rows": 18,
+      "bytes": 4016,
+      "sha256_16": "75f3948b96fe1f64"
+    },
+    "seed/kline_daily/date=2026-06-02/part.parquet": {
+      "rows": 18,
+      "bytes": 3982,
+      "sha256_16": "2d1046df8aaa4b63"
+    },
+    "seed/kline_daily/date=2026-06-03/part.parquet": {
+      "rows": 18,
+      "bytes": 4016,
+      "sha256_16": "1eed7d90a998652f"
+    },
+    "seed/kline_daily/date=2026-06-04/part.parquet": {
+      "rows": 18,
+      "bytes": 4033,
+      "sha256_16": "3e36390eba8c243f"
+    },
+    "seed/kline_daily/date=2026-06-05/part.parquet": {
+      "rows": 18,
+      "bytes": 4036,
+      "sha256_16": "31c897bee8b0c167"
+    },
+    "seed/kline_daily/date=2026-06-08/part.parquet": {
+      "rows": 18,
+      "bytes": 3996,
+      "sha256_16": "952c300e581c9d34"
+    },
+    "seed/kline_daily/date=2026-06-09/part.parquet": {
+      "rows": 18,
+      "bytes": 4016,
+      "sha256_16": "ec3a5bd1875270eb"
+    },
+    "seed/kline_daily/date=2026-06-10/part.parquet": {
+      "rows": 18,
+      "bytes": 4010,
+      "sha256_16": "44a67089365d31c7"
+    },
+    "seed/kline_daily/date=2026-06-11/part.parquet": {
+      "rows": 18,
+      "bytes": 4022,
+      "sha256_16": "dfff3a7f31153822"
+    },
+    "seed/kline_daily/date=2026-06-12/part.parquet": {
+      "rows": 18,
+      "bytes": 4029,
+      "sha256_16": "35f92b6c232ed9ab"
+    },
+    "seed/kline_daily/date=2026-06-15/part.parquet": {
+      "rows": 18,
+      "bytes": 4017,
+      "sha256_16": "32f383e5969b3dc7"
+    },
+    "seed/kline_daily/date=2026-06-16/part.parquet": {
+      "rows": 18,
+      "bytes": 4013,
+      "sha256_16": "2a57a53727cf9d0d"
+    },
+    "seed/kline_daily/date=2026-06-17/part.parquet": {
+      "rows": 18,
+      "bytes": 4005,
+      "sha256_16": "f7696be9e661ba91"
+    },
+    "seed/kline_daily/date=2026-06-18/part.parquet": {
+      "rows": 18,
+      "bytes": 4018,
+      "sha256_16": "0a8203cab4e4c87f"
+    },
+    "seed/kline_daily/date=2026-06-22/part.parquet": {
+      "rows": 18,
+      "bytes": 4015,
+      "sha256_16": "92182c3989ab33ed"
+    },
+    "seed/kline_daily/date=2026-06-23/part.parquet": {
+      "rows": 18,
+      "bytes": 4019,
+      "sha256_16": "caeeb93225815d51"
+    },
+    "seed/kline_daily/date=2026-06-24/part.parquet": {
+      "rows": 18,
+      "bytes": 4016,
+      "sha256_16": "74947c2b7a6dfe3c"
+    },
+    "seed/kline_daily/date=2026-06-25/part.parquet": {
+      "rows": 18,
+      "bytes": 4009,
+      "sha256_16": "a7950223ebf18751"
+    },
+    "seed/kline_daily/date=2026-06-26/part.parquet": {
+      "rows": 18,
+      "bytes": 4014,
+      "sha256_16": "47d1a12943f8a85c"
+    },
+    "seed/kline_daily/date=2026-06-29/part.parquet": {
+      "rows": 19,
+      "bytes": 4055,
+      "sha256_16": "5e8cef2551d0f66b"
+    },
+    "seed/kline_daily/date=2026-06-30/part.parquet": {
+      "rows": 19,
+      "bytes": 4041,
+      "sha256_16": "0d6336e82b8f573e"
+    },
+    "seed/kline_daily/date=2026-07-01/part.parquet": {
+      "rows": 19,
+      "bytes": 4068,
+      "sha256_16": "5a27e682d3042a80"
+    },
+    "seed/kline_daily/date=2026-07-02/part.parquet": {
+      "rows": 19,
+      "bytes": 4049,
+      "sha256_16": "5a29272d24e7f7f3"
+    },
+    "seed/kline_daily/date=2026-07-03/part.parquet": {
+      "rows": 19,
+      "bytes": 4069,
+      "sha256_16": "8c46f09809549dd2"
+    },
+    "seed/kline_daily/date=2026-07-06/part.parquet": {
+      "rows": 19,
+      "bytes": 4054,
+      "sha256_16": "0e62ee49a2d39877"
+    },
+    "seed/kline_daily/date=2026-07-07/part.parquet": {
+      "rows": 20,
+      "bytes": 4105,
+      "sha256_16": "ba49889c2be57e6d"
+    },
+    "seed/kline_daily/date=2026-07-08/part.parquet": {
+      "rows": 20,
+      "bytes": 4099,
+      "sha256_16": "ba4622908abb1e4a"
+    },
+    "seed/kline_daily/date=2026-07-09/part.parquet": {
+      "rows": 20,
+      "bytes": 4093,
+      "sha256_16": "32e98a6a08f6a43e"
+    },
+    "seed/kline_daily/date=2026-07-10/part.parquet": {
+      "rows": 20,
+      "bytes": 4109,
+      "sha256_16": "d1eac2d8a9d4de4e"
+    },
+    "seed/kline_daily/date=2026-07-13/part.parquet": {
+      "rows": 20,
+      "bytes": 4098,
+      "sha256_16": "6f77288d0d6afec5"
+    },
+    "seed/kline_daily/date=2026-07-14/part.parquet": {
+      "rows": 20,
+      "bytes": 4103,
+      "sha256_16": "0316f4b752f39a2d"
+    },
+    "seed/kline_daily/date=2026-07-15/part.parquet": {
+      "rows": 20,
+      "bytes": 4091,
+      "sha256_16": "645762b88d26affd"
+    },
+    "seed/kline_daily/date=2026-07-16/part.parquet": {
+      "rows": 20,
+      "bytes": 4112,
+      "sha256_16": "a9a13b4036454b76"
+    },
+    "seed/kline_daily/date=2026-07-17/part.parquet": {
+      "rows": 20,
+      "bytes": 4083,
+      "sha256_16": "c815628d8ba8944a"
+    },
+    "seed/kline_daily/date=2026-07-20/part.parquet": {
+      "rows": 20,
+      "bytes": 4093,
+      "sha256_16": "108e99cc11ff965c"
+    },
+    "seed/kline_daily/date=2026-07-21/part.parquet": {
+      "rows": 20,
+      "bytes": 4117,
+      "sha256_16": "0c3963d00594d78f"
+    },
+    "seed/kline_daily/date=2026-07-22/part.parquet": {
+      "rows": 20,
+      "bytes": 4114,
+      "sha256_16": "703e2ff25fa21af6"
+    },
+    "seed/kline_daily/date=2026-07-23/part.parquet": {
+      "rows": 20,
+      "bytes": 4112,
+      "sha256_16": "6970ff2f55652713"
+    },
+    "seed/kline_daily/date=2026-07-24/part.parquet": {
+      "rows": 20,
+      "bytes": 4108,
+      "sha256_16": "b7dcbc5232b01acb"
+    },
+    "seed/kline_daily/date=2026-07-27/part.parquet": {
+      "rows": 20,
+      "bytes": 4117,
+      "sha256_16": "529eaf4686ea047b"
+    },
+    "seed/kline_daily/date=2026-07-28/part.parquet": {
+      "rows": 20,
+      "bytes": 4101,
+      "sha256_16": "912c1e7c0ca50cfe"
+    },
+    "seed/kline_daily/date=2026-07-29/part.parquet": {
+      "rows": 20,
+      "bytes": 4108,
+      "sha256_16": "61fb802a76f2c3c0"
+    },
+    "seed/kline_daily/date=2026-07-30/part.parquet": {
+      "rows": 20,
+      "bytes": 4086,
+      "sha256_16": "9e26569df2ffcd86"
+    },
+    "seed/kline_daily/date=2026-07-31/part.parquet": {
+      "rows": 20,
+      "bytes": 4129,
+      "sha256_16": "2fa50078bb1cad71"
+    },
+    "seed/kline_daily/date=2026-08-03/part.parquet": {
+      "rows": 20,
+      "bytes": 4089,
+      "sha256_16": "80a1efe9401f13b6"
+    },
+    "seed/kline_daily/date=2026-08-04/part.parquet": {
+      "rows": 20,
+      "bytes": 4112,
+      "sha256_16": "4dcb0a7ae74ddbe2"
+    },
+    "seed/kline_daily/date=2026-08-05/part.parquet": {
+      "rows": 20,
+      "bytes": 4094,
+      "sha256_16": "ac64b1ad49030ca6"
+    },
+    "seed/kline_daily/date=2026-08-06/part.parquet": {
+      "rows": 20,
+      "bytes": 4079,
+      "sha256_16": "218300c6d7ad3f05"
+    },
+    "seed/kline_daily/date=2026-08-07/part.parquet": {
+      "rows": 20,
+      "bytes": 4110,
+      "sha256_16": "8acd0c7d43751791"
+    },
+    "seed/kline_daily/date=2026-08-10/part.parquet": {
+      "rows": 20,
+      "bytes": 4115,
+      "sha256_16": "6888a8ff1f77a6a5"
+    },
+    "seed/kline_daily/date=2026-08-11/part.parquet": {
+      "rows": 20,
+      "bytes": 4092,
+      "sha256_16": "0fd51c1407952df1"
+    },
+    "seed/kline_daily/date=2026-08-12/part.parquet": {
+      "rows": 20,
+      "bytes": 4097,
+      "sha256_16": "0177da92643788aa"
+    },
+    "seed/kline_daily/date=2026-08-13/part.parquet": {
+      "rows": 20,
+      "bytes": 4095,
+      "sha256_16": "7b03bd53c86e6f59"
+    },
+    "seed/kline_daily/date=2026-08-14/part.parquet": {
+      "rows": 20,
+      "bytes": 4097,
+      "sha256_16": "f36bfa5defe818cd"
+    },
+    "seed/kline_daily/date=2026-08-17/part.parquet": {
+      "rows": 20,
+      "bytes": 4093,
+      "sha256_16": "de21f153789e9a3b"
+    },
+    "seed/kline_daily/date=2026-08-18/part.parquet": {
+      "rows": 20,
+      "bytes": 4095,
+      "sha256_16": "cc311856a9365d90"
+    },
+    "seed/kline_daily/date=2026-08-19/part.parquet": {
+      "rows": 20,
+      "bytes": 4108,
+      "sha256_16": "52d8c2fe95148464"
+    },
+    "seed/kline_daily/date=2026-08-20/part.parquet": {
+      "rows": 20,
+      "bytes": 4098,
+      "sha256_16": "2a62853f4283acde"
+    },
+    "seed/kline_daily/date=2026-08-21/part.parquet": {
+      "rows": 20,
+      "bytes": 4102,
+      "sha256_16": "b89adb3059a43f2c"
+    },
+    "seed/kline_daily/date=2026-08-24/part.parquet": {
+      "rows": 20,
+      "bytes": 4100,
+      "sha256_16": "21bada3a0baf24d1"
+    },
+    "seed/kline_daily/date=2026-08-25/part.parquet": {
+      "rows": 20,
+      "bytes": 4096,
+      "sha256_16": "7f53b1e4c6ddbcd1"
+    },
+    "seed/kline_daily/date=2026-08-26/part.parquet": {
+      "rows": 20,
+      "bytes": 4110,
+      "sha256_16": "923d11a8c7fc64e7"
+    },
+    "seed/kline_daily/date=2026-08-27/part.parquet": {
+      "rows": 20,
+      "bytes": 4091,
+      "sha256_16": "0c83609d76d254a3"
+    },
+    "seed/kline_daily/date=2026-08-28/part.parquet": {
+      "rows": 20,
+      "bytes": 4107,
+      "sha256_16": "4d3516561fd4a106"
+    },
+    "seed/kline_daily/date=2026-08-31/part.parquet": {
+      "rows": 20,
+      "bytes": 4099,
+      "sha256_16": "037c7c469ff6eea2"
+    },
+    "seed/kline_daily/date=2026-09-01/part.parquet": {
+      "rows": 20,
+      "bytes": 4098,
+      "sha256_16": "7feb85f9f905a87a"
+    },
+    "seed/kline_daily/date=2026-09-02/part.parquet": {
+      "rows": 20,
+      "bytes": 4111,
+      "sha256_16": "0309cf3666ea5bd6"
+    },
+    "seed/kline_daily/date=2026-09-03/part.parquet": {
+      "rows": 20,
+      "bytes": 4094,
+      "sha256_16": "847bdb635c7fbd18"
+    },
+    "seed/kline_daily/date=2026-09-04/part.parquet": {
+      "rows": 20,
+      "bytes": 4101,
+      "sha256_16": "93241d1f5c826900"
+    }
+  }
+}
