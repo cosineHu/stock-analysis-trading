@@ -1,9 +1,10 @@
 package com.cosine.stock.testfix;
 
+import com.cosine.stock.domain.indicator.LimitStreak;
+import com.cosine.stock.domain.indicator.LimitStreakCalculator;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
-import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -18,20 +19,16 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 票01 实逻辑 golden：M1 涨跌停口径（PriceLimits）重推导 TSP enriched 的
+ * 票01 实逻辑 golden：M1 涨跌停口径重推导 TSP enriched 的
  * consecutive_limit_ups / consecutive_limit_downs 两列。
  *
- * <p>推导口径 = TSP pipeline.compute_limit_signals 的读取侧镜像
- * （external/tick-stock-panel/backend/app/indicators/pipeline.py，baseline e9359c4fa77e）：
- * <ul>
- *   <li>昨参考价：复权比（close/raw_close）相对前日变化 &gt; 1e-6 即除权日，
- *       用「前复权昨收」，否则原始昨收（交易所涨跌停基准价，避免复权浮点噪声）；</li>
- *   <li>生效涨跌幅：PriceLimits.priceLimitPct（主板 10% / 创业板+科创板 20% / 北交所 30%，
- *       主板 ST 在 2026-07-06 前为 5% 历史口径）；ST 标记取 instruments 当前名称回溯
- *       全历史——与 TSP 以 instruments 快照名称回溯的近似同口径；</li>
- *   <li>触板判定：raw_close ≥ 涨停价 − 0.005（或 ≤ 跌停价 + 0.005），首行无昨收不计；</li>
- *   <li>连板计数：触板日 +1，未触板清零（cum_sum 分组技巧的标量等价形式）。</li>
- * </ul>
+ * <p>推导逻辑自票 M2-02 上收为 domain 纯类
+ * {@link LimitStreakCalculator}（口径 = TSP pipeline.compute_limit_signals
+ * 读取侧镜像：除权日参考价切换、±0.005 触板容差、主板 ST 5% 历史口径——
+ * 详见该类 javadoc；external/tick-stock-panel/backend/app/indicators/pipeline.py，
+ * baseline e9359c4fa77e）。本测试只保留 golden 编排：
+ * seed 原始日K + adj_factor + instruments 名称（ST 标记）→ 逐 symbol 推导 →
+ * 与 TSP 落盘列比对。
  *
  * <p><b>窗口头部继承段</b>：TSP 的计数状态自标的全历史推进，窗口首行的连板可能继承
  * 窗口前的进行中连板段，无法由窗口内数据推导——每标的自期望列首个 0 值行起才参与比对
@@ -39,10 +36,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 种子含 ST 5% 连板（*ST中迪 22 天）、非 ST 14/16 天连板、北交所 30% 口径。
  */
 class ConsecutiveLimitUpGoldenTest {
-
-    /** TSP compute_limit_signals 的触板容差与除权比变化阈值。 */
-    private static final double TOUCH_TOLERANCE = 0.005;
-    private static final double ADJ_RATIO_CHANGE_EPS = 1e-6;
 
     static GoldenTable expected;
     static List<KlineRow> rawRows;
@@ -75,38 +68,13 @@ class ConsecutiveLimitUpGoldenTest {
             String symbol = e.getKey();
             List<KlineRow> rows = e.getValue();   // seedKline 已按 date 升序
             boolean isSt = PriceLimits.isRiskWarningName(names.get(symbol));
-            List<AdjustmentFactor> symFactors =
-                    factorsBySymbol.getOrDefault(symbol, List.of());
+            List<LimitStreak> streaks = LimitStreakCalculator.streaks(
+                    rows, factorsBySymbol.getOrDefault(symbol, List.of()), isSt);
 
-            int upStreak = 0;
-            int downStreak = 0;
             boolean upComparable = false;
             boolean downComparable = false;
             for (int i = 0; i < rows.size(); i++) {
                 KlineRow row = rows.get(i);
-                boolean signalUp = false;
-                boolean signalDown = false;
-                if (i > 0) {
-                    KlineRow prev = rows.get(i - 1);
-                    double kToday = ForwardAdjustmentCalculator.forwardFactor(
-                            symFactors, row.date());
-                    double kPrev = ForwardAdjustmentCalculator.forwardFactor(
-                            symFactors, prev.date());
-                    // 除权日（复权比跳变）用前复权昨收作参考价，否则原始昨收
-                    double prevRef = Math.abs(kToday - kPrev) > ADJ_RATIO_CHANGE_EPS
-                            ? prev.close() * kPrev
-                            : prev.close();
-                    if (prevRef > 0 && row.close() > 0) {
-                        double pct = PriceLimits.priceLimitPct(symbol, row.date(), isSt);
-                        double limitUp = PriceLimits.limitPrice(prevRef, pct, true);
-                        double limitDown = PriceLimits.limitPrice(prevRef, pct, false);
-                        signalUp = row.close() >= limitUp - TOUCH_TOLERANCE;
-                        signalDown = row.close() <= limitDown + TOUCH_TOLERANCE;
-                    }
-                }
-                upStreak = signalUp ? upStreak + 1 : 0;
-                downStreak = signalDown ? downStreak + 1 : 0;
-
                 String key = Fixtures.key(symbol, row.date());
                 // 窗口头部继承段：自期望列首个 0 值行起可比（up/down 各自判定）
                 if (((Number) expected.value(key, "consecutive_limit_ups")).longValue() == 0) {
@@ -116,7 +84,8 @@ class ConsecutiveLimitUpGoldenTest {
                     downComparable = true;
                 }
                 if (upComparable && downComparable) {
-                    actual.row(key, symbol, row.date(), (long) upStreak, (long) downStreak);
+                    actual.row(key, symbol, row.date(),
+                            (long) streaks.get(i).ups(), (long) streaks.get(i).downs());
                     comparedKeys.add(key);
                 }
             }

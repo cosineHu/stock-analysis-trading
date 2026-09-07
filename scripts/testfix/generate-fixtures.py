@@ -1,27 +1,35 @@
 #!/usr/bin/env python3
-"""testfix golden 对拍 fixture 生成（M2 票01，spec §对拍体系 / INTEGRATION-PLAN §12.6）。
+"""testfix golden 对拍 fixture 生成（M2 票01/02，spec §对拍体系 / INTEGRATION-PLAN §12.6）。
 
-从真实 TSP 数据目录切片产出对拍 fixtures（期望值 = TSP Python 流水线的真实落盘产物）：
+从真实 TSP 数据目录切片产出对拍 fixtures：
 
     fixtures/
       seed/kline_daily/date=YYYY-MM-DD/part.parquet   原始日K切片（8 列，未复权）
       seed/adj_factor/all.parquet                     种子标的全历史复权因子
       seed/instruments/instruments.parquet            种子标的名称/涨跌停价/股本切片
       expected/kline_daily_enriched/date=…/part.parquet  TSP compute_enriched 落盘 15 列切片
+      expected/indicators/part.parquet                计算态指标列（票02 起趋势/基础族，
+                                                       vendored compute_enriched 真跑产出）
       manifest.json                                   种子构成/窗口/校验结果/文件清单
 
 期望产物来源说明（决策记录）：
-  TSP `compute_enriched` 直接调用的依赖链（polars + pydantic-settings 等）不在本仓库
-  Python 基线环境内；而 kline_daily_enriched 分区本身就是 vendored TSP 流水线
-  （external/tick-stock-panel/backend/app/indicators/pipeline.py）的真实落盘输出，
-  以其锁定版本依赖计算——比本机临时装 polars 重算更忠实。故默认「切片真实产物」，
-  `--cross-check` 在具备 polars 环境时额外调用 vendored compute_enriched 复核。
+  - 15 列基础列：TSP kline_daily_enriched 分区本身就是 vendored TSP 流水线
+    （external/tick-stock-panel/backend/app/indicators/pipeline.py）的真实落盘输出，
+    以其锁定版本依赖计算——切片真实产物比本机临时环境重算更忠实。
+  - 计算态指标列（ma5…/vol_*/change_pct 等，不落盘）：必须真跑 vendored
+    compute_enriched（seed kline + adj_factor 输入）生成；并交叉复核其重算的
+    15 列基础列与真实落盘切片逐值一致（键集/直通列/前复权），确保
+    「重算语义 == 落盘语义」。冷启动口径：TSP 源数据 kline_daily 恰好始于
+    种子窗口首日（2025-09-08），窗口头部 null（maN 窗口未满等）本身是 golden
+    的一部分（票02 决策；窗口首行连板计数均为 0 佐证落盘同为冷启动计算）。
 
 用法：
-    python scripts/testfix/generate-fixtures.py [--tsp-data DIR] [--cross-check]
+    python scripts/testfix/generate-fixtures.py [--tsp-data DIR]     # 全量再生成
+    python scripts/testfix/generate-fixtures.py --indicators-only    # 只（重）算指标期望，
+                                                                     # 不动票01 既有切片
 
-仅依赖 pyarrow（--cross-check 额外需要 polars/pydantic-settings，缺失时自动跳过）。
-生成步骤是显式动作（CI 不执行 Python，只跑已入库 fixture 的 Java 比对）；
+依赖：pyarrow + polars + pydantic-settings（vendored pipeline 的依赖链；
+生成步骤是显式动作，CI 不执行 Python，只跑已入库 fixture 的 Java 比对）。
 上游 checkpoint 掐进或口径变更时重新生成并提交（见 backend/testfix/README.md）。
 """
 
@@ -31,6 +39,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import shutil
 import sys
 from datetime import date as Date
@@ -79,6 +88,11 @@ KLINE_COLS = ["symbol", "date", "open", "high", "low", "close", "volume", "amoun
 ENRICHED_COLS = ["symbol", "date", "open", "high", "low", "close", "volume", "amount",
                  "raw_close", "raw_high", "raw_low", "turnover_rate",
                  "consecutive_limit_ups", "consecutive_limit_downs", "quote_ts"]
+
+# 计算态指标期望列（票02：趋势/基础族；pipeline.compute_indicators 产出、不落盘）。
+INDICATOR_COLS = ["symbol", "date", "ma5", "ma10", "ma20", "ma30", "ma60",
+                  "vol_ma5", "vol_ratio_5d", "change_pct"]
+EXPECTED_INDICATORS_REL = "expected/indicators/part.parquet"
 
 # 与 Java 侧 testfix 口径一致的复核阈值（相对容差，spec Testing Decisions）。
 REL_TOL = 1e-9
@@ -200,20 +214,69 @@ def verify_slices(kline, enriched, adj, inst) -> list[str]:
     return problems
 
 
-def cross_check_with_vendored_pipeline(seed_kline_table: pa.Table) -> str:
-    """可选：在具备 polars 的环境中直接调用 vendored compute_enriched 复核期望产物。"""
-    try:
-        sys.path.insert(0, str(VENDORED_BACKEND))
-        import polars as pl  # noqa: F401  (缺失即跳过)
-        from app.indicators.pipeline import compute_enriched
-    except Exception as e:  # pragma: no cover - 环境缺失属预期路径
-        return f"skipped ({type(e).__name__}: {e})"
+def generate_indicator_expectations(kline: pa.Table, adj: pa.Table,
+                                    enriched: pa.Table) -> tuple[pa.Table, list[str], dict]:
+    """真跑 vendored compute_enriched 产出计算态指标期望（票02 趋势/基础族）。
 
-    raw = pl.from_arrow(seed_kline_table.select(KLINE_COLS))
-    out = compute_enriched(raw).sort(["symbol", "date"])
-    print("    cross-check: compute_enriched 产出", out.height, "行,",
-          len(out.columns), "列（详比对随 Java golden 测试落地）")
-    return f"ok ({out.height} rows, {len(out.columns)} cols)"
+    - 输入 = seed kline 切片（未复权 8 列）+ seed adj_factor（与 Java 侧完全同一份）；
+    - instruments 不传：涨跌停信号/换手率不在本族期望列内；
+    - 冷启动口径：源数据无窗口前历史，窗口头部 null（窗口未满）本身是 golden 一部分；
+    - 交叉复核：重算出的 15 列基础列（前复权 OHLC + 直通列）必须与真实落盘切片
+      逐值一致，证明「重算语义 == 落盘语义」——期望指标列由此同一语义产出。
+
+    返回 (arrow 期望表, 问题列表, 元数据)。
+    """
+    sys.path.insert(0, str(VENDORED_BACKEND))
+    # vendored app.config（pydantic-settings）需要 DATA_DIR 环境变量；指向 vendored
+    # 工程的 data 目录（指标期望生成不读其数据，仅满足导入链）。
+    os.environ.setdefault("DATA_DIR", str(VENDORED_BACKEND.parent / "data"))
+    import polars as pl
+    from app.indicators.pipeline import compute_enriched
+
+    raw = pl.from_arrow(kline.select(KLINE_COLS))
+    factors = pl.from_arrow(adj.select(["symbol", "trade_date", "ex_factor"]))
+    out = compute_enriched(raw, factors=factors).sort(["symbol", "date"])
+
+    problems = cross_check_recompute_vs_stored(out, enriched)
+
+    expected = out.select(INDICATOR_COLS).sort(["symbol", "date"])
+    meta = {
+        "rows": expected.height,
+        "columns": INDICATOR_COLS[2:],
+        "engine": f"vendored compute_enriched (polars {pl.__version__}), cold-start",
+    }
+    return expected.to_arrow(), problems, meta
+
+
+def cross_check_recompute_vs_stored(recomputed: "pl.DataFrame", enriched: pa.Table) -> list[str]:
+    """重算的基础列 vs 真实落盘切片逐值复核（键集 / 直通列 / 前复权 OHLC）。"""
+    problems: list[str] = []
+    rec = recomputed.select(
+        ["symbol", "date", "open", "high", "low", "close", "volume", "amount",
+         "raw_close", "raw_high", "raw_low"]).to_dicts()
+    stored = {}
+    for r in enriched.select(["symbol", "date", "open", "high", "low", "close",
+                              "volume", "amount", "raw_close", "raw_high",
+                              "raw_low"]).to_pylist():
+        stored[(r["symbol"], r["date"])] = r
+    if len(rec) != len(stored):
+        problems.append(f"行数不一致: 重算 {len(rec)} vs 落盘 {len(stored)}")
+    max_rel = 0.0
+    for r in rec:
+        s = stored.get((r["symbol"], r["date"]))
+        if s is None:
+            problems.append(f"落盘缺失键 {r['symbol']} {r['date']}")
+            continue
+        for col in ("open", "high", "low", "close"):
+            ev, got = r[col], s[col]
+            if ev != got:
+                max_rel = max(max_rel, abs(got - ev) / max(abs(ev), abs(got), 1e-300))
+        for col in ("volume", "amount", "raw_close", "raw_high", "raw_low"):
+            if r[col] != s[col]:
+                problems.append(f"{r['symbol']} {r['date']}: {col} 重算 {r[col]} != 落盘 {s[col]}")
+    if max_rel > REL_TOL:
+        problems.append(f"前复权 OHLC 重算相对误差 {max_rel:.2e} > {REL_TOL}")
+    return problems
 
 
 def sha256(path: Path) -> str:
@@ -224,14 +287,71 @@ def sha256(path: Path) -> str:
     return h.hexdigest()[:16]
 
 
+def write_expected_indicators(expected: pa.Table) -> dict:
+    """落盘 expected/indicators/part.parquet，返回文件清单条目。"""
+    path = OUT_DIR / EXPECTED_INDICATORS_REL
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(expected, path)
+    return {"rows": expected.num_rows, "bytes": path.stat().st_size,
+            "sha256_16": sha256(path)}
+
+
+def load_fixture_tables() -> tuple[pa.Table, pa.Table, pa.Table]:
+    """从已入库 fixtures 读取 seed kline / 真实落盘 enriched / 因子（--indicators-only 用）。"""
+    hive = ds.partitioning(pa.schema([pa.field("date", pa.date32())]), flavor="hive")
+    kline = ds.dataset(OUT_DIR / "seed" / "kline_daily", format="parquet",
+                       partitioning=hive).to_table().select(KLINE_COLS)
+    enriched = ds.dataset(OUT_DIR / "expected" / "kline_daily_enriched", format="parquet",
+                          partitioning=hive).to_table().select(ENRICHED_COLS)
+    adj = pq.read_table(OUT_DIR / "seed" / "adj_factor" / "all.parquet")
+    return kline, enriched, adj
+
+
+def regenerate_indicators_only() -> int:
+    """--indicators-only：只（重）算指标期望，输入=已入库 fixtures，不动票01 切片。"""
+    manifest_path = OUT_DIR / "manifest.json"
+    if not manifest_path.exists():
+        print("manifest.json 不存在——先跑全量生成", file=sys.stderr)
+        return 1
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    kline, enriched, adj = load_fixture_tables()
+    print(f"输入（已入库 fixtures）：kline {kline.num_rows} 行 / enriched {enriched.num_rows} 行"
+          f" / 因子 {adj.num_rows} 行")
+    print("真跑 vendored compute_enriched 生成指标期望（趋势/基础族）…")
+    expected, problems, meta = generate_indicator_expectations(kline, adj, enriched)
+    if problems:
+        print("重算 vs 落盘复核失败——中止：", file=sys.stderr)
+        for p in problems[:20]:
+            print("  -", p, file=sys.stderr)
+        return 1
+    print("复核通过：重算基础列与真实落盘切片逐值一致（键集/直通列/前复权）")
+
+    entry = write_expected_indicators(expected)
+    manifest.setdefault("files", {})[EXPECTED_INDICATORS_REL] = entry
+    manifest["expected_indicators"] = {**meta,
+                                       "cross_check_vs_stored": "passed",
+                                       "source": ("vendored compute_enriched(seed kline + "
+                                                  "adj_factor) 真跑产出，见脚本 docstring 决策记录")}
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"写入 {EXPECTED_INDICATORS_REL}（{entry['rows']} 行）。"
+          "请 git add 整个 fixtures/ 目录并提交（显式动作）。")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tsp-data", type=Path, default=DEFAULT_TSP_DATA,
                     help="真实 TSP 数据目录（含 kline_daily/ kline_daily_enriched/ 等）")
-    ap.add_argument("--cross-check", action="store_true",
-                    help="尝试调用 vendored compute_enriched 复核（需 polars 环境）")
+    ap.add_argument("--indicators-only", action="store_true",
+                    help="只（重）算 expected/indicators 指标期望：输入读已入库 fixtures，"
+                         "不动票01 既有切片（需 polars 环境）")
     args = ap.parse_args()
+
+    if args.indicators_only:
+        return regenerate_indicators_only()
 
     print(f"读取 TSP 数据: {args.tsp_data}")
     kline_all, enriched_all, inst_all, adj_all = load_tables(args.tsp_data)
@@ -259,10 +379,14 @@ def main() -> int:
         return 1
     print("复核通过：键集/直通列/前复权/连板计数 全部一致")
 
-    cross_check = "not requested"
-    if args.cross_check:
-        print("cross-check（vendored compute_enriched）…")
-        cross_check = cross_check_with_vendored_pipeline(kline)
+    print("真跑 vendored compute_enriched 生成指标期望（趋势/基础族）…")
+    expected_ind, ind_problems, ind_meta = generate_indicator_expectations(kline, adj, enriched)
+    if ind_problems:
+        print("指标期望重算复核失败——中止：", file=sys.stderr)
+        for p in ind_problems[:20]:
+            print("  -", p, file=sys.stderr)
+        return 1
+    print("复核通过：重算基础列与真实落盘切片逐值一致（键集/直通列/前复权）")
 
     # ---- 落盘（先清空，避免残留旧分区）----
     if OUT_DIR.exists():
@@ -304,6 +428,10 @@ def main() -> int:
     files["seed/instruments/instruments.parquet"] = {"rows": inst_sorted.num_rows,
                                                      "bytes": inst_path.stat().st_size}
 
+    ind_entry = write_expected_indicators(expected_ind)
+    files[EXPECTED_INDICATORS_REL] = {"rows": ind_entry["rows"],
+                                      "bytes": ind_entry["bytes"]}
+
     for rel, meta in files.items():
         meta["sha256_16"] = sha256(OUT_DIR / rel)
 
@@ -320,7 +448,10 @@ def main() -> int:
         "verify": {"rel_tol": REL_TOL, "result": "passed",
                    "checks": ["key-set", "raw/volume/amount passthrough",
                               "forward-adjusted OHLC", "consecutive limit up/down"]},
-        "cross_check": cross_check,
+        "expected_indicators": {**ind_meta,
+                                "cross_check_vs_stored": "passed",
+                                "source": ("vendored compute_enriched(seed kline + adj_factor) "
+                                           "真跑产出，见脚本 docstring 决策记录")},
         "files": dict(sorted(files.items())),
     }
     (OUT_DIR / "manifest.json").write_text(

@@ -80,3 +80,58 @@ traces:
       差异：Python SDK 异步并发+SDK 内建重试 → Java 侧 WebClient 阻塞语义 +
       本地 fail-fast 限速（超限抛异常带 retryAt，不隐式等待）；none/free 档
       free-api 服务器切换留配置项（app.data.tickflow.base-url）。
+
+  - java_class: com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/indicators/pipeline.py
+      files: [backend/app/indicators/pipeline.py]   # compute_indicators（趋势/基础族段）+ filter_halt_days
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 02 号票（指标流水线·趋势与基础族）
+    notes: >
+      趋势/基础族逐列镜像（同文件 _apply_adj_factor 的前复权复用 M1 票14
+      ForwardAdjustmentCalculator，不复算）：ma5/10/20/30/60 = 复权 close 的
+      rolling_mean(N)（min_periods=N，窗口不足 null）；vol_ma5 = volume 的
+      rolling_mean(5)（含当日）；vol_ratio_5d = 今日量 / 前 5 日均量
+      （volume.shift(1).rolling_mean(5)，不含当日；分母 0 → inf → null）；
+      change_pct = 复权价 close/close.shift(1) − 1（首行 null）。全部浮点列
+      NaN/Inf → null（compute_all 落盘前清洗镜像）；null volume（未披露）污染
+      整个量窗（polars rolling null 语义，pyarrow 对拍核实）。停牌行过滤
+      （open=high=0 或 volume=amount=0）镜像 filter_halt_days，null=未披露不判停牌。
+      增量语义：TrendBasicIndicatorState 有界窗口缓冲（60 close + 5 volume + 前收），
+      append 与全量折叠共享同一窗口算术 → 逐位相等（随机序列 × 随机切分点不变量测试）。
+      对拍：testfix expected/indicators fixture = vendored compute_enriched 真跑产出
+      （冷启动口径，窗口头部 null 参与 golden）。
+
+  - java_class: com.cosine.stock.domain.indicator.LimitStreakCalculator
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/indicators/pipeline.py   # compute_limit_signals（连板计数段）
+      files: [backend/app/indicators/pipeline.py, backend/app/price_limits.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M2                  # 02 号票（自 testfix 票01 读取侧镜像上收为 domain 纯类）
+    notes: >
+      consecutive_limit_ups/downs：昨参考价在除权日（复权比日间变化 > 1e-6）切
+      「前复权昨收」，否则原始昨收；生效涨跌幅复用 M1 PriceLimits（含主板 ST
+      2026-07-06 前 5% 历史口径）；±0.005 触板容差 + 整数分半进位涨停价；
+      触板 +1 / 未触板清零（TSP cum_sum 分组技巧的标量等价）。差异（记录）：
+      不含 TSP instruments limit_up/limit_down 权威价覆盖（仅最新行情日 as_of 生效，
+      历史窗口本就走理论价；种子 golden 全窗通过=该边界未被打破）与 turnover_rate
+      （需当时流通股本，随后续票）。增量状态 = 前日原始收盘 + 前日复权因子 +
+      两侧计数，append 与全量 streaks 逐位相等（不变量测试）。
+
+  - java_class: com.cosine.stock.domain.indicator.EnrichedRow
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/indicators/pipeline.py   # ENRICHED_STORAGE_COLS（15 列落盘口径）
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M2                  # 02 号票（enriched 15 列 writer 侧模型）
+    notes: >
+      列集/列序 = ENRICHED_STORAGE_COLS：symbol/date + 前复权 OHLC + volume/amount
+      直通 + raw_close/high/low（未复权保留）+ turnover_rate +
+      consecutive_limit_ups/downs + quote_ts。本票接线直通 + 连板（builder 组装
+      raw + 前复权 + LimitStreak）；turnover_rate（需当时流通股本，不可回推）与
+      quote_ts（盘后校验时间戳）随后续票显式补齐，缺省 null。

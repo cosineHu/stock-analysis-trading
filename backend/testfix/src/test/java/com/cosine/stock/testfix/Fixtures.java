@@ -47,6 +47,14 @@ final class Fixtures {
     /** enriched 15 列中由数值承载的列（键列 symbol/date 之外）。 */
     static final List<String> ENRICHED_VALUE_COLUMNS = ENRICHED_BASELINE_COLUMNS.subList(2, 15);
 
+    /**
+     * 计算态指标期望列（票02 趋势/基础族）：vendored compute_enriched 真跑产出
+     * （expected/indicators/part.parquet，冷启动口径——窗口头部 null 是 golden 一部分）。
+     */
+    static final List<String> INDICATOR_COLUMNS = List.of(
+            "symbol", "date", "ma5", "ma10", "ma20", "ma30", "ma60",
+            "vol_ma5", "vol_ratio_5d", "change_pct");
+
     private static Path cachedRoot;
 
     private Fixtures() {
@@ -107,6 +115,21 @@ final class Fixtures {
                     .forEach(p -> readEnrichedPartition(p.resolve("part.parquet"), builder));
         } catch (IOException e) {
             throw new UncheckedIOException("failed to list " + base, e);
+        }
+        return builder.build();
+    }
+
+    /** 期望计算态指标 golden 表（票02 趋势/基础族，expected/indicators/part.parquet）。 */
+    static GoldenTable expectedIndicators() {
+        Path file = root().resolve("expected/indicators/part.parquet");
+        GoldenTable.Builder builder = GoldenTable.builder(INDICATOR_COLUMNS);
+        for (GenericRecord rec : readAll(file)) {
+            String symbol = String.valueOf(rec.get("symbol"));
+            LocalDate date = LocalDate.ofEpochDay(((Number) rec.get("date")).longValue());
+            builder.row(key(symbol, date), symbol, date,
+                    rec.get("ma5"), rec.get("ma10"), rec.get("ma20"), rec.get("ma30"),
+                    rec.get("ma60"), rec.get("vol_ma5"), rec.get("vol_ratio_5d"),
+                    rec.get("change_pct"));
         }
         return builder.build();
     }

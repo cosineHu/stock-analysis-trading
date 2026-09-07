@@ -2467,6 +2467,27 @@
       "rows": 20,
       "bytes": 4101,
       "sha256_16": "93241d1f5c826900"
+    },
+    "expected/indicators/part.parquet": {
+      "rows": 4684,
+      "bytes": 325600,
+      "sha256_16": "511cd6a8293c761e"
     }
+  },
+  "expected_indicators": {
+    "rows": 4684,
+    "columns": [
+      "ma5",
+      "ma10",
+      "ma20",
+      "ma30",
+      "ma60",
+      "vol_ma5",
+      "vol_ratio_5d",
+      "change_pct"
+    ],
+    "engine": "vendored compute_enriched (polars 1.44.1), cold-start",
+    "cross_check_vs_stored": "passed",
+    "source": "vendored compute_enriched(seed kline + adj_factor) 真跑产出，见脚本 docstring 决策记录"
   }
 }
