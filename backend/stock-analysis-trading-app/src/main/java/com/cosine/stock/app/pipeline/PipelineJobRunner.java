@@ -47,14 +47,26 @@ public class PipelineJobRunner {
     private final UserRepository userRepository;
     private final Map<String, MarketPipeline> pipelines;
     private final Clock clock;
+    /** 管道完成监听（票 M3-05：引擎挂 date 族盘后评估钩子；缺席 = 无监听）。 */
+    private final java.util.Optional<PipelineCompletionListener> completionListener;
 
     public PipelineJobRunner(PipelineJobStore jobStore, UserRepository userRepository,
                              List<MarketPipeline> pipelineList, Clock clock) {
+        this(jobStore, userRepository, pipelineList, clock, java.util.Optional.empty());
+    }
+
+    /** 完整装配（含管道完成监听；无监听者 = 既有形态）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public PipelineJobRunner(PipelineJobStore jobStore, UserRepository userRepository,
+                             List<MarketPipeline> pipelineList, Clock clock,
+                             java.util.Optional<PipelineCompletionListener> completionListener) {
         this.jobStore = jobStore;
         this.userRepository = userRepository;
         this.pipelines = pipelineList.stream()
                 .collect(Collectors.toMap(MarketPipeline::name, Function.identity()));
         this.clock = clock;
+        this.completionListener = completionListener == null
+                ? java.util.Optional.empty() : completionListener;
     }
 
     /** 执行管道任务（forced=true 为 admin 手动重跑；false 为调度幂等路径）。 */
@@ -77,6 +89,7 @@ public class PipelineJobRunner {
             runAsSystemAdmin(pipeline);
             long durationMs = durationMs(start);
             jobStore.succeed(jobName, tradeDate, durationMs);
+            notifyCompletion(jobName, tradeDate);
             log.info("pipeline job {} on {} SUCCEEDED in {}ms", jobName, tradeDate, durationMs);
             return new RunResult(jobName, tradeDate, PipelineJobStore.STATUS_SUCCEEDED,
                     durationMs, null, false);
@@ -88,6 +101,18 @@ public class PipelineJobRunner {
             return new RunResult(jobName, tradeDate, PipelineJobStore.STATUS_FAILED,
                     durationMs, summary, false);
         }
+    }
+
+    /** 完成回调（票 M3-05）：仅真实执行成功回调（skipped 幂等跳过不回调）；异常隔离。 */
+    private void notifyCompletion(String jobName, LocalDate tradeDate) {
+        completionListener.ifPresent(listener -> {
+            try {
+                listener.onPipelineSucceeded(jobName, tradeDate);
+            } catch (RuntimeException e) {
+                log.warn("pipeline completion listener failed (job result unaffected): {}",
+                        e.getMessage());
+            }
+        });
     }
 
     /** 调度面借用第一个 ACTIVE ADMIN 身份（设置链/用户密钥依赖登录上下文）。 */

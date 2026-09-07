@@ -1,0 +1,55 @@
+{
+  "_comment": "S4 对拍向量（票 M3-05）：TSP app/strategy/monitor.py MonitorRuleEngine 行级条件求值 + date_rule_in_window + cooldown 语义固化为静态向量（不需 Python 环境）。来源测试：tests/test_date_rule.py::test_window_pure_unit_cases、test_intraday_monitor_signals.py / test_pipeline_and_monitor_fixes.py 的条件语义、app/strategy/monitor.py _build_condition_mask 的 null/缺失语义。声明：op=truth → 恒 false 为工单明示偏离（TSP 对缺失列整规则裁空，本仓按工单「truth 条件不满足但阈值条件仍可触发」语义逐条件判 false）。",
+  "conditions": [
+    {"name": "and-both-hit", "conditions": [{"field": "close", "op": ">", "value": 10}, {"field": "change_pct", "op": ">", "value": 0}], "logic": "and", "row": {"close": 13.31, "change_pct": 0.0992}, "expected": true},
+    {"name": "and-one-miss", "conditions": [{"field": "close", "op": ">", "value": 10}, {"field": "change_pct", "op": "<", "value": 0}], "logic": "and", "row": {"close": 13.31, "change_pct": 0.0992}, "expected": false},
+    {"name": "or-one-hit", "conditions": [{"field": "close", "op": "<", "value": 10}, {"field": "change_pct", "op": ">", "value": 0}], "logic": "or", "row": {"close": 13.31, "change_pct": 0.0992}, "expected": true},
+    {"name": "or-none-hit", "conditions": [{"field": "close", "op": "<", "value": 10}, {"field": "change_pct", "op": "<", "value": 0}], "logic": "or", "row": {"close": 13.31, "change_pct": 0.0992}, "expected": false},
+    {"name": "ge-boundary-hit", "conditions": [{"field": "close", "op": ">=", "value": 13.31}], "logic": "and", "row": {"close": 13.31}, "expected": true},
+    {"name": "le-boundary-hit", "conditions": [{"field": "close", "op": "<=", "value": 13.31}], "logic": "and", "row": {"close": 13.31}, "expected": true},
+    {"name": "eq-hit", "conditions": [{"field": "consecutive_limit_ups", "op": "==", "value": 3}], "logic": "and", "row": {"consecutive_limit_ups": 3}, "expected": true},
+    {"name": "ne-miss", "conditions": [{"field": "consecutive_limit_ups", "op": "!=", "value": 3}], "logic": "and", "row": {"consecutive_limit_ups": 3}, "expected": false},
+    {"name": "missing-field-false", "conditions": [{"field": "volume", "op": ">", "value": 1000}], "logic": "and", "row": {"close": 13.31}, "expected": false, "_comment": "TSP 字段不在 cols → 该条件判 false（NaN≡null 不补零）"},
+    {"name": "missing-field-or-still-fires", "conditions": [{"field": "volume", "op": ">", "value": 1000}, {"field": "rsi_14", "op": "<", "value": 30}], "logic": "or", "row": {"rsi_14": 25.0}, "expected": true, "_comment": "工单语义：or 语义下缺失条件不拖累其余条件的真实命中"},
+    {"name": "truth-op-false", "conditions": [{"field": "signal_volume_surge", "op": "truth"}], "logic": "and", "row": {}, "expected": false, "_comment": "信号列未物化 → truth 恒 false（票03 保存面已声明）"},
+    {"name": "truth-threshold-or-still-fires", "conditions": [{"field": "signal_limit_up", "op": "truth"}, {"field": "rsi_14", "op": "<", "value": 30}], "logic": "or", "row": {"rsi_14": 25.0}, "expected": true, "_comment": "工单语义：含 truth 条件的规则仍可由阈值条件触发"},
+    {"name": "truth-threshold-and-false", "conditions": [{"field": "signal_limit_up", "op": "truth"}, {"field": "rsi_14", "op": "<", "value": 30}], "logic": "and", "row": {"rsi_14": 25.0}, "expected": false},
+    {"name": "truth-only-or-false", "conditions": [{"field": "signal_ma_golden_5_20", "op": "truth"}], "logic": "or", "row": {"close": 100.0}, "expected": false},
+    {"name": "empty-conditions-false", "conditions": [], "logic": "and", "row": {"close": 100.0}, "expected": false},
+    {"name": "unknown-op-false", "conditions": [{"field": "close", "op": "~=", "value": 1}], "logic": "and", "row": {"close": 100.0}, "expected": false},
+    {"name": "missing-value-false", "conditions": [{"field": "close", "op": ">"}], "logic": "and", "row": {"close": 100.0}, "expected": false}
+  ],
+  "dateWindow": [
+    {"name": "in-window", "remind_date": "2026-08-30", "lead_days": 3, "today": "2026-08-28", "expected": true},
+    {"name": "left-boundary-inclusive", "remind_date": "2026-08-30", "lead_days": 3, "today": "2026-08-27", "expected": true},
+    {"name": "before-window", "remind_date": "2026-08-30", "lead_days": 3, "today": "2026-08-26", "expected": false},
+    {"name": "expiry-day", "remind_date": "2026-08-30", "lead_days": 3, "today": "2026-08-30", "expected": true},
+    {"name": "expired", "remind_date": "2026-08-30", "lead_days": 3, "today": "2026-08-31", "expected": false},
+    {"name": "no-lead-expiry-day", "remind_date": "2026-08-30", "lead_days": 0, "today": "2026-08-30", "expected": true},
+    {"name": "no-lead-before", "remind_date": "2026-08-30", "lead_days": 0, "today": "2026-08-29", "expected": false},
+    {"name": "bad-date-failsafe", "remind_date": "not-a-date", "lead_days": 3, "today": "2026-08-28", "expected": false},
+    {"name": "bad-lead-failsafe", "remind_date": "2026-08-30", "lead_days": "x", "today": "2026-08-28", "expected": false},
+    {"name": "null-date-failsafe", "remind_date": null, "lead_days": 0, "today": "2026-08-28", "expected": false}
+  ],
+  "cooldown": [
+    {"name": "first-fire", "last_fire_ms": null, "now_ms": 1000, "cooldown_seconds": 3600, "cooling": false},
+    {"name": "inside-window", "last_fire_ms": 1000, "now_ms": 3600000, "cooldown_seconds": 3600, "cooling": true},
+    {"name": "window-expired", "last_fire_ms": 1000, "now_ms": 3601000, "cooldown_seconds": 3600, "cooling": false},
+    {"name": "zero-cooldown-always-fires", "last_fire_ms": 1000, "now_ms": 2000, "cooldown_seconds": 0, "cooling": false},
+    {"name": "zero-cooldown-first", "last_fire_ms": null, "now_ms": 2000, "cooldown_seconds": 0, "cooling": false},
+    {"name": "negative-cooldown-treats-as-zero", "last_fire_ms": 1000, "now_ms": 1100, "cooldown_seconds": -5, "cooling": false},
+    {"name": "non-numeric-treats-as-zero", "last_fire_ms": 1000, "now_ms": 1100, "cooldown_seconds": "soon", "cooling": false},
+    {"name": "per-day-mirror", "last_fire_ms": 1000, "now_ms": 86400000, "cooldown_seconds": 86400, "cooling": true},
+    {"name": "per-day-expired", "last_fire_ms": 1000, "now_ms": 86401000, "cooldown_seconds": 86400, "cooling": false}
+  ],
+  "directionGate": [
+    {"name": "up-with-gain", "direction": "up", "change_pct": 0.05, "allowed": true},
+    {"name": "up-with-loss", "direction": "up", "change_pct": -0.01, "allowed": false},
+    {"name": "up-missing-change", "direction": "up", "change_pct": "NaN", "allowed": false},
+    {"name": "down-with-loss", "direction": "down", "change_pct": -0.02, "allowed": true},
+    {"name": "down-with-gain", "direction": "down", "change_pct": 0.01, "allowed": false},
+    {"name": "down-missing-change", "direction": "down", "change_pct": "NaN", "allowed": false},
+    {"name": "both-any", "direction": "both", "change_pct": -0.5, "allowed": true},
+    {"name": "entry-not-price-direction", "direction": "entry", "change_pct": "NaN", "allowed": true, "_comment": "entry/exit 语义属 strategy 族，price 族不过滤"}
+  ]
+}

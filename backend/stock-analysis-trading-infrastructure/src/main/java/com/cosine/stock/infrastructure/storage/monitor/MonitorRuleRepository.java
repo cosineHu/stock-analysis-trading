@@ -46,6 +46,16 @@ public class MonitorRuleRepository {
                 """, (rs, i) -> row(rs), userId);
     }
 
+    /** 全用户启用规则（票 M3-05 引擎单轮评估入口；user_id 升序保证分组分组稳定）。 */
+    public List<MonitorRuleRow> enabledRulesForAllUsers() {
+        return jdbc.query("""
+                SELECT id, user_id, rule::text AS rule, enabled, created_at, updated_at
+                FROM monitor_rules
+                WHERE enabled = true
+                ORDER BY user_id ASC, id ASC
+                """, (rs, i) -> row(rs));
+    }
+
     /** 单条规则（用户隔离；无 → empty）。 */
     public Optional<MonitorRuleRow> rule(long userId, String id) {
         List<MonitorRuleRow> hits = jdbc.query("""

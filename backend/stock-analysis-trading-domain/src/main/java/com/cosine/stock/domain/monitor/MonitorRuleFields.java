@@ -65,6 +65,12 @@ public final class MonitorRuleFields {
         return java.util.Collections.unmodifiableSet(THRESHOLD_FIELD_LABELS.keySet());
     }
 
+    /** 字段中文标签（告警 message 条件摘要用，票 M3-05）；未知字段原样返回。 */
+    public static String labelOf(String field) {
+        String label = field == null ? null : THRESHOLD_FIELD_LABELS.get(field);
+        return label != null ? label : String.valueOf(field);
+    }
+
     private static Map<String, String> build() {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("open", "前复权开盘价");

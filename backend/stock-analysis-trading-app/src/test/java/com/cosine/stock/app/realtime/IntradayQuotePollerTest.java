@@ -142,4 +142,35 @@ class IntradayQuotePollerTest {
         failing.tickSafe();                                  // 不抛即通过
         assertThat(failing.tickCount()).isEqualTo(1);
     }
+
+    @Test
+    void tickListenersNotifiedAfterSnapshotRefreshOnly() {
+        // 票 M3-05：轮询节拍监听（评估引擎挂「快照更新后评估」钩子，app→app）
+        AtomicInteger notified = new AtomicInteger();
+        AtomicInteger broken = new AtomicInteger();
+        SnapshotCache cache = new SnapshotCache(Clock.systemUTC());
+        RealtimeProperties props = new RealtimeProperties();
+        props.getPoll().setTradingHoursGate(false);
+        IntradayQuotePoller poller = new IntradayQuotePoller(
+                symbols -> List.of(quote("600519.SH")),
+                cache, java.util.Optional.empty(), props, WEEKEND_CN,
+                java.util.Optional.empty(),
+                java.util.List.of(notified::incrementAndGet,
+                        () -> {
+                            broken.incrementAndGet();
+                            throw new IllegalStateException("listener boom");
+                        }));
+
+        // 快照成功落缓存 → 监听者逐个回调（单监听异常被隔离，不影响其余监听者）
+        assertThat(poller.runOnce()).hasSize(1);
+        assertThat(notified.get()).isEqualTo(1);
+        assertThat(broken.get()).isEqualTo(1);
+
+        // 空快照轮（上游无数据）不回调——没有新数据就没有新判定
+        IntradayQuotePoller empty = new IntradayQuotePoller(
+                symbols -> List.of(), cache, java.util.Optional.empty(), props, WEEKEND_CN,
+                java.util.Optional.empty(), java.util.List.of(notified::incrementAndGet));
+        assertThat(empty.runOnce()).isEmpty();
+        assertThat(notified.get()).isEqualTo(1);
+    }
 }

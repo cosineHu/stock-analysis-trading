@@ -49,6 +49,8 @@ public class IntradayQuotePoller {
     private final RealtimeProperties properties;
     private final Clock clock;
     private final Optional<TradingDayProbe> tradingDayProbe;
+    /** 轮询节拍监听（票 M3-05：监控评估引擎挂「快照更新后评估」钩子；app→app）。 */
+    private final List<QuoteTickListener> tickListeners;
 
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean ticking = new AtomicBoolean();
@@ -63,16 +65,25 @@ public class IntradayQuotePoller {
     }
 
     /** 票15：注入交易日探针后，NOT_TRADING（节假日）在周几近似之上剔除轮询。 */
-    @org.springframework.beans.factory.annotation.Autowired
     public IntradayQuotePoller(SnapshotFetcher fetcher, SnapshotCache cache,
                                Optional<QuotePushPort> push, RealtimeProperties properties,
                                Clock clock, Optional<TradingDayProbe> tradingDayProbe) {
+        this(fetcher, cache, push, properties, clock, tradingDayProbe, List.of());
+    }
+
+    /** 票 M3-05：完整装配（探针 + 轮询节拍监听者；无监听者为既有形态）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public IntradayQuotePoller(SnapshotFetcher fetcher, SnapshotCache cache,
+                               Optional<QuotePushPort> push, RealtimeProperties properties,
+                               Clock clock, Optional<TradingDayProbe> tradingDayProbe,
+                               List<QuoteTickListener> tickListeners) {
         this.fetcher = fetcher;
         this.cache = cache;
         this.push = push.orElse(quotes -> { });
         this.properties = properties;
         this.clock = clock;
         this.tradingDayProbe = tradingDayProbe;
+        this.tickListeners = tickListeners == null ? List.of() : List.copyOf(tickListeners);
     }
 
     @PostConstruct
@@ -99,8 +110,20 @@ public class IntradayQuotePoller {
         if (!quotes.isEmpty()) {
             cache.replaceAll(quotes);
             push.pushQuotesUpdated(cache.rows());
+            notifyTickListeners();
         }
         return quotes;
+    }
+
+    /** 节拍回调（票 M3-05）：监听者异常逐个隔离，不拖垮轮询与其余监听者。 */
+    private void notifyTickListeners() {
+        for (QuoteTickListener listener : tickListeners) {
+            try {
+                listener.onQuoteTick();
+            } catch (RuntimeException e) {
+                log.warn("quote tick listener failed (poll continues): {}", e.getMessage());
+            }
+        }
     }
 
     void tickSafe() {
@@ -128,8 +151,10 @@ public class IntradayQuotePoller {
         if (isKnownNotTradingDay()) {
             return true;   // 权威判定休市：不轮询（探针仅用于降档）
         }
-        // TRADING / UNKNOWN / 探针不可用：维持周几近似 + 连续竞价口径
-        return !MarketSessions.isContinuousSession(now.withZoneSameInstant(MarketSessions.CN_TZ));
+        // TRADING / UNKNOWN / 探针不可用：维持周几近似 + 连续竞价口径；
+        // 竞价窗口（09:15–09:30）同样放行——竞价落定专项轮的节拍依赖（票 M3-05）
+        return !(MarketSessions.isContinuousSession(now.withZoneSameInstant(MarketSessions.CN_TZ))
+                || MarketSessions.isCallAuctionSession(now.withZoneSameInstant(MarketSessions.CN_TZ)));
     }
 
     /** 节假日探针（票15 接入）：仅 NOT_TRADING 剔除；UNKNOWN 保持原行为不阻塞。 */

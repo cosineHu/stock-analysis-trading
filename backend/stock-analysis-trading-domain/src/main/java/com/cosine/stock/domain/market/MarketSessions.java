@@ -66,6 +66,20 @@ public final class MarketSessions {
     }
 
     /**
+     * 集合竞价窗口（工作日 09:15–09:30，含左界不含右界）：行情轮询的竞价节拍
+     * 窗口（票 M3-05 审查收口——连续竞价门控不含此窗会让竞价落定专项轮在
+     * 生产驱动点上不可达）。监控竞价窗口配置（app.screener.ladder.auction-*）
+     * 的默认值与本窗口一致。
+     */
+    public static boolean isCallAuctionSession(ZonedDateTime beijing) {
+        if (beijing.getDayOfWeek().getValue() >= 6) {
+            return false;
+        }
+        LocalTime time = beijing.toLocalTime();
+        return !time.isBefore(LocalTime.of(9, 15)) && time.isBefore(LocalTime.of(9, 30));
+    }
+
+    /**
      * 当日已交易分钟数（0~240）。
      * 盘前 = 0；午休 = 120（保持上午累计）；收盘后 = 240；
      * 非交易日（周末）= 240，避免量比被折算成 0。
