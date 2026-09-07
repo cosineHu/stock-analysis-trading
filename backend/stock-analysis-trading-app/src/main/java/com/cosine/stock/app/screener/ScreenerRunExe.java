@@ -1,0 +1,382 @@
+package com.cosine.stock.app.screener;
+
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
+import com.cosine.stock.domain.strategy.StrategyParams;
+import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.domain.strategy.StrategySignal;
+import com.cosine.stock.domain.strategy.StrategyWindow;
+import com.cosine.stock.infrastructure.storage.screener.ScreenerRunRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 精筛 + 两阶段编排入口（票 M2-07 第二阶段）：
+ * <ol>
+ *   <li>{@link ScreenerStage1Exe} 初筛（候选池规模可控）；</li>
+ *   <li>逐候选经 {@link ScreenerMarketView} 构造 {@link StrategyWindow}
+ *       （票06 golden 同一构造路径，{@link com.cosine.stock.domain.strategy.F32}
+ *       float32 口径在窗口取值侧生效）；</li>
+ *   <li>{@link BuiltinStrategy#evaluate} / {@link CrossSectionalStrategy#evaluateCrossSection}
+ *       评估 → 汇总命中行 → {@link ScreenerRunResult}；</li>
+ *   <li>成功运行（数据就绪）写 screener_runs 快照并失效查询 LRU（DB 是事实源）。</li>
+ * </ol>
+ *
+ * <p><b>快照写语义 = 追加插入 + 查询取最新</b>（而非当日覆盖）：today_ever
+ * 「当日任何一次运行命中的并集」要求当日历史运行可回放；「当日最新一次」由
+ * created_at 倒序查询保证（ScreenerRunRepository）。数据未就绪（as_of 分区缺失/
+ * 为空）的空转<b>不落快照</b>——它不构成缓存事实，落了反而把用户缓存日污染成
+ * 无数据日。
+ *
+ * <p><b>/run conditions DSL 范围（有意收窄，兼容 TSP polars_expr/SQL 条件的子集）</b>：
+ * 每条条件为「字段 + 比较符 + 阈值」三元式（如 {@code "close > 20"}、
+ * {@code "amount >= 5e8"}、{@code "consecutive_limit_ups >= 2"}），字段表见
+ * {@link ScreenerFields}，比较符 {@code > >= < <= == !=}（别名 gt/ge/lt/le/eq/ne/
+ * =/&lt;&gt; 同义）；多条条件 AND 合并；<b>conditions 为空 → 0 行结果</b>（TSP
+ * 同语义，不评估不落快照）。不支持 TSP 的任意 SQL/polars 表达式（跨列
+ * 算术、函数调用、shift 引用等）——这类需求属策略引擎（run_preset）而非条件选股。
+ */
+@Component
+public class ScreenerRunExe {
+
+    /** 自定义条件选股在 screener_runs.strategy_key 的约定键。 */
+    public static final String CUSTOM_KEY = "custom";
+
+    /**
+     * preset 运行行数上限（TSP builtin META limit 缺省 100；Java 侧 META 元数据
+     * 未接线前的合理默认，见 ScreenerTspController /strategies）。
+     */
+    public static final int PRESET_ROW_LIMIT = 100;
+
+    /** 自定义条件运行缺省行数（TSP CustomRequest limit 缺省 30）。 */
+    public static final int DEFAULT_CUSTOM_LIMIT = 30;
+
+    /** 自定义条件运行行数上界（单请求 rows 有界，票07 评审；超出静默 clamp）。 */
+    public static final int MAX_CUSTOM_LIMIT = 1000;
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** 两阶段运行结果（asOf 为 ISO 日期串；无数据降级时可为 null）。 */
+    public record ScreenerRunResult(String asOf, String strategy, List<Map<String, Object>> rows,
+                                    int total, long elapsedMs) {
+    }
+
+    private final ScreenerStage1Exe stage1Exe;
+    private final ScreenerMarketView marketView;
+    private final ScreenerRunRepository runRepository;
+    private final ScreenerQueryExe queryExe;
+    private final UserContextResolver userContext;
+    private final StrategyRegistry registry;
+
+    public ScreenerRunExe(ScreenerStage1Exe stage1Exe,
+                          ScreenerMarketView marketView,
+                          ScreenerRunRepository runRepository,
+                          ScreenerQueryExe queryExe,
+                          UserContextResolver userContext,
+                          StrategyRegistry registry) {
+        this.stage1Exe = stage1Exe;
+        this.marketView = marketView;
+        this.runRepository = runRepository;
+        this.queryExe = queryExe;
+        this.userContext = userContext;
+        this.registry = registry;
+    }
+
+    // ---------------------------------------------------------- preset 运行
+
+    /** preset 策略运行（run_preset 端点入口；默认参数）。 */
+    public ScreenerRunResult runPreset(String strategyId, Collection<String> pool, LocalDate asOf) {
+        BuiltinStrategy strategy = registry.find(strategyId)
+                .orElseThrow(() -> new BizException("SCREENER-001", "unknown strategy id: " + strategyId));
+        StrategyParams params = defaultParams(strategy);
+        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool);
+        return runStrategy(strategy, params, stage1, windowsFor(stage1), userContext.currentUserId());
+    }
+
+    /**
+     * 已就绪初筛 + 预装配窗口上的策略运行（run_all 批量路径：候选集对所有策略
+     * 相同，窗口在批量层只装配一次后传入）。userId 须由调用方在<b>请求线程</b>
+     * 解析后传入——批量工作线程无 SecurityContext，{@link UserContextResolver}
+     * 在其上不可用。
+     */
+    public ScreenerRunResult runPreset(BuiltinStrategy strategy, ScreenerStage1Exe.Stage1Result stage1,
+                                       Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows,
+                                       long userId) {
+        return runStrategy(strategy, defaultParams(strategy), stage1, windows, userId);
+    }
+
+    private ScreenerRunResult runStrategy(BuiltinStrategy strategy, StrategyParams params,
+                                          ScreenerStage1Exe.Stage1Result stage1,
+                                          Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows,
+                                          long userId) {
+        long t0 = System.nanoTime();
+        if (!stage1.ready()) {
+            // 优雅降级：enriched 未就绪 → 0 行结果，不落快照（javadoc「写语义」）
+            return new ScreenerRunResult(iso(stage1.asOf()), strategy.id(), List.of(), 0, elapsedMs(t0));
+        }
+        List<Map<String, Object>> rows = evaluate(strategy, params, stage1, windows);
+        ScreenerRunResult result = new ScreenerRunResult(
+                iso(stage1.asOf()), strategy.id(), rows, rows.size(), elapsedMs(t0));
+        persist(strategy.id(), params.asMap(), result, userId);
+        return result;
+    }
+
+    // ----------------------------------------------------- 自定义条件运行
+
+    /**
+     * 自定义条件选股（/run 端点入口；strategy = null，DSL 范围见类注释）。
+     * TSP 语义对齐：候选只做 pool 过滤 + 停牌防御（<b>不套 preset 的
+     * basic_filter 粗滤</b>，见 {@link ScreenerStage1Exe#selectRaw}）；conditions
+     * 为空 → 0 行结果（不评估、不落快照）。limit clamp 到 [0, {@link #MAX_CUSTOM_LIMIT}]。
+     */
+    public ScreenerRunResult runConditions(List<String> conditions, String orderBy, Integer limit,
+                                           Collection<String> pool, LocalDate asOf) {
+        long t0 = System.nanoTime();
+        List<ScreenerFields.Condition> parsed = parseConditions(conditions);
+        if (parsed.isEmpty()) {
+            // TSP 同语义：无条件 → 0 行（as_of 回显；不落快照）
+            return new ScreenerRunResult(iso(stage1Exe.resolveAsOf(asOf)), null, List.of(), 0,
+                    elapsedMs(t0));
+        }
+        Comparator<Map<String, Object>> ordering = parseOrderBy(orderBy);
+        int capped = clampLimit(limit);
+
+        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.selectRaw(asOf, pool);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (stage1.ready()) {
+            Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows = windowsFor(stage1);
+            for (ScreenerStage1Exe.Candidate candidate : stage1.candidates()) {
+                var bars = windows.get(candidate.symbol());
+                if (bars == null || bars.isEmpty()) {
+                    continue;
+                }
+                StrategyWindow window = ScreenerMarketView.prefixWindow(candidate.symbol(), bars, stage1.asOf());
+                if (window.isEmpty() || !window.latest().date().equals(stage1.asOf())) {
+                    continue;   // 当日停牌/缺口 → 非评估日标的
+                }
+                var bar = window.latest();
+                boolean hit = true;
+                for (ScreenerFields.Condition condition : parsed) {
+                    if (!condition.test(bar)) {
+                        hit = false;
+                        break;
+                    }
+                }
+                if (hit) {
+                    rows.add(ScreenerRows.row(candidate.symbol(), bar));
+                }
+            }
+            if (ordering != null) {
+                rows.sort(ordering);
+            }
+            if (rows.size() > capped) {
+                rows = new ArrayList<>(rows.subList(0, capped));
+            }
+        }
+        ScreenerRunResult result = new ScreenerRunResult(
+                iso(stage1.asOf()), null, rows, rows.size(), elapsedMs(t0));
+        if (stage1.ready()) {
+            Map<String, Object> params = new LinkedHashMap<>();
+            params.put("conditions", conditions == null ? List.of() : conditions);
+            if (orderBy != null) {
+                params.put("order_by", orderBy);
+            }
+            params.put("limit", capped);
+            persist(CUSTOM_KEY, params, result, userContext.currentUserId());
+        }
+        return result;
+    }
+
+    private static int clampLimit(Integer limit) {
+        if (limit == null) {
+            return DEFAULT_CUSTOM_LIMIT;
+        }
+        return Math.max(0, Math.min(limit, MAX_CUSTOM_LIMIT));
+    }
+
+    // ------------------------------------------------------------- 评估核心
+
+    /**
+     * 精筛评估：候选窗口（symbol 升序、末日对齐 as_of）→ 策略信号 → 命中行
+     * （全列透出 + score（策略评分非空时））。preset 行序：全带评分按分降序
+     * （TSP order_by=score 默认），否则 symbol 升序；行数截 PRESET_ROW_LIMIT。
+     * windows 由调用方装配（批量路径只装配一次）。
+     */
+    private List<Map<String, Object>> evaluate(BuiltinStrategy strategy, StrategyParams params,
+                                               ScreenerStage1Exe.Stage1Result stage1,
+                                               Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows) {
+        List<ScreenerStage1Exe.Candidate> candidates = stage1.candidates();
+        List<StrategyWindow> aligned = new ArrayList<>(candidates.size());
+        for (ScreenerStage1Exe.Candidate candidate : candidates) {
+            var bars = windows.get(candidate.symbol());
+            if (bars == null || bars.isEmpty()) {
+                continue;
+            }
+            StrategyWindow window = ScreenerMarketView.prefixWindow(candidate.symbol(), bars, stage1.asOf());
+            if (!window.isEmpty() && window.latest().date().equals(stage1.asOf())) {
+                aligned.add(window);
+            }
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (strategy instanceof CrossSectionalStrategy crossSectional) {
+            List<StrategySignal> signals = crossSectional.evaluateCrossSection(aligned, params);
+            for (int i = 0; i < aligned.size(); i++) {
+                appendHit(rows, aligned.get(i), signals.get(i));
+            }
+        } else {
+            for (StrategyWindow window : aligned) {
+                appendHit(rows, window, strategy.evaluate(window, params));
+            }
+        }
+        boolean allScored = rows.stream().allMatch(r -> r.get("score") != null);
+        if (!rows.isEmpty() && allScored) {
+            rows.sort(Comparator.comparingDouble(
+                    (Map<String, Object> r) -> ((Number) r.get("score")).doubleValue()).reversed());
+        }
+        if (rows.size() > PRESET_ROW_LIMIT) {
+            rows = new ArrayList<>(rows.subList(0, PRESET_ROW_LIMIT));
+        }
+        return rows;
+    }
+
+    private static void appendHit(List<Map<String, Object>> rows, StrategyWindow window,
+                                  StrategySignal signal) {
+        if (window.isEmpty() || !signal.hit()) {
+            return;
+        }
+        Map<String, Object> row = ScreenerRows.row(window.symbol(), window.latest());
+        if (signal.score() != null) {
+            row.put("score", signal.score());
+        }
+        rows.add(row);
+    }
+
+    // ------------------------------------------------------------- 辅助
+
+    private void persist(String strategyKey, Map<String, Object> params, ScreenerRunResult result,
+                         long userId) {
+        try {
+            LocalDate asOf = LocalDate.parse(result.asOf());
+            runRepository.insert(userId, strategyKey,
+                    JSON.writeValueAsString(params), asOf,
+                    result.total(), JSON.writeValueAsString(shape(result)));
+            // 追加保留上限（票07 评审）：同 (user, strategy, as_of) 只留最近 20 条
+            runRepository.trimKeepingLatest(userId, strategyKey, asOf,
+                    ScreenerRunRepository.RETENTION_PER_DAY);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("screener snapshot serialize failed", e);
+        }
+        queryExe.evictCache(userId);
+    }
+
+    /** 候选窗口装配（symbol 升序；评估日对齐由前缀截断保证）。 */
+    private Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windowsFor(
+            ScreenerStage1Exe.Stage1Result stage1) {
+        return marketView.loadWindows(stage1.candidates().stream()
+                .map(ScreenerStage1Exe.Candidate::symbol).toList(), stage1.asOf());
+    }
+
+    /**
+     * 批量路径窗口装配入口（run_all 层对同一候选集只装配一次，结果经
+     * {@link #runPreset(BuiltinStrategy, ScreenerStage1Exe.Stage1Result, Map, long)}
+     * 传入各策略——逐策略重复读 120 个分区是纯浪费，且会把评估自身逼进超时防护）。
+     */
+    Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windowsForBatch(
+            ScreenerStage1Exe.Stage1Result stage1) {
+        return windowsFor(stage1);
+    }
+
+    /** ScreenerResult 契约形状（docs/api-contract §2.5）。 */
+    public static Map<String, Object> shape(ScreenerRunResult result) {
+        Map<String, Object> shape = new LinkedHashMap<>();
+        shape.put("as_of", result.asOf());
+        shape.put("strategy", result.strategy());
+        shape.put("rows", result.rows());
+        shape.put("total", result.total());
+        shape.put("elapsed_ms", result.elapsedMs());
+        return shape;
+    }
+
+    private static StrategyParams defaultParams(BuiltinStrategy strategy) {
+        try {
+            return StrategyParams.defaults(strategy.paramsSchema());
+        } catch (IllegalArgumentException e) {
+            // 受控策略（如 factor_rank_research 的必填 scoring 映射）默认参数不可装配：
+            // fail-closed 报给调用方，不静默降级
+            throw new BizException("SCREENER-002",
+                    "strategy requires explicit params: " + strategy.id());
+        }
+    }
+
+    private static List<ScreenerFields.Condition> parseConditions(List<String> conditions) {
+        if (conditions == null || conditions.isEmpty()) {
+            return List.of();   // 无条件 → 0 行（TSP 同语义，runConditions 已前置处理）
+        }
+        try {
+            return conditions.stream().map(ScreenerFields.Condition::parse).toList();
+        } catch (IllegalArgumentException e) {
+            throw new BizException("SCREENER-003", "invalid condition: " + e.getMessage());
+        }
+    }
+
+    /**
+     * order_by 解析：{@code field} | {@code field:desc} | {@code field:asc} |
+     * {@code -field}（desc）。null 值恒排尾（NaN≡null 不参与比较、不补零）。
+     */
+    private static Comparator<Map<String, Object>> parseOrderBy(String orderBy) {
+        if (orderBy == null || orderBy.isBlank()) {
+            return null;   // 保持 symbol 升序（评估序）
+        }
+        String text = orderBy.trim().toLowerCase(Locale.ROOT);
+        boolean desc = text.startsWith("-") || text.endsWith(":desc");
+        String column = text;
+        if (column.startsWith("-")) {
+            column = column.substring(1);
+        }
+        if (column.endsWith(":desc")) {
+            column = column.substring(0, column.length() - ":desc".length());
+        } else if (column.endsWith(":asc")) {
+            column = column.substring(0, column.length() - ":asc".length());
+        }
+        column = column.trim();
+        if (!ScreenerFields.supported(column)) {
+            throw new BizException("SCREENER-004", "unsupported order_by column: " + orderBy);
+        }
+        final String resolved = column;
+        return (a, b) -> compareNullable(a.get(resolved), b.get(resolved), desc);
+    }
+
+    private static int compareNullable(Object left, Object right, boolean desc) {
+        if (left == null && right == null) {
+            return 0;
+        }
+        if (left == null) {
+            return 1;    // null 恒排尾（与方向无关）
+        }
+        if (right == null) {
+            return -1;
+        }
+        int c = Double.compare(((Number) left).doubleValue(), ((Number) right).doubleValue());
+        return desc ? -c : c;
+    }
+
+    private static String iso(LocalDate date) {
+        return date == null ? null : date.toString();
+    }
+
+    private static long elapsedMs(long nanoStart) {
+        return (System.nanoTime() - nanoStart) / 1_000_000L;
+    }
+}

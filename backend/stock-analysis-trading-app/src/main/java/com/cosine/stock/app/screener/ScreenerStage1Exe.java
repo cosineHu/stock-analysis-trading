@@ -1,0 +1,151 @@
+package com.cosine.stock.app.screener;
+
+import com.cosine.stock.domain.indicator.HaltDayFilter;
+import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * 初筛 Stage-1（票 M2-07 两阶段编排第一阶段）：标的池 → 数据就绪性 → 流动性/
+ * 基础条件粗过滤，产出精筛候选（规模可控）。
+ *
+ * <p><b>basic_filter 镜像</b>：TSP 引擎对每个策略合并
+ * {@code DEFAULT_BASIC_FILTER}（策略 META.basic_filter 增量覆盖——26 个 vendored
+ * builtin 中仅 trend_breakout 声明增量）后作矩阵资产级预过滤。票06 Java 侧
+ * builtin 只移植了 compute_signals 条件语义（META 元数据随后续票接线），本阶段
+ * 套用 DEFAULT_BASIC_FILTER 共同核心的等价 Java 判定：
+ * <ul>
+ *   <li>停牌剔除——{@link HaltDayFilter} 语义（open=high=0 或 volume=amount=0；
+ *       null = 未披露 ≠ 0，不判停牌）；</li>
+ *   <li>价格带 [3, 300]——前复权 close（TSP price_min/price_max）；</li>
+ *   <li>成交额 ≥ 0.2 亿——当日 amount（TSP amount_min；null = 未披露 →
+ *       条件不成立剔除，fail-closed）；</li>
+ *   <li>排除 ST——name 含 "ST"（M2 无名称源、name 以 null 兜底 → 暂不触发，
+ *       名称表接入后自动生效）；</li>
+ *   <li>market_cap_min / exclude_new_days / boards 需流通股本/上市日期/板块表，
+ *       M2 数据面未接线，不判定（偏差记录，接入后补齐）。</li>
+ * </ul>
+ * 更严的策略级增量（如 trend_breakout 价格 5~200）在 Java 侧 META 缺位下由
+ * 精筛 {@code evaluate} 的条件语义兜底；初筛定位为<b>性能门</b>，宁宽勿严
+ * （过严会产生策略假阴性，宽进不损正确性）。
+ *
+ * <p>数据就绪性：as_of 分区缺失/为空 → 候选为空（上游降级为 0 行结果，不报错）。
+ */
+@Component
+public class ScreenerStage1Exe {
+
+    private final ParquetEnrichedRepository enrichedRepository;
+
+    public ScreenerStage1Exe(ParquetEnrichedRepository enrichedRepository) {
+        this.enrichedRepository = enrichedRepository;
+    }
+
+    /** 单个候选：初筛通过的 as-of 日 bar。 */
+    public record Candidate(String symbol, StrategyBar bar) {
+    }
+
+    /** 初筛结果：as_of（请求值或最新分区日；无任何数据 → null）+ 候选（symbol 升序）。 */
+    public record Stage1Result(LocalDate asOf, List<Candidate> candidates) {
+
+        public boolean ready() {
+            return asOf != null && !candidates.isEmpty();
+        }
+    }
+
+    /**
+     * 执行初筛（preset 策略路径：套 DEFAULT_BASIC_FILTER 共同核心，类注释逐条）。
+     * as_of 为 null 时取 enriched 最新交易日；请求日无分区/空分区 → 返回空候选
+     * （不抛错）。
+     */
+    public Stage1Result select(LocalDate asOf, Collection<String> pool) {
+        return select(asOf, pool, ScreenerStage1Exe::passesBasicFilter);
+    }
+
+    /**
+     * 初筛（/run 自定义条件路径）：TSP 的 /run 只做 pool 过滤 + 条件求值，
+     * basic_filter 是 preset 策略矩阵的预筛——本路径<b>不套价格带/成交额粗滤</b>
+     * （否则 close &lt; 3 之类条件恒空），只保留数据就绪性 + 停牌剔除
+     * （enriched 落盘侧已保证，属冗余防御）。
+     */
+    public Stage1Result selectRaw(LocalDate asOf, Collection<String> pool) {
+        return select(asOf, pool, ScreenerStage1Exe::notHalted);
+    }
+
+    /** as_of 解析（请求值优先，缺省回落 enriched 最新交易日）。 */
+    public LocalDate resolveAsOf(LocalDate asOf) {
+        return asOf != null ? asOf : enrichedRepository.latestPartitionDate();
+    }
+
+    private Stage1Result select(LocalDate asOf, Collection<String> pool,
+                                java.util.function.Predicate<StrategyBar> gate) {
+        LocalDate day = resolveAsOf(asOf);
+        if (day == null) {
+            return new Stage1Result(null, List.of());   // 冷启动：无任何 enriched 落盘
+        }
+        Set<String> wanted = pool == null || pool.isEmpty()
+                ? null
+                : normalizePool(pool);
+        if (wanted != null && wanted.isEmpty()) {
+            return new Stage1Result(day, List.of());
+        }
+        List<Candidate> candidates = new ArrayList<>();
+        for (var row : enrichedRepository.readPartitionAll(day)) {
+            if (wanted != null && !wanted.contains(row.symbol())) {
+                continue;
+            }
+            StrategyBar bar = new StrategyBar(row, null, null);
+            if (gate.test(bar)) {
+                candidates.add(new Candidate(row.symbol(), bar));
+            }
+        }
+        candidates.sort(java.util.Comparator.comparing(Candidate::symbol));
+        return new Stage1Result(day, List.copyOf(candidates));
+    }
+
+    /** 停牌防御（HaltDayFilter 语义；enriched 落盘侧已保证，冗余设防）。 */
+    static boolean notHalted(StrategyBar bar) {
+        return !HaltDayFilter.isHalted(bar.enriched().adjusted());
+    }
+
+    /** DEFAULT_BASIC_FILTER 共同核心（类注释逐条镜像）。 */
+    static boolean passesBasicFilter(StrategyBar bar) {
+        if (!notHalted(bar)) {
+            return false;   // exclude_halted（TSP filter_halt_days 同语义）
+        }
+        double close = bar.close();
+        if (!(close >= ScreenerFields.PRICE_MIN && close <= ScreenerFields.PRICE_MAX)) {
+            return false;   // price ∈ [3, 300]（NaN 比较恒 false → 剔除）
+        }
+        Double amount = bar.amount();
+        if (amount == null || amount < ScreenerFields.AMOUNT_MIN) {
+            return false;   // amount ≥ 0.2 亿；null = 未披露 → 剔除（fail-closed）
+        }
+        return true;
+    }
+
+    /** 名称 ST 判定（名称源接入后启用；M2 name 为 null 恒 false）。 */
+    static boolean isStRisk(String name) {
+        return name != null && name.toUpperCase(Locale.ROOT).contains("ST");
+    }
+
+    /** 池归一：thscode 规范形去重（裸代码归一，非法代码剔除——不拖垮整池）。 */
+    private static Set<String> normalizePool(Collection<String> pool) {
+        Set<String> out = new LinkedHashSet<>();
+        for (String raw : pool) {
+            try {
+                out.add(com.cosine.stock.domain.market.Thscode.normalize(raw));
+            } catch (IllegalArgumentException ignored) {
+                // 非法代码：不入池（不中断整次筛选）
+            }
+        }
+        return out;
+    }
+}
