@@ -1,0 +1,21 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-s1-break",
+  "data": {
+    "timestamp": 1783612800000,
+    "pagination": { "total": 1, "pages": 1, "size": 200, "page": 1 },
+    "item": [
+      {
+        "thscode": "600003.SH",
+        "ticker": "600003",
+        "name": "BREAK1-OFFICIAL",
+        "last_price": 43.12,
+        "price_change_ratio_pct": 7.05,
+        "open_times": 2,
+        "turnover_ratio_pct": 12.3,
+        "turnover": null
+      }
+    ]
+  }
+}

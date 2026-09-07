@@ -1,0 +1,41 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-s1-pool",
+  "data": {
+    "timestamp": 1783612800000,
+    "pagination": { "total": 2, "pages": 1, "size": 200, "page": 1 },
+    "item": [
+      {
+        "thscode": "600001.SH",
+        "ticker": "600001",
+        "name": "STREAK3-OFFICIAL",
+        "is_st": false,
+        "is_new": false,
+        "last_price": 13.31,
+        "price_change_ratio_pct": 10.0,
+        "limit_up_time": "09:32:00",
+        "limit_up_reason": "M3-02",
+        "continue_day_text": "3 boards",
+        "continue_day_cnt": 3,
+        "seal_money": 52000000.0,
+        "max_seal_money": 61000000.0
+      },
+      {
+        "thscode": "000001.SZ",
+        "ticker": "000001",
+        "name": "STREAK1-OFFICIAL",
+        "is_st": false,
+        "is_new": true,
+        "last_price": 22.0,
+        "price_change_ratio_pct": 10.0,
+        "limit_up_time": "14:55:00",
+        "limit_up_reason": null,
+        "continue_day_text": "1 board",
+        "continue_day_cnt": 1,
+        "seal_money": 8800000.5,
+        "max_seal_money": null
+      }
+    ]
+  }
+}

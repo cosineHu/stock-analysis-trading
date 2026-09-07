@@ -26,6 +26,34 @@ traces:
       契约快照可执行形态：src/test/resources/fuyao/*.json（WireMock 回放）。
 
 
+  - java_class: com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient   # 涨停官方口径四族（M3 票02 扩展）
+    upstream:
+      repo: financial-api
+      path: docs/api/            # 契约快照目录（endpoints-special-data.md + endpoints-auction.md）
+      files: [endpoints-special-data.md, endpoints-auction.md]   # §1 涨停池/§2 连板天梯/§11 炸板池 + §1 竞价快照
+    baseline_commit: 765513c26160   # docs@2026-08-27
+    status: adapted
+    milestone: M3                  # 票 M3-02（fuyao 涨停官方口径数据面 + limit-ladder [M3] 位）
+    notes: >
+      四族端点按契约手写扩展 FuyaoClient：GET /api/a-share/special-data/limit-up-pool
+      （seal_money/continue_day_cnt/limit_up_reason/is_st/is_new）、/limit-break-pool
+      （open_times——开板次数语义，非连板天数；空集为正常行为）、/limit-up-ladder
+      （无入参固定 30 日矩阵 two_board…seven_over + seal_nextday，最近交易日为 null）、
+      /api/a-share/auction/snapshot（thscodes 1–100 批量 + stage=live/final，超出
+      1003 调用方错误）。分页为 page/size 模型（PageSize 类型层互斥沿用），池端点
+      date_ms=上海零点毫秒戳（TsMillis）。错误码矩阵沿用客户端既有策略（3002→empty
+      不补零、1003 零重试、4001 退避≤3）。Normalizer 归一：thscode canonical、畸形行
+      跳过不中止整批、null=未披露原样保留（auction 空字段禁止零值/模拟行情补齐）。
+      limit-ladder [M3] 位消费：官方池/天梯命中→官方口径（status/sealed_status/
+      sealed_vol/is_one_word、counts_raw、sealed_counts 族、sealed_ready/sealed_age），
+      缺失回退本地连板推导并如实标注 source（不冒充官方）；竞价落定窗口 09:15–09:30
+      final 优先 live 兜底（两者皆缺 sealed_* 缺省 null 降级）；direction=down 维持
+      本地口径（契约 §10 limit-down-pool 端点存在、未纳入本票四族，留待后续票）。
+      短 TTL 缓存经 app.screener.ladder.* 配置；SYSTEM 密钥链（env FUYAO_API_KEY →
+      sys_data_source_pool），绝不读用户密钥。契约快照可执行形态：
+      infrastructure/start 模块 src/test/resources/fuyao/*.json（WireMock 回放）。
+
+
   - java_class: com.cosine.stock.domain.market.MarketSessions
     upstream:
       repo: tick-stock-panel

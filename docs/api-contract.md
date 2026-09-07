@@ -409,8 +409,9 @@ interface LimitLadderResult {
   as_of: string
   tiers: { boards: number; count: number; stocks: LimitLadderStock[] }[]
   counts?: { up: number; down: number }
-  counts_raw?: { up: number; down: number }
-  sealed_ready?: boolean; sealed_age?: number | null
+  counts_raw?: { up: number; down: number }   // 本站扩展：恒为本地连板计数基线（与官方口径可对账）
+  source?: { up: 'official' | 'auction' | 'local'; down: 'local' }   // 本站扩展：各侧口径来源标注
+  sealed_ready?: boolean; sealed_age?: number | null   // sealed_age 仅当日查询给出（历史 → null）
   sealed_counts?: { real: number; fake: number; pending: number }
   sealed_counts_up?: { real: number; fake: number; pending: number }
   sealed_counts_down?: { real: number; fake: number; pending: number }
@@ -420,7 +421,7 @@ interface LimitLadderStock {
   consecutive_limit_ups?: number | null; consecutive_limit_downs?: number | null
   status?: 'limit_up' | 'broken' | 'failed' | 'limit_down' | 'recovery' | null
   sealed_status?: 'real' | 'fake' | 'pending' | null
-  sealed_vol?: number | null; is_one_word?: boolean
+  sealed_vol?: number | null; is_one_word?: boolean | null   // is_one_word 无本地 bar → null（不冒充 false）
 }
 ```
 - `GET /api/rps/rotation` — Query: `days: number; kind?: 'concept'|'industry'; level?: number` → `RpsRotationData { dates: string[]; columns: Record<string, [string, number][]>; concept_count: number }` [M6+]

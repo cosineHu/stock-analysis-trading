@@ -1,0 +1,43 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-lul-001",
+  "data": {
+    "timestamp": 1757150400000,
+    "window": {
+      "length": 30,
+      "date_list": ["2026-09-04", "2026-09-07"],
+      "board_caps": { "two_board": 4, "three_board": 4, "four_board": 4, "five_board": 4, "six_board": 4, "seven_over": 4 }
+    },
+    "item": [
+      {
+        "date": "2026-09-04",
+        "boards": {
+          "two_board": [
+            { "thscode": "600001.SH", "ticker": "600001", "name": "连板序列股", "board_num": 2, "sign_level": "龙头", "seal_nextday": "续板" }
+          ],
+          "three_board": [],
+          "four_board": [],
+          "five_board": [],
+          "six_board": [],
+          "seven_over": []
+        }
+      },
+      {
+        "date": "2026-09-07",
+        "boards": {
+          "two_board": [],
+          "three_board": [
+            { "thscode": "600001.SH", "ticker": "600001", "name": "连板序列股", "board_num": 3, "sign_level": "龙头", "seal_nextday": null }
+          ],
+          "four_board": [],
+          "five_board": [],
+          "six_board": [],
+          "seven_over": [
+            { "thscode": "bad-code", "ticker": "XXXXXX", "name": "畸形行", "board_num": 8, "sign_level": null, "seal_nextday": null }
+          ]
+        }
+      }
+    ]
+  }
+}

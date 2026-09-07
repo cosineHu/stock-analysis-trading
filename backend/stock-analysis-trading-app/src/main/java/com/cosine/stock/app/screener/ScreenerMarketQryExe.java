@@ -1,16 +1,22 @@
 package com.cosine.stock.app.screener;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.market.AuctionQuote;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 
 /**
@@ -18,17 +24,32 @@ import java.util.TreeMap;
  * 均以 enriched 最新交易日（或请求 as_of）为基准、无初筛过滤（全标的口径）；
  * enriched 缺失 → 空 rows / 空 tiers（优雅降级，不 500）。change_pct 等指标列
  * 经 {@link ScreenerMarketView}（golden 同一路径）计算，null 保留不补零。
+ *
+ * <p>limit-ladder [M3] 位（票 M3-02）：up 侧优先 fuyao 官方口径（涨停池/炸板池，
+ * {@link LadderOfficialExe} 短 TTL 缓存 + SYSTEM 密钥链）；官方缺失（无密钥/3002
+ * 未就绪/网络失败）→ 回退本地连板计数推导，顶层 source 如实标注、缺口不冒充。
+ * down 侧维持本地口径（跌停池端点不在本票四族内，声明于 port-trace/工单）。
+ * 竞价窗口（09:15–09:30，final 优先 live 兜底）且官方池为空 → 竞价触板标的以
+ * sealed_status=pending 出行，不造行情时间（§12.11：就绪时间≠行情时间）。
  */
 @Component
 public class ScreenerMarketQryExe {
 
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+
     private final ParquetEnrichedRepository enrichedRepository;
     private final ScreenerMarketView marketView;
+    private final LadderOfficialExe ladderOfficial;
+    private final Clock clock;
 
     public ScreenerMarketQryExe(ParquetEnrichedRepository enrichedRepository,
-                                ScreenerMarketView marketView) {
+                                ScreenerMarketView marketView,
+                                LadderOfficialExe ladderOfficial,
+                                Clock clock) {
         this.enrichedRepository = enrichedRepository;
         this.marketView = marketView;
+        this.ladderOfficial = ladderOfficial;
+        this.clock = clock;
     }
 
     /** GET /market-snapshot：{as_of, rows}（rows 按 symbol 升序）。 */
@@ -48,58 +69,156 @@ public class ScreenerMarketQryExe {
 
     /**
      * GET /limit-ladder：连板梯队。direction=down 时按 consecutive_limit_downs
-     * 分层（默认 up）；tiers 按 boards 降序、层内按 symbol 升序；
-     * counts（up/down 双向计数）恒输出。请求 ext_columns 附加到层内 stock 行
-     * （仅覆盖 {@link ScreenerFields} 支持列，未知列忽略）。
+     * 分层（默认 up）；tiers 按 boards 降序、层内主状态→炸→断排序、同级 symbol 升序；
+     * counts（up/down 双向计数）恒输出。[M3]：stocks 行增 status/sealed_status/
+     * sealed_vol/is_one_word，顶层增 source/counts_raw/sealed_ready/sealed_age/
+     * sealed_counts 族；既有 tiers/counts 键零回归。请求 ext_columns 附加到层内
+     * 有本地 bar 的 stock 行（仅覆盖 {@link ScreenerFields} 支持列，未知列忽略）。
      */
     public Map<String, Object> limitLadder(LocalDate asOf, String direction, List<String> extColumns) {
         boolean down = parseDirection(direction);
         LocalDate day = asOf != null ? asOf : enrichedRepository.latestPartitionDate();
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("as_of", day == null ? null : day.toString());
+        Map<String, StrategyBar> bars = day == null ? Map.of() : dayBars(day);
 
-        List<Map<String, Object>> tiers = new ArrayList<>();
-        int up = 0;
-        int downCount = 0;
-        if (day != null) {
-            Map<Integer, Map<String, List<Map<String, Object>>>> grouped = new TreeMap<>();
-            for (var bar : dayBars(day).values()) {
-                int boards = (int) (down
-                        ? bar.consecutiveLimitDowns()
-                        : bar.consecutiveLimitUps());
-                if (bar.consecutiveLimitUps() > 0) {
-                    up++;
-                }
-                if (bar.consecutiveLimitDowns() > 0) {
-                    downCount++;
-                }
-                if (boards <= 0) {
-                    continue;
-                }
-                Map<String, Object> stock = ladderStock(bar, extColumns);
-                grouped.computeIfAbsent(boards, k -> new TreeMap<>())
-                        .computeIfAbsent(bar.symbol(), k -> new ArrayList<>())
-                        .add(stock);
+        // 本地双向 raw 计数（counts_raw 基线；down 侧 counts 恒本地口径）
+        int rawUp = 0;
+        int rawDown = 0;
+        for (StrategyBar bar : bars.values()) {
+            if (bar.consecutiveLimitUps() > 0) {
+                rawUp++;
             }
-            // boards 降序出层（TreeMap 键升序 → 逆序遍历），层内 symbol 升序
-            List<Integer> boardLevels = new ArrayList<>(grouped.keySet());
-            for (int i = boardLevels.size() - 1; i >= 0; i--) {
-                Integer boards = boardLevels.get(i);
-                List<Map<String, Object>> stocks = new ArrayList<>();
-                grouped.get(boards).values().forEach(stocks::addAll);
-                Map<String, Object> tier = new LinkedHashMap<>();
-                tier.put("boards", boards);
-                tier.put("count", stocks.size());
-                tier.put("stocks", stocks);
-                tiers.add(tier);
+            if (bar.consecutiveLimitDowns() > 0) {
+                rawDown++;
             }
         }
-        Map<String, Object> counts = new LinkedHashMap<>();
-        counts.put("up", up);
-        counts.put("down", downCount);
+
+        // 官方口径（up 侧专属；down 侧恒本地口径，不发起上游取数）：
+        // 失败/未就绪 → empty → 本地回退（source 标注 local）
+        Optional<LadderOfficialExe.OfficialPools> official =
+                !down && day != null ? ladderOfficial.pools(day) : Optional.empty();
+
+        Map<String, Long> prevConsec = official.isPresent()
+                ? prevConsecUps(day)
+                : Map.of();
+        List<AuctionQuote> auctionQuotes = List.of();
+        List<Map<String, Object>> pendingRows = List.of();
+        if (official.isPresent() && !official.get().hasPoolData()
+                && ladderOfficial.auctionWindowActive(day)) {
+            // 竞价窗口且官方池为空：竞价触板 pending（final 优先 live 兜底在 Exe 内）
+            List<String> candidates = new ArrayList<>(prevConsec.keySet());
+            java.util.Collections.sort(candidates);
+            auctionQuotes = ladderOfficial.auction(day, candidates).orElse(List.of());
+            if (!auctionQuotes.isEmpty()) {
+                pendingRows = ScreenerLadderAssembler.auctionPendingRows(auctionQuotes, prevConsec, day);
+            }
+        }
+
+        List<Map<String, Object>> tiers;
+        if (down) {
+            tiers = ScreenerLadderAssembler.tiersOf(
+                    ScreenerLadderAssembler.localRows(bars, true, "limit_down"),
+                    "limit_down", "recovery");
+        } else if (official.isPresent()) {
+            var pools = official.get();
+            List<Map<String, Object>> rows = new ArrayList<>(
+                    ScreenerLadderAssembler.limitUpRows(pools.limitUps(), pools.ladderBoards(), bars));
+            rows.addAll(ScreenerLadderAssembler.limitBreakRows(pools.breaks(), prevConsec, bars));
+            rows.addAll(ScreenerLadderAssembler.failedRows(pools.limitUps(), pools.breaks(),
+                    prevConsec, bars));
+            rows.addAll(pendingRows);
+            tiers = ScreenerLadderAssembler.tiersOf(rows, "limit_up", "broken");
+        } else {
+            tiers = ScreenerLadderAssembler.tiersOf(
+                    ScreenerLadderAssembler.localRows(bars, false, "limit_up"),
+                    "limit_up", "broken");
+        }
+        attachExtColumns(tiers, bars, extColumns);
+
+        boolean officialMode = official.isPresent();
+        int countsUp = officialMode ? official.get().limitUps().size() : rawUp;
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("as_of", day == null ? null : day.toString());
         body.put("tiers", tiers);
+        Map<String, Object> counts = new LinkedHashMap<>();
+        counts.put("up", countsUp);
+        counts.put("down", rawDown);
         body.put("counts", counts);
+        // ---- [M3] 位（票 M3-02）----
+        Map<String, String> source = new LinkedHashMap<>();
+        source.put("up", officialMode
+                ? (pendingRows.isEmpty() ? "official" : "auction")
+                : "local");
+        source.put("down", "local");    // 跌停池端点不在本票四族，down 恒本地口径
+        body.put("source", source);
+        Map<String, Object> countsRaw = new LinkedHashMap<>();
+        countsRaw.put("up", rawUp);
+        countsRaw.put("down", rawDown);
+        body.put("counts_raw", countsRaw);
+        body.put("sealed_ready", officialMode);
+        body.put("sealed_age", officialMode ? sealedAgeSeconds(official.get(), day) : null);
+        body.put("sealed_counts", ScreenerLadderAssembler.sealedCountsFromTiers(tiers));
+        if (officialMode) {
+            var pools = official.get();
+            body.put("sealed_counts_up", ScreenerLadderAssembler.sealedCounts(
+                    pools.limitUps().size(), pools.breaks().size(), pendingRows.size()));
+        } else {
+            body.put("sealed_counts_up", ScreenerLadderAssembler.sealedCounts(0, 0, 0));
+        }
+        body.put("sealed_counts_down", ScreenerLadderAssembler.sealedCounts(0, 0, 0));
         return body;
+    }
+
+    /** sealed_age：数据就绪时间距现在的秒数（仅当日查询给出；非当日/缺失 → null，
+     * TSP depth_service 同语义——历史梯队的「就绪龄」无意义）。 */
+    private Long sealedAgeSeconds(LadderOfficialExe.OfficialPools pools, LocalDate day) {
+        Long ts = pools.dataTimestampMs();
+        if (ts == null || ts <= 0 || day == null
+                || !day.equals(LocalDate.now(clock.withZone(SHANGHAI)))) {
+            return null;
+        }
+        return Math.max(0, (clock.millis() - ts) / 1000);
+    }
+
+    /** ext_columns 附加进层内 stock 行（仅有本地 bar 的行；未知列忽略，不 500）。 */
+    private static void attachExtColumns(List<Map<String, Object>> tiers,
+                                         Map<String, StrategyBar> bars, List<String> extColumns) {
+        if (extColumns == null || extColumns.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> tier : tiers) {
+            for (Object o : (List<?>) tier.get("stocks")) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> stock = (Map<String, Object>) o;
+                StrategyBar bar = bars.get(stock.get("symbol"));
+                if (bar == null) {
+                    continue;   // 官方池行无本地 bar（盘中当日）→ 无 ext 数据源，不加列
+                }
+                for (String column : extColumns) {
+                    ScreenerRows.putExt(stock, bar, column);
+                }
+            }
+        }
+    }
+
+    /**
+     * 前一交易日（&lt; day 的最近 enriched 分区）连板计数（官方模式的 broken/failed
+     * boards 与竞价候选依据；本地列直通读，不走指标重算）。
+     */
+    private Map<String, Long> prevConsecUps(LocalDate day) {
+        for (LocalDate partition : enrichedRepository.partitionDatesDesc()) {
+            if (!partition.isBefore(day)) {
+                continue;
+            }
+            Map<String, Long> out = new HashMap<>();
+            for (EnrichedRow row : enrichedRepository.readPartitionAll(partition)) {
+                if (row.consecutiveLimitUps() > 0) {
+                    out.put(row.symbol(), row.consecutiveLimitUps());
+                }
+            }
+            return out;
+        }
+        return Map.of();
     }
 
     private static boolean parseDirection(String direction) {
@@ -111,23 +230,6 @@ public class ScreenerMarketQryExe {
         }
         throw new BizException("SCREENER-005",
                 "direction must be 'up' or 'down': " + direction);
-    }
-
-    /** 梯队 stock 行（LimitLadderStock 契约可用字段子集；status/sealed_* 属 M3）。 */
-    private static Map<String, Object> ladderStock(StrategyBar bar, List<String> extColumns) {
-        Map<String, Object> stock = new LinkedHashMap<>();
-        stock.put("symbol", bar.symbol());
-        stock.put("name", null);
-        stock.put("close", bar.close());
-        stock.put("change_pct", bar.changePct());
-        stock.put("consecutive_limit_ups", bar.consecutiveLimitUps());
-        stock.put("consecutive_limit_downs", bar.consecutiveLimitDowns());
-        if (extColumns != null) {
-            for (String column : extColumns) {
-                ScreenerRows.putExt(stock, bar, column);
-            }
-        }
-        return stock;
     }
 
     /** as_of 日全标的 bar（symbol 升序；指标经窗口回看计算，当日无行的不出）。 */

@@ -3,9 +3,12 @@ package com.cosine.stock;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.security.SecretCrypto;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -33,11 +36,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.IntUnaryOperator;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
@@ -52,6 +60,11 @@ import static org.assertj.core.api.Assertions.within;
  * market-snapshot（全标的含低价标的、缺口标的按日出入）、limit-ladder（连板分层
  * + direction=down）、enriched 缺失降级（单日缺分区 + 冷启动全目录缺席）、
  * 双用户缓存隔离。未登录 401。
+ *
+ * <p>票 M3-02 追加：fuyao 指向类内 WireMock——limit-ladder [M3] 位全栈链路
+ * （SYSTEM 池 key → 官方池/炸板池命中 → status 与 sealed 族/counts_raw/source）、
+ * 3002 未就绪降级（本地回退如实标注）、无 stub（404）回退 + 密钥边界（响应无
+ * 明文密钥）；官方路径用例把 stub 注册收在 try/finally 内，不影响既有用例语义。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
@@ -76,9 +89,19 @@ class ScreenerApiFlowTest {
     static void props(DynamicPropertyRegistry registry) {
         registry.add("app.data.dir", () -> dataDir.toAbsolutePath().toString());
         registry.add("app.pipeline.enabled", () -> "false");
-        // 票 M2-08：估值刷新路径封死到不可达本地端口——测试不触外网 fuyao，
-        // refreshAsync/refresh 走连接拒绝快速失败（异常被吞/中止，属预期降级）
-        registry.add("app.data.fuyao.base-url", () -> "http://127.0.0.1:1");
+        // 票 M3-02：fuyao 指向类内 WireMock 假上游——无匹配 stub 的请求一律 404
+        //（callerError 快速失败）→ 官方口径缺席 → 本地回退，既有用例语义不变；
+        // 官方路径/3002 降级路径由尾部队列用例显式 stub。TTL 压到 1s 供用例隔离。
+        registry.add("app.data.fuyao.base-url", () -> fuyao.baseUrl());
+        registry.add("app.screener.ladder.official-cache-ttl-sec", () -> "1");
+    }
+
+    /** 假 fuyao（票 M3-02）：limit-ladder 官方口径链路的全栈回放。 */
+    static final WireMockServer fuyao = new WireMockServer(
+            WireMockConfiguration.wireMockConfig().dynamicPort());
+
+    static {
+        fuyao.start();
     }
 
     @Container
@@ -99,6 +122,9 @@ class ScreenerApiFlowTest {
     @Autowired
     JdbcTemplate jdbc;
 
+    @Autowired
+    SecretCrypto crypto;
+
     static final List<LocalDate> DAYS = tradingDays();
     static final LocalDate LAST = DAYS.get(DAYS.size() - 1);        // 第 36 交易日（连板第 3 板）
     static final LocalDate DAY34 = DAYS.get(33);
@@ -116,6 +142,12 @@ class ScreenerApiFlowTest {
     @BeforeAll
     void seedAndLogin() throws Exception {
         seedEnriched();
+        // 票 M3-02：SYSTEM 链供 key（env FUYAO_API_KEY → sys_data_source_pool）——
+        // 池内种加密 fuyao key，官方口径取数链（解密→X-api-key）全栈生效
+        var enc = crypto.encrypt("fk-s1-pool-key");
+        jdbc.update("INSERT INTO sys_data_source_pool (provider, label, ciphertext, iv, "
+                        + "auth_tag, key_version, enabled) VALUES ('fuyao','s1-test',?,?,?,?,true)",
+                enc.ciphertext(), enc.iv(), enc.authTag(), enc.keyVersion());
         bob = loginClient("scrbob");
         carl = loginClient("scrcarl");
     }
@@ -722,8 +754,8 @@ class ScreenerApiFlowTest {
      * （未引用分位列透出 null）、分位条件命中（单观测 <20 条 fail-closed 不命中）、
      * order_by 估值列排序、null fail-closed；trade_date 整体前移 30 天 → 陈旧
      * 降级（照常用缓存过滤 + data_not_ready）；管理端点 ADMIN 放行/普通用户 403/
-     * 未登录 401。fuyao base-url 已封死本地不可达端口：refreshAsync 异步线程
-     * 连接拒绝被吞（仅 warn 日志），不影响断言。
+     * 未登录 401。fuyao 指向 WireMock 且无估值 stub：refreshAsync 异步线程 404
+     * 快速失败被吞（仅 warn 日志），不影响断言。
      */
     @Test
     @Order(13)
@@ -813,5 +845,170 @@ class ScreenerApiFlowTest {
         JsonNode admin = callPost(bob, "/api/data/valuations/refresh", "{}");
         assertThat(admin.get("status").asInt()).isEqualTo(200);
         assertThat(admin.at("/body/data/not_ready").asBoolean()).isFalse();
+    }
+
+    // ------------------------------------------------- 涨停官方口径（票 M3-02）
+
+    /** S2 fixture（start 模块 src/test/resources/fuyao/，与 infrastructure 同风格）。 */
+    static String fixture(String name) throws Exception {
+        return Files.readString(Path.of("src/test/resources/fuyao").resolve(name));
+    }
+
+    static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+    static final String POOL_PATH = "/api/a-share/special-data/limit-up-pool";
+    static final String BREAK_PATH = "/api/a-share/special-data/limit-break-pool";
+
+    /**
+     * 官方口径全栈链路（WireMock 回放 docs/api 契约）：SYSTEM 链池 key 解密 →
+     * X-api-key → 涨停池/炸板池命中 → tiers 按 continue_day_cnt 官方分层、
+     * sealed_status=real/fake、sealed_vol=封单额；counts.up=官方池规模（counts_raw
+     * 保持本地口径基线），source 如实标注 official/local。as_of=DAY30（本用例
+     * 专用键，避免命中前序用例的 TTL 负缓存）。
+     */
+    @Test
+    @Order(20)
+    void officialLadderOverFuyaoPools() throws Exception {
+        long dateMs = DAY30.atStartOfDay(SHANGHAI).toInstant().toEpochMilli();
+        try {
+            fuyao.stubFor(get(urlPathEqualTo(POOL_PATH))
+                    .withQueryParam("date_ms", equalTo(String.valueOf(dateMs)))
+                    .withQueryParam("page", equalTo("1"))
+                    .withQueryParam("size", equalTo("200"))
+                    .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                            .withBody(fixture("limit-up-pool-ok.json"))));
+            fuyao.stubFor(get(urlPathEqualTo(BREAK_PATH))
+                    .withQueryParam("date_ms", equalTo(String.valueOf(dateMs)))
+                    .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                            .withBody(fixture("limit-break-pool-ok.json"))));
+
+            JsonNode resp = callGet("/api/screener/limit-ladder?as_of=" + DAY30);
+            assertThat(resp.get("status").asInt()).isEqualTo(200);
+            assertThat(resp.at("/body/as_of").asText()).isEqualTo(DAY30.toString());
+            assertThat(resp.at("/body/source/up").asText()).isEqualTo("official");
+            assertThat(resp.at("/body/source/down").asText()).isEqualTo("local");
+            assertThat(resp.at("/body/sealed_ready").asBoolean()).isTrue();
+            // 历史日期不给出就绪龄（TSP depth_service 同语义：非当日 → null）
+            assertThat(resp.at("/body/sealed_age").isNull()).isTrue();
+
+            // 3 板层：官方字段全量（官方 name/close、sealed real + 封单额）
+            JsonNode streak = resp.at("/body/tiers/0/stocks/0");
+            assertThat(resp.at("/body/tiers/0/boards").asInt()).isEqualTo(3);
+            assertThat(streak.get("symbol").asText()).isEqualTo(LIMIT_STREAK_3);
+            assertThat(streak.get("name").asText()).isEqualTo("STREAK3-OFFICIAL");
+            assertThat(streak.get("close").asDouble()).isEqualTo(13.31);
+            assertThat(streak.get("status").asText()).isEqualTo("limit_up");
+            assertThat(streak.get("sealed_status").asText()).isEqualTo("real");
+            assertThat(streak.get("sealed_vol").asDouble()).isEqualTo(5.2e7);
+            assertThat(streak.get("consecutive_limit_ups").asInt()).isEqualTo(3);
+            assertThat(streak.get("is_one_word").asBoolean()).isFalse();   // 本地 bar OHLC 非一字
+
+            // 1 板层：real 首板 + 炸板（fake）同层；主状态在前
+            assertThat(resp.at("/body/tiers/1/boards").asInt()).isEqualTo(1);
+            assertThat(resp.at("/body/tiers/1/stocks/0/symbol").asText()).isEqualTo(LIMIT_STREAK_1);
+            assertThat(resp.at("/body/tiers/1/stocks/0/sealed_status").asText()).isEqualTo("real");
+            assertThat(resp.at("/body/tiers/1/stocks/0/sealed_vol").asDouble()).isEqualTo(8800000.5);
+            assertThat(resp.at("/body/tiers/1/stocks/1/symbol").asText()).isEqualTo("600003.SH");
+            assertThat(resp.at("/body/tiers/1/stocks/1/status").asText()).isEqualTo("broken");
+            assertThat(resp.at("/body/tiers/1/stocks/1/sealed_status").asText()).isEqualTo("fake");
+            assertThat(resp.at("/body/tiers/1/stocks/1/sealed_vol").isNull()).isTrue();
+
+            // counts.up = 官方池规模；counts_raw 保持本地连板口径基线（DAY30 本地无连板）
+            assertThat(resp.at("/body/counts/up").asInt()).isEqualTo(2);
+            assertThat(resp.at("/body/counts/down").asInt()).isEqualTo(0);
+            assertThat(resp.at("/body/counts_raw/up").asInt()).isEqualTo(0);
+            assertThat(resp.at("/body/counts_raw/down").asInt()).isEqualTo(0);
+            assertThat(resp.at("/body/sealed_counts/real").asInt()).isEqualTo(2);
+            assertThat(resp.at("/body/sealed_counts/fake").asInt()).isEqualTo(1);
+            assertThat(resp.at("/body/sealed_counts/pending").asInt()).isEqualTo(0);
+            assertThat(resp.at("/body/sealed_counts_up/real").asInt()).isEqualTo(2);
+            assertThat(resp.at("/body/sealed_counts_up/fake").asInt()).isEqualTo(1);
+            assertThat(resp.at("/body/sealed_counts_down/real").asInt()).isEqualTo(0);
+
+            // SYSTEM 链：池内密钥解密后进 X-api-key（明文不落响应）
+            var poolRequests = fuyao.findAll(
+                    com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor(
+                            urlPathEqualTo(POOL_PATH)));
+            assertThat(poolRequests).isNotEmpty();
+            assertThat(poolRequests.get(0).getHeader("X-api-key")).isNotBlank();
+        } finally {
+            fuyao.resetAll();
+        }
+    }
+
+    /**
+     * 3002 降级路径（数据未就绪禁止补零）：池 3002 → 官方缺席 → 本地连板推导，
+     * source=local、sealed_ready=false、sealed_age=null、sealed 族零形；既有
+     * tiers/counts 形状零回归（票07 断言语义）。
+     */
+    @Test
+    @Order(21)
+    void ladderDegradesToLocalWhenPoolsNotReady() throws Exception {
+        try {
+            String notReady = """
+                    {"code":3002,"message":"data not ready yet","request_id":"req-3002","data":null}
+                    """;
+            fuyao.stubFor(get(urlPathEqualTo(POOL_PATH))
+                    .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                            .withBody(notReady)));
+            fuyao.stubFor(get(urlPathEqualTo(BREAK_PATH))
+                    .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                            .withBody(notReady)));
+
+            JsonNode resp = callGet("/api/screener/limit-ladder?as_of=" + DAY34);
+            assertThat(resp.get("status").asInt()).isEqualTo(200);
+            assertThat(resp.at("/body/source/up").asText()).isEqualTo("local");
+            assertThat(resp.at("/body/source/down").asText()).isEqualTo("local");
+            assertThat(resp.at("/body/sealed_ready").asBoolean()).isFalse();
+            assertThat(resp.at("/body/sealed_age").isNull()).isTrue();
+
+            // 票07 本地形状零回归：第 34 交易日 600001 首板单层
+            assertThat(resp.at("/body/tiers").size()).isEqualTo(1);
+            assertThat(resp.at("/body/tiers/0/boards").asInt()).isEqualTo(1);
+            assertThat(resp.at("/body/tiers/0/stocks/0/symbol").asText()).isEqualTo(LIMIT_STREAK_3);
+            assertThat(resp.at("/body/tiers/0/stocks/0/status").asText()).isEqualTo("limit_up");
+            // 官方缺失 → sealed_* 缺省 null（不冒充官方），is_one_word 仍由本地 bar OHLC 判定
+            assertThat(resp.at("/body/tiers/0/stocks/0/sealed_status").isNull()).isTrue();
+            assertThat(resp.at("/body/tiers/0/stocks/0/sealed_vol").isNull()).isTrue();
+            assertThat(resp.at("/body/tiers/0/stocks/0/is_one_word").asBoolean()).isFalse();
+            assertThat(resp.at("/body/counts/up").asInt()).isEqualTo(1);
+            assertThat(resp.at("/body/counts_raw/up").asInt()).isEqualTo(1);
+
+            // sealed 族降级零形（不是 null、不是编造）
+            assertThat(resp.at("/body/sealed_counts/real").asInt()).isZero();
+            assertThat(resp.at("/body/sealed_counts_up/fake").asInt()).isZero();
+            assertThat(resp.at("/body/sealed_counts_down/pending").asInt()).isZero();
+        } finally {
+            fuyao.resetAll();
+        }
+    }
+
+    /**
+     * 官方缺失回退（404/网络级失败）+ 密钥边界回归：无 stub → 上游 404 → 本地
+     * 口径照常；X-api-key 携带 SYSTEM 链密钥，响应体不含任何明文密钥。
+     * as_of=首交易日（全类未用过的缓存键 → 必然真实触达上游）。
+     */
+    @Test
+    @Order(22)
+    void ladderFallsBackWhenUpstreamMissingWithoutSecretLeak() throws Exception {
+        LocalDate day1 = DAYS.get(0);
+        JsonNode resp = callGet("/api/screener/limit-ladder?as_of=" + day1);
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        assertThat(resp.at("/body/as_of").asText()).isEqualTo(day1.toString());
+        assertThat(resp.at("/body/source/up").asText()).isEqualTo("local");
+        assertThat(resp.at("/body/source/down").asText()).isEqualTo("local");
+        assertThat(resp.at("/body/sealed_ready").asBoolean()).isFalse();
+        assertThat(resp.at("/body/sealed_age").isNull()).isTrue();
+        assertThat(resp.at("/body/tiers").size()).isZero();     // 首日无连板 → 空 tiers
+        assertThat(resp.at("/body/counts/up").asInt()).isZero();
+        assertThat(resp.at("/body/counts_raw/up").asInt()).isZero();
+        assertThat(resp.at("/body/sealed_counts/real").asInt()).isZero();
+
+        // 密钥边界：取数请求带 X-api-key（SYSTEM 链），响应体无明文密钥（§9.4）
+        var poolRequests = fuyao.findAll(
+                com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor(
+                        urlPathEqualTo(POOL_PATH)));
+        assertThat(poolRequests).isNotEmpty();
+        assertThat(poolRequests.get(poolRequests.size() - 1).getHeader("X-api-key")).isNotBlank();
+        assertThat(resp.toString()).doesNotContain("fk-s1-pool-key");
     }
 }

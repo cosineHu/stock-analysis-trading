@@ -34,6 +34,13 @@ app:
     fuyao:
       # 同花顺金融数据服务（契约 docs/api/，鉴权 X-api-key，动态限流）
       base-url: ${FUYAO_BASE_URL:https://fuyao.aicubes.cn}
+  screener:
+    ladder:
+      # 涨停官方口径（票 M3-02）短 TTL 缓存：盘中重复刷天梯不打爆上游（保守默认）
+      official-cache-ttl-sec: 20
+      official-max-pages: 25         # 池分页保险上限（size=200 × 25 = 5000 覆盖全市场）
+      auction-window-start: "09:15"  # 竞价窗口（09:25 落定，开盘收口；final 优先 live 兜底）
+      auction-window-end: "09:30"
   # user_secrets 主密钥（§12.2）：生产必须替换（openssl rand -base64 32）；
   # 丢失 = 全部用户密钥不可恢复，须离线备份。默认值仅本地开发。
   secret:

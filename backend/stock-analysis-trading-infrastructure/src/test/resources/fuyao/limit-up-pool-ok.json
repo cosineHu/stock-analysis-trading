@@ -1,0 +1,56 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-lup-001",
+  "data": {
+    "timestamp": 1757150400000,
+    "pagination": { "total": 3, "pages": 1, "size": 200, "page": 1 },
+    "item": [
+      {
+        "thscode": "600001.SH",
+        "ticker": "600001",
+        "name": "连板序列股",
+        "is_st": false,
+        "is_new": false,
+        "last_price": 13.31,
+        "price_change_ratio_pct": 10.0,
+        "limit_up_time": "09:32:00",
+        "limit_up_reason": "业绩增长+题材热度",
+        "continue_day_text": "3 连板",
+        "continue_day_cnt": 3,
+        "seal_money": 52000000.0,
+        "max_seal_money": 61000000.0
+      },
+      {
+        "thscode": "000001.sz",
+        "ticker": "000001",
+        "name": "首板股",
+        "is_st": false,
+        "is_new": true,
+        "last_price": 22.0,
+        "price_change_ratio_pct": 10.0,
+        "limit_up_time": "14:55:00",
+        "limit_up_reason": null,
+        "continue_day_text": "1 连板",
+        "continue_day_cnt": null,
+        "seal_money": "8800000.5",
+        "max_seal_money": null
+      },
+      {
+        "thscode": "not-a-code",
+        "ticker": "XXXXXX",
+        "name": "畸形行",
+        "is_st": false,
+        "is_new": false,
+        "last_price": 1.0,
+        "price_change_ratio_pct": 10.0,
+        "limit_up_time": "09:30:00",
+        "limit_up_reason": "malformed",
+        "continue_day_text": "1 连板",
+        "continue_day_cnt": 1,
+        "seal_money": 100.0,
+        "max_seal_money": 100.0
+      }
+    ]
+  }
+}

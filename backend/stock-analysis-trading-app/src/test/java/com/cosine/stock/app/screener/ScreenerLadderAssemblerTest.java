@@ -1,0 +1,197 @@
+package com.cosine.stock.app.screener;
+
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.indicator.LimitStreak;
+import com.cosine.stock.domain.market.AuctionQuote;
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.LimitBreakPoolEntry;
+import com.cosine.stock.domain.market.LimitUpPoolEntry;
+import com.cosine.stock.domain.strategy.StrategyBar;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 票 M3-02 纯组装单元：官方池/炸板/断板/竞价 pending 行语义、tiers 分组排序、
+ * sealed 统计口径、is_one_word OHLC 判定与 null 保留（不冒充官方、不补零）。
+ */
+class ScreenerLadderAssemblerTest {
+
+    static final LocalDate DAY = LocalDate.of(2026, 9, 7);
+
+    static StrategyBar bar(String symbol, double open, double high, double low, double close,
+                           int upStreak) {
+        KlineRow raw = new KlineRow(symbol, DAY, open, high, low, close, 1_000_000.0, 5e7);
+        return new StrategyBar(EnrichedRow.builder(raw, raw)
+                .streaks(new LimitStreak(upStreak, 0)).build(), null, null);
+    }
+
+    // ---------------- 涨停池行 ----------------
+
+    @Test
+    void limitUpRowsOfficialFieldsWithRealSeal() {
+        List<LimitUpPoolEntry> ups = List.of(new LimitUpPoolEntry(
+                "600001.SH", "连板序列股", false, false, 13.31, 10.0,
+                "09:32:00", "业绩增长", "3 连板", 3, 5.2e7, 6.1e7));
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.limitUpRows(ups, Map.of(), Map.of());
+
+        assertThat(rows).hasSize(1);
+        Map<String, Object> row = rows.get(0);
+        assertThat(row.get("symbol")).isEqualTo("600001.SH");
+        assertThat(row.get("name")).isEqualTo("连板序列股");       // 官方 name
+        assertThat(row.get("close")).isEqualTo(13.31);            // 官方 last_price
+        assertThat(row.get("status")).isEqualTo("limit_up");
+        assertThat(row.get("sealed_status")).isEqualTo("real");
+        assertThat(row.get("sealed_vol")).isEqualTo(5.2e7);       // 封单额
+        assertThat(row.get("consecutive_limit_ups")).isEqualTo(3L);   // 官方连板数（long 直通）
+        assertThat(row.get("_boards")).isEqualTo(3);              // 官方 continue_day_cnt
+    }
+
+    @Test
+    void limitUpRowsBoardsFallbackLadderThenOne() {
+        List<LimitUpPoolEntry> ups = List.of(
+                new LimitUpPoolEntry("600001.SH", "a", null, null, null, null,
+                        null, null, null, null, null, null),      // continue_day_cnt 缺失
+                new LimitUpPoolEntry("000001.SZ", "b", null, null, null, null,
+                        null, null, null, null, null, null));
+        Map<String, Integer> ladder = Map.of("000001.SZ", 1);     // 天梯兜底仅命中一支
+        Map<String, Object> first = ScreenerLadderAssembler
+                .limitUpRows(ups.subList(0, 1), Map.of(), Map.of()).get(0);
+        Map<String, Object> second = ScreenerLadderAssembler
+                .limitUpRows(ups.subList(1, 2), ladder, Map.of()).get(0);
+        assertThat(first.get("_boards")).isEqualTo(1);            // 池成员至少首板
+        assertThat(second.get("_boards")).isEqualTo(1);           // 天梯 board_num 兜底
+    }
+
+    // ---------------- 炸板/断板行 ----------------
+
+    @Test
+    void limitBreakRowsFakeSealWithPrevPlusOneBoards() {
+        List<LimitBreakPoolEntry> breaks = List.of(new LimitBreakPoolEntry(
+                "600003.SH", "炸板股", 43.12, 7.05, 2, 12.3, null));
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.limitBreakRows(
+                breaks, Map.of("600003.SH", 2L), Map.of());
+        assertThat(rows.get(0).get("status")).isEqualTo("broken");
+        assertThat(rows.get(0).get("sealed_status")).isEqualTo("fake");
+        assertThat(rows.get(0).get("sealed_vol")).isNull();       // 炸板无封单，不补零
+        assertThat(rows.get(0).get("_boards")).isEqualTo(3);      // 前日 2 板 + 1
+        assertThat(rows.get(0).get("open_times")).isNull();       // 契约行不带池专有字段
+    }
+
+    @Test
+    void failedRowsDetectPrevStreakNotInPools() {
+        List<LimitUpPoolEntry> ups = List.of(new LimitUpPoolEntry(
+                "600001.SH", "a", null, null, null, null, null, null, null, 3, null, null));
+        List<LimitBreakPoolEntry> breaks = List.of(new LimitBreakPoolEntry(
+                "600003.SH", "b", null, null, null, null, null));
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.failedRows(
+                ups, breaks, Map.of("600001.SH", 2L, "600003.SH", 1L, "600005.SH", 4L), Map.of());
+        // 仅 600005（前日 4 板、今日既不在涨停池也不在炸板池）→ failed
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("symbol")).isEqualTo("600005.SH");
+        assertThat(rows.get(0).get("status")).isEqualTo("failed");
+        assertThat(rows.get(0).get("sealed_status")).isNull();
+        assertThat(rows.get(0).get("_boards")).isEqualTo(5);
+    }
+
+    // ---------------- 竞价 pending 行 ----------------
+
+    @Test
+    void auctionPendingRowsOnlyAtLimitWithPrevStreak() {
+        List<AuctionQuote> quotes = List.of(
+                new AuctionQuote("600001.SH", "a", 14.64, 10.0, null, null, null, 13.31,
+                        null, null, null),                            // 触板（14.64-13.31×1.1）
+                new AuctionQuote("600003.SH", "b", 14.0, 5.19, null, null, null, 13.31,
+                        null, null, null),                            // 未触板
+                new AuctionQuote("600006.SH", "c", 14.64, 10.0, null, null, null, 13.31,
+                        null, null, null));                           // 触板但前日无连板
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.auctionPendingRows(
+                quotes, Map.of("600001.SH", 3L), DAY);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("symbol")).isEqualTo("600001.SH");
+        assertThat(rows.get(0).get("status")).isEqualTo("limit_up");
+        assertThat(rows.get(0).get("sealed_status")).isEqualTo("pending");   // 未落定，不冒充 real
+        assertThat(rows.get(0).get("sealed_vol")).isNull();           // 竞价无封单口径
+        assertThat(rows.get(0).get("_boards")).isEqualTo(4);
+    }
+
+    // ---------------- tiers 分组与排序 ----------------
+
+    @Test
+    void tiersOrderedByBoardsDescThenStatusThenSymbol() {
+        List<Map<String, Object>> rows = List.of(
+                ScreenerLadderAssembler.stockRow("600001.SH", null, null, null, 3, 0,
+                        "failed", null, null, null, 4),
+                ScreenerLadderAssembler.stockRow("000002.SZ", null, null, null, 0, 0,
+                        "broken", "fake", null, null, 4),
+                ScreenerLadderAssembler.stockRow("000001.SZ", null, null, null, 4, 0,
+                        "limit_up", "real", null, null, 4),
+                ScreenerLadderAssembler.stockRow("600005.SH", null, null, null, 1, 0,
+                        "limit_up", "real", null, null, 1));
+        List<Map<String, Object>> tiers = ScreenerLadderAssembler.tiersOf(rows, "limit_up", "broken");
+        assertThat(tiers).hasSize(2);
+        assertThat(tiers.get(0).get("boards")).isEqualTo(4);
+        assertThat(tiers.get(0).get("count")).isEqualTo(3);
+        List<?> stocks = (List<?>) tiers.get(0).get("stocks");
+        // 层内：主状态 → 炸 → 断；同级 symbol 升序
+        assertThat(stocks.get(0).toString()).contains("000001.SZ");
+        assertThat(stocks.get(1).toString()).contains("000002.SZ");
+        assertThat(stocks.get(2).toString()).contains("600001.SH");
+        assertThat(tiers.get(1).get("boards")).isEqualTo(1);
+        // 行内 _boards 已被消费移除
+        assertThat(stocks.get(0).toString()).doesNotContain("_boards");
+    }
+
+    // ---------------- sealed 统计 ----------------
+
+    @Test
+    void sealedCountsFromTiersAggregatesBySealedStatus() {
+        List<Map<String, Object>> rows = List.of(
+                ScreenerLadderAssembler.stockRow("a.SH", null, null, null, 1, 0,
+                        "limit_up", "real", null, null, 1),
+                ScreenerLadderAssembler.stockRow("b.SH", null, null, null, 1, 0,
+                        "broken", "fake", null, null, 2),
+                ScreenerLadderAssembler.stockRow("c.SH", null, null, null, 1, 0,
+                        "limit_up", "pending", null, null, 2),
+                ScreenerLadderAssembler.stockRow("d.SH", null, null, null, 1, 0,
+                        "failed", null, null, null, 3));
+        List<Map<String, Object>> tiers = ScreenerLadderAssembler.tiersOf(rows, "limit_up", "broken");
+        assertThat(ScreenerLadderAssembler.sealedCountsFromTiers(tiers))
+                .containsEntry("real", 1).containsEntry("fake", 1).containsEntry("pending", 1);
+        assertThat(ScreenerLadderAssembler.sealedCounts(0, 0, 0))
+                .containsEntry("real", 0).containsEntry("fake", 0).containsEntry("pending", 0);
+    }
+
+    // ---------------- is_one_word ----------------
+
+    @Test
+    void isOneWordDetectsFlatOhlcAndNullWhenBarMissing() {
+        assertThat(ScreenerLadderAssembler.isOneWord(
+                bar("600001.SH", 13.31, 13.31, 13.31, 13.31, 1))).isTrue();
+        assertThat(ScreenerLadderAssembler.isOneWord(
+                bar("600001.SH", 13.0, 13.31, 12.9, 13.31, 1))).isFalse();
+        // 无本地 bar（盘中当日分区未落盘）→ null（无法判定，不以 false 冒充）
+        assertThat(ScreenerLadderAssembler.isOneWord(null)).isNull();
+    }
+
+    // ---------------- 本地回退行 ----------------
+
+    @Test
+    void localRowsKeepTicketSevenShapePlusNullSealed() {
+        Map<String, StrategyBar> bars = new TreeMap<>();
+        bars.put("600001.SH", bar("600001.SH", 13.31, 13.31, 13.31, 13.31, 3));
+        bars.put("000001.SZ", bar("000001.SZ", 22.0, 22.0, 22.0, 22.0, 1));
+        bars.put("000002.SZ", bar("000002.SZ", 8.0, 8.08, 7.92, 8.0, 0));   // 无连板不出行
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.localRows(bars, false, "limit_up");
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).get("symbol")).isEqualTo("000001.SZ");       // Map 序（symbol 升序）
+        assertThat(rows.get(0).get("sealed_status")).isNull();              // 本地口径无封单源
+        assertThat(rows.get(0).get("status")).isEqualTo("limit_up");
+        assertThat(rows.get(0).get("is_one_word")).isEqualTo(true);         // 一字板 OHLC 判定
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-auc-l-001",
+  "data": {
+    "timestamp": 1757150400000,
+    "auction_phase": "live",
+    "data_status": "matching",
+    "total": 1,
+    "item": [
+      {
+        "thscode": "600001.SH",
+        "ticker": "600001",
+        "name": "连板序列股",
+        "auction_price": 14.5,
+        "auction_pct": 8.94,
+        "auction_volume": 9000.0,
+        "auction_amount": 13050000.0,
+        "auction_unmatched": 3200.0,
+        "auction_turnover_pct": 0.9,
+        "auction_yesterday_ratio_pct": 6.1,
+        "auction_volume_ratio": 1.7,
+        "pre_close_price": 13.31,
+        "open_price": null,
+        "last_price": null,
+        "float_market_cap": 1.2e10
+      }
+    ]
+  }
+}

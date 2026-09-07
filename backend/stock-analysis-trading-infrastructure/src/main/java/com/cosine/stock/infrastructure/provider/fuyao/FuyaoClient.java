@@ -159,6 +159,78 @@ public class FuyaoClient {
                 .queryParam("thscodes", String.join(",", thscodes)));
     }
 
+    // ---------------- 涨停官方口径四族（票 M3-02，endpoints-special-data/auction.md）----
+
+    /** 竞价快照阶段（endpoints-auction.md §1 stage 参数）：live=竞价实时 / final=竞价终态。 */
+    public enum AuctionStage {
+        LIVE("live"), FINAL("final");
+
+        private final String wire;
+
+        AuctionStage(String wire) {
+            this.wire = wire;
+        }
+
+        String wire() {
+            return wire;
+        }
+    }
+
+    /**
+     * 涨停股票池（endpoints-special-data.md §1）：GET /api/a-share/special-data/limit-up-pool，
+     * page/size 分页（size 1–200，与 limit/offset 模型类型层互斥）、date_ms=上海零点毫秒
+     * （省略=服务器今日，null 不传）。item[] 携 seal_money/continue_day_cnt/limit_up_reason/
+     * is_st/is_new 官方封单口径；sort_field/sort_dir 用契约默认值（last_price/desc）不传。
+     */
+    public Optional<JsonNode> limitUpPool(String apiKey, TsMillis dateMs, PageSize page) {
+        return get(apiKey, uri -> {
+            uri.path("/api/a-share/special-data/limit-up-pool")
+                    .queryParam("page", page.page())
+                    .queryParam("size", page.size());
+            if (dateMs != null) {
+                uri.queryParam("date_ms", dateMs.value());
+            }
+        });
+    }
+
+    /**
+     * 涨停炸板股票池（endpoints-special-data.md §11）：GET
+     * /api/a-share/special-data/limit-break-pool，分页/date_ms 语义同涨停池；
+     * item[] 携 open_times（开板次数）。空集是正常行为，不得以涨停池近似替代。
+     */
+    public Optional<JsonNode> limitBreakPool(String apiKey, TsMillis dateMs, PageSize page) {
+        return get(apiKey, uri -> {
+            uri.path("/api/a-share/special-data/limit-break-pool")
+                    .queryParam("page", page.page())
+                    .queryParam("size", page.size());
+            if (dateMs != null) {
+                uri.queryParam("date_ms", dateMs.value());
+            }
+        });
+    }
+
+    /**
+     * 连板天梯（endpoints-special-data.md §2）：GET
+     * /api/a-share/special-data/limit-up-ladder，无入参，固定近 30 交易日矩阵
+     * （two_board…seven_over，每股最多 4 只 + seal_nextday，最近交易日 seal_nextday=null）。
+     */
+    public Optional<JsonNode> limitUpLadder(String apiKey) {
+        return get(apiKey, uri -> uri.path("/api/a-share/special-data/limit-up-ladder"));
+    }
+
+    /**
+     * 集合竞价快照（endpoints-auction.md §1）：GET /api/a-share/auction/snapshot，
+     * thscodes 1–100 只逗号分隔（去重前计数，超出 code=1003 调用方错误——
+     * 批量切分由调用方负责，同 valuations 约束）、stage=live/final（缺省 final）。
+     * data.auction_phase/data_status 标记就绪/停牌状态；item[] 空字段禁止补零。
+     */
+    public Optional<JsonNode> auctionSnapshot(String apiKey, List<String> thscodes,
+                                              AuctionStage stage) {
+        return get(apiKey, uri -> uri.path("/api/a-share/auction/snapshot")
+                .queryParam("thscodes", String.join(",", thscodes))
+                .queryParam("stage", stage.wire()));
+    }
+
     // ------------------------------------------------------------------
 
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {

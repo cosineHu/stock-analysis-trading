@@ -16,7 +16,14 @@ public class FuyaoBeans {
 
     @Bean
     public FuyaoClient fuyaoClient(DataProperties properties) {
-        WebClient client = WebClient.builder().baseUrl(properties.getFuyao().getBaseUrl()).build();
+        // 响应超时 10s：JSON API 调用（含交互式 limit-ladder 请求线程）不被上游
+        // 挂死；dump 预签名大文件下载走 DumpDownloadService 独立 HttpClient，不受此限
+        reactor.netty.http.client.HttpClient netty = reactor.netty.http.client.HttpClient.create()
+                .responseTimeout(java.time.Duration.ofSeconds(10));
+        WebClient client = WebClient.builder()
+                .baseUrl(properties.getFuyao().getBaseUrl())
+                .clientConnector(new org.springframework.http.client.reactive.ReactorClientHttpConnector(netty))
+                .build();
         return new FuyaoClient(client, Sleeper.threadSleep());
     }
 
