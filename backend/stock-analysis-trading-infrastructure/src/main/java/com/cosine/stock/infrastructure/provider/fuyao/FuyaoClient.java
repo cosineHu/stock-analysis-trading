@@ -148,6 +148,17 @@ public class FuyaoClient {
         });
     }
 
+    /**
+     * 估值快照-批量（票 M2-08）：GET /api/a-share/valuations/snapshot，thscodes
+     * 逗号批量。服务端单次上限 100 只（超出 code=1003 调用方错误零重试）——
+     * 批量切分与调用间隔由调用方（ValuationRefreshExe）负责。item 行字段
+     * pe_ttm/pe_mrq/pb_mrq/ps_ttm/pcf_ttm 为最新口径，null=未披露原样透传。
+     */
+    public Optional<JsonNode> valuationsSnapshot(String apiKey, List<String> thscodes) {
+        return get(apiKey, uri -> uri.path("/api/a-share/valuations/snapshot")
+                .queryParam("thscodes", String.join(",", thscodes)));
+    }
+
     // ------------------------------------------------------------------
 
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {

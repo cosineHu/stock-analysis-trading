@@ -37,6 +37,8 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/data/adjustment/sync").hasRole("ADMIN")
                     // 管道手动重跑为管理面操作（票15），仅 ADMIN；job 历史/质量指标仅认证
                     .requestMatchers("/api/data/pipeline/*/rerun").hasRole("ADMIN")
+                    // 估值缓存全市场刷新为管理面操作（票 M2-08），仅 ADMIN；选股侧只读缓存
+                    .requestMatchers("/api/data/valuations/refresh").hasRole("ADMIN")
                     // SYSTEM 凭证池只读查询为管理面操作（票18），仅 ADMIN
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     .anyRequest().authenticated())

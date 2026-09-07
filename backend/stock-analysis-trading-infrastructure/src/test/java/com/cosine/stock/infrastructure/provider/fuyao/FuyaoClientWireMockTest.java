@@ -207,6 +207,54 @@ class FuyaoClientWireMockTest {
         assertThat(sleeps).isEmpty();
     }
 
+    // ---------------- 估值快照（票 M2-08） ----------------
+
+    @Test
+    void valuationsSnapshotRequestShapeAndItemPassthrough() throws Exception {
+        stub("/api/a-share/valuations/snapshot", "valuations-ok.json");
+        JsonNode data = client().valuationsSnapshot("fk-test-123",
+                List.of("600001.SH", "000001.SZ")).orElseThrow();
+
+        var request = upstream.findAll(getRequestedFor(urlPathEqualTo("/api/a-share/valuations/snapshot"))).get(0);
+        assertThat(request.getHeader("X-api-key")).isEqualTo("fk-test-123");
+        assertThat(request.getUrl()).contains("thscodes=600001.SH,000001.SZ");
+
+        // item 原样透传：null = 未披露不补零；数值字符串形态保留给 normalizer 容错
+        assertThat(data.path("item")).hasSize(2);
+        assertThat(data.path("item").get(0).path("pe_ttm").asDouble()).isEqualTo(15.5);
+        assertThat(data.path("item").get(0).path("pcf_ttm").isNull()).isTrue();
+        assertThat(data.path("item").get(1).path("pb_mrq").asText()).isEqualTo("3.42");
+    }
+
+    @Test
+    void valuationsBatchOverLimit1003CallerErrorNoRetry() throws Exception {
+        stub("/api/a-share/valuations/snapshot", "error-1003.json");
+        List<String> overLimit = new ArrayList<>();
+        for (int i = 0; i < 101; i++) {
+            overLimit.add(String.format("%06d.SH", 600000 + i));
+        }
+        assertThatThrownBy(() -> client().valuationsSnapshot("k", overLimit))
+                .isInstanceOf(FuyaoException.class)
+                .satisfies(e -> {
+                    FuyaoException fe = (FuyaoException) e;
+                    assertThat(fe.upstreamCode()).isEqualTo(1003);
+                    assertThat(fe.isCallerError()).isTrue();
+                });
+        // 1xxx 调用方错误零重试：单次调用即抛
+        assertThat(upstream.findAll(getRequestedFor(urlPathEqualTo("/api/a-share/valuations/snapshot")))).hasSize(1);
+        assertThat(sleeps).isEmpty();
+    }
+
+    @Test
+    void valuationsNotReady3002ReturnsEmpty() throws Exception {
+        stub("/api/a-share/valuations/snapshot", "error-3002.json");
+        Optional<JsonNode> data = client().valuationsSnapshot("k", List.of("600001.SH"));
+
+        assertThat(data).isEmpty();
+        assertThat(upstream.findAll(getRequestedFor(urlPathEqualTo("/api/a-share/valuations/snapshot")))).hasSize(1);
+        assertThat(sleeps).isEmpty();
+    }
+
     // ---------------- 类型层防混用（API 形状锁定） ----------------
 
     @Test

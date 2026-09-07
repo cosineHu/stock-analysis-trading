@@ -16,22 +16,23 @@ public final class ScreenerRows {
     private ScreenerRows() {
     }
 
-    /** 全列行（LinkedHashMap 保序：symbol/date/name 在前，列按定义序）。 */
+    /** 全列行（LinkedHashMap 保序：symbol/date/name 在前，bar 列按定义序；估值列由 RunExe 装饰）。 */
     public static Map<String, Object> row(String symbol, StrategyBar bar) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("symbol", symbol);
         row.put("date", bar.date().toString());
         row.put("name", null);
-        for (String column : ScreenerFields.supported()) {
+        for (String column : ScreenerFields.barColumns()) {
             double v = ScreenerFields.value(bar, column);
             row.put(column, Double.isNaN(v) ? null : v);
         }
         return row;
     }
 
-    /** 附加列投影（ext_columns）：仅覆盖到已支持列，未知列忽略（不 500、不臆造）。 */
+    /** 附加列投影（ext_columns）：仅 bar 列可投影（估值列在 ladder/snapshot 视图
+     * 无数据面，按未知列同语义忽略——不 500、不臆造）。 */
     public static void putExt(Map<String, Object> row, StrategyBar bar, String column) {
-        if (!ScreenerFields.supported(column) || row.containsKey(column)) {
+        if (!ScreenerFields.barColumns().contains(column) || row.containsKey(column)) {
             return;
         }
         double v = ScreenerFields.value(bar, column);

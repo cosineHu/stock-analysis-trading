@@ -76,6 +76,9 @@ class ScreenerApiFlowTest {
     static void props(DynamicPropertyRegistry registry) {
         registry.add("app.data.dir", () -> dataDir.toAbsolutePath().toString());
         registry.add("app.pipeline.enabled", () -> "false");
+        // 票 M2-08：估值刷新路径封死到不可达本地端口——测试不触外网 fuyao，
+        // refreshAsync/refresh 走连接拒绝快速失败（异常被吞/中止，属预期降级）
+        registry.add("app.data.fuyao.base-url", () -> "http://127.0.0.1:1");
     }
 
     @Container
@@ -708,5 +711,107 @@ class ScreenerApiFlowTest {
         }
         // 还原校验：全市场快照回到 6 个在场标的
         assertThat(callGet("/api/screener/market-snapshot").at("/body/rows").size()).isEqualTo(6);
+    }
+
+    // ------------------------------------------------- 估值维度（票 M2-08）
+
+    /**
+     * 估值条件/分位/order_by/降级/鉴权（一个方法内顺序执行，前置状态自建）：
+     * 空表 stale → data_not_ready + 0 行；种 600001.SH（当日 15.5 + 24 条历史递增
+     * → pct=100）/000002.SZ（40.0 单观测）/000001.SZ（全 null 行）后——过滤正确
+     * （未引用分位列透出 null）、分位条件命中（单观测 <20 条 fail-closed 不命中）、
+     * order_by 估值列排序、null fail-closed；trade_date 整体前移 30 天 → 陈旧
+     * 降级（照常用缓存过滤 + data_not_ready）；管理端点 ADMIN 放行/普通用户 403/
+     * 未登录 401。fuyao base-url 已封死本地不可达端口：refreshAsync 异步线程
+     * 连接拒绝被吞（仅 warn 日志），不影响断言。
+     */
+    @Test
+    @Order(13)
+    void valuationConditionsFilterAndDegrade() throws Exception {
+        // 1. 空表降级：valuation_snapshots 空表 = stale → 异步刷新 + data_not_ready 标注
+        JsonNode empty = callPost("/api/screener/run",
+                "{\"conditions\":[\"pe_ttm > 0\"],\"limit\":30,\"asset_type\":\"stock\"}");
+        assertThat(empty.get("status").asInt()).isEqualTo(200);
+        assertThat(empty.at("/body/total").asInt()).isZero();
+        assertThat(empty.at("/body/data_not_ready").size()).isEqualTo(1);
+        assertThat(empty.at("/body/data_not_ready/0").asText()).isEqualTo("valuation");
+
+        // 2. 种估值数据（当日行保证 staleness 窗口内；历史行供分位观测）
+        LocalDate today = LocalDate.now();
+        for (int i = 1; i <= 24; i++) {
+            // pe_ttm 10.0 → 14.6 逐日递增（均 < 当日 15.5）：当日值 = 25 条观测最大 → pct=100
+            jdbc.update("INSERT INTO valuation_snapshots (thscode, trade_date, pe_ttm) VALUES (?,?,?)",
+                    LIMIT_STREAK_3, java.sql.Date.valueOf(today.minusDays(i)), 10.0 + (24 - i) * 0.2);
+        }
+        jdbc.update("INSERT INTO valuation_snapshots (thscode, trade_date, pe_ttm, pb_mrq) VALUES (?,?,?,?)",
+                LIMIT_STREAK_3, java.sql.Date.valueOf(today), 15.5, 2.5);
+        jdbc.update("INSERT INTO valuation_snapshots (thscode, trade_date, pe_ttm) VALUES (?,?,?)",
+                "000002.SZ", java.sql.Date.valueOf(today), 40.0);   // 无历史：仅 1 条观测
+        jdbc.update("INSERT INTO valuation_snapshots (thscode, trade_date) VALUES (?,?)",
+                LIMIT_STREAK_1, java.sql.Date.valueOf(today));   // 全列 null = 未披露行
+        // 其余标的（300001.SZ/600003.SH/000005.SZ/600002.SH）不插行 → 无观测
+
+        // 3. 过滤正确 + 门控语义：未引用的分位列在行内存在但为 null
+        JsonNode filtered = callPost("/api/screener/run",
+                "{\"conditions\":[\"pe_ttm < 30\"],\"limit\":30,\"asset_type\":\"stock\"}");
+        assertThat(filtered.get("status").asInt()).isEqualTo(200);
+        assertThat(filtered.at("/body/total").asInt()).isEqualTo(1);
+        assertThat(filtered.at("/body/rows/0/symbol").asText()).isEqualTo(LIMIT_STREAK_3);
+        assertThat(filtered.at("/body/rows/0/pe_ttm").asDouble()).isEqualTo(15.5);
+        assertThat(filtered.at("/body/rows/0").has("pe_ttm_pct")).isTrue();
+        assertThat(filtered.at("/body/rows/0/pe_ttm_pct").isNull()).isTrue();
+        assertThat(filtered.at("/body").has("data_not_ready")).isFalse();   // 新鲜：无降级标注
+
+        // 4. 分位条件：600001 pct=100 命中；000002 单观测 <20 条 → pct null → fail-closed 不命中
+        JsonNode pct = callPost("/api/screener/run",
+                "{\"conditions\":[\"pe_ttm_pct >= 90\"],\"limit\":30,\"asset_type\":\"stock\"}");
+        assertThat(pct.get("status").asInt()).isEqualTo(200);
+        assertThat(pct.at("/body/total").asInt()).isEqualTo(1);
+        assertThat(pct.at("/body/rows/0/symbol").asText()).isEqualTo(LIMIT_STREAK_3);
+        assertThat(pct.at("/body/rows/0/pe_ttm_pct").asDouble()).isEqualTo(100.0);
+
+        // 5. order_by 估值列：desc → 000002(40.0) 首、600001(15.5) 次
+        JsonNode ordered = callPost("/api/screener/run",
+                "{\"conditions\":[\"pe_ttm > 0\"],\"order_by\":\"pe_ttm:desc\",\"limit\":30," +
+                        "\"asset_type\":\"stock\"}");
+        assertThat(ordered.get("status").asInt()).isEqualTo(200);
+        assertThat(ordered.at("/body/total").asInt()).isEqualTo(2);   // 000001 全 null fail-closed 不命中
+        assertThat(ordered.at("/body/rows/0/symbol").asText()).isEqualTo("000002.SZ");
+        assertThat(ordered.at("/body/rows/0/pe_ttm").asDouble()).isEqualTo(40.0);
+        assertThat(ordered.at("/body/rows/1/symbol").asText()).isEqualTo(LIMIT_STREAK_3);
+        assertThat(ordered.at("/body/rows/1/pe_ttm").asDouble()).isEqualTo(15.5);
+
+        // 6. 仅 order_by 引用分位列：门控分位被计算（600001 pct=100 排首，null 排尾）
+        JsonNode pctOrdered = callPost("/api/screener/run",
+                "{\"conditions\":[\"close > 0\"],\"order_by\":\"pe_ttm_pct:desc\",\"limit\":30," +
+                        "\"asset_type\":\"stock\"}");
+        assertThat(pctOrdered.get("status").asInt()).isEqualTo(200);
+        assertThat(pctOrdered.at("/body/rows/0/symbol").asText()).isEqualTo(LIMIT_STREAK_3);
+        assertThat(pctOrdered.at("/body/rows/0/pe_ttm_pct").asDouble()).isEqualTo(100.0);
+
+        // 7. limit-ladder ext_columns 传估值列名：按不可投影列忽略（不 500——票08 回归防护）
+        assertThat(callGet("/api/screener/limit-ladder?ext_columns=pe_ttm")
+                .get("status").asInt()).isEqualTo(200);
+
+        // 8. 陈旧降级：整表前移 30 天 → stale，但仍用现有缓存照常过滤（不阻塞主路径）
+        jdbc.update("UPDATE valuation_snapshots SET trade_date = trade_date - 30");
+        JsonNode stale = callPost("/api/screener/run",
+                "{\"conditions\":[\"pe_ttm > 0\"],\"limit\":30,\"asset_type\":\"stock\"}");
+        assertThat(stale.get("status").asInt()).isEqualTo(200);
+        assertThat(stale.at("/body/total").asInt()).isEqualTo(2);
+        assertThat(stale.at("/body/data_not_ready").size()).isEqualTo(1);
+        assertThat(stale.at("/body/data_not_ready/0").asText()).isEqualTo("valuation");
+
+        // data_not_ready 随快照入 JSONB → 缓存读回（custom 最新一次 = 陈旧降级运行）
+        JsonNode cachedCustom = callGet("/api/screener/cached-result/custom");
+        assertThat(cachedCustom.at("/body/result/data_not_ready/0").asText()).isEqualTo("valuation");
+
+        // 9. 管理端点鉴权：未登录 401、普通用户 403、ADMIN（bob = 首注册用户）放行
+        //   （fuyao 不可达 → 刷新中止，仍 200 返回汇总）
+        assertThat(callPost(client(), "/api/data/valuations/refresh", "{}").get("status").asInt()).isEqualTo(401);
+        assertThat(callPost(carl, "/api/data/valuations/refresh", "{}").get("status").asInt()).isEqualTo(403);
+        JsonNode admin = callPost(bob, "/api/data/valuations/refresh", "{}");
+        assertThat(admin.get("status").asInt()).isEqualTo(200);
+        assertThat(admin.at("/body/data/not_ready").asBoolean()).isFalse();
     }
 }

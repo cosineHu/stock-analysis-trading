@@ -1,0 +1,25 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-val-001",
+  "data": {
+    "item": [
+      {
+        "thscode": "600001.SH",
+        "pe_ttm": 15.5,
+        "pe_mrq": 15.2,
+        "pb_mrq": 2.5,
+        "ps_ttm": 1.8,
+        "pcf_ttm": null
+      },
+      {
+        "thscode": "000001.SZ",
+        "pe_ttm": null,
+        "pe_mrq": null,
+        "pb_mrq": "3.42",
+        "ps_ttm": null,
+        "pcf_ttm": 9.9
+      }
+    ]
+  }
+}

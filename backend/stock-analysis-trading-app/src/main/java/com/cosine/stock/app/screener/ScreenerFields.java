@@ -22,18 +22,33 @@ public final class ScreenerFields {
     public static final double PRICE_MAX = 300.0;
     public static final double AMOUNT_MIN = 0.2e8;
 
+    /**
+     * 估值维度列（票 M2-08）：非 bar 列，由 ScreenerRunExe 经估值缓存解析
+     * （{@code *_pct} = 当日值在本地观测历史的百分位，观测不足为 null）。
+     */
+    public static final List<String> VALUATION_COLUMNS = List.of(
+            "pe_ttm", "pe_mrq", "pb_mrq", "ps_ttm", "pcf_ttm", "pe_ttm_pct", "pb_mrq_pct");
+
     private static final Map<String, Function<StrategyBar, Double>> COLUMNS = build();
 
     private ScreenerFields() {
     }
 
-    /** 全部支持列（snake_case，定义序）。 */
+    /** 全部支持列（bar 列 + 估值维度列，snake_case，定义序；DSL/order_by 校验入口）。 */
     public static List<String> supported() {
+        List<String> all = new java.util.ArrayList<>(COLUMNS.keySet());
+        all.addAll(VALUATION_COLUMNS);
+        return List.copyOf(all);
+    }
+
+    /** bar 数值列（不含估值维度列——行透出分两段，估值列由 RunExe 装饰）。 */
+    public static List<String> barColumns() {
         return List.copyOf(COLUMNS.keySet());
     }
 
     public static boolean supported(String column) {
-        return column != null && COLUMNS.containsKey(column);
+        return column != null
+                && (COLUMNS.containsKey(column) || VALUATION_COLUMNS.contains(column));
     }
 
     /**
@@ -130,7 +145,7 @@ public final class ScreenerFields {
                         "condition must be 'field op value': " + raw);
             }
             String column = parts[0].toLowerCase(Locale.ROOT);
-            if (!COLUMNS.containsKey(column)) {
+            if (!supported(column)) {
                 throw new IllegalArgumentException("unknown screener column: " + parts[0]);
             }
             Op op = Op.parse(parts[1]);
@@ -148,6 +163,11 @@ public final class ScreenerFields {
 
         boolean test(StrategyBar bar) {
             double v = ScreenerFields.value(bar, column());
+            return test(v);
+        }
+
+        /** 估值列等外部取值路径：NaN = 不可用，fail-closed（与 bar 路径同语义）。 */
+        boolean test(double v) {
             return Double.isFinite(v) && op().test(v, threshold());
         }
     }

@@ -2,6 +2,8 @@ package com.cosine.stock.app.screener;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.app.valuation.ValuationQueryExe;
+import com.cosine.stock.app.valuation.ValuationRefreshExe;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyParams;
@@ -17,9 +19,11 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 精筛 + 两阶段编排入口（票 M2-07 第二阶段）：
@@ -67,9 +71,36 @@ public class ScreenerRunExe {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    /** 两阶段运行结果（asOf 为 ISO 日期串；无数据降级时可为 null）。 */
+    /** 两阶段运行结果（asOf 为 ISO 日期串；无数据降级时可为 null；dataNotReady
+     * 非空 = 部分数据面未就绪仍降级完成，契约形状的超集键 data_not_ready）。 */
     public record ScreenerRunResult(String asOf, String strategy, List<Map<String, Object>> rows,
-                                    int total, long elapsedMs) {
+                                    int total, long elapsedMs, List<String> dataNotReady) {
+
+        public ScreenerRunResult(String asOf, String strategy, List<Map<String, Object>> rows,
+                                 int total, long elapsedMs) {
+            this(asOf, strategy, rows, total, elapsedMs, List.of());
+        }
+    }
+
+    /**
+     * 估值维度上下文（票 M2-08）：/run 条件引用估值列时的一次性装载。视图缺失
+     * （无观测）→ null → 条件求值 NaN fail-closed；{@code *_pct} 列只在被
+     * 条件/order_by 引用时才计算分位（历史查询按视图内缓存）。
+     */
+    private record ValuationContext(Map<String, ValuationQueryExe.ValuationView> views,
+                                    Set<String> referenced) {
+
+        static final ValuationContext EMPTY =
+                new ValuationContext(Map.of(), Set.of());
+
+        /** 估值列取值；null = 不可用（未引用的分位列也归此类，不臆造）。 */
+        Double value(String symbol, String column) {
+            if (column.endsWith("_pct") && !referenced.contains(column)) {
+                return null;
+            }
+            var view = views.get(symbol);
+            return view == null ? null : view.column(column);
+        }
     }
 
     private final ScreenerStage1Exe stage1Exe;
@@ -78,19 +109,25 @@ public class ScreenerRunExe {
     private final ScreenerQueryExe queryExe;
     private final UserContextResolver userContext;
     private final StrategyRegistry registry;
+    private final ValuationQueryExe valuationQuery;
+    private final ValuationRefreshExe valuationRefresh;
 
     public ScreenerRunExe(ScreenerStage1Exe stage1Exe,
                           ScreenerMarketView marketView,
                           ScreenerRunRepository runRepository,
                           ScreenerQueryExe queryExe,
                           UserContextResolver userContext,
-                          StrategyRegistry registry) {
+                          StrategyRegistry registry,
+                          ValuationQueryExe valuationQuery,
+                          ValuationRefreshExe valuationRefresh) {
         this.stage1Exe = stage1Exe;
         this.marketView = marketView;
         this.runRepository = runRepository;
         this.queryExe = queryExe;
         this.userContext = userContext;
         this.registry = registry;
+        this.valuationQuery = valuationQuery;
+        this.valuationRefresh = valuationRefresh;
     }
 
     // ---------------------------------------------------------- preset 运行
@@ -139,6 +176,11 @@ public class ScreenerRunExe {
      * TSP 语义对齐：候选只做 pool 过滤 + 停牌防御（<b>不套 preset 的
      * basic_filter 粗滤</b>，见 {@link ScreenerStage1Exe#selectRaw}）；conditions
      * 为空 → 0 行结果（不评估、不落快照）。limit clamp 到 [0, {@link #MAX_CUSTOM_LIMIT}]。
+     *
+     * <p><b>估值维度（票 M2-08）</b>：条件/order_by 引用估值列
+     * （{@link ScreenerFields#VALUATION_COLUMNS}）时一次性装载估值视图逐行装饰；
+     * 缓存陈旧 → 触发异步单飞刷新（不阻塞本运行）并在结果标注
+     * {@code data_not_ready=["valuation"]}；无观测 → NaN fail-closed 不命中。
      */
     public ScreenerRunResult runConditions(List<String> conditions, String orderBy, Integer limit,
                                            Collection<String> pool, LocalDate asOf) {
@@ -153,6 +195,21 @@ public class ScreenerRunExe {
         int capped = clampLimit(limit);
 
         ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.selectRaw(asOf, pool);
+        Set<String> referencedValuation = stage1.ready()
+                ? valuationColumnsReferenced(parsed, orderBy)
+                : Set.of();
+        ValuationContext ctx = ValuationContext.EMPTY;
+        List<String> dataNotReady = List.of();
+        if (!referencedValuation.isEmpty()) {
+            if (valuationQuery.stale()) {
+                // 陈旧 → 异步单飞刷新 + 降级标注；本运行用当前缓存完成（AC4 不阻塞）
+                valuationRefresh.refreshAsync(stage1.candidates().stream()
+                        .map(ScreenerStage1Exe.Candidate::symbol).toList());
+                dataNotReady = List.of("valuation");
+            }
+            ctx = new ValuationContext(valuationQuery.views(stage1.candidates().stream()
+                    .map(ScreenerStage1Exe.Candidate::symbol).toList()), referencedValuation);
+        }
         List<Map<String, Object>> rows = new ArrayList<>();
         if (stage1.ready()) {
             Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows = windowsFor(stage1);
@@ -168,13 +225,15 @@ public class ScreenerRunExe {
                 var bar = window.latest();
                 boolean hit = true;
                 for (ScreenerFields.Condition condition : parsed) {
-                    if (!condition.test(bar)) {
+                    if (!condition.test(evaluate(condition, candidate.symbol(), bar, ctx))) {
                         hit = false;
                         break;
                     }
                 }
                 if (hit) {
-                    rows.add(ScreenerRows.row(candidate.symbol(), bar));
+                    Map<String, Object> row = ScreenerRows.row(candidate.symbol(), bar);
+                    decorateValuation(row, candidate.symbol(), ctx);
+                    rows.add(row);
                 }
             }
             if (ordering != null) {
@@ -185,7 +244,7 @@ public class ScreenerRunExe {
             }
         }
         ScreenerRunResult result = new ScreenerRunResult(
-                iso(stage1.asOf()), null, rows, rows.size(), elapsedMs(t0));
+                iso(stage1.asOf()), null, rows, rows.size(), elapsedMs(t0), dataNotReady);
         if (stage1.ready()) {
             Map<String, Object> params = new LinkedHashMap<>();
             params.put("conditions", conditions == null ? List.of() : conditions);
@@ -196,6 +255,48 @@ public class ScreenerRunExe {
             persist(CUSTOM_KEY, params, result, userContext.currentUserId());
         }
         return result;
+    }
+
+    /** 条件求值：估值列走估值视图，bar 列走字段表；null → NaN fail-closed。 */
+    private static double evaluate(ScreenerFields.Condition condition, String symbol,
+                                   com.cosine.stock.domain.strategy.StrategyBar bar,
+                                   ValuationContext ctx) {
+        if (ScreenerFields.VALUATION_COLUMNS.contains(condition.column())) {
+            Double v = ctx.value(symbol, condition.column());
+            return v == null ? Double.NaN : v;
+        }
+        return ScreenerFields.value(bar, condition.column());
+    }
+
+    /** 行装饰：估值列全量透出（无观测 null 保留；未引用的分位列恒 null）。 */
+    private static void decorateValuation(Map<String, Object> row, String symbol,
+                                          ValuationContext ctx) {
+        for (String column : ScreenerFields.VALUATION_COLUMNS) {
+            Double v = ctx.value(symbol, column);
+            row.put(column, v == null ? null : v);
+        }
+    }
+
+    /** 条件与 order_by 中被引用的估值列（去重保序；空 = 本运行不涉估值维度）。 */
+    private static Set<String> valuationColumnsReferenced(List<ScreenerFields.Condition> parsed,
+                                                          String orderBy) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (ScreenerFields.Condition condition : parsed) {
+            if (ScreenerFields.VALUATION_COLUMNS.contains(condition.column())) {
+                out.add(condition.column());
+            }
+        }
+        if (orderBy != null && !orderBy.isBlank()) {
+            String text = orderBy.trim().toLowerCase(Locale.ROOT);
+            if (text.startsWith("-")) {
+                text = text.substring(1);
+            }
+            text = text.replaceFirst(":(asc|desc)$", "").trim();
+            if (ScreenerFields.VALUATION_COLUMNS.contains(text)) {
+                out.add(text);
+            }
+        }
+        return out;
     }
 
     private static int clampLimit(Integer limit) {
@@ -298,7 +399,8 @@ public class ScreenerRunExe {
         return windowsFor(stage1);
     }
 
-    /** ScreenerResult 契约形状（docs/api-contract §2.5）。 */
+    /** ScreenerResult 契约形状（docs/api-contract §2.5；data_not_ready 为票08
+     * 降级标注的超集键，仅在非空时输出）。 */
     public static Map<String, Object> shape(ScreenerRunResult result) {
         Map<String, Object> shape = new LinkedHashMap<>();
         shape.put("as_of", result.asOf());
@@ -306,6 +408,9 @@ public class ScreenerRunExe {
         shape.put("rows", result.rows());
         shape.put("total", result.total());
         shape.put("elapsed_ms", result.elapsedMs());
+        if (!result.dataNotReady().isEmpty()) {
+            shape.put("data_not_ready", result.dataNotReady());
+        }
         return shape;
     }
 
