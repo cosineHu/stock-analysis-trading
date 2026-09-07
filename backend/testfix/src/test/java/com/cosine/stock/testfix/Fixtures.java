@@ -19,6 +19,9 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 /**
@@ -175,6 +178,25 @@ final class Fixtures {
             }
             builder.row(key(symbol, date), values);
         }
+    }
+
+    /**
+     * 票06 期望策略信号（expected/strategies/part.parquet，vendored matrix_native
+     * 策略真跑产出）：strategy_id → channel("entry"/"exit") → "symbol|YYYY-MM-DD" 集合。
+     */
+    static Map<String, Map<String, Set<String>>> expectedSignals() {
+        Path file = root().resolve("expected/strategies/part.parquet");
+        Map<String, Map<String, Set<String>>> byStrategy = new TreeMap<>();
+        for (GenericRecord rec : readAll(file)) {
+            String sid = String.valueOf(rec.get("strategy_id"));
+            String channel = String.valueOf(rec.get("channel"));
+            String symbol = String.valueOf(rec.get("symbol"));
+            String date = String.valueOf(rec.get("date"));
+            byStrategy.computeIfAbsent(sid, k -> new TreeMap<>())
+                    .computeIfAbsent(channel, k -> new TreeSet<>())
+                    .add(symbol + "|" + date);
+        }
+        return byStrategy;
     }
 
     private static List<GenericRecord> readAll(Path file) {

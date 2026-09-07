@@ -102,6 +102,31 @@ INDICATOR_COLS = ["symbol", "date", "ma5", "ma10", "ma20", "ma30", "ma60",
                   "atr_14"]
 EXPECTED_INDICATORS_REL = "expected/indicators/part.parquet"
 
+# ---- 票06：策略信号期望（vendored matrix_native 策略真跑产出）----
+EXPECTED_SIGNALS_REL = "expected/strategies/part.parquet"
+
+# 26 个 vendored builtin 策略（id = 模块名 = META["id"]）。
+STRATEGY_IDS = [
+    "active_limit_gene", "boll_breakout", "breakout_new_high_60d",
+    "broken_board_recovery", "bullish_alignment", "consecutive_limit_ups",
+    "factor_rank_research", "high_turnover_surge", "limit_up_momentum",
+    "long_lower_shadow_reversal", "low_volatility_leader",
+    "ma_convergence_breakout", "ma_golden_cross", "macd_below_zero_revival",
+    "macd_golden", "n_day_low_reversal", "near_limit_up", "oversold_bounce",
+    "oversold_reversal", "platform_consolidation_breakout",
+    "pullback_ma20_bounce", "pullback_to_support", "rsi_midline_pullback",
+    "strong_open", "trend_breakout", "volume_price_surge",
+]
+
+# factor_rank_research 的 scoring 由 params 直传（TSP 无默认）：固定受控组合。
+FACTOR_RANK_PARAMS = {
+    "entry_score": 70.0,
+    "exit_score": 40.0,
+    "top_rank": 20,
+    "scoring": {"momentum_20d": 0.4, "vol_ratio_5d": 0.3, "change_pct": 0.3},
+    "directions": {},
+}
+
 # 与 Java 侧 testfix 口径一致的复核阈值（相对容差，spec Testing Decisions）。
 REL_TOL = 1e-9
 
@@ -295,6 +320,130 @@ def sha256(path: Path) -> str:
     return h.hexdigest()[:16]
 
 
+def generate_signal_expectations() -> tuple[pa.Table, list[str], dict]:
+    """真跑 vendored matrix_native 策略产出信号期望（票06，entry/exit 双通道）。
+
+    口径 = TSP 引擎运行时镜像（app/strategy/engine.py `_matrix_field_columns` +
+    `_run_matrix_strategy`）：
+      - 面板 = 已入库 fixtures 的 enriched 15 列 + expected/indicators 22 列 +
+        instruments name + signal_limit_up/down（连板计数 >0 逐行等价派生，
+        TSP matrix 的 limit_up_locked ⟵ panel signal_limit_up 同口径）；
+      - field_columns = required_fields ∪ scoring_dependencies(META.scoring) ∪
+        order_by——面板缺失的列（momentum_* 等虚拟因子）由 matrix_feature 从
+        close/volume 即时计算，与引擎缺列静默跳过的行为一致；
+      - 评估 = 每策略对其自有 MarketDataMatrix 整段历史逐格 compute_signals，
+        落盘全部 (symbol, date) 的 entry/exit 命中（Java 侧以「截至该日的前缀
+        窗口」逐日评估，二者逐标布尔比对）。
+
+    返回 (arrow 信号表, 问题列表, 元数据)。
+    """
+    import importlib
+
+    import polars as pl
+
+    sys.path.insert(0, str(VENDORED_BACKEND))
+    os.environ.setdefault("DATA_DIR", str(VENDORED_BACKEND.parent / "data"))
+    from app.backtest.matrix import build_market_data_matrix
+    from app.strategy.scoring import scoring_dependencies
+
+    kline, enriched, adj = load_fixture_tables()
+    indicators = pq.read_table(OUT_DIR / "expected" / "indicators" / "part.parquet")
+    instruments = pq.read_table(OUT_DIR / "seed" / "instruments" / "instruments.parquet")
+
+    # 面板装配（票06 golden 输入 = 票01/02/03 已入库期望，即 TSP 真实产物）
+    panel = (
+        pl.from_arrow(enriched.select([c for c in ENRICHED_COLS if c != "quote_ts"]))
+        .join(pl.from_arrow(indicators), on=["symbol", "date"])
+        .join(
+            pl.from_arrow(instruments.select(["symbol", "name"])).select(
+                ["symbol", "name"]),
+            on="symbol",
+            how="left",
+        )
+        .with_columns([
+            (pl.col("consecutive_limit_ups") > 0).alias("signal_limit_up"),
+            (pl.col("consecutive_limit_downs") > 0).alias("signal_limit_down"),
+        ])
+        .sort(["symbol", "date"])
+    )
+    present_pairs = panel.height
+    problems: list[str] = []
+    records: list[dict] = []
+    stats: dict[str, dict] = {}
+
+    for sid in STRATEGY_IDS:
+        mod = importlib.import_module(f"app.strategy.builtin.{sid}")
+        matrix_strategy = mod.MATRIX_STRATEGY
+        meta_scoring = dict(getattr(mod, "META", {}).get("scoring") or {})
+        params: dict = {}
+        if sid == "factor_rank_research":
+            params = FACTOR_RANK_PARAMS
+            meta_scoring = {
+                str(name): 1.0 for name in FACTOR_RANK_PARAMS["scoring"]
+            }
+        field_columns = set(matrix_strategy.required_fields())
+        field_columns |= scoring_dependencies(meta_scoring)
+        order_by = getattr(mod, "META", {}).get("order_by")
+        if order_by and order_by != "score":
+            field_columns.add(str(order_by))
+
+        market = build_market_data_matrix(panel, field_columns=field_columns)
+        signals = matrix_strategy.compute_signals(market, params)
+
+        dates = [label[:10] for label in market.timestamp_labels]
+        symbols = [str(value) for value in market.symbols]
+        if (len(dates) * len(symbols)) == 0:
+            problems.append(f"{sid}: 空矩阵")
+            continue
+        entry_hits = 0
+        exit_hits = 0
+        for time_id, date_label in enumerate(dates):
+            for asset_id, symbol in enumerate(symbols):
+                entry = int(signals.entry[time_id, asset_id]) != 0
+                exit_ = int(signals.exit[time_id, asset_id]) != 0
+                if entry:
+                    records.append({"strategy_id": sid, "channel": "entry",
+                                    "symbol": symbol, "date": date_label})
+                    entry_hits += 1
+                if exit_:
+                    records.append({"strategy_id": sid, "channel": "exit",
+                                    "symbol": symbol, "date": date_label})
+                    exit_hits += 1
+        stats[sid] = {
+            "entry_hits": entry_hits,
+            "exit_hits": exit_hits,
+            "grid_cells": len(dates) * len(symbols),
+            "warmup_bars": int(matrix_strategy.required_warmup_bars(params)),
+            "field_columns": sorted(
+                name for name in field_columns
+                if name in {"consecutive_limit_ups", "raw_close", "turnover_rate",
+                            "amount", "price_limit_pct", "rsi_14", "change_pct",
+                            "vol_ratio_5d"}
+            ),
+        }
+        print(f"  {sid}: entry={entry_hits} exit={exit_hits}")
+
+    if not records:
+        problems.append("26 个策略零命中——评估管线异常")
+    table = pa.Table.from_pylist(records, schema=pa.schema([
+        ("strategy_id", pa.string()),
+        ("channel", pa.string()),
+        ("symbol", pa.string()),
+        ("date", pa.string()),
+    ])).sort_by([("strategy_id", "ascending"), ("channel", "ascending"),
+                 ("symbol", "ascending"), ("date", "ascending")])
+    meta = {
+        "rows": table.num_rows,
+        "strategies": len(STRATEGY_IDS),
+        "panel_rows": present_pairs,
+        "engine": ("vendored matrix_native compute_signals（build_market_data_matrix + "
+                   "engine._matrix_field_columns 口径），entry/exit 双通道，默认参数"),
+        "per_strategy": stats,
+        "factor_rank_params": FACTOR_RANK_PARAMS,
+    }
+    return table, problems, meta
+
+
 def write_expected_indicators(expected: pa.Table) -> dict:
     """落盘 expected/indicators/part.parquet，返回文件清单条目。"""
     path = OUT_DIR / EXPECTED_INDICATORS_REL
@@ -348,6 +497,38 @@ def regenerate_indicators_only() -> int:
     return 0
 
 
+def regenerate_signals_only() -> int:
+    """--signals-only：只（重）算策略信号期望，输入=已入库 fixtures（需 polars 环境）。"""
+    manifest_path = OUT_DIR / "manifest.json"
+    if not manifest_path.exists():
+        print("manifest.json 不存在——先跑全量生成", file=sys.stderr)
+        return 1
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    print(f"输入（已入库 fixtures）：{OUT_DIR}")
+    print("真跑 vendored matrix_native 策略生成信号期望（26 策略 × 全窗）…")
+    signals, problems, meta = generate_signal_expectations()
+    if problems:
+        print("信号期望生成失败——中止：", file=sys.stderr)
+        for p in problems[:20]:
+            print("  -", p, file=sys.stderr)
+        return 1
+
+    path = OUT_DIR / EXPECTED_SIGNALS_REL
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(signals, path)
+    manifest.setdefault("files", {})[EXPECTED_SIGNALS_REL] = {
+        "rows": signals.num_rows, "bytes": path.stat().st_size,
+        "sha256_16": sha256(path),
+    }
+    manifest["expected_signals"] = meta
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"写入 {EXPECTED_SIGNALS_REL}（{signals.num_rows} 条命中）。"
+          "请 git add 整个 fixtures/ 目录并提交（显式动作）。")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -356,8 +537,13 @@ def main() -> int:
     ap.add_argument("--indicators-only", action="store_true",
                     help="只（重）算 expected/indicators 指标期望：输入读已入库 fixtures，"
                          "不动票01 既有切片（需 polars 环境）")
+    ap.add_argument("--signals-only", action="store_true",
+                    help="只（重）算 expected/strategies 策略信号期望：输入读已入库 fixtures，"
+                         "不动既有切片/指标期望（需 polars 环境，票06）")
     args = ap.parse_args()
 
+    if args.signals_only:
+        return regenerate_signals_only()
     if args.indicators_only:
         return regenerate_indicators_only()
 

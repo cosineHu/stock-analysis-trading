@@ -172,3 +172,365 @@ traces:
       consecutive_limit_ups/downs + quote_ts。本票接线直通 + 连板（builder 组装
       raw + 前复权 + LimitStreak）；turnover_rate（需当时流通股本，不可回推）与
       quote_ts（盘后校验时间戳）随后续票显式补齐，缺省 null。
+
+
+  # ── 票06：策略注册表 + 26 builtin 全量移植 + 逐策略对拍 ───────────────────
+  # 公共骨架（registry/params/window/评估契约/float32 边界镜像）与 26 个条件函数
+  # 一一登记。对拍：testfix StrategySignalsGoldenTest vs vendored matrix_native
+  # 策略真跑信号（scripts/testfix/generate-fixtures.py --signals-only 产出
+  # expected/strategies/part.parquet，20 标的 × 241 交易日 × entry/exit 双通道，
+  # 默认参数；信号集差异 = 0）。
+
+  - java_class: com.cosine.stock.domain.strategy.StrategyRegistry
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/engine.py   # StrategyEngine 注册/查找契约
+      files: [backend/app/strategy/engine.py, backend/app/strategy/builtin/]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M2                  # 06 号票（注册表骨架）
+    notes: >
+      id→策略 fail-closed 查找（未注册抛异常，不静默降级）+ all() 按 id 升序供
+      /api/screener/strategies（ticket 07 消费）。差异（记录）：TSP 以 importlib
+      扫描 builtin 目录动态装载 META + MATRIX_STRATEGY；本侧显式注册 26 个类
+      （编译期可见）。required_history_bars/scoring 排序为 screener 运行时职责。
+
+  - java_class: com.cosine.stock.domain.strategy.StrategyParams
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/engine.py   # resolve_params + META["params"] schema
+      files: [backend/app/strategy/engine.py, backend/app/strategy/builtin/]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M2                  # 06 号票（参数 schema fail-closed 校验）
+    notes: >
+      schema 逐字段对齐 META["params"]（bool/int/float + default/min/max 闭区间；
+      step 为前端元数据不参与服务端校验——同 TSP）。fail-closed：未知键/类型不符/
+      越界/必填缺失一律抛出，校验后值集完备（缺省填充）。扩展 MAP 型承载
+      factor_rank_research 的 scoring/directions（TSP 由 params 直传、META 未声明）。
+
+  - java_class: com.cosine.stock.domain.strategy.StrategyWindow
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/matrix.py   # MarketDataMatrix valid-bar 语义
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M2                  # 06 号票（评估输入模型）
+    notes: >
+      单标的窗口 = MarketDataMatrix 资产列切片：仅含有效 bar（停牌缺失日无行，
+      shift/滚动按有效观测推进）；评估点 = 最后一根 bar，逐日评估以「截至该日的
+      前缀窗口」等价 TSP 整段矩阵逐格布尔的 as_of 行。数值取值一律 float32 取整
+      （F32.cast——TSP 面板列全为 float32，条件在 float32 上评估）；缺失 fail-closed
+      （NaN 比较恒假）。窗口另携 instruments name（ST 判定，near_limit_up 用）。
+
+  - java_class: com.cosine.stock.domain.strategy.WindowFeatures
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/matrix.py   # matrix_feature 即时计算列
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票（派生特征）
+    notes: >
+      momentum_Nd（_valid_return_over_bars）、high_Nd/low_Nd（收盘价滚动极值，含
+      当日）、annual_vol_20d（日收益样本 std ddof=1 × √252）、close_position、
+      limit_up_count_Nd（连板计数>0 的滚动和）、shift 高低价极值（np.fmin/fmax
+      链式部分语义——部分可得即部分极值）、MA20 跌破交叉惯用式。算术/比较逐位
+      float32 镜像（滚动内核 double 累计 + float32 落盘）。
+
+  - java_class: com.cosine.stock.domain.strategy.F32
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/matrix.py   # float32 面板列 + numpy NEP-50 弱提升
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M2                  # 06 号票（float32 边界镜像）
+    notes: >
+      对拍暴露的系统性边界：5% 涨停日涨幅 double=0.05+1ulp，numpy float32 比较
+      与 float64 比较结论相反（ST 标的 × limit_up_momentum min_change=5% 阈值
+      实测 6 例假阳性）。TSP 条件在 float32 上评估（面板列 cast + NEP-50 标量
+      弱提升）；本侧双侧 cast float 再比较/运算（IEEE 754 单精度逐位一致）。
+      参数阈值与派生算术处必经本类，窗口取值已在取值侧 cast。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.ActiveLimitGeneStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/active_limit_gene.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 涨停基因活跃股：60 日涨停计数≥3 + 当日涨幅<7% + 量比≤1.2（休整日）；
+      出场=计数回落至阈值下。对拍 entry=760/exit=2322 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.BollBreakoutStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/boll_breakout.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 布林突破：close>boll_upper + 量比≥1.5；出场=close<boll_lower。
+      对拍 entry=114/exit=198 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.BreakoutNewHigh60dStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/breakout_new_high_60d.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 放量创60日新高：close>shift(high_60d,1)（收盘价滚动极值前移一日）+
+      涨幅≥2% + 量比≥1.3；出场=close<ma20。对拍 entry=86/exit=2250 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.BrokenBoardRecoveryStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/broken_board_recovery.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 断板反包：涨停锁板 + 量比≥1.5 + 涨幅>3%（小数口径）；出场=MA20 跌破
+      交叉。忠实于代码：.py 描述的「连板≥2 后断板」史条件并未在 compute_signals
+      编码。对拍 entry=67/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.BullishAlignmentStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/bullish_alignment.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 均线多头：MA5>MA10>MA20>MA60 + momentum_20d>0；出场=死叉或 MA20 跌破。
+      对拍 entry=581/exit=363 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.ConsecutiveLimitUpsStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/consecutive_limit_ups.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 连板股：涨停锁板（⟺ 连板计数>0，与 panel signal_limit_up 逐行等价，
+      窗口头部冷启动口径一致）+ 计数≥min_boards；无出场通道。
+      对拍 entry=143/exit=0 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.FactorRankResearchStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/factor_rank_research.py
+      files: [backend/app/strategy/builtin/factor_rank_research.py, backend/app/backtest/matrix.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M2                  # 06 号票
+    notes: >
+      因子排名研究（research_only）：截面 min-max 归一化加权评分（极差 0→恒 0.5、
+      directions=low 反转、任一因子缺失得分清零 all_finite 门控）×100，entry=
+      得分≥70 且 top_rank 稳定截断（并列保持入参序=symbol 轴序，即 TSP 资产轴
+      unique().sort()），exit=得分≤40。实现 CrossSectionalStrategy（单标的
+      evaluate 显式不支持）；scoring/directions 以 MAP 参数显式 schema 化。对拍
+      固定受控组合 momentum_20d/vol_ratio_5d/change_pct=0.4/0.3/0.3：
+      entry=256/exit=3112 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.HighTurnoverSurgeStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/high_turnover_surge.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 高换手拉升：换手率（enriched 存储列，百分数）>5% + 涨幅>3%；出场=
+      MA20 跌破交叉。对拍 entry=253/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.LimitUpMomentumStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/limit_up_momentum.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 连板接力：涨幅>5% + 连板数≥1；无出场通道。float32 边界关键例：ST 5%
+      涨停日涨幅 double=0.05+1ulp，float32 镜像前 Java 多出 6 假阳性（对拍抓出
+      后经 F32 修复）。对拍 entry=199/exit=0 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.LongLowerShadowReversalStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/long_lower_shadow_reversal.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 长下影反击：下影=(min(open,close)−low)/昨收×100≥3% + 5 日动量≤−5% +
+      量比≥1.2（硬编码）+ close_position≥0.5（收复上半区）；出场=close<ma5。
+      对拍 entry=8/exit=2404 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.LowVolatilityLeaderStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/low_volatility_leader.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 低波动龙头：momentum_20d>0 + 年化波动(20)<0.30 + close>ma20；出场=
+      MA20 跌破交叉。对拍 entry=529/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.MaConvergenceBreakoutStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/ma_convergence_breakout.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 均线粘合突破：三线带宽≤2.5% 持续 5 日（不含今日）+ close>band_top +
+      涨幅≥2% + 量比≥1.2；出场=close<ma10。TSP 的 shift(bool) 头部 NaN→astype
+      (bool)=True 殊态被「band_top 头部 NaN→假」吸收，越界按假与其最终入场布尔
+      逐格等价（代码注释证明）。对拍 entry=54/exit=2385 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.MaGoldenCrossStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/ma_golden_cross.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: MA 金叉：MA5 上穿 MA20 + 量比≥1.2 + close>ma60；出场=死叉。
+      对拍 entry=32/exit=140 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.MacdBelowZeroRevivalStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/macd_below_zero_revival.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: MACD 零下回升：收盘 ≤ 前 20 日最低收盘（np.fmin 链式部分语义——部分
+      可得即部分最小，非全窗滚动）+ DIF<0 且 DIF>10 日前 DIF；出场=DIF 上穿零轴。
+      对拍 entry=62/exit=101 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.MacdGoldenStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/macd_golden.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: >
+      MACD 金叉放量：策略内自算 MACD（.py 不读预计算列）——valid_ewm_adjust_false
+      闭式递推镜像（double state 逐格 float32 落盘；dif=float32(ema12)−float32(ema26)，
+      dea=dif 的 EMA9，种子=窗口首值）；金叉=dif 上穿 dea，出场=死叉。
+      对拍 entry=57/exit=196 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.NDayLowReversalStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/n_day_low_reversal.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 新低反转：close≤low_60d（收盘价滚动最小、含当日）+ 收阳 + 量比≥1.5；
+      出场=MA20 跌破交叉。对拍 entry=4/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.NearLimitUpStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/near_limit_up.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 逼近涨停：涨幅>7% 且涨幅 ≥ 生效涨跌幅−3%（主板 7%/ST 历史 2%/创业
+      科创 17%/北交所 27%）。生效涨跌幅镜像 matrix price_limit_pct 字段（float32
+      减法），本侧复用 M1 PriceLimits + 窗口名称 ST 判定；出场=MA20 跌破交叉。
+      对拍 entry=168/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.OversoldBounceStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/oversold_bounce.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 超跌反弹：RSI14<30 + 收阳 + 量比≥1.2；出场=MA20 跌破交叉。
+      对拍 entry=16/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.OversoldReversalStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/oversold_reversal.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 超跌反转：RSI14<30 + 涨幅>1% + close>ma5；出场=MA20 跌破交叉。
+      对拍 entry=17/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.PlatformConsolidationBreakoutStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/platform_consolidation_breakout.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 平台整理突破：前 10 日高低价极差≤8%（fmax/fmin 链式部分语义）+
+      close>prior_high + 量比≥1.5；出场=close<ma20。对拍 entry=65/exit=2250 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.PullbackMa20BounceStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/pullback_ma20_bounce.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 均线回踩反弹：close∈ma20±2%（百分数口径）+ MA5>MA20>MA60 + 当日上涨；
+      出场=MA20 跌破或 MA5/MA20 死叉。对拍 entry=79/exit=363 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.PullbackToSupportStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/pullback_to_support.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 缩量回踩：close∈ma20±0.02（小数口径，与 pullback_ma20_bounce 不同）+
+      量比<0.8 + close>ma60 + momentum_20d>0；出场=MA20 跌破交叉。
+      对拍 entry=99/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.RsiMidlinePullbackStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/rsi_midline_pullback.py
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M2                  # 06 号票
+    notes: RSI 中轴回踩：close>ma60 + RSI∈[45,60] + 近 5 日出现过 RSI>中轴上沿+5
+      （shift 越界项比较为假）；出场=close<ma20。差异（记录）：RSI 取指标族预计算
+      窗口 6/14/24（TSP matrix 可即时算任意 rsi_N），rsi_period 越集 fail-closed。
+      对拍 entry=198/exit=2250 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.StrongOpenStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/strong_open.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 强势高开：open>昨收×(1+3%)（float32 乘法镜像）+ 收阳 + 涨幅>3%；
+      出场=MA20 跌破交叉。对拍 entry=63/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.TrendBreakoutStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/trend_breakout.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 趋势突破：close>ma60 + close≥high_60d（收盘价滚动极值、含当日）+
+      量比≥2.0；出场=MA20 跌破交叉。META.basic_filter（价格/市值/成交额/剔 ST/
+      次新）为 TSP 管线资产级预过滤（screener 票 07 接线），不在逐日条件函数内。
+      对拍 entry=32/exit=246 全等。
+
+  - java_class: com.cosine.stock.domain.strategy.builtin.VolumePriceSurgeStrategy
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/builtin/volume_price_surge.py
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M2                  # 06 号票
+    notes: 量价齐升：close 上穿 ma20 + 量比≥2.0 + 收阳；出场=下穿 ma20。
+      对拍 entry=37/exit=246 全等。
