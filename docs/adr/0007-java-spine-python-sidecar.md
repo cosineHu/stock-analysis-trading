@@ -1,0 +1,26 @@
+# ADR-0007: Java 主干移植 + 受管 Python sidecar 双轨执行
+
+Status: Accepted
+Date: 2026-09-08
+
+## Context
+
+上游 TSP 的回测/因子/挖掘栈深度绑定 numpy + polars + numba + scipy（Python 原生科学计算生态），且迭代活跃（日均 ~9 commits）。全量手工移植到 Java 是一次性大成本 + 永久性回移植税（port-trace/upstream-sync 每次上游演进都要人工重移植）；但另一方面，与本项目域致密集成的组件（策略信号、enriched 面板、SSE、per-user 任务）用跨语言边界串联反而比原生 Java 更复杂。用户裁定（M4 grilling Q11）：为后续迭代、维护与扩展性，支持在 Spring Boot 应用中运行 Python 代码。技术事实：JVM 内嵌方案不可行——GraalPy 无法运行 numba（LLVM JIT），jep（JNI 嵌 CPython）在 Windows + JDK25 下脆弱且受 GIL 约束；现实形态是受管 sidecar 进程，且 TSP 自身 worker.py（spawn 子进程 + 事件队列 + RSS 峰值采样 + cancel_event）已验证该范式。
+
+## Decision
+
+双轨执行模型：
+
+1. **Java 主干**：与本项目域致密集成、核心相对稳定的组件原生 Java 移植——回测引擎（matrix 双路径）、因子平台核心（DSL/注册表/IC 检验）、指标流水线。M4 工单 01–10 按此交付，不改道。
+2. **受管 Python sidecar**：Spring 管理的 Python worker 进程（spawn + NDJSON 任务协议 + RSS 采样 + cancel，语义对齐 TSP worker.py），作为正式的 Python 执行面——
+   - **内置组件**：Python 原生/高变动的角落直接跑 TSP Python 原码，首个应用点为 **M4.5 mining**（放弃移植、原码执行，上游迭代自动跟随）；scipy 重统计（stats_v2 类）若移植缠斗可作逃生舱转 sidecar。
+   - **用户自定义**：未来用户自定义的 Python 因子/策略（csg_* Python 面）经同一 sidecar 执行——内置与自定义共用同一执行机制，不另建通道。
+3. 判据（何时进哪条轨）：集成致密度高且核心稳定 → Java 移植；Python 生态强绑定（numba/scipy/polars 原生语义）或上游高变动或属用户代码执行面 → sidecar。
+
+## Consequences
+
+- **安全硬约束**：用户自定义代码经 sidecar 执行等同任意代码执行——sidecar 必须按作业进程隔离（一作业一进程）、资源上限（RSS/时长）、环境变量不含任何密钥、网络策略收紧；该约束为 M4.5+ 对应工单的验收项，非可选。
+- 部署制品需钉住 Python 环境（版本 + 依赖 lock），Windows 开发机与 docker-compose 两条交付面都要覆盖。
+- sidecar 边界处存在面板/矩阵序列化成本；跨边界的组件选择需把该成本计入（主干组件不为此改道）。
+- port-trace 税只在 Java 主干轨支付；sidecar 轨的上游跟随成本 = checkpoint 升级时重跑冒烟。
+- 若 M4.5 mining sidecar 验证成功，后续 Python 原生面（VT/DSA 相关能力）优先评估 sidecar 而非移植。
