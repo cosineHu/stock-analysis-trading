@@ -1,0 +1,2110 @@
+{
+ "baseline": "e9359c4fa77e",
+ "base_columns": [
+  "amount",
+  "close",
+  "high",
+  "low",
+  "open",
+  "prev_close",
+  "raw_close",
+  "turnover_rate",
+  "volume"
+ ],
+ "factors": [
+  {
+   "id": "momentum_5d",
+   "label": "5日动量",
+   "group": "动量",
+   "formula": "5个交易日累计收益率",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "momentum_5d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "momentum_10d",
+   "label": "10日动量",
+   "group": "动量",
+   "formula": "10个交易日累计收益率",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "momentum_10d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "momentum_20d",
+   "label": "20日动量",
+   "group": "动量",
+   "formula": "20个交易日累计收益率",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "momentum_20d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "momentum_30d",
+   "label": "30日动量",
+   "group": "动量",
+   "formula": "30个交易日累计收益率",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "momentum_30d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "momentum_60d",
+   "label": "60日动量",
+   "group": "动量",
+   "formula": "60个交易日累计收益率",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "momentum_60d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "change_pct",
+   "label": "日涨跌幅",
+   "group": "动量",
+   "formula": "当日收盘相对前收盘的收益率",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "change_pct"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ma5_bias",
+   "label": "MA5乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / MA5 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ma5"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ma5"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ma10_bias",
+   "label": "MA10乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / MA10 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ma10"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ma10"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ma20_bias",
+   "label": "MA20乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / MA20 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ma20"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ma20"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ma30_bias",
+   "label": "MA30乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / MA30 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ma30"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ma30"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ma60_bias",
+   "label": "MA60乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / MA60 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ma60"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ma60"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ema5_bias",
+   "label": "EMA5乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / EMA5 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ema5"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ema5"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ema10_bias",
+   "label": "EMA10乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / EMA10 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ema10"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ema10"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ema20_bias",
+   "label": "EMA20乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / EMA20 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ema20"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ema20"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ema30_bias",
+   "label": "EMA30乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / EMA30 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ema30"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ema30"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ema60_bias",
+   "label": "EMA60乖离",
+   "group": "均线偏离",
+   "formula": "收盘价 / EMA60 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "ema60"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "ema60"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "rsi_6",
+   "label": "RSI(6)",
+   "group": "超买超卖",
+   "formula": "6日相对强弱指标",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "rsi_6"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "rsi_14",
+   "label": "RSI(14)",
+   "group": "超买超卖",
+   "formula": "14日相对强弱指标",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "rsi_14"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "rsi_24",
+   "label": "RSI(24)",
+   "group": "超买超卖",
+   "formula": "24日相对强弱指标",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "rsi_24"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "macd_hist",
+   "label": "MACD柱(原值)",
+   "group": "趋势",
+   "formula": "兼容历史研究; 跨股票比较建议优先使用MACD柱强度",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "macd_hist"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": false,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "macd_dif_pct",
+   "label": "MACD DIF强度",
+   "group": "趋势",
+   "formula": "MACD DIF / 收盘价",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "macd_dif"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "macd_dif"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "macd_dea_pct",
+   "label": "MACD DEA强度",
+   "group": "趋势",
+   "formula": "MACD DEA / 收盘价",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "macd_dea"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "macd_dea"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "macd_hist_pct",
+   "label": "MACD柱强度",
+   "group": "趋势",
+   "formula": "MACD柱 / 收盘价, 消除股价尺度影响",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "macd_hist"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "macd_hist"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "kdj_k",
+   "label": "KDJ-K",
+   "group": "趋势",
+   "formula": "KDJ指标K值",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "kdj_k"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "kdj_d",
+   "label": "KDJ-D",
+   "group": "趋势",
+   "formula": "KDJ指标D值",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "kdj_d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "kdj_j",
+   "label": "KDJ-J",
+   "group": "趋势",
+   "formula": "KDJ指标J值",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "kdj_j"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "boll_position",
+   "label": "布林位置",
+   "group": "趋势",
+   "formula": "收盘价在布林带下轨到上轨之间的位置",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "boll_lower",
+    "boll_upper",
+    "close"
+   ],
+   "expanded_dependencies": [
+    "boll_lower",
+    "boll_upper",
+    "close"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "annual_vol_20d",
+   "label": "20日波动率",
+   "group": "波动率",
+   "formula": "20日收益率年化标准差",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "annual_vol_20d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "atr_14",
+   "label": "ATR(14)原值",
+   "group": "波动率",
+   "formula": "兼容历史研究; 跨股票比较建议优先使用ATR相对波动",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "atr_14"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": false,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "atr_pct",
+   "label": "ATR相对波动",
+   "group": "波动率",
+   "formula": "ATR(14) / 收盘价",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "atr_14",
+    "close"
+   ],
+   "expanded_dependencies": [
+    "atr_14",
+    "close"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "amplitude",
+   "label": "日振幅",
+   "group": "波动率",
+   "formula": "当日高低价差 / 前收盘价",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "amplitude"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "boll_width",
+   "label": "布林带宽",
+   "group": "波动率",
+   "formula": "布林带上下轨宽度 / MA20",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "boll_lower",
+    "boll_upper",
+    "ma20"
+   ],
+   "expanded_dependencies": [
+    "boll_lower",
+    "boll_upper",
+    "ma20"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "vol_ratio_5d",
+   "label": "5日量比",
+   "group": "量价",
+   "formula": "当日成交量 / 前5日平均成交量",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "vol_ratio_5d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "vol_ratio_10d",
+   "label": "10日量比",
+   "group": "量价",
+   "formula": "当日成交量 / 前10日平均成交量",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "volume"
+   ],
+   "expanded_dependencies": [
+    "volume"
+   ],
+   "warmup_bars": 11,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "vol_trend_5_10",
+   "label": "成交量趋势",
+   "group": "量价",
+   "formula": "5日平均成交量 / 10日平均成交量 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "vol_ma10",
+    "vol_ma5"
+   ],
+   "expanded_dependencies": [
+    "vol_ma10",
+    "vol_ma5"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "turnover_rate",
+   "label": "换手率",
+   "group": "量价",
+   "formula": "使用历史时点流通股本计算的当日换手率",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "turnover_rate"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "turnover_ratio_5d",
+   "label": "换手率放大",
+   "group": "量价",
+   "formula": "当日换手率 / 前5日平均换手率 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "turnover_rate"
+   ],
+   "expanded_dependencies": [
+    "turnover_rate"
+   ],
+   "warmup_bars": 6,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "log_amount",
+   "label": "成交额对数",
+   "group": "量价",
+   "formula": "ln(成交额 + 1), 降低极端规模影响",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "amount"
+   ],
+   "expanded_dependencies": [
+    "amount"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": false,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "amount_ratio_5d",
+   "label": "成交额放大",
+   "group": "量价",
+   "formula": "当日成交额 / 前5日平均成交额 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "amount"
+   ],
+   "expanded_dependencies": [
+    "amount"
+   ],
+   "warmup_bars": 6,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "gap_return",
+   "label": "开盘跳空",
+   "group": "价格位置",
+   "formula": "开盘价 / 前收盘价 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "open",
+    "prev_close"
+   ],
+   "expanded_dependencies": [
+    "open",
+    "prev_close"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "intraday_return",
+   "label": "日内收益",
+   "group": "价格位置",
+   "formula": "收盘价 / 开盘价 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "open"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "open"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "close_position",
+   "label": "收盘位置",
+   "group": "价格位置",
+   "formula": "收盘价在当日最低价到最高价之间的位置",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "high",
+    "low"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "high",
+    "low"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "distance_to_high_60d",
+   "label": "距60日高点",
+   "group": "价格位置",
+   "formula": "收盘价 / 60日最高收盘价 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "high_60d"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "high_60d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "distance_from_low_60d",
+   "label": "距60日低点",
+   "group": "价格位置",
+   "formula": "收盘价 / 60日最低收盘价 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "low_60d"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "low_60d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "vwap_bias",
+   "label": "VWAP乖离",
+   "group": "价格位置",
+   "formula": "收盘价 / 当日成交均价 - 1, 成交均价 = 成交额 / (成交量x100)",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "amount",
+    "close",
+    "volume"
+   ],
+   "expanded_dependencies": [
+    "amount",
+    "close",
+    "volume"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "max_ret_20d",
+   "label": "20日最大单日涨幅",
+   "group": "收益形态",
+   "formula": "近20个交易日单日涨幅最大值(彩票效应, 高值代表博彩型特征强)",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close"
+   ],
+   "expanded_dependencies": [
+    "close"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "ret_skew_20d",
+   "label": "20日收益偏度",
+   "group": "收益形态",
+   "formula": "近20个交易日日收益偏度, 高值代表右偏(偶发大涨)",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close"
+   ],
+   "expanded_dependencies": [
+    "close"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "up_days_20d",
+   "label": "20日上涨天数",
+   "group": "收益形态",
+   "formula": "近20个交易日中上涨天数(0~20)",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close"
+   ],
+   "expanded_dependencies": [
+    "close"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "amihud_20d",
+   "label": "20日Amihud非流动性",
+   "group": "流动性",
+   "formula": "近20日平均 |日涨跌幅| / 成交额(亿元), 高值代表流动性差",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "amount",
+    "close"
+   ],
+   "expanded_dependencies": [
+    "amount",
+    "close"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "turnover_z_60d",
+   "label": "换手率60日z分",
+   "group": "流动性",
+   "formula": "(当日换手率 - 前60日均值) / 前60日标准差, 衡量换手异动",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "turnover_rate"
+   ],
+   "expanded_dependencies": [
+    "turnover_rate"
+   ],
+   "warmup_bars": 61,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "vol_price_corr_20d",
+   "label": "20日量价相关",
+   "group": "量价",
+   "formula": "近20个交易日日涨跌幅与成交量的相关系数, 高值代表量价同向",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "volume"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "volume"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "vol_trend_5_60",
+   "label": "量能趋势(5/60)",
+   "group": "量价",
+   "formula": "5日平均成交量 / 60日平均成交量 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "volume"
+   ],
+   "expanded_dependencies": [
+    "volume"
+   ],
+   "warmup_bars": 60,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "limit_up_count_20d",
+   "label": "涨停基因(20日)",
+   "group": "涨停基因",
+   "formula": "近20个交易日涨停次数",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "consecutive_limit_ups"
+   ],
+   "expanded_dependencies": [
+    "consecutive_limit_ups"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "limit_up_count_60d",
+   "label": "涨停基因(60日)",
+   "group": "涨停基因",
+   "formula": "近60个交易日涨停次数",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "consecutive_limit_ups"
+   ],
+   "expanded_dependencies": [
+    "consecutive_limit_ups"
+   ],
+   "warmup_bars": 61,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "pb_latest",
+   "label": "市净率(最新公告)",
+   "group": "财务",
+   "formula": "收盘价 / 最新已公告每股净资产; 无财务数据或公告前为空",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "pb_latest"
+   ],
+   "warmup_bars": 1,
+   "pit": true,
+   "pit_source": "financial_announce",
+   "asset_types": [
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "roe_latest",
+   "label": "ROE(最新公告)",
+   "group": "财务",
+   "formula": "最新已公告净资产收益率(%); 无财务数据或公告前为空",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "roe_latest"
+   ],
+   "warmup_bars": 1,
+   "pit": true,
+   "pit_source": "financial_announce",
+   "asset_types": [
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "gross_margin_latest",
+   "label": "毛利率(最新公告)",
+   "group": "财务",
+   "formula": "最新已公告销售毛利率(%)",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "gross_margin_latest"
+   ],
+   "warmup_bars": 1,
+   "pit": true,
+   "pit_source": "financial_announce",
+   "asset_types": [
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "net_margin_latest",
+   "label": "净利率(最新公告)",
+   "group": "财务",
+   "formula": "最新已公告销售净利率(%)",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "net_margin_latest"
+   ],
+   "warmup_bars": 1,
+   "pit": true,
+   "pit_source": "financial_announce",
+   "asset_types": [
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "revenue_yoy_latest",
+   "label": "营收增速(最新公告)",
+   "group": "财务",
+   "formula": "最新已公告营业收入同比(%)",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "revenue_yoy_latest"
+   ],
+   "warmup_bars": 1,
+   "pit": true,
+   "pit_source": "financial_announce",
+   "asset_types": [
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "net_income_yoy_latest",
+   "label": "净利增速(最新公告)",
+   "group": "财务",
+   "formula": "最新已公告归母净利润同比(%)",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "net_income_yoy_latest"
+   ],
+   "warmup_bars": 1,
+   "pit": true,
+   "pit_source": "financial_announce",
+   "asset_types": [
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "debt_ratio_latest",
+   "label": "资产负债率(最新公告)",
+   "group": "财务",
+   "formula": "最新已公告资产负债率(%)",
+   "kind": "base",
+   "version": 1,
+   "dependencies": [],
+   "expanded_dependencies": [
+    "debt_ratio_latest"
+   ],
+   "warmup_bars": 1,
+   "pit": true,
+   "pit_source": "financial_announce",
+   "asset_types": [
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "log_float_mv",
+   "label": "流通市值对数",
+   "group": "规模",
+   "formula": "ln(收盘价 x 当日成交量 / 换手率), 由换手率反推流通股本, 高值代表大盘",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "turnover_rate",
+    "volume"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "turnover_rate",
+    "volume"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": false,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "momentum_120d",
+   "label": "120日动量",
+   "group": "动量",
+   "formula": "120个交易日累计收益率 (中期动量, 与短窗口互补)",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close"
+   ],
+   "expanded_dependencies": [
+    "close"
+   ],
+   "warmup_bars": 121,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "mom_accel_20_60",
+   "label": "动量加速度",
+   "group": "动量",
+   "formula": "20日动量 - 60日动量, 衡量近期动量相对中期是否增强",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "momentum_20d",
+    "momentum_60d"
+   ],
+   "expanded_dependencies": [
+    "momentum_20d",
+    "momentum_60d"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "rsi_14_delta_5d",
+   "label": "RSI五日变化",
+   "group": "超买超卖",
+   "formula": "RSI(14) - 5日前的RSI(14), 衡量强弱指标的边际变化",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "rsi_14"
+   ],
+   "expanded_dependencies": [
+    "rsi_14"
+   ],
+   "warmup_bars": 6,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "overnight_ret_20d",
+   "label": "20日隔夜收益",
+   "group": "收益形态",
+   "formula": "近20日累计隔夜收益(开盘价/前收盘-1求和), A股隔夜与日内收益的定价机制不同",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "open",
+    "prev_close"
+   ],
+   "expanded_dependencies": [
+    "open",
+    "prev_close"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "intraday_ret_20d",
+   "label": "20日日内收益",
+   "group": "收益形态",
+   "formula": "近20日累计日内收益(收盘价/开盘价-1求和), 与隔夜收益构成收益分解",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "open"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "open"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "downside_vol_20d",
+   "label": "20日下行波动",
+   "group": "波动率",
+   "formula": "sqrt(近20日 min(日收益,0)^2 均值), 只度量下跌侧风险",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close"
+   ],
+   "expanded_dependencies": [
+    "close"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "vol_regime_5_60",
+   "label": "波动率状态(5/60)",
+   "group": "波动率",
+   "formula": "5日收益标准差 / 60日收益标准差, 高值代表波动骤然放大",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close"
+   ],
+   "expanded_dependencies": [
+    "close"
+   ],
+   "warmup_bars": 61,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "amplitude_trend_20_60",
+   "label": "振幅趋势(20/60)",
+   "group": "波动率",
+   "formula": "20日平均振幅 / 60日平均振幅 - 1",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "amplitude"
+   ],
+   "expanded_dependencies": [
+    "amplitude"
+   ],
+   "warmup_bars": 61,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "obv_trend_20d",
+   "label": "20日量能潮",
+   "group": "量价",
+   "formula": "近20日 sign(日收益)x成交量 之和 / (20日均量x20), 有界[-1,1], 净买入方向的一致性",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close",
+    "volume"
+   ],
+   "expanded_dependencies": [
+    "close",
+    "volume"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "amount_mean_20d",
+   "label": "20日均成交额(亿)",
+   "group": "量价",
+   "formula": "近20日平均成交额(亿元), 规模/流动性水平量",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "amount"
+   ],
+   "expanded_dependencies": [
+    "amount"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": false,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "turnover_mean_20d",
+   "label": "20日均换手",
+   "group": "流动性",
+   "formula": "近20日平均换手率, A股经典低换手溢价因子",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "turnover_rate"
+   ],
+   "expanded_dependencies": [
+    "turnover_rate"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "turnover_std_20d",
+   "label": "20日换手波动",
+   "group": "流动性",
+   "formula": "近20日换手率标准差 / 均值 (变异系数), 衡量交易活跃的稳定性",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "turnover_rate"
+   ],
+   "expanded_dependencies": [
+    "turnover_rate"
+   ],
+   "warmup_bars": 21,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "position_240d",
+   "label": "一年价格位置",
+   "group": "价格位置",
+   "formula": "收盘价在近240个交易日最低价到最高价之间的位置 (0~1)",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close"
+   ],
+   "expanded_dependencies": [
+    "close"
+   ],
+   "warmup_bars": 241,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "distance_to_high_240d",
+   "label": "距一年高点",
+   "group": "价格位置",
+   "formula": "收盘价 / 240日最高收盘价 - 1, 接近0代表贴近一年新高",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "close"
+   ],
+   "expanded_dependencies": [
+    "close"
+   ],
+   "warmup_bars": 241,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  },
+  {
+   "id": "kdj_kd_diff",
+   "label": "KDJ K-D差",
+   "group": "趋势",
+   "formula": "KDJ K值 - D值, 正值代表快线在慢线上方",
+   "kind": "virtual",
+   "version": 1,
+   "dependencies": [
+    "kdj_d",
+    "kdj_k"
+   ],
+   "expanded_dependencies": [
+    "kdj_d",
+    "kdj_k"
+   ],
+   "warmup_bars": 1,
+   "pit": false,
+   "pit_source": "none",
+   "asset_types": [
+    "etf",
+    "stock"
+   ],
+   "scale_free": true,
+   "direction": "none",
+   "unit": "none",
+   "stability": "stable",
+   "incremental_safe": true,
+   "null_policy": "keep"
+  }
+ ]
+}
