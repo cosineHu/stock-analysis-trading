@@ -653,13 +653,16 @@ traces:
       出参字符串、PG 主键 (user_id,id)（TSP 每用户目录同构投影）；POST=upsert
       保留 created_at（TSP save_rule 同语义）；DELETE 未知/他人 id 契约定 400
       （MONITOR-010，偏离 TSP 404，工单明示）；scope=sector 由 TSP 拒收改为
-      可存 + runtime_warning（工单契约）；阈值字段白名单取本仓 M2 指标真实面
+      可存 + runtime_warning（工单契约）；票 M3-06：volume_delta 引擎接入评估、
+      静态 warning 撤销（票03 文案退役，FlowTest 断言同步），market 类读取面
+      动态检查 M2 市场指标产物（未落盘 → MARKET_PRODUCT_WARNING，优先级低于
+      分组失效与静态缺口声明）、阈值白名单扩 market_* 8 列；阈值字段白名单取本仓 M2 指标真实面
       （MonitorRuleFields ≈ ScreenerFields.barColumns，非 TSP 全量
       ALLOWED_FIELDS，未接线列 400）；strategy_id 经 StrategyRegistry 存在性
       校验（TSP strategy_engine.get 同语义 400）；watchlist_group 分组存在性
       保存面 400 + 读取面绑定失效动态告警（TSP 同文案）；runtime_warning 静态
-      触发面 = sector/全市场快照对比缺位（volume_delta）/truth 信号列未物化，
-      文案稳定可断言；per-user 上限 app.monitor.max-rules-per-user（默认 50，
+      触发面 = sector/truth 信号列未物化（静态，文案稳定可断言；volume_delta
+      缺位声明票06 撤销）+ market 产物缺位（动态，票06）；per-user 上限 app.monitor.max-rules-per-user（默认 50，
       §9.5 引擎防风暴打底，仅新建计数）；seed = 固定 demo_monitor_* id 幂等
       upsert（TSP demo_{ts} 每次新建的偏差，工单授权自行定义），8 type ×
       symbols/all/sector 覆盖，容量不足整批拒绝。
@@ -683,3 +686,221 @@ traces:
       （available=false/source=null/max_symbols=0/reason 固定文案，TSP
       intraday_monitor_support 不可用分支同形状）；sector_targets 三类空集
       （THS 板块面未接入，spec Out of Scope）。
+
+
+  # ── 票 M3-04：alerts 存储 + alerts 族 + SSE/外推发布链 + ladder dev 端点 ────
+  # 存储语义镜像 TSP services/alert_store.py（jsonl 追加 + 滚动清理 → PG V14
+  # 单表 + 写时惰性保留清理）；端点语义镜像 TSP api/alerts.py；dev 端点求值
+  # 镜像 api/monitor_rules.py test_ladder/trigger_ladder × strategy/monitor.py
+  # _evaluate_ladder（封单数据面换用本仓票02 fuyao 官方池）。
+
+  - java_class: com.cosine.stock.infrastructure.storage.monitor.AlertRepository
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/services/alert_store.py   # append/list_recent/clear/delete_one/prune
+      files: [backend/app/services/alert_store.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-04（V14 alerts 单表：ts 毫秒/user_id/rule_id/source/type/payload jsonb）
+    notes: >
+      jsonl 语义上收 PG：append → INSERT..RETURNING id；list_recent（近 N 天
+      cutoff + source/type 精确过滤 + ts 倒序 + limit 截断）→ 参数化 SELECT；
+      count = 非过滤总数（GET total 语义）；clear 全删回行数；delete_one（按
+      ts 删首条）→ 按 ts 删（无「首条」概念，同 ts 全删回行数）；prune（近
+      MAX_DAYS 天 + 上限 5000 条交集）→ 简化为「保留窗口天数（app.monitor.
+      alert-retention-days，默认 30）写时惰性清理」（工单明示二选一，不建定
+      时任务）。用户隔离：全部谓词携带 user_id（含按 ts 删——票03 审查教训）；
+      (user_id, ts DESC) 复合索引服务查询与清理。payload jsonb = AlertEvent
+      契约键全集（stringtype=unspecified + ?::jsonb / ::text 读写惯例同
+      MonitorRuleRepository）。
+
+  - java_class: com.cosine.stock.app.monitor.AlertEventPublisher
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/alerts.py   # seed 的 push_alerts（SSE 形状）+ trigger_ladder 三步发布序
+      files: [backend/app/api/alerts.py, backend/app/api/monitor_rules.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-04（单一发布口：落库 → SSE strategy_alert → MONITOR_HIT 外推）
+    notes: >
+      单一发布口收敛 TSP 分散的发布序（trigger_ladder：append → push_alerts →
+      _maybe_send_webhook）：① 落库（主通道，失败不静默）+ 写时惰性保留清理；
+      ② adapter SseEmitterRegistry 以 strategy_alert 广播（§2.1 data={alerts:
+      [StrategyAlertEvent]}，AlertEvent 契约键全集 canonical 化、缺源 null
+      保留，全局扇出=TSP quote_service.push_alerts 同语义；失败吞掉留 WARN）；
+      ③ 既有 M1 NotifyDispatchExe.dispatch(MONITOR_HIT) 外推（无路由/停用 =
+      仅落库+SSE 不报错；throttle 聚合/免打扰/渠道失败隔离全复用其自身语义；
+      防御性 catch 留 WARN）。storeAndBroadcast（落库+SSE 不外推）= TSP seed
+      同语义（演示数据不打扰外部渠道）。外推 title=rule_name（type/source 兜底）
+      message=事件 message，组装稳定可断言。
+
+  - java_class: com.cosine.stock.app.monitor.AlertExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/alerts.py   # list_alerts/clear_alerts/delete_alert/seed_demo_alerts
+      files: [backend/app/api/alerts.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-04（alerts 端点族用例 + seed 演示数据全量镜像）
+    notes: >
+      GET days 缺省 7（TSP alerts.py `days: int = 7`——查询窗口缺省，非保留窗
+      口）、limit 缺省 5000（MAX_RECORDS）、越界护栏收敛 [1,365]/[1,5000] 不
+      报错；source/type 精确过滤；ext_columns 忽略（alerts 无扩展数据面，参数
+      仅保持契约形状——TSP 经 screener ext JOIN 富化的面本仓不适用）；total =
+      非过滤总数（alert_store.count 同语义）；DELETE 清空回 {ok, cleared}；
+      DELETE /{ts} 未命中 404（TSP「记录不存在」同语义，ALERT-001 入
+      GlobalExceptionHandler NOT_FOUND 集）。seed：_DEMO_STOCKS ×
+      _DEMO_TEMPLATES 16 模板全量镜像（strategy 型按消息推导 new_entry/
+      dropped、批量变更 symbol 空串 + price/pct null）、count 护栏
+      max(1,min(50,count))、recent=true 逐条倒退 30 秒 / false 分散近 3 天
+      （60..4320 分钟同窗口）；每次调用真实追加（TSP 同语义，非幂等）。
+
+  - java_class: com.cosine.stock.app.monitor.LadderDevExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/monitor_rules.py   # test_ladder / trigger_ladder dev 端点
+      files: [backend/app/api/monitor_rules.py, backend/app/strategy/monitor.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-04（对请求体 ladder 规则演练求值 / 真实触发全链）
+    notes: >
+      差异（工单明示「对请求体中的规则」，TSP 遍历存量规则）：完整 normalize+
+      validate fail-closed 但不持久化；非 ladder 类型 → 400 MONITOR-008、
+      scope=sector/watchlist_group 无求值面 → 400 MONITOR-012（TSP
+      HTTPException(400) 同语义）。命中判定 _evaluate_ladder 逐字镜像（封单
+      值 > 0 且 ≤ threshold；up=炸板预警/down=翘板预警；消息万元/手口径、
+      not_triggered reason 文案逐字）。封单数据面 = 票02 LadderOfficialExe
+      官方涨停池（替代 TSP depth5 五档——depth 面本仓未接入，spec Out of
+      Scope）：seal_money 为封单额官方值（metric=sealed_amount 直比）、
+      sealed_vol 比较值 = seal_money/(last_price×100) 推导（官方量价算术）；
+      官方池缺失（无密钥/3002/网络失败）→ 本地连板回退（无封单口径 → 全
+      not_triggered reason 如实声明）；down 侧无跌停封单源 → 恒 not_triggered。
+      候选集 scope=symbols 全量（TSP 仅取首个的改良——契约 not_triggered 元素
+      自带 symbol）；trigger-ladder 经 AlertEventPublisher 真实全链（绕过
+      cooldown 强制触发，TSP 同语义；同批事件 ts 逐条 +1ms 保「按 ts 删单条」
+      身份语义）；无命中 400 MONITOR-012（TSP「当前无 ladder 规则满足触发
+      条件」同语义）。not_triggered 上限 500 条防响应放大（scope=all × 大池）。
+      test-ladder 零落库零推送零 SSE（S1 断言）。
+
+  - java_class: com.cosine.stock.app.monitor.MonitorEngineExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/monitor.py   # MonitorRuleEngine.evaluate / _match_conditions /
+      files: [backend/app/strategy/monitor.py, backend/app/strategy/monitor_rules.py]   # _match_strategy / evaluate_date_rules / _apply_scope
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-05（盘中评估引擎：price/signal/strategy/date 族 + 竞价专项轮）
+    notes: >
+      求值核心下沉 domain 纯函数（MonitorEvaluate：条件树 AND/OR、NaN≡null
+      fail-closed、truth 恒 false、cooldown 真值、date_rule_in_window 逐字镜像、
+      direction 门），引擎只做编排：全局单例、两个驱动点（轮询节拍
+      QuoteTickListener 快照落缓存后回调 + 盘后管道 PipelineCompletionListener
+      SUCCEEDED 回调）、app.pipeline.enabled=false 引擎禁用且 status() 可查。
+      数据面 = enriched 最新日 bar（ScreenerMarketView.loadAllWindows 一次装配
+      全轮共享，非逐规则重算）+ SnapshotCache 盘中覆盖（close←last_price、
+      change_pct←pct/100，快照 pct 百分数原值）。cooldown 键 = ruleId|symbol|
+      eventType（TSP _last_fire 同构，同股不同事件互不压制；进程内 Map，重启
+      清空=冷却重置，声明）。strategy：ScreenerRunExe 同路径（Stage1 初筛 +
+      窗口 + BuiltinStrategy 评估）；事件 diff = TSP 镜像（首轮只记基线；
+      buy_signal/pool_entry=当期入场集−上期、sell_signal=当期出场集−上期、
+      pool_exit=上期入场集−当期；评分门只作用入场侧——TSP
+      test_strategy_score_range_filters_pool_and_buy_signals_but_not_sell_signals
+      向量）；声明偏离：buy_signal 与 pool_entry 同差集（单一信号源下重合）、
+      跨日重放/同根K线二次去重交给 cooldown、>5 只合并批量事件不移植（每用户
+      每轮事件上限 app.monitor.max-events-per-user-per-tick=20 承担防刷屏）、
+      不写 screener_runs 快照（逐 tick 落快照污染用户选股历史）。date：自然日
+      窗口 + _date_{today} per-day 键逐字镜像（盘中/盘后轮都检查，幂等靠
+      cooldown）。竞价落定专项轮：窗口内（LadderOfficialExe.auctionWindowActive）
+      对 scope=symbols/all 的 price 规则以竞价价覆盖复用同一求值路径（工单允许
+      简化）；3002/无密钥 → 跳过整轮留痕（status.auction_skip_reason）；与主轮
+      共享 cooldown。
+      票 M3-06 扩展（四类型接入，消除本条原「skip 留痕」缺口域）：
+      ladder（官方池封单 ≤ threshold 走弱报警、sealed_vol=seal_money/(last_price×100)
+      官方量价推导、down 无跌停封单源恒不触发、boards/sealed_mode 事件透传、
+      竞价轮触板 × auction_unmatched 竞价封单口径、本地连板回退 fail-closed）、
+      volume_delta（域 VolumeDeltaWindows 差分窗口序列，见该条）、market
+      （M2-05 市场指标产物 readLatest → market_* 市场行条件树，一规则至多一事件，
+      产物缺失跳过留痕 status.market_skip_reason + MonitorRuleExe 读取面动态
+      runtime_warning）、abnormal（域 AbnormalMoves 移植，见该条；边缘触发
+      False→True 跳变、跌出视野置 False、abnormal_window/direction/closeness 门、
+      abnormal_labels 六类标签事件透传）。防护：per-user 规则数上限二次防护
+      （max-rules-per-user）、每用户每轮事件上限截断 WARN、单规则异常 try/catch
+      隔离整轮继续。
+
+  - java_class: com.cosine.stock.domain.monitor.VolumeDeltaWindows
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/services/quote_service.py   # _update_volume_delta 快照差分状态机
+      files: [backend/app/services/quote_service.py, backend/app/strategy/monitor.py]   # + _evaluate_volume_delta 阈值/批量/基础过滤
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-06（volume_delta 差分窗口纯函数 + S4 对拍）
+    notes: >
+      差分状态机逐条镜像 quote_service._update_volume_delta：首轮无 prev 不产差值
+      （prev 更新）、跨日重置、非连续竞价（午休）不产差值但 prev 持续更新、开盘
+      保护（prev 早于当节 9:30/13:00 起点而 cur 已入节 → 该轮丢弃）、cur<prev
+      重置丢弃（绝不产负差值）、amount 两侧齐备才出额差值。差异（声明）：TSP 为
+      「相邻两轮单轮差值」口径，本票按工单契约为窗口口径（window_minutes
+      1/3/5/10/15，单 tick 差值带时间戳入序列、窗口和为触发面，非分钟K）；序列
+      保留 16 分钟（内存上界 = 每标的 ⌈16min/轮询间隔⌉ 条，仅快照池标的），引擎
+      重启清空 = 冷启动首轮跳过（工单声明）。_evaluate_volume_delta 镜像：阈值
+      触发仅放量（>= threshold_volume/amount，无缩量触发面，direction 不参与——
+      TSP 同）、basic_filter 行级粗过滤（price_min/max=快照 last_price、
+      amount_min=快照 amount、exclude_st=快照 name；缺源字段该标的滤出；市值/
+      股本族 SnapshotQuery 无 total_shares/float_shares → 该项整体不可评估按
+      「字段缺失该项跳过」略过并 debug 留痕——默认 basic_filter 含
+      market_cap_min，若按缺源全量滤出则规则永不触发，与票意相悖）、>5 只合并
+      _volume_delta_batch 批量事件、message 手/万元口径。S4 对拍：TSP
+      tests/test_volume_delta_monitor.py 输入-期望向量（差分状态机五分支、阈值
+      命中、basic_filter 行级）静态移植为 VolumeDeltaWindowsTest 逐例断言。
+
+  - java_class: com.cosine.stock.domain.monitor.AbnormalMoves
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/services/abnormal_moves.py   # board_of/is_st/rule_for 阈值表/build_overview 接近度
+      files: [backend/app/services/abnormal_moves.py, backend/app/strategy/monitor.py]   # + _evaluate_abnormal_rule/_abnormal_message
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-06（异动检测领域移植 + abnormal 规则求值面）
+    notes: >
+      板块规则表逐值镜像（主板 3日±20%/10日+100%−50%/30日+200%−70%；创业板/科创
+      板 3日±30%；北交所 3日±40%；10/30日各板块一致且负向更严）；「N日内 M 次同
+      向异常波动」事件计数 TSP 亦未实现，声明不做。closeness = |偏离值|/该方向
+      阈值、状态分界 ≥1 triggered/≥0.7 edge/watch（_status_of 镜像）。差异（声
+      明）：deviate_Nd 为个股动量−基准指数动量，本仓指数日频数据面未接线 → 以裸
+      N 日累计涨跌幅近似（近似口径如实声明，阈值表含义不变）； Six-label 词表
+      （LIMIT_UP/LIMIT_DOWN/SHARP_RISE/SHARP_FALL/RAPID_RALLY/RAPID_DECLINE，§
+      10.10 fuyao 异动原因词汇）判定口径为本仓定义：前两类 = enriched 日频涨跌
+      停锁板（连板计数>0），急涨急跌 = 盘中快照序列窗口（默认30分钟）首尾幅度
+      ≥5%，快速拉升/回落 = 相邻采样（跨度≤5分钟）涨跌幅 ≥3%——fuyao 词表 +
+      本仓快照序列数据面的落地实现，TSP abnormal_moves 无六类标签面。规则求值
+      （monitor.py _evaluate_abnormal_rule 镜像，在引擎）：abnormal_window 过滤
+      （any 取接近度最高窗口）× direction 门 × closeness ≥ threshold_pct/100、
+      边缘触发 False→True 跳变（首轮观测不触发；跌出视野置 False 不删除——
+      回升可再触发）、事件 message/ext 键逐条镜像（abnormal_window/value/
+      threshold/closeness）。S4 对拍：TSP tests/test_abnormal_moves.py 向量
+      （board_of/is_st/规则表/closeness 与状态分界/负向更严）静态移植为
+      AbnormalMovesTest 逐例断言（按裸动量口径回放）。
+
+  - java_class: com.cosine.stock.domain.monitor.MonitorEvaluate
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/monitor.py   # _build_condition_mask / cooldown 判定 / date_rule_in_window（monitor_rules.py）
+      files: [backend/app/strategy/monitor.py, backend/app/strategy/monitor_rules.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-05（求值纯函数：条件树/cooldown/date 窗口/direction 门）
+    notes: >
+      行级条件求值：op=truth → 恒 false 为工单明示偏离（TSP 对缺失列整规则
+      裁空 df.head(0)，本仓按工单「truth 条件不满足但阈值条件仍可触发」逐条件
+      判 false）；NaN≡null → 条件 false（TSP polars null 比较同构，不补零）；
+      六 op 比较 + and/or 折叠、空 conditions/未知 op/缺 value fail-closed。
+      cooldown：(now−last) < cooldown 秒真值表，0/非法 → 恒触发；数值/数字串
+      宽容解析（TSP int() 镜像）。票 M3-06 追加：abnormal 族方向门
+      （abnormalDirectionAllows——偏离值正负过滤）与 ladder 封单命中
+      （ladderSealHit——封单 > 0 且 ≤ threshold 走弱报警），TSP monitor.py
+      对应分支镜像。date_rule_in_window 逐字镜像（自然日窗口、
+      非法输入 fail-safe False、lead int(… or 0) 宽容）。S4 对拍：TSP 测试向量
+      （test_date_rule.py::test_window_pure_unit_cases 等）固化为
+      domain/src/test/resources/monitor/monitor-evaluate-vectors.json 逐例断言
+      （MonitorEvaluateTest.tspVectorsReplayedCaseByCase）。

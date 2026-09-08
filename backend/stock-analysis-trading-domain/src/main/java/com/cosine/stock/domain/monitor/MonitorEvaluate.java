@@ -24,10 +24,13 @@ import java.util.Map;
  *       非交易日不顺延，靠 lead_days 覆盖）；非法输入一律 false（fail-safe）；</li>
  *   <li><b>direction 门</b>（{@link #directionGate}）：price/signal 族语义为
  *       「按当日涨跌方向的过滤」——up=仅当日上涨（change_pct&gt;0）时触发
- *       （向上突破）、down=仅当日下跌（change_pct&lt;0）时触发（向下跌破）、
+ *       （向上突破）、down=仅当日下跌（&lt;0）时触发（向下跌破）、
  *       entry/exit/both/未知值 = 不过滤（entry/exit 语义属 strategy 族，
  *       ladder/sector/abnormal 族方向语义在各自票内实现）。change_pct 缺失 →
  *       up/down 门不通过（fail-closed 不误报）。</li>
+ *   <li><b>票 M3-06 追加</b>：abnormal 族方向门（{@link #abnormalDirectionAllows}
+ *       ——偏离值正负过滤）与 ladder 封单命中（{@link #ladderSealHit}——封单
+ *       &gt; 0 且 ≤ threshold 走弱报警），均为 TSP monitor.py 对应分支镜像。</li>
  * </ul>
  */
 public final class MonitorEvaluate {
@@ -199,6 +202,30 @@ public final class MonitorEvaluate {
             case "exit" -> !entrySide;
             default -> true;   // both（缺省语义）
         };
+    }
+
+    /**
+     * abnormal 族 direction 门（TSP _evaluate_abnormal_rule 镜像）：up 只放行正向
+     * 偏离（value &gt; 0）、down 只放行负向（value &lt; 0）、both/未知全放行。
+     */
+    public static boolean abnormalDirectionAllows(Object direction, double deviationValue) {
+        String dir = text(direction);
+        if ("up".equals(dir)) {
+            return deviationValue > 0;
+        }
+        if ("down".equals(dir)) {
+            return deviationValue < 0;
+        }
+        return true;
+    }
+
+    /**
+     * ladder 封单命中判定（TSP _evaluate_ladder 镜像）：封单值 &gt; 0（有数据，
+     * 排除无封单源）且 ≤ threshold（封单走弱报警）。缺数据（null/NaN）→ false。
+     */
+    public static boolean ladderSealHit(Double sealedValue, double threshold) {
+        return sealedValue != null && Double.isFinite(sealedValue)
+                && sealedValue > 0 && sealedValue <= threshold;
     }
 
     // ─────────────────────────────────────────────── 辅助

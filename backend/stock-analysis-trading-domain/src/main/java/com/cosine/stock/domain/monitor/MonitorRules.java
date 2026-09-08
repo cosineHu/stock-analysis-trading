@@ -373,6 +373,13 @@ public final class MonitorRules {
             throw MonitorErrors.volumeDeltaFieldInvalid(
                     "metric 必须是 " + VD_METRICS + " 之一 (volume=手数, amount=金额): " + esc(metric));
         }
+        // 窗口白名单（审查收口）：非法值引擎侧静默回退 5 分钟，保存面即 400 不存废规则
+        Integer window = intOrNull(rule.get("window_minutes"));
+        if (!VolumeDeltaWindows.WINDOW_MINUTES.contains(window)) {
+            throw MonitorErrors.volumeDeltaFieldInvalid(
+                    "window_minutes 必须是 " + VolumeDeltaWindows.WINDOW_MINUTES + " 之一: "
+                            + esc(rule.get("window_minutes")));
+        }
         String label = "amount".equals(metric) ? "threshold_amount" : "threshold_volume";
         Double threshold = number(rule.get(label));
         if (threshold == null || threshold < 1) {
@@ -447,6 +454,22 @@ public final class MonitorRules {
                 throw MonitorErrors.conditionMalformed(i, "field 不能为空");
             }
             String op = strictText(cond.get("op"));
+            // market_* 市场级列与个股行字段分面（审查收口）：跨类型引用会「保存成功
+            // 但条件恒 false 且无任何 warning」——保存面直接 400，不存废规则。
+            // market 类型放行组合：market_* 阈值列（市场行求值）+ 信号列 truth
+            // （信号列未物化已有 TRUTH_WARNING 声明面，seed 演示规则同款）
+            boolean marketColumn = field.startsWith("market_");
+            boolean signalTruth = op.equals("truth") && MonitorRuleFields.isSignalField(field);
+            if ("market".equals(String.valueOf(rule.get("type")))) {
+                if (!marketColumn && !signalTruth) {
+                    throw MonitorErrors.conditionMalformed(i,
+                            "market 类型条件仅支持 market_* 市场级指标列 (或信号列 truth): "
+                                    + esc(field));
+                }
+            } else if (marketColumn && !op.equals("truth")) {
+                throw MonitorErrors.conditionMalformed(i,
+                        "market_* 市场级指标列仅 market 类型规则可引用: " + esc(field));
+            }
             switch (op) {
                 case "truth" -> {
                     // 布尔信号: field 必须是 signal_/csg_ 前缀
@@ -540,22 +563,20 @@ public final class MonitorRules {
      * <ol>
      *   <li>{@code type=sector} 或 {@code scope=sector}——THS 板块目录/成分数据面未接入
      *       （spec Out of Scope，规则可存、评估降级）；</li>
-     *   <li>{@code type=volume_delta}——依赖相邻两轮全市场盘中快照差值，本仓轮询快照
-     *       仅保留最新一轮且标的池为轮询配置，无法忠实评估；</li>
      *   <li>conditions 含 {@code op=truth}（含分时穿越信号）——本仓未物化 signal_*
      *       布尔列（options.builtin_signals 为空集如实反映），truth 条件当前不会满足。</li>
      * </ol>
      * fuyao 官方池面（ladder）、enriched 日频面（price/market 阈值条件）、策略面
-     * （type=strategy）、日历（type=date）均已接线 → 不声明。
-     * 动态告警（scope=watchlist_group 绑定分组被删）由 app 层读取时附加，优先于本函数。
+     * （type=strategy）、日历（type=date）、盘快照差分面（volume_delta，票 M3-06
+     * 引擎接入评估——票03 时代的「不会评估触发」warning 随之撤销）、异动面
+     * （abnormal，票 M3-06）均已接线 → 不声明。
+     * 动态告警（scope=watchlist_group 绑定分组被删、market 产物未落盘）由 app 层
+     * 读取时附加，优先于本函数。
      */
     public static Optional<String> runtimeWarning(Map<String, Object> rule) {
         String type = strictText(rule.get("type"));
         if ("sector".equals(type) || "sector".equals(strictText(rule.get("scope")))) {
             return Optional.of("板块数据面未接入 (THS 板块目录/成分未同步), 规则已保存但当前不会评估触发");
-        }
-        if ("volume_delta".equals(type)) {
-            return Optional.of("全市场盘中快照对比数据面未接入, 轮询放量规则当前不会评估触发");
         }
         if (rule.get("conditions") instanceof List<?> conds) {
             for (Object item : conds) {

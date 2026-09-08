@@ -13,12 +13,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.temporal.ChronoUnit;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 
 /**
  * monitor-rules CRUD + seed 用例（票 M3-03，api-contract §2.7 端点族后端）。
@@ -38,9 +42,10 @@ import java.util.UUID;
  *   <li><b>per-user 规则数上限</b>（app.monitor.max-rules-per-user，默认 50，
  *       §9.5 引擎防风暴打底）：仅新建计数（upsert 更新不占额度），超限 400
  *       MONITOR-009；</li>
- *   <li><b>runtime_warning</b> 随保存/读取返回（domain 纯函数：sector/
- *       volume_delta/truth 条件三类数据面缺口，文案稳定可断言）+ 读取时动态
- *       检查 watchlist_group 绑定分组是否已删（TSP 同语义文案，优先于纯函数）；</li>
+ *   <li><b>runtime_warning</b> 随保存/读取返回（domain 纯函数：sector/truth 条件
+ *       数据面缺口，文案稳定可断言；票 M3-06 起 volume_delta 已接入引擎评估、
+ *       静态声明撤销）+ 读取时动态检查：watchlist_group 绑定分组是否已删
+ *       （TSP 同语义文案）与 market 类 M2 产物是否落盘（票06），动态告警优先于纯函数；</li>
  *   <li><b>seed 幂等语义</b>：固定演示 id（demo_monitor_*）→ upsert 覆盖，
  *       重复调用不产生重复行；generated = 本次写入的演示规则条数（恒为模板数）；
  *       演示规则计入上限，剩余容量不足整批拒绝（不产生部分写入）；</li>
@@ -65,21 +70,35 @@ public class MonitorRuleExe {
     /** 读取时动态告警（TSP watchlist.py 同文案）：绑定分组已删 → 规则暂停监控。 */
     static final String GROUP_DELETED_WARNING = "绑定的自选分组已删除, 规则已暂停监控, 编辑可重新选择";
 
+    /**
+     * market 类动态告警（票 M3-06）：M2 市场指标产物未落盘（盘后管道未产出）→
+     * 规则当前不会评估触发。MonitorRules.runtimeWarning 为纯函数无产物访问，
+     * 动态检查在 app 层读取/评估时进行（参照分组失效告警的动态 warning 模式）。
+     */
+    public static final String MARKET_PRODUCT_WARNING =
+            "市场级指标产物未落盘 (盘后管道未产出), 市场规则当前不会评估触发";
+
     private final MonitorRuleRepository repository;
     private final WatchlistRepository watchlistRepository;
     private final StrategyRegistry strategyRegistry;
+    private final ParquetEnrichedRepository enrichedRepository;
+    private final ParquetMarketIndicatorsRepository marketIndicatorRepository;
     private final UserContextResolver userContext;
     private final int maxRulesPerUser;
 
     public MonitorRuleExe(MonitorRuleRepository repository,
                           WatchlistRepository watchlistRepository,
                           StrategyRegistry strategyRegistry,
+                          ParquetEnrichedRepository enrichedRepository,
+                          ParquetMarketIndicatorsRepository marketIndicatorRepository,
                           UserContextResolver userContext,
                           @Value("${app.monitor.max-rules-per-user:" + DEFAULT_MAX_RULES_PER_USER + "}")
                           int maxRulesPerUser) {
         this.repository = repository;
         this.watchlistRepository = watchlistRepository;
         this.strategyRegistry = strategyRegistry;
+        this.enrichedRepository = enrichedRepository;
+        this.marketIndicatorRepository = marketIndicatorRepository;
         this.userContext = userContext;
         this.maxRulesPerUser = Math.max(1, maxRulesPerUser);
     }
@@ -89,9 +108,10 @@ public class MonitorRuleExe {
     /** GET /api/monitor-rules：本人规则集（created_at 倒序，TSP 列表序）。 */
     public List<Map<String, Object>> list() {
         long userId = userContext.currentUserId();
+        boolean marketReady = marketProductAvailable();   // 每次列表一次产物 IO（非逐规则）
         List<Map<String, Object>> out = new ArrayList<>();
         for (MonitorRuleRow row : repository.rules(userId)) {
-            out.add(shape(row, userId));
+            out.add(shape(row, userId, marketReady));
         }
         return out;
     }
@@ -130,7 +150,7 @@ public class MonitorRuleExe {
             throw MonitorErrors.ruleTooLarge(MAX_RULE_JSON_BYTES);
         }
         repository.upsert(userId, id, json, booleanOf(rule.get("enabled")));
-        return shape(repository.rule(userId, id).orElseThrow(), userId);
+        return shape(repository.rule(userId, id).orElseThrow(), userId, marketProductAvailable());
     }
 
     /** DELETE /api/monitor-rules/{id}：删除本人规则；未知/他人 id → 400 MONITOR-010。 */
@@ -149,9 +169,9 @@ public class MonitorRuleExe {
     /**
      * POST /api/monitor-rules/seed：生成演示规则（覆盖 signal/price/market/
      * strategy/ladder/date/volume_delta/sector 8 种 type × symbols/all/sector
-     * scope 面；ladder 依赖 fuyao 官方池面、策略面/日历面/阈值面均真实可评估，
-     * sector/volume_delta/truth 条件规则按 domain runtime_warning 语义如实声明）。
-     * 返回写入条数（恒为模板数 9）。
+     * scope 面；ladder 依赖 fuyao 官方池面、策略面/日历面/阈值面/盘快照差分面
+     * （volume_delta，票06 引擎接入）均真实可评估，sector/truth 条件规则按
+     * domain runtime_warning 语义如实声明）。返回写入条数（恒为模板数 9）。
      */
     public int seed() {
         long userId = userContext.currentUserId();
@@ -216,7 +236,7 @@ public class MonitorRuleExe {
         date.put("remind_date", java.time.LocalDate.now().plusDays(7).toString());
         date.put("lead_days", 3);
         templates.add(date);
-        // 8. volume_delta × all（全市场快照对比面未接入 → runtime_warning）
+        // 8. volume_delta × all（盘快照差分面，票06 引擎真实评估；窗口默认 5 分钟）
         Map<String, Object> vd = rule("demo_monitor_vd_surge_all", "轮询放量 · 全市场", "volume_delta",
                 "all", List.of(), List.of(), "and", "warn", 300, "单轮放量 9000 手");
         vd.put("metric", "volume");
@@ -273,25 +293,48 @@ public class MonitorRuleExe {
 
     /**
      * MonitorRule 契约出参形状：jsonb 完整形状 + created_at（DB 列，ISO 秒）+
-     * runtime_warning（仅缺口规则带；分组绑定失效动态告警优先于静态数据面声明）。
+     * runtime_warning（仅缺口规则带；分组绑定失效/market 产物缺位动态告警优先，
+     * 静态数据面声明次之）。
      */
-    private Map<String, Object> shape(MonitorRuleRow row, long userId) {
+    private Map<String, Object> shape(MonitorRuleRow row, long userId, boolean marketReady) {
         Map<String, Object> rule = readJson(row.ruleJson());
         rule.put("id", row.id());
         rule.put("created_at", row.createdAt().truncatedTo(ChronoUnit.SECONDS).toString());
-        runtimeWarningOf(rule, userId).ifPresent(warning -> rule.put("runtime_warning", warning));
+        runtimeWarningOf(rule, userId, marketReady).ifPresent(warning -> rule.put("runtime_warning", warning));
         return rule;
     }
 
-    /** 动态分组失效告警优先（TSP 同语义文案），否则 domain 数据面缺口声明。 */
-    private Optional<String> runtimeWarningOf(Map<String, Object> rule, long userId) {
+    /**
+     * 动态告警优先（分组失效 > 静态数据面缺口 > market 产物缺位）：
+     * market 产物检查排在静态声明之后——带 truth 条件的 market 规则（如演示规则）
+     * 静态声明已如实反映缺口，不因产物态翻转文案（票03 FlowTest 断言稳定性）。
+     */
+    private Optional<String> runtimeWarningOf(Map<String, Object> rule, long userId,
+                                              boolean marketReady) {
         if ("watchlist_group".equals(rule.get("scope"))) {
             Long groupId = parseGroupId(rule.get("group_id"));
             if (groupId == null || watchlistRepository.group(userId, groupId).isEmpty()) {
                 return Optional.of(GROUP_DELETED_WARNING);
             }
         }
-        return MonitorRules.runtimeWarning(rule);
+        Optional<String> staticWarning = MonitorRules.runtimeWarning(rule);
+        if (staticWarning.isPresent()) {
+            return staticWarning;
+        }
+        if ("market".equals(String.valueOf(rule.get("type")).trim()) && !marketReady) {
+            return Optional.of(MARKET_PRODUCT_WARNING);
+        }
+        return Optional.empty();
+    }
+
+    /** M2 市场指标产物可用性（最新 enriched 分区上有当日快照 → 可评估）。 */
+    private boolean marketProductAvailable() {
+        try {
+            LocalDate asOf = enrichedRepository.latestPartitionDate();
+            return asOf != null && marketIndicatorRepository.readLatest(asOf).isPresent();
+        } catch (RuntimeException e) {
+            return false;   // 存储故障按产物缺位声明（不静默冒充可用）
+        }
     }
 
     // ------------------------------------------------------------ 内部

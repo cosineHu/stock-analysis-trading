@@ -81,7 +81,12 @@ import static org.assertj.core.api.Assertions.fail;
  *   <li><b>竞价落定专项轮</b>：窗口内 3002 → 跳过留痕（status 可查）；
  *       竞价就绪 → 竞价价覆盖命中（price=1666 auction 价）；</li>
  *   <li><b>多用户</b>：bob 规则独立命中并按 username 定向 SSE（隔离）；
- *   <li><b>票06 域</b>：ladder 规则被引擎 skip（零事件零崩溃）。</li>
+ *   <li><b>票06 四类型</b>（Order 7–11）：volume_delta 快照差分窗口（冷启动首轮
+ *       跳过 → 次轮差分命中 → cooldown 去重）；ladder 官方口径（池 fixture 命中
+ *       + boards 透传）与竞价落定轮（触板 × auction_unmatched 封单口径）；market
+ *       产物缺失跳过留痕 → 产物落盘命中；abnormal 边缘触发（首轮观测不触发 →
+ *       穿阈触发 → 持续超阈不重复）；ladder 在官方池缺失时本地回退零事件
+ *       （Order 1 断言）。</li>
  * </ul>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -218,6 +223,10 @@ class MonitorEngineFlowTest {
 
     @Autowired
     ParquetEnrichedRepository enrichedRepository;
+
+    @Autowired
+    com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository
+            marketIndicatorRepository;
 
     @Autowired
     SecretCrypto crypto;
@@ -646,7 +655,8 @@ class MonitorEngineFlowTest {
         // strategy 首轮只记基线（TSP 镜像）：零策略事件
         assertThat(alertsByRule(alertsOf(alice), "eng_strategy_streak")).isEmpty();
         assertThat(alertsByRule(alertsOf(alice), "eng_strategy_exit_gate")).isEmpty();
-        // 纯 truth 信号规则零误报；ladder 被票06 域 skip；空组零告警
+        // 纯 truth 信号规则零误报；ladder 主轮官方池缺失 → 本地回退（无封单口径
+        // fail-closed 零事件——票06 引擎已接线求值）；空组零告警
         assertThat(alertsByRule(alertsOf(alice), "eng_signal_truth_only")).isEmpty();
         assertThat(alertsByRule(alertsOf(alice), "eng_skip_ladder")).isEmpty();
         assertThat(alertsByRule(alertsOf(alice), "eng_group_empty")).isEmpty();
@@ -789,5 +799,253 @@ class MonitorEngineFlowTest {
         assertThat(exits.get(0).path("symbol").asText()).isEqualTo(STREAK);
         // 入场侧规则：buy/pool_entry diff 为空、pool_exit 不在 notify_events → 零新增
         assertThat(alertsByRule(alertsOf(alice), "eng_strategy_streak")).hasSize(2);
+    }
+
+    // ================================================================ 票06 四类型
+
+    static final String ABN = "600100.SH";   // abnormal 边缘触发标的
+
+    @Test
+    @Order(7)
+    void ladderAuctionRoundFiresWithUnmatchedSeal() throws Exception {
+        NOW.set(Instant.parse("2026-07-10T01:23:00Z"));   // 竞价窗口内（时钟保持单调）
+        // 还原 STREAK 当日连板（Order 6 的策略 fixture 翻转曾将其清零——竞价触板
+        // 判定要求前日连板/梯队视野成立）
+        List<EnrichedRow> restore = new ArrayList<>();
+        KlineRow streakRow = new KlineRow(STREAK, LAST, 13.31 * 0.995, 13.31, 13.31 * 0.99,
+                13.31, 1_900_000.0, 5e8 + 5 * 1e5);
+        restore.add(EnrichedRow.builder(streakRow, streakRow)
+                .streaks(new LimitStreak(3, 0))
+                .turnoverRate(5.0)
+                .build());
+        enrichedRepository.upsert(restore);
+        createRule(alice, """
+                {"id":"eng_ladder_auction","name":"竞价封单预警","type":"ladder","scope":"symbols",
+                 "symbols":["%s"],"metric":"sealed_vol","threshold":100,"direction":"up"}
+                """.formatted(STREAK));
+        // 竞价快照：600001 触板（昨收 12.1 × 1.1 = 13.31）+ 未匹配量 50 手 = 竞价封单
+        FUYAO.resetAll();
+        FUYAO.stubFor(get(urlPathEqualTo("/api/a-share/auction/snapshot"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"code":0,"message":"ok","request_id":"r","data":{
+                                  "timestamp":1783190400000,"auction_phase":"live","data_status":"matching","total":1,
+                                  "item":[{"thscode":"%s","ticker":"600001","name":"连板序列股",
+                                           "auction_price":13.31,"auction_pct":10.0,"auction_volume":300.0,
+                                           "auction_amount":399300.0,"auction_unmatched":50.0,
+                                           "pre_close_price":12.1,"open_price":null,"last_price":null,
+                                           "float_market_cap":null}]}}
+                                """.formatted(STREAK))));
+        try {
+            engine.onQuoteTick();
+            // 主轮官方池缺失（本单未 stub 池端点）→ 本地回退零命中；竞价轮触板命中
+            List<JsonNode> hits = alertsByRule(alertsOf(alice), "eng_ladder_auction");
+            assertThat(hits).hasSize(1);
+            JsonNode event = hits.get(0);
+            assertThat(event.path("type").asText()).isEqualTo("炸板预警");
+            assertThat(event.path("sealed_value").asDouble()).isEqualTo(50.0);   // auction_unmatched 手
+            assertThat(event.path("sealed_mode").asText()).isEqualTo("auction");
+            assertThat(event.path("boards").asInt()).isEqualTo(4);   // 前日连板 3 + 1
+            assertThat(event.path("price").asDouble()).isEqualTo(13.31);
+            // 存量同参 amount 规则（票05 skip 规则）竞价轮同样命中（66,550 元 ≤ 1000 万）
+            assertThat(alertsByRule(alertsOf(alice), "eng_skip_ladder")).hasSize(1);
+        } finally {
+            FUYAO.resetAll();
+            stubAuctionNotReady();
+        }
+    }
+
+    @Test
+    @Order(8)
+    void ladderFiresOnOfficialPoolFixtureAndStaysCool() throws Exception {
+        NOW.set(Instant.parse("2026-07-10T02:00:00Z"));   // 竞价窗口外：官方池走主轮
+        createRule(alice, """
+                {"id":"eng_ladder_official","name":"梯队封单预警","type":"ladder","scope":"symbols",
+                 "symbols":["%s"],"metric":"sealed_amount","threshold":10000000,"direction":"up"}
+                """.formatted(STREAK));
+        stubOfficialPools();
+        try {
+            engine.onQuoteTick();
+            // 官方池口径：seal_money 520 万 ≤ 阈值 1000 万 → 炸板预警
+            List<JsonNode> hits = alertsByRule(alertsOf(alice), "eng_ladder_official");
+            assertThat(hits).hasSize(1);
+            JsonNode event = hits.get(0);
+            assertThat(event.path("source").asText()).isEqualTo("ladder");
+            assertThat(event.path("type").asText()).isEqualTo("炸板预警");
+            assertThat(event.path("symbol").asText()).isEqualTo(STREAK);
+            assertThat(event.path("sealed_value").asDouble()).isEqualTo(5_200_000.0);
+            assertThat(event.path("sealed_metric").asText()).isEqualTo("sealed_amount");
+            assertThat(event.path("sealed_mode").asText()).isEqualTo("official");
+            assertThat(event.path("boards").asInt()).isEqualTo(3);
+            assertThat(event.path("price").asDouble()).isEqualTo(13.31);
+            assertThat(event.path("message").asText()).contains("封单").contains("万元");
+
+            // cooldown 去重（ladder 键 = ruleId|symbol|ladder；竞价轮已命中的存量
+            // 规则/竞价规则均不因主轮重复）
+            engine.onQuoteTick();
+            assertThat(alertsByRule(alertsOf(alice), "eng_ladder_official")).hasSize(1);
+            assertThat(alertsByRule(alertsOf(alice), "eng_skip_ladder")).hasSize(1);
+            assertThat(alertsByRule(alertsOf(alice), "eng_ladder_auction")).hasSize(1);
+        } finally {
+            FUYAO.resetAll();
+            stubAuctionNotReady();
+        }
+    }
+
+    @Test
+    @Order(9)
+    void volumeDeltaWindowDeltaFiresAfterColdStart() throws Exception {
+        // 拨到连续竞价（10:05，差分状态机仅在连续竞价时段产差值）
+        NOW.set(Instant.parse("2026-07-10T02:05:00Z"));
+        createRule(alice, """
+                {"id":"eng_vd_surge","name":"盘中放量","type":"volume_delta","scope":"symbols",
+                 "symbols":["%s"],"metric":"volume","threshold_volume":500,"window_minutes":1}
+                """.formatted(FLAT));
+        // 全标的快照带量（FLAT 1000 手起步；其余标的同量不参与 VD 规则）
+        seedVolumeSnapshots(1000.0);
+
+        engine.onQuoteTick();
+        // 冷启动（工单声明语义）：序列无 prev → 本轮不产差值不触发
+        assertThat(alertsByRule(alertsOf(alice), "eng_vd_surge")).isEmpty();
+
+        seedVolumeSnapshots(2000.0);
+        engine.onQuoteTick();
+        // 窗口差分 = 2000 − 1000 = 1000 手 ≥ 500 → 命中
+        List<JsonNode> hits = alertsByRule(alertsOf(alice), "eng_vd_surge");
+        assertThat(hits).hasSize(1);
+        JsonNode event = hits.get(0);
+        assertThat(event.path("source").asText()).isEqualTo("volume_delta");
+        assertThat(event.path("type").asText()).isEqualTo("轮询放量");
+        assertThat(event.path("symbol").asText()).isEqualTo(FLAT);
+        assertThat(event.path("price").asDouble()).isEqualTo(19.0);
+        assertThat(event.path("volume_delta").asDouble()).isEqualTo(1000.0);
+        assertThat(event.path("volume_delta_window").asInt()).isEqualTo(1);
+        assertThat(event.path("message").asText()).contains("1分钟增量").contains("500 手");
+
+        // cooldown 去重：量继续爬（窗口差分仍 ≥ 阈值）→ 冷却窗内不重复
+        seedVolumeSnapshots(3000.0);
+        engine.onQuoteTick();
+        assertThat(alertsByRule(alertsOf(alice), "eng_vd_surge")).hasSize(1);
+    }
+
+    @Test
+    @Order(10)
+    void marketRuleSkipsWithoutProductThenFires() throws Exception {
+        NOW.set(Instant.parse("2026-07-10T02:08:00Z"));
+        createRule(alice, """
+                {"id":"eng_market_hot","name":"市场过热","type":"market","scope":"all",
+                 "conditions":[{"field":"market_temperature","op":">","value":60}]}
+                """);
+        // 产物缺失：跳过 + 留痕（读取面动态 runtime_warning 由 MonitorApiFlowTest 面）
+        engine.onQuoteTick();
+        assertThat(alertsByRule(alertsOf(alice), "eng_market_hot")).isEmpty();
+        assertThat(engine.status().get("market_skip_reason")).isNotNull();
+
+        // M2-05 产物落盘（温度计 72 > 60）→ 命中
+        marketIndicatorRepository.upsert(LAST, new com.cosine.stock.domain.indicator.MarketIndicators(
+                new com.cosine.stock.domain.indicator.MarketIndicators.Breadth(
+                        100, 50, 40, 30, 0.5, 0.4, 0.3, 60, 100),
+                new com.cosine.stock.domain.indicator.MarketIndicators.Concentration(0.35, 0.4),
+                new com.cosine.stock.domain.indicator.MarketIndicators.Temperature(
+                        70.0, 65.0, 80.0, 75.0, 72.0),
+                1050.0));
+        engine.onQuoteTick();
+        List<JsonNode> hits = alertsByRule(alertsOf(alice), "eng_market_hot");
+        assertThat(hits).hasSize(1);
+        JsonNode event = hits.get(0);
+        assertThat(event.path("source").asText()).isEqualTo("market");
+        assertThat(event.path("type").asText()).isEqualTo("market");
+        assertThat(event.path("symbol").asText()).isEmpty();
+        assertThat(event.path("message").asText()).contains("市场温度计");
+        assertThat(engine.status().get("market_skip_reason")).isNull();
+
+        // cooldown 去重：市场行同值连刷不重复
+        engine.onQuoteTick();
+        assertThat(alertsByRule(alertsOf(alice), "eng_market_hot")).hasSize(1);
+    }
+
+    @Test
+    @Order(11)
+    void abnormalEdgeTriggersOnlyOnFalseToTrueCrossing() throws Exception {
+        NOW.set(Instant.parse("2026-07-10T02:10:00Z"));
+        // 3 日累计涨幅 10% → 主板接近度 0.5（阈值 70% 之下）
+        seed(ABN, i -> i >= 4 ? 11.0 : 10.0, i -> 0);
+        createRule(alice, """
+                {"id":"eng_abnormal_edge","name":"异动边缘","type":"abnormal","scope":"symbols",
+                 "symbols":["%s"],"threshold_pct":70,"direction":"both","abnormal_window":"any",
+                 "cooldown_seconds":0}
+                """.formatted(ABN));
+
+        // 首轮观测不触发（TSP 边缘语义：防新建规则瞬间刷屏）
+        engine.onQuoteTick();
+        assertThat(alertsByRule(alertsOf(alice), "eng_abnormal_edge")).isEmpty();
+
+        // 翻转 fixture：3 日动量 11.5/10−1 = 15% → 接近度 0.75 ≥ 0.7 → False→True 告警
+        List<com.cosine.stock.domain.indicator.EnrichedRow> rows = new ArrayList<>();
+        double close = 11.5;
+        com.cosine.stock.domain.market.KlineRow raw = new com.cosine.stock.domain.market.KlineRow(
+                ABN, LAST, close * 0.995, close * 1.01, close * 0.99, close, 1_500_000.0, 5e8);
+        rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
+                .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+                .turnoverRate(5.0)
+                .build());
+        enrichedRepository.upsert(rows);
+        engine.onQuoteTick();
+        List<JsonNode> hits = alertsByRule(alertsOf(alice), "eng_abnormal_edge");
+        assertThat(hits).hasSize(1);
+        JsonNode event = hits.get(0);
+        assertThat(event.path("source").asText()).isEqualTo("abnormal");
+        assertThat(event.path("type").asText()).isEqualTo("abnormal_up");
+        assertThat(event.path("abnormal_window").asText()).isEqualTo("3d");
+        assertThat(event.path("abnormal_closeness").asDouble())
+                .isCloseTo(0.75, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(event.path("abnormal_threshold").asDouble()).isEqualTo(0.2);
+        assertThat(event.path("message").asText()).contains("3d偏离值").contains("主板")
+                .contains("接近异常波动阈值");
+        assertThat(event.path("abnormal_labels").isArray()).isTrue();
+
+        // 持续超阈不重复（边缘语义而非 cooldown——cooldown_seconds=0 恒可触发）
+        engine.onQuoteTick();
+        assertThat(alertsByRule(alertsOf(alice), "eng_abnormal_edge")).hasSize(1);
+    }
+
+    /** 全标的快照重种（统一带量：volume 入参 + 既有价/涨跌幅语义不变）。 */
+    void seedVolumeSnapshots(double volume) {
+        snapshotCache.replaceAll(List.of(
+                new com.cosine.stock.domain.market.SnapshotQuote(
+                        MOUTAI, "贵州茅台", 1600.0, 1684.21, null, null, null, volume, volume * 1e4,
+                        -5.0, NOW.get().toEpochMilli()),
+                new com.cosine.stock.domain.market.SnapshotQuote(
+                        FLAT, "平安银行", 19.0, 20.0, null, null, null, volume, volume * 1e4,
+                        -5.0, NOW.get().toEpochMilli()),
+                new com.cosine.stock.domain.market.SnapshotQuote(
+                        STREAK, "连板序列股", 13.31, 12.1, null, null, null, volume, volume * 1e4,
+                        10.0, NOW.get().toEpochMilli())));
+    }
+
+    /** 官方涨停池 fixture：600001 封单 520 万（≤ eng_ladder_official 阈值 1000 万）。 */
+    void stubOfficialPools() {
+        FUYAO.stubFor(get(urlPathEqualTo("/api/a-share/special-data/limit-up-pool"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"code":0,"message":"ok","request_id":"r","data":{
+                                  "timestamp":1783190400000,
+                                  "pagination":{"total":1,"pages":1,"size":200,"page":1},
+                                  "item":[{"thscode":"%s","ticker":"600001","name":"连板序列股",
+                                           "is_st":false,"is_new":false,"last_price":13.31,
+                                           "price_change_ratio_pct":10.0,"limit_up_time":"09:32:00",
+                                           "limit_up_reason":"题材","continue_day_text":"3 连板",
+                                           "continue_day_cnt":3,"seal_money":5200000.0,
+                                           "max_seal_money":6100000.0}]}}
+                                """.formatted(STREAK))));
+        FUYAO.stubFor(get(urlPathEqualTo("/api/a-share/special-data/limit-break-pool"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"code":0,"message":"ok","request_id":"r","data":{
+                                  "timestamp":1783190400000,
+                                  "pagination":{"total":0,"pages":0,"size":200,"page":1},
+                                  "item":[]}}
+                                """)));
+        // 连板天梯矩阵容错缺失（fetchLadderBoards 空 map，不影响官方池口径成立）
     }
 }

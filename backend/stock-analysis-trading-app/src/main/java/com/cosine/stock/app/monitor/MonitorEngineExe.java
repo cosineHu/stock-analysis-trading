@@ -9,10 +9,15 @@ import com.cosine.stock.app.screener.ScreenerFields;
 import com.cosine.stock.app.screener.ScreenerMarketView;
 import com.cosine.stock.app.screener.ScreenerStage1Exe;
 import com.cosine.stock.domain.market.AuctionQuote;
+import com.cosine.stock.domain.market.LimitUpPoolEntry;
+import com.cosine.stock.domain.market.MarketSessions;
+import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.domain.market.Thscode;
+import com.cosine.stock.domain.monitor.AbnormalMoves;
 import com.cosine.stock.domain.monitor.MonitorEvaluate;
 import com.cosine.stock.domain.monitor.MonitorRuleFields;
+import com.cosine.stock.domain.monitor.VolumeDeltaWindows;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyParams;
@@ -20,6 +25,7 @@ import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.infrastructure.storage.monitor.MonitorRuleRepository;
 import com.cosine.stock.infrastructure.storage.monitor.MonitorRuleRepository.MonitorRuleRow;
 import com.cosine.stock.infrastructure.storage.user.UserEntity;
@@ -34,6 +40,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -65,9 +72,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * flags）时引擎禁用——两个驱动点直接跳过并留观测计数；{@link #status()} 供
  * 未来 admin/观测端点查询（enabled/轮次计数/冷却登记数/竞价跳过原因）。
  *
- * <p><b>本票四类型求值</b>（ladder/market/abnormal/volume_delta/sector 为票06
- * 与数据面缺口域——skip 留 debug 痕，runtime_warning 语义票03 保存面已声明
- * 不重复）：
+ * <p><b>票05 四类型求值</b>（price/signal/strategy/date，票06 扩展其余四类型）：
  * <ul>
  *   <li><b>price/signal</b>：条件树（field∈白名单 + op 比较 + AND/OR）对「最新行
  *       快照」求值 = enriched 最新日 bar（指标全列）+ 盘中快照价覆盖
@@ -94,6 +99,50 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li><b>date</b>：remind_date − lead_days ≤ 今日 ≤ remind_date（自然日窗口，
  *       TSP date_rule_in_window 镜像）触发一次；per-day cooldown 键
  *       （TSP _date_{today} 镜像）+ 规则 cooldown 双保险。</li>
+ * </ul>
+ *
+ * <p><b>票06 四类型求值</b>（本票接入，sector 仍为缺口域——skip 留 debug 痕，
+ * 票03 runtime_warning 已声明不重复）：
+ * <ul>
+ *   <li><b>ladder</b>：封单数据面 = 票02 {@link LadderOfficialExe} 官方涨停池
+ *       （seal_money 元官方值；sealed_vol 比较值 = seal_money/(last_price×100)
+ *       推导，LadderDevExe 同一官方量价算术）；官方池缺失（无密钥/3002/网络）
+ *       → 本地连板回退（无封单口径 → 恒不触发，fail-closed 不冒充）；
+ *       direction=down（翘板）无跌停封单源恒不触发（LadderDevExe 同门禁）；
+ *       命中 = 封单值 &gt; 0 且 ≤ threshold（TSP 「封单走弱」报警）；
+ *       boards（梯队深度）随事件透传（continue_day_cnt 官方值）；
+ *       <b>竞价落定轮</b>（{@link #runAuctionRound} 扩展）：窗口内触板标的
+ *       （竞价价触及理论涨停价 ±0.005 元，{@code ScreenerLadderAssembler}
+ *       竞价 pending 行同口径）以 auction_unmatched（未匹配量，手）为竞价封单
+ *       口径求值；竞价数据未就绪跳过整轮留痕；与主轮共享 cooldown 防连续轮重复；</li>
+ *   <li><b>volume_delta</b>：盘中窗口量变——引擎每轮从轮询快照差分累积窗口序列
+ *       （domain {@link VolumeDeltaWindows}：TSP quote_service _update_volume_delta
+ *       状态机逐条镜像——首轮/跨日/非连续竞价/开盘保护/量重置均不产差值、prev
+ *       恒更新；序列按 16 分钟保留修剪，<b>内存上界</b> = 每标的 ⌈16min/轮询间隔⌉
+ *       条差值 + 同量级价格采样，仅快照池标的）；窗口 = window_minutes
+ *       （1/3/5/10/15，非法回退 5）；窗口和 ≥ threshold_volume/threshold_amount
+ *       触发（TSP 仅放量语义，无缩量触发面，direction 不参与——声明）；
+ *       basic_filter 粗过滤（price_min/max=快照 last_price、amount_min=快照
+ *       amount、exclude_st=快照 name；market_cap/float_cap 族需股本源——快照
+ *       无 total_shares/float_shares，该项整体不可评估按 TSP「字段缺失该项跳过」
+ *       略过并 debug 留痕，声明）；&gt;5 只命中合并批量事件（TSP 镜像，键
+ *       _volume_delta_batch）；<b>引擎重启后窗口序列冷启动：序列不足（窗口内无
+ *       差分）→ 跳过该类型评估</b>（工单声明语义）；</li>
+ *   <li><b>market</b>：消费 M2-05 市场指标产物（{@link ParquetMarketIndicatorsRepository}
+ *       readLatest，宽度/温度计/集中度/活跃指数 8 列 = MonitorRuleFields market_*
+ *       白名单扩面）；产物可用 → 对「市场行」求值条件树（一规则至多一事件）；
+ *       产物缺失（盘后管道未产出）→ 该规则跳过 + 读取面动态 runtime_warning
+ *       （{@link MonitorRuleExe#MARKET_PRODUCT_WARNING}，动态检查在 app 层——
+ *       domain 纯函数无产物访问）；</li>
+ *   <li><b>abnormal</b>：异动检测 domain 纯函数（{@link AbnormalMoves}，TSP
+ *       abnormal_moves.py 移植）——日频窗口族（3d/10d/30d 累计涨跌幅，近似口径：
+ *       无基准指数扣减，指数日频面未接线，声明）+ 六类标签（LIMIT_UP/LIMIT_DOWN
+ *       日频涨跌停 + SHARP_RISE/SHARP_FALL 盘中窗口幅度 + RAPID_RALLY/
+ *       RAPID_DECLINE 盘中相邻采样速度，快照序列驱动）；规则求值 = TSP
+ *       _evaluate_abnormal_rule 镜像：abnormal_window 过滤（any 取接近度最高窗口）
+ *       × direction 门 × closeness ≥ threshold_pct/100，<b>边缘触发</b>
+ *       （False→True 跳变才告警，首轮观测不触发；跌出视野置 False 不删除——
+ *       回升可再触发）；labels 随事件透传（abnormal_labels ext 键）。</li>
  * </ul>
  *
  * <p><b>竞价落定专项轮</b>（与盘中轮共用求值路径，仅价格覆盖源不同——工单
@@ -130,12 +179,32 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     static final String EVT_SELL_SIGNAL = "sell_signal";
     static final String EVT_POOL_ENTRY = "pool_entry";
     static final String EVT_POOL_EXIT = "pool_exit";
+    /** 票06 事件词汇（TSP _evaluate_volume_delta/_evaluate_abnormal_rule/_evaluate_ladder 镜像）。 */
+    static final String EVT_LADDER = "ladder";
+    static final String EVT_VOLUME_DELTA = "volume_delta";
+    static final String EVT_MARKET = "market";
+    static final String EVT_ABNORMAL_UP = "abnormal_up";
+    static final String EVT_ABNORMAL_DOWN = "abnormal_down";
+    /** volume_delta 批量事件键（TSP _volume_delta_batch 镜像；>5 只命中合并防刷屏）。 */
+    static final String VD_BATCH_KEY = "_volume_delta_batch";
+    /** market 行的 cooldown 键标的段（市场行无标的身份）。 */
+    static final String MARKET_ROW_KEY = "_market";
 
     /** 竞价轮 scope=all 的代码集上限（上游竞价批量 100/批 × 5 批能力）。 */
     static final int AUCTION_MAX_CODES = 500;
 
     /** 每用户每轮发布事件上限默认值（防 50 规则×全市场的事件量放大）。 */
     public static final int DEFAULT_MAX_EVENTS_PER_USER_PER_TICK = 20;
+
+    /** volume_delta 批量合并阈值（TSP 同值：>5 只合并为一条批量事件）。 */
+    static final int VD_BATCH_THRESHOLD = 5;
+
+    /** abnormal 日频窗口收盘序列长度上限（30d 窗口需求 = 31 根收盘）。 */
+    static final int ABNORMAL_MAX_CLOSES = 31;
+
+    /** abnormal 盘中形态默认阈值（本仓定义口径，见 {@link AbnormalMoves} javadoc）。 */
+    static final double ABNORMAL_SHARP_PCT = 0.05;
+    static final double ABNORMAL_RAPID_PCT = 0.03;
 
     private final MonitorRuleRepository ruleRepository;
     private final UserRepository userRepository;
@@ -147,6 +216,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private final LadderOfficialExe ladderOfficial;
     private final AlertEventPublisher publisher;
     private final ParquetEnrichedRepository enrichedRepository;
+    private final ParquetMarketIndicatorsRepository marketIndicatorRepository;
     private final Clock clock;
     private final boolean pipelineEnabled;
     private final int maxEventsPerUserPerTick;
@@ -159,6 +229,16 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     /** 策略池基线：ruleId|strategyId → 上期入场/出场集（首轮仅记基线不触发）。 */
     private final ConcurrentHashMap<String, PoolState> strategyPools = new ConcurrentHashMap<>();
 
+    /**
+     * 盘中快照滚动序列（票06，进程内、重启清空 = 冷启动）：每标的差分状态 +
+     * 窗口差值序列（volume_delta 求值面）+ 价格采样序列（abnormal 盘中标签面）。
+     * 序列按 {@link VolumeDeltaWindows#SERIES_RETENTION_MS} 修剪（内存上界见
+     * domain javadoc）；标的跌出快照池 1 小时后整条出清。
+     */
+    private final ConcurrentHashMap<String, SymbolSeries> volumeSeries = new ConcurrentHashMap<>();
+    /** abnormal 边缘触发状态（TSP _abnormal_condition_state 镜像）：ruleId|symbol → 上轮条件值。 */
+    private final ConcurrentHashMap<String, Boolean> abnormalStates = new ConcurrentHashMap<>();
+
     private final AtomicLong tickCount = new AtomicLong();
     private final AtomicLong skippedTickCount = new AtomicLong();
     private final Object roundLock = new Object();
@@ -166,6 +246,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private volatile long lastPublishedMs = -1;
     private volatile long lastPublishCount = -1;
     private volatile String lastAuctionSkipReason;
+    private volatile String lastMarketSkipReason;
     private volatile String lastPostMarketDate;
     private volatile String lastError;
 
@@ -179,6 +260,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                             LadderOfficialExe ladderOfficial,
                             AlertEventPublisher publisher,
                             ParquetEnrichedRepository enrichedRepository,
+                            ParquetMarketIndicatorsRepository marketIndicatorRepository,
                             Clock clock,
                             @Value("${app.pipeline.enabled:true}") boolean pipelineEnabled,
                             @Value("${app.monitor.max-events-per-user-per-tick:"
@@ -195,6 +277,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         this.ladderOfficial = ladderOfficial;
         this.publisher = publisher;
         this.enrichedRepository = enrichedRepository;
+        this.marketIndicatorRepository = marketIndicatorRepository;
         this.clock = clock;
         this.pipelineEnabled = pipelineEnabled;
         this.maxEventsPerUserPerTick = Math.max(1, maxEventsPerUserPerTick);
@@ -239,7 +322,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
 
     /**
      * 引擎状态（供未来 admin/观测端点）：enabled=管线总开关下的引擎门、
-     * 轮次/跳过计数、冷却与策略池登记数、竞价轮跳过原因、最近发布量。
+     * 轮次/跳过计数、冷却与策略池/快照序列/异动状态登记数、竞价轮与市场产物
+     * 跳过原因、最近发布量。
      */
     public Map<String, Object> status() {
         Map<String, Object> s = new LinkedHashMap<>();
@@ -252,6 +336,9 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         s.put("cooldown_entries", lastFireMs.size());
         s.put("strategy_pool_entries", strategyPools.size());
         s.put("auction_skip_reason", lastAuctionSkipReason);
+        s.put("market_skip_reason", lastMarketSkipReason);
+        s.put("volume_series_entries", volumeSeries.size());
+        s.put("abnormal_state_entries", abnormalStates.size());
         s.put("post_market_date", lastPostMarketDate);
         s.put("max_events_per_user_per_tick", maxEventsPerUserPerTick);
         s.put("last_error", lastError);
@@ -279,6 +366,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         }
         if (rows.isEmpty()) {
             clearInactiveCooldowns(java.util.Set.of());
+            abnormalStates.clear();   // 规则全空：边缘状态一并出清（审查收口）
+            volumeSeries.clear();
             return List.of();
         }
         Map<Long, List<Map<String, Object>>> byUser = groupByUser(rows);
@@ -288,15 +377,53 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
 
         // 数据面一次装配全轮共享（成本防护：非逐规则重算）
         LocalDate asOf = enrichedRepository.latestPartitionDate();
-        boolean needsBars = !postMarket && hasType(byUser, "price", "signal", "strategy");
+        boolean needsBars = !postMarket && hasType(byUser, "price", "signal", "strategy", "abnormal", "ladder");
         boolean needsDate = hasType(byUser, "date");
-        if (!needsBars && !needsDate) {
+        boolean needsMarket = hasType(byUser, "market");
+        boolean needsSeries = !postMarket && hasType(byUser, "volume_delta", "abnormal");
+        if (!needsBars && !needsDate && !needsMarket && !needsSeries) {
             return List.of();
         }
-        // enriched 未就绪：price/signal/strategy 无求值面；date 为纯日历照常评估
+        // enriched 未就绪：price/signal/strategy 无求值面；date/market 照常评估
+        // （market 走产物可用性门，见下）；volume_delta 走快照序列（冷启动跳过）
         boolean barsReady = !needsBars || asOf != null;
         Map<String, StrategyBarLike> bars = needsBars && barsReady ? dayBars(asOf) : Map.of();
         Map<String, SnapshotQuote> snapshots = snapshotIndex();
+
+        // 盘中快照序列推进（volume_delta 差分 + abnormal 盘中价格采样；先于求值）
+        if (needsSeries) {
+            advanceSeries(snapshots);
+        }
+
+        // market 产物（M2-05 市场指标）：一轮至多读一次；缺失 → 跳过留痕（读取面
+        // 动态 runtime_warning 由 MonitorRuleExe 承担，此处不重复）
+        MonitorEvaluate.NumberLookup marketRow = null;
+        if (hasType(byUser, "market")) {
+            if (asOf == null) {
+                lastMarketSkipReason = "enriched 未就绪, market 规则跳过";
+            } else {
+                try {
+                    var dated = marketIndicatorRepository.readLatest(asOf);
+                    if (dated.isPresent()) {
+                        marketRow = marketRowLookup(dated.get().indicators());
+                        lastMarketSkipReason = null;
+                    } else {
+                        lastMarketSkipReason = "市场指标产物未落盘, market 规则跳过";
+                    }
+                } catch (RuntimeException e) {
+                    // 产物损坏/读失败不拖垮整轮（比照规则加载隔离，审查收口）
+                    lastMarketSkipReason = "市场指标产物读取失败, market 规则跳过";
+                    lastError = truncate("market indicators: " + e.getMessage());
+                    log.warn("market indicator read failed (market rules skipped): {}", e.getMessage());
+                }
+            }
+        }
+
+        // ladder 封单数据面（一轮至多取一次：官方池 TTL 缓存共享，缺失本地回退）
+        LadderPlane ladderPlane = null;
+        if (!postMarket && barsReady && hasType(byUser, "ladder")) {
+            ladderPlane = assembleLadderPlane(cnToday(), bars);
+        }
 
         // 预算每用户一个、每 tick 一个（竞价轮 + 主轮共享：配置语义 = 每 tick 上限）
         Map<Long, EventBudget> budgets = new LinkedHashMap<>();
@@ -316,9 +443,9 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             }
         }
 
-        // 盘中轮：竞价窗口内的竞价落定专项轮（price 族 × 竞价价覆盖）
-        if (!postMarket && barsReady && hasType(byUser, "price")) {
-            runAuctionRound(byUser, budgets, today, asOf, bars, snapshots);
+        // 盘中轮：竞价窗口内的竞价落定专项轮（price × 竞价价 / ladder × 竞价封单）
+        if (!postMarket && barsReady && hasType(byUser, "price", "ladder")) {
+            runAuctionRound(byUser, budgets, today, asOf, bars, snapshots, ladderPlane);
         }
 
         // scope=all 的初筛每轮装配一次、全规则共享（不跨 tick——当日分区可变）
@@ -352,7 +479,27 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                             }
                         }
                         case "date" -> evaluateDateRule(budget, rule, today, snapshots);
-                        default -> log.debug("monitor engine skip rule {} type={} (票06/缺口域)",
+                        case "ladder" -> {
+                            if (!postMarket && ladderPlane != null) {
+                                evaluateLadderRule(budget, rule, ladderPlane, snapshots);
+                            }
+                        }
+                        case "market" -> {
+                            if (marketRow != null) {
+                                evaluateMarketRule(budget, rule, marketRow, asOf);
+                            }
+                        }
+                        case "abnormal" -> {
+                            if (!postMarket && barsReady) {
+                                evaluateAbnormalRule(budget, rule, bars, snapshots);
+                            }
+                        }
+                        case "volume_delta" -> {
+                            if (!postMarket) {
+                                evaluateVolumeDeltaRule(budget, rule, snapshots);
+                            }
+                        }
+                        default -> log.debug("monitor engine skip rule {} type={} (缺口域)",
                                 rule.get("id"), rule.get("type"));
                     }
                 } catch (RuntimeException e) {
@@ -366,6 +513,14 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         if (strategyEvaluated) {
             strategyPools.keySet().retainAll(activePoolKeys);   // 已消失规则的基线出清
         }
+        abnormalStates.keySet().removeIf(key -> {
+            int cut = key.indexOf('|');
+            return cut <= 0 || !activeRuleIds.contains(key.substring(0, cut));
+        });   // 已删除规则的异动边缘状态出清（防无界增长）
+        // volume_delta 序列的陈旧出清（prev 超 1h = 标的退出快照池）：无条件执行——
+        // 原在 advanceSeries（needsSeries 守卫）内，规则删光后序列永不回收（审查收口）
+        volumeSeries.values().removeIf(s -> s.prev != null
+                && s.prev.tsMs() < clock.millis() - 3_600_000L);
         clearInactiveCooldowns(activeRuleIds);   // 已删除规则的冷却残留出清（防无界增长）
         return new ArrayList<>(budgets.values());
     }
@@ -759,26 +914,40 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
 
     /**
      * 竞价落定专项轮：窗口内对 scope=symbols/all 的 price 规则用竞价价评估
-     * （共用求值路径，仅覆盖源不同）。未就绪 → 跳过整轮留痕。预算与主轮共享
-     * （每 tick 上限语义）。
+     * （共用求值路径，仅覆盖源不同）、<b>ladder 规则用竞价封单口径评估</b>
+     * （票06：触板标的 auction_unmatched=未匹配量（手）为封单量、×100×竞价价为
+     * 封单额——竞价触板时未匹配买量即封单；触板判定 = 竞价价触及理论涨停价
+     * ±0.005 元（{@code ScreenerLadderAssembler.TOUCH_TOLERANCE} 同口径），且
+     * 前日连板（梯队视野）成立）。未就绪 → 跳过整轮留痕。预算与主轮共享
+     * （每 tick 上限语义）；cooldown 与主轮同键（ruleId|symbol|ladder）防连续轮重复。
      */
     private void runAuctionRound(Map<Long, List<Map<String, Object>>> byUser,
                                  Map<Long, EventBudget> budgets, LocalDate today,
                                  LocalDate asOf, Map<String, StrategyBarLike> bars,
-                                 Map<String, SnapshotQuote> snapshots) {
+                                 Map<String, SnapshotQuote> snapshots,
+                                 LadderPlane ladderPlane) {
         if (!ladderOfficial.auctionWindowActive(today)) {
             return;
         }
         Set<String> codes = new LinkedHashSet<>();
-        for (List<Map<String, Object>> rules : byUser.values()) {
-            for (Map<String, Object> rule : rules) {
-                if (!"price".equals(rule.get("type"))) {
+        for (Map.Entry<Long, List<Map<String, Object>>> userEntry : byUser.entrySet()) {
+            long uid = userEntry.getKey();
+            for (Map<String, Object> rule : userEntry.getValue()) {
+                String type = String.valueOf(rule.get("type"));
+                boolean priceOrLadder = "price".equals(type) || "ladder".equals(type);
+                if (!priceOrLadder || ("ladder".equals(type) && ladderPlane == null)) {
                     continue;
                 }
-                if ("symbols".equals(rule.get("scope"))) {
-                    codes.addAll(normalizedSymbols(symbolsOf(rule)));
-                } else if ("all".equals(rule.get("scope"))) {
-                    codes.addAll(bars.keySet().stream().limit(AUCTION_MAX_CODES).toList());
+                // 三种 scope 的取数集都进（watchlist_group 展开成员——此前只收
+                // symbols/all 使分组规则在竞价轮静默跳过，审查 nit 收口）
+                switch (String.valueOf(rule.get("scope"))) {
+                    case "symbols" -> codes.addAll(normalizedSymbols(symbolsOf(rule)));
+                    case "all" -> codes.addAll(("ladder".equals(type)
+                            ? ladderPlane.candidates() : bars.keySet()).stream()
+                            .limit(AUCTION_MAX_CODES).toList());
+                    case "watchlist_group" -> codes.addAll(
+                            groupMembers(uid, parseGroupId(rule.get("group_id"))));
+                    default -> { }
                 }
             }
         }
@@ -805,17 +974,672 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                 continue;
             }
             for (Map<String, Object> rule : entry.getValue()) {
-                if (!"price".equals(rule.get("type"))) {
+                String type = String.valueOf(rule.get("type"));
+                if (!"price".equals(type) && !"ladder".equals(type)) {
                     continue;
                 }
                 try {
-                    evaluateThresholdRule(budget, rule, bars, snapshots, auction, asOf, true);
+                    if ("price".equals(type)) {
+                        evaluateThresholdRule(budget, rule, bars, snapshots, auction, asOf, true);
+                    } else if (ladderPlane != null) {
+                        evaluateAuctionLadderRule(budget, rule, auction, bars, today, snapshots);
+                    }
                 } catch (RuntimeException e) {
                     log.warn("auction round rule evaluation failed (round continues): id={} err={}",
                             rule.get("id"), e.getMessage());
                 }
             }
         }
+    }
+
+    // ─────────────────────────────────────────────── ladder（票06）
+
+    /**
+     * 官方口径封单数据面（一轮装配一次，runRound 传参共享）：official 模式 =
+     * 票02 涨停池（seal_money &gt; 0 的池成员具备封单口径，boards=continue_day_cnt）；
+     * 回退模式 = 官方池缺失（无密钥/3002/网络）→ 本地连板为候选（如实进求值面，
+     * 无封单口径恒不触发——不冒充官方、不静默为空）。
+     */
+    private record LadderPlane(boolean officialMode,
+                               Map<String, SealEntry> sealed,
+                               List<String> candidates) {
+    }
+
+    /** 单标的封单口径（LadderDevExe.SealData 同构 + boards 梯队深度）。 */
+    private record SealEntry(double sealMoney, Double lastPrice, Double changePct,
+                             String name, Integer boards) {
+    }
+
+    /** ladder 封单面装配（官方池 date 参数 = 上海今日——盘中口径，非 enriched 分区日）。 */
+    private LadderPlane assembleLadderPlane(LocalDate today, Map<String, StrategyBarLike> bars) {
+        var pools = ladderOfficial.pools(today);
+        if (pools.isPresent()) {
+            Map<String, SealEntry> sealed = new TreeMap<>();
+            for (LimitUpPoolEntry entry : pools.get().limitUps()) {
+                if (entry.sealMoney() != null && entry.sealMoney() > 0) {
+                    sealed.put(entry.thscode(), new SealEntry(entry.sealMoney(),
+                            entry.lastPrice(), entry.changePct(), entry.name(),
+                            entry.continueDayCnt()));
+                }
+            }
+            List<String> candidates = new ArrayList<>(sealed.keySet());
+            return new LadderPlane(true, sealed, candidates);
+        }
+        // 本地回退：候选 = 本地连板（consecutive_limit_ups > 0），供竞价轮触板判定
+        // 与主轮「无封单口径不触发」的如实语义
+        List<String> candidates = new ArrayList<>();
+        for (Map.Entry<String, StrategyBarLike> entry : bars.entrySet()) {
+            if (entry.getValue().bar().consecutiveLimitUps() > 0) {
+                candidates.add(entry.getKey());
+            }
+        }
+        return new LadderPlane(false, Map.of(), candidates);
+    }
+
+    /**
+     * ladder 主轮求值（TSP _evaluate_ladder × LadderDevExe 官方口径镜像）：
+     * direction=down（翘板）无跌停封单源恒不触发；命中 = 封单值 &gt; 0 且
+     * ≤ threshold（封单走弱）；sealed_vol 比较值 = seal_money/(last_price×100)
+     * （官方量价算术，last_price 缺失 = 数据缺失跳过）。
+     */
+    private void evaluateLadderRule(EventBudget budget, Map<String, Object> rule,
+                                    LadderPlane plane, Map<String, SnapshotQuote> snapshots) {
+        if (!"up".equals(text(rule.get("direction"), "up"))) {
+            return;   // down：跌停池端点不在票02 四族，无封单源（票03 warning 面、LadderDevExe 同门禁）
+        }
+        String metric = text(rule.get("metric"), "sealed_vol");
+        Double threshold = number(rule.get("threshold"));
+        if (threshold == null) {
+            return;
+        }
+        for (String symbol : resolveLadderCandidates(rule, budget.userId, plane)) {
+            SealEntry seal = plane.sealed().get(symbol);
+            if (seal == null) {
+                continue;   // 无封单口径（官方缺失/非池成员/本地回退）：fail-closed 不触发
+            }
+            Double value = sealedValueOf(seal, metric);
+            if (!MonitorEvaluate.ladderSealHit(value, threshold)) {
+                continue;
+            }
+            String cooldownKey = cooldownKey(rule, symbol, EVT_LADDER);
+            long now = clock.millis();
+            if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
+                    rule.get("cooldown_seconds"))) {
+                continue;
+            }
+            if (budget.accept(ladderEvent(rule, LadderDevExe.TYPE_UP, symbol, metric,
+                    threshold, value, seal.lastPrice(), seal.changePct(), seal.name(),
+                    seal.boards(), snapshots, "official"))) {
+                lastFireMs.put(cooldownKey, now);
+            }
+        }
+    }
+
+    /**
+     * ladder 竞价落定轮求值（票06）：竞价触板标的以 auction_unmatched 为封单口径
+     * （主轮官方池在竞价窗口尚未成形——竞价口径是窗口内唯一封单源）。候选须
+     * 前日连板（梯队视野，ScreenerLadderAssembler 竞价 pending 行同门禁）且竞价价
+     * 触及理论涨停价 ±0.005 元；未匹配量缺失/为 0 = 无封单口径跳过。
+     */
+    private void evaluateAuctionLadderRule(EventBudget budget, Map<String, Object> rule,
+                                           Map<String, AuctionQuote> auction,
+                                           Map<String, StrategyBarLike> bars, LocalDate today,
+                                           Map<String, SnapshotQuote> snapshots) {
+        if (!"up".equals(text(rule.get("direction"), "up"))) {
+            return;
+        }
+        String metric = text(rule.get("metric"), "sealed_vol");
+        Double threshold = number(rule.get("threshold"));
+        if (threshold == null) {
+            return;
+        }
+        // scope=all = 竞价行情全集逐标的过触板门（此前传 null 解析器返回空集——
+        // 竞价口径恰是窗口内唯一封单源，死路修复，审查收口）
+        for (String symbol : resolveLadderAuctionCandidates(rule, budget.userId, auction)) {
+            AuctionQuote quote = auction.get(symbol);
+            if (quote == null) {
+                continue;   // 竞价轮无该标的竞价行情：跳过（数据未就绪不造数）
+            }
+            StrategyBarLike bar = bars.get(symbol);
+            long prevStreak = bar == null ? 0 : bar.bar().consecutiveLimitUps();
+            if (prevStreak <= 0 || quote.preClosePrice() == null
+                    || quote.auctionPrice() == null || quote.auctionPrice() <= 0) {
+                continue;   // 不在前日梯队视野 / 竞价价或昨收缺失：竞价封单口径不成立
+            }
+            String name = quote.name() == null ? "" : quote.name();
+            double pct = PriceLimits.priceLimitPct(symbol, today,
+                    PriceLimits.isRiskWarningName(name));
+            double limitUp = PriceLimits.limitPrice(quote.preClosePrice(), pct, true);
+            if (quote.auctionPrice() < limitUp
+                    - com.cosine.stock.app.screener.ScreenerLadderAssembler.TOUCH_TOLERANCE) {
+                continue;   // 未触板：未匹配量无「封单」语义
+            }
+            Double unmatched = quote.auctionUnmatched();
+            if (unmatched == null || unmatched <= 0) {
+                continue;   // 无未匹配量 = 无竞价封单
+            }
+            // metric 换算：auction_unmatched 为手（sealed_vol 直用）；sealed_amount = 手×100股×竞价价
+            double value = "sealed_amount".equals(metric)
+                    ? unmatched * 100 * quote.auctionPrice() : unmatched;
+            if (!MonitorEvaluate.ladderSealHit(value, threshold)) {
+                continue;
+            }
+            String cooldownKey = cooldownKey(rule, symbol, EVT_LADDER);
+            long now = clock.millis();
+            if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
+                    rule.get("cooldown_seconds"))) {
+                continue;
+            }
+            if (budget.accept(ladderEvent(rule, LadderDevExe.TYPE_UP, symbol, metric,
+                    threshold, value, quote.auctionPrice(), quote.auctionPct() == null
+                            ? null : quote.auctionPct(),
+                    quote.name(), (int) Math.min(prevStreak + 1, Integer.MAX_VALUE),
+                    snapshots, "auction"))) {
+                lastFireMs.put(cooldownKey, now);
+            }
+        }
+    }
+
+    /** metric → 封单比较值：sealed_amount=官方 seal_money（元）；sealed_vol=手数推导。 */
+    private static Double sealedValueOf(SealEntry seal, String metric) {
+        if ("sealed_amount".equals(metric)) {
+            return seal.sealMoney();
+        }
+        if (seal.lastPrice() == null || seal.lastPrice() <= 0) {
+            return null;   // last_price 缺失 → 手数口径数据缺失（不补零）
+        }
+        return seal.sealMoney() / (seal.lastPrice() * 100);
+    }
+
+    /** ladder 事件（TSP _evaluate_ladder / LadderDevExe hitEvent 同构 + boards/sealed_mode ext）。 */
+    private Map<String, Object> ladderEvent(Map<String, Object> rule, String warnLabel,
+                                            String symbol, String metric, double threshold,
+                                            double sealedValue, Double price, Double changePct,
+                                            String name, Integer boards,
+                                            Map<String, SnapshotQuote> snapshots,
+                                            String sealedMode) {
+        String message = text(rule.get("message"), "");
+        if (message.isEmpty()) {
+            message = LadderDevExe.sealedMessage(warnLabel, sealedValue, threshold,
+                    "sealed_amount".equals(metric));
+        }
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("ts", clock.millis());
+        event.put("rule_id", rule.get("id"));
+        event.put("rule_name", rule.get("name"));
+        event.put("strategy_id", null);
+        event.put("source", "ladder");
+        event.put("type", warnLabel);
+        event.put("symbol", symbol);
+        SnapshotQuote snapshot = snapshots.get(symbol);
+        event.put("name", firstNonBlank(name,
+                snapshot == null ? null : snapshot.name(), symbol));
+        event.put("message", message);
+        event.put("price", price);
+        event.put("change_pct", changePct);
+        event.put("signals", new ArrayList<>());
+        event.put("severity", rule.get("severity"));
+        event.put("conditions", new ArrayList<>());
+        event.put("logic", "and");
+        event.put("sealed_value", sealedValue);
+        event.put("sealed_metric", metric);
+        event.put("boards", boards);
+        event.put("sealed_mode", sealedMode);
+        return event;
+    }
+
+    // ─────────────────────────────────────────────── volume_delta（票06）
+
+    /**
+     * volume_delta 求值（TSP _evaluate_volume_delta 镜像，单轮差值 → 窗口差值）：
+     * scope 解析 → basic_filter 粗过滤 → 窗口差值 ≥ 阈值 → &gt;5 只合并批量事件 /
+     * 逐标的单事件（cooldown 键 TSP 同构）。序列冷启动（窗口内无差分）→ 跳过。
+     */
+    private void evaluateVolumeDeltaRule(EventBudget budget, Map<String, Object> rule,
+                                         Map<String, SnapshotQuote> snapshots) {
+        String metric = text(rule.get("metric"), "volume");
+        boolean amountMetric = "amount".equals(metric);
+        Double threshold = number(rule.get(amountMetric ? "threshold_amount" : "threshold_volume"));
+        if (threshold == null) {
+            return;
+        }
+        int windowMinutes = windowMinutesOf(rule);
+        Map<String, Object> basicFilter = rule.get("basic_filter") instanceof Map<?, ?> raw
+                ? toStringKeyMap(raw) : Map.of();
+        if (basicFilter.containsKey("market_cap_min") || basicFilter.containsKey("float_cap_min")
+                || basicFilter.containsKey("float_cap_max")) {
+            log.debug("volume_delta rule {} share-based filter items skipped "
+                    + "(no share source in snapshot)", rule.get("id"));
+        }
+        long nowMs = clock.millis();
+        record VdHit(String symbol, SnapshotQuote snapshot, double value) {
+        }
+        List<VdHit> hits = new ArrayList<>();
+        for (String symbol : resolveVdCandidates(rule, budget.userId, snapshots)) {
+            SnapshotQuote snapshot = snapshots.get(symbol);
+            if (snapshot == null) {
+                continue;   // 无快照：无求值面（不告警不补零）
+            }
+            if (!VolumeDeltaWindows.passesBasicFilter(snapshot.lastPrice(), snapshot.amount(),
+                    snapshot.name(), basicFilter)) {
+                continue;
+            }
+            SymbolSeries series = volumeSeries.get(symbol);
+            VolumeDeltaWindows.TickDelta windowDelta = series == null
+                    ? VolumeDeltaWindows.TickDelta.NONE
+                    : VolumeDeltaWindows.windowDelta(series.deltas, nowMs, windowMinutes);
+            if (!windowDelta.present()) {
+                continue;   // 冷启动/窗口内无差分：跳过（工单声明语义）
+            }
+            Double value = amountMetric ? windowDelta.amount() : windowDelta.volume();
+            if (value == null) {
+                continue;   // amount 序列不完整（任一差值缺额）→ 口径不成立，不补零
+            }
+            if (value >= threshold) {
+                hits.add(new VdHit(symbol, snapshot, value));
+            }
+        }
+        if (hits.isEmpty()) {
+            return;
+        }
+        hits.sort((a, b) -> Double.compare(b.value(), a.value()));   // TSP 降序镜像
+        if (hits.size() > VD_BATCH_THRESHOLD) {
+            String names = joinNames(hits.stream().map(VdHit::snapshot).toList(), 8);
+            String message = text(rule.get("message"), "");
+            if (message.isEmpty()) {
+                message = "放量 · " + windowMinutes + "分钟增量 >= " + thresholdText(threshold,
+                        amountMetric) + " · 共 " + hits.size() + " 只: " + names;
+            }
+            String cooldownKey = cooldownKey(rule, VD_BATCH_KEY, EVT_VOLUME_DELTA);
+            long now = clock.millis();
+            if (!MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
+                    rule.get("cooldown_seconds"))
+                    && budget.accept(volumeDeltaEvent(rule, "", "", null, message, null,
+                    windowMinutes, null))) {
+                lastFireMs.put(cooldownKey, now);
+            }
+            return;
+        }
+        for (VdHit hit : hits) {
+            String cooldownKey = cooldownKey(rule, hit.symbol(), EVT_VOLUME_DELTA);
+            long now = clock.millis();
+            if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
+                    rule.get("cooldown_seconds"))) {
+                continue;
+            }
+            String message = text(rule.get("message"), "");
+            if (message.isEmpty()) {
+                message = "放量 · " + windowMinutes + "分钟增量 " + thresholdText(hit.value(),
+                        amountMetric) + " >= " + thresholdText(threshold, amountMetric);
+            }
+            Double price = hit.snapshot().lastPrice();
+            Double changePct = hit.snapshot().changePct() == null
+                    ? null : hit.snapshot().changePct() / 100.0;
+            if (budget.accept(volumeDeltaEvent(rule, hit.symbol(),
+                    hit.snapshot().name() == null ? hit.symbol() : hit.snapshot().name(),
+                    price, message, changePct, windowMinutes, hit.value()))) {
+                lastFireMs.put(cooldownKey, now);
+            }
+        }
+    }
+
+    /** volume_delta 事件（TSP _event 同构：type=轮询放量 + volume_delta/window ext）。 */
+    private Map<String, Object> volumeDeltaEvent(Map<String, Object> rule, String symbol,
+                                                 String name, Double price, String message,
+                                                 Double changePct, int windowMinutes,
+                                                 Double delta) {
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("ts", clock.millis());
+        event.put("rule_id", rule.get("id"));
+        event.put("rule_name", rule.get("name"));
+        event.put("strategy_id", null);
+        event.put("source", "volume_delta");
+        event.put("type", "轮询放量");
+        event.put("symbol", symbol);
+        event.put("name", name);
+        event.put("message", message);
+        event.put("price", price);
+        event.put("change_pct", changePct);
+        event.put("signals", new ArrayList<>());
+        event.put("severity", rule.get("severity"));
+        event.put("conditions", new ArrayList<>());
+        event.put("logic", "and");
+        event.put("volume_delta", delta);
+        event.put("volume_delta_window", windowMinutes);
+        return event;
+    }
+
+    /** 量/额阈值文案（TSP 口径镜像）：amount 万元 / volume 手。 */
+    private static String thresholdText(double value, boolean amountMetric) {
+        return amountMetric ? String.format(Locale.ROOT, "%,.0f 万元", value / 1e4)
+                : String.format(Locale.ROOT, "%,.0f 手", value);
+    }
+
+    /** 批量事件名称串（TSP 镜像：前 8 名 + 「等」；缺失回填 symbol）。 */
+    private static String joinNames(List<SnapshotQuote> snapshots, int limit) {
+        List<String> names = new ArrayList<>(Math.min(limit, snapshots.size()));
+        for (int i = 0; i < snapshots.size() && i < limit; i++) {
+            SnapshotQuote s = snapshots.get(i);
+            names.add(s.name() == null ? s.symbol() : s.name());
+        }
+        return String.join("、", names) + (snapshots.size() > limit ? "等" : "");
+    }
+
+    /** window_minutes 解析（1/3/5/10/15 白名单；非法回退 normalize 缺省 5）。 */
+    private static int windowMinutesOf(Map<String, Object> rule) {
+        Object raw = rule.get("window_minutes");
+        if (raw instanceof Number n) {
+            int v = n.intValue();
+            if (VolumeDeltaWindows.WINDOW_MINUTES.contains(v)) {
+                return v;
+            }
+        }
+        return 5;
+    }
+
+    // ─────────────────────────────────────────────── market（票06）
+
+    /**
+     * market 求值：M2-05 市场指标产物装配的「市场行」上求值条件树（一规则至多
+     * 一事件，symbol 为空串——市场行无标的身份）；产物缺列（null 子分等）条件
+     * false（NaN≡null 语义）。cooldown 键 symbol 段 = {@link #MARKET_ROW_KEY}。
+     */
+    private void evaluateMarketRule(EventBudget budget, Map<String, Object> rule,
+                                    MonitorEvaluate.NumberLookup marketRow, LocalDate asOf) {
+        List<Map<String, Object>> conditions = conditionsOf(rule);
+        String logic = text(rule.get("logic"), "and");
+        if (!MonitorEvaluate.conditionsMet(conditions, logic, marketRow)) {
+            return;
+        }
+        String cooldownKey = cooldownKey(rule, MARKET_ROW_KEY, EVT_MARKET);
+        long now = clock.millis();
+        if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
+                rule.get("cooldown_seconds"))) {
+            return;
+        }
+        String message = text(rule.get("message"), "");
+        if (message.isEmpty()) {
+            message = defaultThresholdMessage(rule, null, null);
+        }
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("ts", now);
+        event.put("rule_id", rule.get("id"));
+        event.put("rule_name", rule.get("name"));
+        event.put("strategy_id", null);
+        event.put("source", "market");
+        event.put("type", "market");
+        event.put("symbol", "");
+        event.put("name", null);
+        event.put("message", message);
+        event.put("price", null);
+        event.put("change_pct", null);
+        event.put("signals", new ArrayList<>());
+        event.put("severity", rule.get("severity"));
+        event.put("conditions", conditions);
+        event.put("logic", logic);
+        event.put("evaluated_as_of", asOf == null ? null : asOf.toString());
+        if (budget.accept(event)) {
+            lastFireMs.put(cooldownKey, now);
+        }
+    }
+
+    /**
+     * 市场行取数（M2-05 MarketIndicators 四件 → market_* 白名单列；未映射字段
+     * NaN——个股列在市场行上恒缺失，条件 false fail-closed）。比率/子分 null =
+     * 数据缺失 NaN（不补零）。
+     */
+    private static MonitorEvaluate.NumberLookup marketRowLookup(
+            com.cosine.stock.domain.indicator.MarketIndicators indicators) {
+        Map<String, Double> values = new LinkedHashMap<>();
+        putIfNotNull(values, "market_temperature",
+                indicators.temperature() == null ? null : indicators.temperature().score());
+        if (indicators.breadth() != null) {
+            putIfNotNull(values, "market_breadth_above_ma5_ratio",
+                    indicators.breadth().aboveMa5Ratio());
+            putIfNotNull(values, "market_breadth_above_ma20_ratio",
+                    indicators.breadth().aboveMa20Ratio());
+            putIfNotNull(values, "market_breadth_above_ma60_ratio",
+                    indicators.breadth().aboveMa60Ratio());
+            values.put("market_advance_ratio",
+                    indicators.breadth().changeKnownCount() > 0
+                            ? (double) indicators.breadth().advancingCount()
+                            / indicators.breadth().changeKnownCount()
+                            : Double.NaN);
+        }
+        if (indicators.concentration() != null) {
+            putIfNotNull(values, "market_concentration_top10_gain",
+                    indicators.concentration().top10PctGainShare());
+            putIfNotNull(values, "market_concentration_top10_amount",
+                    indicators.concentration().top10AmountShare());
+        }
+        putIfNotNull(values, "market_active_index", indicators.activeMarketIndex());
+        return field -> values.getOrDefault(field, Double.NaN);
+    }
+
+    // ─────────────────────────────────────────────── abnormal（票06）
+
+    /**
+     * abnormal 求值（TSP _evaluate_abnormal_rule 逐条镜像）：窗口/方向过滤后取
+     * 接近度最高窗口 → closeness ≥ threshold_pct/100 → <b>边缘触发</b>
+     * （False→True 跳变才告警，首轮观测不触发；跌出视野置 False——回升可再触发）。
+     * 事件 ext 携带 abnormal_window/value/threshold/closeness + 六类标签
+     * （{@link AbnormalMoves#detectLabels}，日频涨跌停 + 盘中快照序列形态）。
+     */
+    private void evaluateAbnormalRule(EventBudget budget, Map<String, Object> rule,
+                                      Map<String, StrategyBarLike> bars,
+                                      Map<String, SnapshotQuote> snapshots) {
+        double threshold = abnormalThresholdOf(rule);
+        String direction = text(rule.get("direction"), "both");
+        String windowFilter = text(rule.get("abnormal_window"), "any");
+        Set<String> scopeSymbols = switch (text(rule.get("scope"), "all")) {
+            case "symbols" -> new LinkedHashSet<>(normalizedSymbols(symbolsOf(rule)));
+            case "watchlist_group" -> new LinkedHashSet<>(
+                    groupMembers(budget.userId, parseGroupId(rule.get("group_id"))));
+            default -> null;   // all（normalize 缺省）/sector（保存面已声明缺口）
+        };
+        String ruleId = String.valueOf(rule.get("id"));
+        Set<String> seen = new LinkedHashSet<>();
+        List<String> universe = scopeSymbols == null
+                ? bars.keySet().stream().sorted().toList()
+                : scopeSymbols.stream().sorted().toList();
+        for (String symbol : universe) {
+            StrategyBarLike bar = bars.get(symbol);
+            if (bar == null) {
+                continue;   // enriched 无行：无日频窗口面，跳过（不补零）
+            }
+            seen.add(ruleId + "|" + symbol);
+            AbnormalMoves.WindowStat best = null;
+            for (AbnormalMoves.WindowStat stat : AbnormalMoves
+                    .dailyWindows(bar.closesAsc(), symbol).values()) {
+                if (!"any".equals(windowFilter) && !windowFilter.equals(stat.window())) {
+                    continue;
+                }
+                if (!MonitorEvaluate.abnormalDirectionAllows(direction, stat.value())) {
+                    continue;
+                }
+                if (best == null || stat.closeness() > best.closeness()) {
+                    best = stat;
+                }
+            }
+            boolean condition = best != null && best.closeness() >= threshold;
+            String stateKey = ruleId + "|" + symbol;
+            Boolean previous = abnormalStates.put(stateKey, condition);
+            if (previous == null || previous || !condition) {
+                continue;   // 首轮观测不触发 / 持续超阈不重复 / 未达阈
+            }
+            String eventType = best.value() > 0 ? EVT_ABNORMAL_UP : EVT_ABNORMAL_DOWN;
+            String cooldownKey = cooldownKey(rule, symbol, eventType);
+            long now = clock.millis();
+            if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
+                    rule.get("cooldown_seconds"))) {
+                continue;
+            }
+            if (budget.accept(abnormalEvent(rule, eventType, symbol, bar, best, snapshots))) {
+                lastFireMs.put(cooldownKey, now);
+            }
+        }
+        // 本轮未出现的标的（跌出视野）状态置 False 而非删除（TSP 镜像：删除会被
+        // 当成「首轮观测」而漏报，置 False 才能在回升穿过阈值时再次告警）
+        for (String key : abnormalStates.keySet()) {
+            if (key.startsWith(ruleId + "|") && !seen.contains(key)) {
+                abnormalStates.put(key, Boolean.FALSE);
+            }
+        }
+    }
+
+    /** abnormal 事件（TSP _abnormal_message/_evaluate_abnormal_rule 事件键镜像 + labels ext）。 */
+    private Map<String, Object> abnormalEvent(Map<String, Object> rule, String eventType,
+                                              String symbol, StrategyBarLike bar,
+                                              AbnormalMoves.WindowStat best,
+                                              Map<String, SnapshotQuote> snapshots) {
+        SnapshotQuote snapshot = snapshots.get(symbol);
+        String name = snapshot != null && snapshot.name() != null ? snapshot.name() : symbol;
+        boolean st = AbnormalMoves.isStName(name);
+        Double price = snapshot != null && snapshot.lastPrice() != null
+                ? snapshot.lastPrice() : bar.close();
+        Double changePct = snapshot != null && snapshot.changePct() != null
+                ? snapshot.changePct() / 100.0 : bar.changePct();
+        String board = AbnormalMoves.boardOf(symbol);
+        String state = best.closeness() >= 1 ? "已达异常波动阈值" : "接近异常波动阈值";
+        String message = text(rule.get("message"), "");
+        if (message.isEmpty()) {
+            message = String.format(Locale.ROOT, "%s %s偏离值 %+.2f%%/阈值%.0f%% (%s%s) 接近度%.0f%%, %s",
+                    name, best.window(), best.value() * 100, best.threshold() * 100,
+                    board, st ? "·ST" : "", best.closeness() * 100, state);
+        }
+        // 六类标签（日频涨跌停锁板 + 盘中快照序列形态；序列冷启动 → 仅日频标签）
+        SymbolSeries series = volumeSeries.get(symbol);
+        AbnormalMoves.IntradayShape shape = AbnormalMoves.intradayShape(
+                series == null ? List.of() : series.prices,
+                AbnormalMoves.DEFAULT_INTRADAY_WINDOW_MS,
+                AbnormalMoves.DEFAULT_RAPID_SPAN_MS, ABNORMAL_SHARP_PCT, ABNORMAL_RAPID_PCT);
+        boolean limitUp = bar.bar().consecutiveLimitUps() > 0;
+        boolean limitDown = bar.bar().consecutiveLimitDowns() > 0;
+        List<String> labels = AbnormalMoves.detectLabels(limitUp, limitDown, shape);
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("ts", clock.millis());
+        event.put("rule_id", rule.get("id"));
+        event.put("rule_name", rule.get("name"));
+        event.put("strategy_id", null);
+        event.put("source", "abnormal");
+        event.put("type", eventType);
+        event.put("symbol", symbol);
+        event.put("name", name);
+        event.put("message", message);
+        event.put("price", price);
+        event.put("change_pct", changePct);
+        event.put("signals", new ArrayList<>());
+        event.put("severity", rule.get("severity"));
+        event.put("conditions", new ArrayList<>());
+        event.put("logic", "and");
+        event.put("abnormal_window", best.window());
+        event.put("abnormal_value", round4(best.value()));
+        event.put("abnormal_threshold", best.threshold());
+        event.put("abnormal_closeness", round4(best.closeness()));
+        event.put("abnormal_labels", labels);
+        return event;
+    }
+
+    /** threshold_pct/100（TSP 镜像：越界 [0,1.5] 回退 0.7）。 */
+    private static double abnormalThresholdOf(Map<String, Object> rule) {
+        Double raw = number(rule.get("threshold_pct"));
+        if (raw == null) {
+            return 0.7;
+        }
+        double threshold = raw / 100;
+        return threshold > 0 && threshold <= 1.5 ? threshold : 0.7;
+    }
+
+    private static double round4(double v) {
+        return Math.round(v * 10000.0) / 10000.0;
+    }
+
+    // ─────────────────────────────────────────────── 盘中快照序列（票06）
+
+    /** 每标的序列状态（差分 prev + 窗口差值 + 价格采样；见 {@link #volumeSeries}）。 */
+    private static final class SymbolSeries {
+
+        VolumeDeltaWindows.Sample prev = null;
+        List<VolumeDeltaWindows.TimedDelta> deltas = List.of();
+        List<AbnormalMoves.PriceSample> prices = List.of();
+    }
+
+    /**
+     * 序列推进（主轮、求值前；TSP _update_volume_delta 编排镜像）：守卫位由
+     * 引擎编排（sameDay / 连续竞价 / 开盘保护——prev 早于当节起点而 cur 已入节）；
+     * prev 恒更新（重置分支 prev 也更新，TSP 同语义）；差值/价格采样按保留窗修剪；
+     * 跌出快照池 1 小时的标的整条出清（防无界增长）。
+     */
+    private void advanceSeries(Map<String, SnapshotQuote> snapshots) {
+        ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(MarketSessions.CN_TZ);
+        boolean continuous = MarketSessions.isContinuousSession(now);
+        long sessionStartMs = continuous ? sessionStartMs(now) : -1;
+        long nowMs = clock.millis();
+        LocalDate today = now.toLocalDate();
+        for (SnapshotQuote quote : snapshots.values()) {
+            Double volume = quote.volume();
+            Double price = quote.lastPrice();
+            boolean hasVolume = volume != null && Double.isFinite(volume);
+            boolean hasPrice = price != null && Double.isFinite(price) && price > 0;
+            if (!hasVolume && !hasPrice) {
+                continue;
+            }
+            SymbolSeries series = volumeSeries.computeIfAbsent(quote.symbol(),
+                    k -> new SymbolSeries());
+            VolumeDeltaWindows.Sample cur = new VolumeDeltaWindows.Sample(nowMs,
+                    hasVolume ? volume : Double.NaN,
+                    quote.amount());
+            boolean sameDay = series.prev != null
+                    && ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(series.prev.tsMs()),
+                    MarketSessions.CN_TZ).toLocalDate().equals(today);
+            boolean crossedSessionStart = sessionStartMs > 0 && series.prev != null
+                    && series.prev.tsMs() < sessionStartMs && cur.tsMs() >= sessionStartMs;
+            VolumeDeltaWindows.TickDelta delta = VolumeDeltaWindows.onTick(
+                    series.prev, cur, sameDay, continuous, crossedSessionStart);
+            series.prev = cur;   // prev 恒更新（TSP 镜像）
+            if (delta.present()) {
+                List<VolumeDeltaWindows.TimedDelta> next =
+                        new ArrayList<>(series.deltas.size() + 1);
+                next.addAll(series.deltas);
+                next.add(new VolumeDeltaWindows.TimedDelta(nowMs, delta.volume(),
+                        delta.amount()));
+                series.deltas = VolumeDeltaWindows.retain(next, nowMs);
+            } else {
+                series.deltas = VolumeDeltaWindows.retain(series.deltas, nowMs);
+            }
+            if (hasPrice) {
+                List<AbnormalMoves.PriceSample> next =
+                        new ArrayList<>(series.prices.size() + 1);
+                next.addAll(series.prices);
+                next.add(new AbnormalMoves.PriceSample(nowMs, price));
+                // 保留窗 = 30 分钟盘中窗口 + 裕量（速度判定只需相邻采样）
+                series.prices = pruneOlder(next, nowMs,
+                        AbnormalMoves.DEFAULT_INTRADAY_WINDOW_MS + 60_000L);
+            }
+        }
+        volumeSeries.values().removeIf(s -> s.prev != null && s.prev.tsMs() < nowMs - 3_600_000L);
+    }
+    // （陈旧序列出清已提升为 runRound 无条件步骤——上方主流程尾部）
+
+    /** 当节连续竞价起点毫秒（上午 09:30 / 下午 13:00，北京时间）。 */
+    private static long sessionStartMs(ZonedDateTime cnNow) {
+        LocalTime start = cnNow.toLocalTime().isBefore(LocalTime.NOON)
+                ? LocalTime.of(9, 30) : LocalTime.of(13, 0);
+        return cnNow.toLocalDate().atTime(start).atZone(MarketSessions.CN_TZ)
+                .toInstant().toEpochMilli();
+    }
+
+    /** 时间戳修剪（ts &gt; now − window 保留；纯函数式，入参不变）。 */
+    private static List<AbnormalMoves.PriceSample> pruneOlder(List<AbnormalMoves.PriceSample> samples,
+                                                              long nowMs, long windowMs) {
+        long cutoff = nowMs - windowMs;
+        List<AbnormalMoves.PriceSample> out = new ArrayList<>(samples.size());
+        for (AbnormalMoves.PriceSample s : samples) {
+            if (s.tsMs() > cutoff) {
+                out.add(s);
+            }
+        }
+        return out;
     }
 
     // ─────────────────────────────────────────────── scope 解析
@@ -859,12 +1683,78 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         return new ArrayList<>(members);
     }
 
+    /**
+     * ladder 面 scope 解析：symbols 精确、watchlist_group 分组成员、all = 封单面
+     * 候选集（official = 池成员全集；本地回退 = 本地连板——如实进求值面以声明
+     * 「无封单口径」，而非静默为空）；sector 等无求值面 → 空集（票03 声明）。
+     * plane 为 null（主轮官方面缺失）时 all 面不展开（本地回退无封单口径，
+     * fail-closed 不触发——竞价轮走 {@link #resolveLadderAuctionCandidates}）。
+     */
+    private List<String> resolveLadderCandidates(Map<String, Object> rule, long userId,
+                                                 LadderPlane plane) {
+        return switch (text(rule.get("scope"), "symbols")) {
+            case "symbols" -> normalizedSymbols(symbolsOf(rule));
+            case "all" -> plane == null ? List.of() : plane.candidates();
+            case "watchlist_group" -> groupMembers(userId, parseGroupId(rule.get("group_id")));
+            default -> List.of();
+        };
+    }
+
+    /**
+     * ladder 竞价轮 scope 解析：all = 竞价行情全集（触板门逐标的判定，非空集——
+     * 竞价口径是窗口内唯一封单源，审查死路修复）；symbols/watchlist_group 精确展开。
+     */
+    private List<String> resolveLadderAuctionCandidates(Map<String, Object> rule, long userId,
+                                                        Map<String, AuctionQuote> auction) {
+        return switch (text(rule.get("scope"), "symbols")) {
+            case "symbols" -> normalizedSymbols(symbolsOf(rule));
+            case "all" -> auction.keySet().stream().sorted().toList();
+            case "watchlist_group" -> groupMembers(userId, parseGroupId(rule.get("group_id")));
+            default -> List.of();
+        };
+    }
+
+    /** volume_delta 面 scope 解析（normalize 缺省 all；sector 组合保存面已拒）。 */
+    private List<String> resolveVdCandidates(Map<String, Object> rule, long userId,
+                                             Map<String, SnapshotQuote> snapshots) {
+        return switch (text(rule.get("scope"), "all")) {
+            case "symbols" -> normalizedSymbols(symbolsOf(rule));
+            case "watchlist_group" -> groupMembers(userId, parseGroupId(rule.get("group_id")));
+            case "all" -> snapshots.keySet().stream().sorted().toList();
+            default -> List.of();
+        };
+    }
+
+    /** 首个非空白字符串（名称解析：官方池名 → 快照名 → symbol 兜底）。 */
+    private static String firstNonBlank(String... candidates) {
+        for (String candidate : candidates) {
+            if (candidate != null && !candidate.isBlank()) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static void putIfNotNull(Map<String, Double> values, String key, Double value) {
+        values.put(key, value == null || !Double.isFinite(value) ? Double.NaN : value);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> toStringKeyMap(Map<?, ?> raw) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : raw.entrySet()) {
+            out.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return out;
+    }
+
     // ─────────────────────────────────────────────── 行快照装配
 
     /**
      * enriched 最新日 bar（asOf 当日有行的标的；LadderDevExe.dayBars 同一构造路径）。
      * 每轮至多装配一次、轮内全规则共享（runRound 传参）——<b>不跨 tick 缓存</b>：
      * 当日分区在盘后管道/补种下可变，跨 tick 缓存会吞掉新数据（审查修复回退）。
+     * 同时携带末段收盘序列（≤31 根，abnormal 日频窗口族 3d/10d/30d 输入）。
      */
     private Map<String, StrategyBarLike> dayBars(LocalDate asOf) {
         Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows =
@@ -875,10 +1765,21 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             StrategyWindow window = ScreenerMarketView.prefixWindow(entry.getKey(),
                     entry.getValue(), asOf);
             if (!window.isEmpty() && window.latest().date().equals(asOf)) {
-                bars.put(entry.getKey(), new StrategyBarLike(window.latest()));
+                bars.put(entry.getKey(), new StrategyBarLike(window.latest(), tailCloses(window)));
             }
         }
         return bars;
+    }
+
+    /** 窗口末段收盘序列（升序、≤ {@value #ABNORMAL_MAX_CLOSES} 根——30d 窗口需求 +1）。 */
+    private static double[] tailCloses(StrategyWindow window) {
+        int size = window.size();
+        int take = Math.min(size, ABNORMAL_MAX_CLOSES);
+        double[] out = new double[take];
+        for (int i = 0; i < take; i++) {
+            out[take - 1 - i] = window.bar(i).close();   // bar(i)=i 根之前：升序填充
+        }
+        return out;
     }
 
     /** 行快照取数：白名单列走 enriched bar；close/change_pct 有覆盖源时用覆盖值。 */
@@ -921,7 +1822,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     }
 
     /** 行快照（enriched bar 的白名单列取数；NaN≡null 语义在 NumberLookup 契约内）。 */
-    record StrategyBarLike(com.cosine.stock.domain.strategy.StrategyBar bar) {
+    record StrategyBarLike(com.cosine.stock.domain.strategy.StrategyBar bar, double[] closesAsc) {
 
         double value(String field) {
             try {

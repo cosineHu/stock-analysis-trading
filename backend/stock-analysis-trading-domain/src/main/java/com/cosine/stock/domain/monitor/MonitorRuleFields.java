@@ -13,6 +13,8 @@ import java.util.Set;
  * 换手/连板计数/涨跌幅 + MA/MACD/BOLL/KDJ/ATR/RSI 族；估值维度列与
  * deviate_*、momentum_*、ema_*、high_60d 等运行时派生列不在本仓 enriched 存储面，
  * 不进白名单——fail-closed：引用即 400，不静默存一条永不触发/永不满足的规则）。
+ * 票 M3-06 追加市场级指标列（{@code market_*} 前缀 8 列 = M2-05 市场指标产物
+ * 四件映射；仅 type=market 规则行产出，个股行缺列 NaN 恒 false）。
  * 标签取 TSP pipeline.ENRICHED_COLUMNS 中文文案（port-trace 同票登记）。
  *
  * <p>布尔信号列（op=truth 的 field）沿用 TSP 前缀约定：signal_（内置）/
@@ -105,6 +107,17 @@ public final class MonitorRuleFields {
         m.put("rsi_6", "6日相对强弱指标");
         m.put("rsi_14", "14日相对强弱指标");
         m.put("rsi_24", "24日相对强弱指标");
+        // 市场级指标列（票 M3-06 扩白名单）：M2-05 市场指标产物真实面
+        // （market_indicators Parquet，MarketIndicators 四件映射）。
+        // 仅 type=market 规则行可产出（引擎装配市场行）；个股规则行缺列 → NaN 恒 false。
+        m.put("market_temperature", "市场温度计(0-100)");
+        m.put("market_breadth_above_ma5_ratio", "站稳MA5占比(0-1)");
+        m.put("market_breadth_above_ma20_ratio", "站稳MA20占比(0-1)");
+        m.put("market_breadth_above_ma60_ratio", "站稳MA60占比(0-1)");
+        m.put("market_advance_ratio", "上涨参与度(0-1)");
+        m.put("market_concentration_top10_gain", "涨幅头部10家集中度(0-1)");
+        m.put("market_concentration_top10_amount", "成交额头部10家集中度(0-1)");
+        m.put("market_active_index", "活跃市值指数");
         return java.util.Collections.unmodifiableMap(m);
     }
 

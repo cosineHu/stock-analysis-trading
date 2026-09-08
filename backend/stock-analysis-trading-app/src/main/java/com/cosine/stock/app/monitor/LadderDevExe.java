@@ -301,8 +301,8 @@ public class LadderDevExe {
     }
 
     /** 消息格式（TSP _evaluate_ladder 逐字镜像）：amount 万元口径 / vol 手口径。 */
-    private static String sealedMessage(String warnLabel, double value, double threshold,
-                                        boolean amountMetric) {
+    static String sealedMessage(String warnLabel, double value, double threshold,
+                                boolean amountMetric) {
         String valueText;
         String thresholdText;
         if (amountMetric) {

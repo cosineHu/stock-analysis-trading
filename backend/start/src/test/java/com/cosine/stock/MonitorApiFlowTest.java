@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * S1（票 M3-03）：monitor-rules 族 HTTP 端到端（api-contract §2.7）——
  * CRUD 形状（{rules}/{ok,rule}/{ok}/{ok,generated}）、options 全形状（含未接线
  * 项空集不臆造）、校验 400 矩阵（MONITOR-001 系逐码断言）、runtime_warning
- * 触发面（sector/volume_delta/truth 文案稳定；watchlist_group 绑定分组删除后
+ * 触发面（sector/truth 文案稳定；volume_delta 已可评估撤声明（票 M3-06）；watchlist_group 绑定分组删除后
  * 动态告警）、upsert 保留 created_at、seed 幂等（固定 demo id，重复调用不重复）、
  * 未登录 401、A/B 用户数据严格隔离（跨用户 DELETE 400）、per-user 上限
  * （app.monitor.max-rules-per-user=20，超限 MONITOR-009；上限值经测试属性注入）。
@@ -55,8 +55,8 @@ class MonitorApiFlowTest {
 
     static final String SECTOR_WARNING =
             "板块数据面未接入 (THS 板块目录/成分未同步), 规则已保存但当前不会评估触发";
-    static final String VD_WARNING =
-            "全市场盘中快照对比数据面未接入, 轮询放量规则当前不会评估触发";
+    // 票06 起 volume_delta 已接入引擎评估（盘快照差分窗口面），票03 时代的
+    // VD_WARNING 静态声明撤销——volume_delta 规则不再携带 runtime_warning。
     static final String TRUTH_WARNING =
             "信号列数据面未接入 (内置/自定义), op=truth 条件当前不会满足";
     static final String GROUP_DELETED_WARNING =
@@ -188,10 +188,12 @@ class MonitorApiFlowTest {
         assertThat(body.has("intraday_signal_support")).isTrue();
         assertThat(body.has("sector_targets")).isTrue();
 
-        // threshold_fields = 本仓 M2 指标真实面（含 change_pct/close/rsi_14，含标签）
+        // threshold_fields = 本仓 M2 指标真实面（含 change_pct/close/rsi_14，含标签；
+        // 票06 追加市场级指标列 market_*）
         List<String> fieldKeys = new ArrayList<>();
         body.at("/threshold_fields").forEach(f -> fieldKeys.add(f.get("key").asText()));
-        assertThat(fieldKeys).contains("close", "change_pct", "rsi_14", "ma5", "consecutive_limit_ups");
+        assertThat(fieldKeys).contains("close", "change_pct", "rsi_14", "ma5", "consecutive_limit_ups",
+                "market_temperature", "market_breadth_above_ma20_ratio");
         assertThat(fieldKeys).doesNotContain("deviate_3d", "ema5", "momentum_20d", "high_60d");
         body.at("/threshold_fields").forEach(f -> assertThat(f.get("label").isTextual()).isTrue());
 
@@ -563,13 +565,13 @@ class MonitorApiFlowTest {
         assertThat(sectorScope.get("status").asInt()).isEqualTo(200);
         assertThat(sectorScope.at("/body/rule/runtime_warning").asText()).isEqualTo(SECTOR_WARNING);
 
-        // type=volume_delta → 全市场快照对比声明
+        // type=volume_delta → 票06 已接入引擎评估：不再携带 runtime_warning
         JsonNode vd = post("""
                 {"id":"rule_warn_vd","name":"放量监控","type":"volume_delta","scope":"all",
                  "metric":"volume","threshold_volume":9000}
                 """);
         assertThat(vd.get("status").asInt()).isEqualTo(200);
-        assertThat(vd.at("/body/rule/runtime_warning").asText()).isEqualTo(VD_WARNING);
+        assertThat(vd.at("/body/rule").has("runtime_warning")).isFalse();
         assertThat(vd.at("/body/rule/cooldown_seconds").asInt()).isEqualTo(300);   // normalize 镜像
 
         // truth 条件（signal 型）→ 内置信号列声明
@@ -591,11 +593,38 @@ class MonitorApiFlowTest {
         assertThat(clean.get("status").asInt()).isEqualTo(200);
         assertThat(clean.at("/body/rule").has("runtime_warning")).isFalse();
 
+        // market_* 跨类型引用 → 400（市场级列与个股行字段分面，审查收口：
+        // 否则保存成功但条件恒 false 且无任何 warning）
+        assertThat(post("""
+                {"id":"rule_market_cross","name":"跨界引用","type":"price","scope":"all",
+                 "conditions":[{"field":"market_temperature","op":">","value":60}]}
+                """).at("/body/errCode").asText()).isEqualTo("MONITOR-006");
+        assertThat(post("""
+                {"id":"rule_market_ind","name":"市场引用个股列","type":"market","scope":"all",
+                 "conditions":[{"field":"close","op":">","value":1}]}
+                """).at("/body/errCode").asText()).isEqualTo("MONITOR-006");
+
+        // market 规则 + market_* 条件：测试环境无产物 → 动态 warning（app 层读取面）
+        JsonNode market = post("""
+                {"id":"rule_warn_market","name":"市场监控","type":"market","scope":"all",
+                 "conditions":[{"field":"market_temperature","op":">","value":60}]}
+                """);
+        assertThat(market.get("status").asInt()).isEqualTo(200);
+        assertThat(market.at("/body/rule/runtime_warning").asText()).isEqualTo("市场级指标产物未落盘 (盘后管道未产出), 市场规则当前不会评估触发");
+
+        // volume_delta 窗口白名单（审查收口）：7 分钟 → 400（引擎侧不再静默回退）
+        assertThat(post("""
+                {"id":"rule_vd_badwin","name":"非法窗口","type":"volume_delta",
+                 "window_minutes":7,"metric":"volume","threshold_volume":9000}
+                """).get("status").asInt()).isEqualTo(400);
+
         // 读取面同文案（稳定可断言）
         JsonNode list = call(alice, "GET", "/api/monitor-rules", null);
         assertThat(ruleOf(list, "rule_warn_sector_scope").at("/runtime_warning").asText()).isEqualTo(SECTOR_WARNING);
-        assertThat(ruleOf(list, "rule_warn_vd").at("/runtime_warning").asText()).isEqualTo(VD_WARNING);
+        assertThat(ruleOf(list, "rule_warn_vd").has("runtime_warning")).isFalse();
         assertThat(ruleOf(list, "rule_warn_truth").at("/runtime_warning").asText()).isEqualTo(TRUTH_WARNING);
+        assertThat(ruleOf(list, "rule_warn_market").at("/runtime_warning").asText())
+                .isEqualTo("市场级指标产物未落盘 (盘后管道未产出), 市场规则当前不会评估触发");
         assertThat(ruleOf(list, "rule_no_warn").has("runtime_warning")).isFalse();
     }
 
@@ -665,9 +694,9 @@ class MonitorApiFlowTest {
         assertThat(strategyRule.get("strategy_id").asText()).isEqualTo("trend_breakout");
         assertThat(strategyRule.get("direction").asText()).isEqualTo("entry");
         assertThat(strategyRule.has("runtime_warning")).isFalse();
-        // 演示规则的缺口声明（sector/vd/truth 与保存面同文案）
+        // 演示规则的缺口声明（sector/truth 与保存面同文案；vd 票06 已接线无告警）
         assertThat(ruleOf(list, "demo_monitor_sector_bank").at("/runtime_warning").asText()).isEqualTo(SECTOR_WARNING);
-        assertThat(ruleOf(list, "demo_monitor_vd_surge_all").at("/runtime_warning").asText()).isEqualTo(VD_WARNING);
+        assertThat(ruleOf(list, "demo_monitor_vd_surge_all").has("runtime_warning")).isFalse();
         assertThat(ruleOf(list, "demo_monitor_market_limit_up").at("/runtime_warning").asText()).isEqualTo(TRUTH_WARNING);
 
         // 幂等：重复 seed 不产生重复行（固定 demo id upsert），generated 恒为模板数
