@@ -41,7 +41,7 @@ public final class FactorTrialIc {
      * @param message   全空/无有效截面时的提示（正常为 null）
      */
     public record TrialIcResult(boolean ok, int nDates, Double nullRatio, Double icMean,
-                                Double icStd, Double ir, Double icWinRate,
+                                Double icStd, Double ir, Double icWinRate, Double tNeweyWest,
                                 List<IcPoint> series, String message) {
 
         /** trial 响应形状（FactorTrialResponse 键对齐）。 */
@@ -54,7 +54,7 @@ public final class FactorTrialIc {
             body.put("ic_std", icStd);
             body.put("ir", ir);
             body.put("ic_win_rate", icWinRate);
-            body.put("t_newey_west", null);   // metrics_v2（NW HAC）归票 M4-07
+            body.put("t_newey_west", tNeweyWest);   // metrics_v2（NW HAC lag=1，票 M4-07 接线）
             List<Map<String, Object>> points = new ArrayList<>();
             for (IcPoint p : series) {
                 Map<String, Object> point = new LinkedHashMap<>();
@@ -103,7 +103,7 @@ public final class FactorTrialIc {
             }
         }
         if (validRows.isEmpty()) {
-            return new TrialIcResult(true, 0, 1.0, null, null, null, null,
+            return new TrialIcResult(true, 0, 1.0, null, null, null, null, null,
                     List.of(), "试算区间内公式输出全为空 (检查预热窗口与数据范围)");
         }
         double nullRatio = round(1.0 - validRows.size() / (double) Math.max(totalRows, 1), 4);
@@ -134,7 +134,7 @@ public final class FactorTrialIc {
             points.add(new IcPoint(e.getKey(), ic, rows.size()));   // 原始值入列，展示层才舍入
         }
         if (points.isEmpty()) {
-            return new TrialIcResult(true, 0, nullRatio, null, null, null, null,
+            return new TrialIcResult(true, 0, nullRatio, null, null, null, null, null,
                     List.of(), "无有效 IC 截面 (需每期 ≥2 只标的)");
         }
         List<IcPoint> tail = points.size() > maxDates
@@ -152,10 +152,18 @@ public final class FactorTrialIc {
         // ddof=0：单元素序列 std = 0.0（TSP polars 同口径），ir 因除零为 null
         Double std = tail.size() > 1 ? stdOf(ics) : 0.0;
         Double ir = std == null || std == 0 ? null : mean / std;
+        // Newey-West t (lag=1)：与检验页同源口径；样本 <5 不给（api/factors.py trial 同门禁）
+        Double tNeweyWest = tail.size() >= 5 ? neweyWestT(ics) : null;
         return new TrialIcResult(true, tail.size(), nullRatio,
                 round(mean, 4), std == null ? null : round(std, 4),
                 ir == null ? null : round(ir, 3), round(wins / (double) tail.size(), 4),
-                List.copyOf(tail), null);
+                tNeweyWest, List.copyOf(tail), null);
+    }
+
+    /** NW HAC t（lag=1，日频 1 日前瞻）；样本不足/方差退化 → null（展示层 3 位舍入）。 */
+    private static Double neweyWestT(double[] ics) {
+        FactorStatsV2.NewyWest nw = FactorStatsV2.neweyWestT(ics, 1);
+        return nw == null ? null : round(nw.tStat(), 3);
     }
 
     /** 平均秩（并列取平均；NaN 参与排序前剔除——调用方已保证无 NaN）。 */

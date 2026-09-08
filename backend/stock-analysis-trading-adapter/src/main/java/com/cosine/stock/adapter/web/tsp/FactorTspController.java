@@ -1,13 +1,20 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.cosine.stock.app.factor.CustomFactorExe;
 import com.cosine.stock.app.factor.FactorTrialExe;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.domain.factor.CompiledFormula;
+import com.cosine.stock.domain.factor.CustomFactorRecord;
+import com.cosine.stock.domain.factor.CustomFactorSpecs;
 import com.cosine.stock.domain.factor.FactorCoverage;
 import com.cosine.stock.domain.factor.FactorDsl;
 import com.cosine.stock.domain.factor.FactorInputs;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.factor.FactorSpec;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,12 +29,16 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * TSP 兼容因子端点族（票 M4-05，ADR-0006 原生 JSON、无 COLA 包装；api-contract
- * §2.8 因子节）：GET /api/factors（目录列表 + 降级标注）、POST /api/factors/validate
- * （DSL 编译校验 → 结构化错误或 OK）、POST /api/factors/trial（小样本试算出 IC
- * 摘要）。custom/composite CRUD 九端点其余六端点归票 M4-06。响应形状 = TSP
- * api/factors.py 兼容 + 本仓降级标注增量键（available/missing_dependencies，
- * CONTEXT.md「降级点亮」：值恒 null、不补零、数据面到位即亮）。
+ * TSP 兼容因子端点族（票 M4-05 + 票 M4-06，ADR-0006 原生 JSON、无 COLA 包装；
+ * api-contract §2.8 因子节）：GET /api/factors（目录列表 + 降级标注 + 本用户
+ * 自定义目录并入）、POST /api/factors/validate、POST /api/factors/trial（05）；
+ * POST /custom、POST /composite、POST /custom/{id}/update、DELETE /custom/{id}
+ * （?force=）、POST /custom/{id}/status、POST /custom/{id}/group（06）。
+ * 响应形状 = TSP api/factors.py 兼容 + 本仓降级标注增量键。
+ *
+ * <p><b>user_id 隔离</b>：CRUD 全部以当前登录用户域执行（CustomFactorExe，
+ * CustomFactorRepository 谓词携带 user_id）；目录列表并入<b>仅本用户</b>的自定义
+ * 因子（运行期 id u{userId}_ 前缀过滤）——他用户因子不可见不可引用。
  */
 @RestController
 @RequestMapping("/api/factors")
@@ -35,18 +46,24 @@ public class FactorTspController {
 
     private final FactorRegistry registry;
     private final FactorTrialExe trialExe;
+    private final CustomFactorExe customExe;
+    private final UserContextResolver users;
 
-    public FactorTspController(FactorRegistry registry, FactorTrialExe trialExe) {
+    public FactorTspController(FactorRegistry registry, FactorTrialExe trialExe,
+                               CustomFactorExe customExe, UserContextResolver users) {
         this.registry = registry;
         this.trialExe = trialExe;
+        this.customExe = customExe;
+        this.users = users;
     }
 
     // --------------------------------------------------------------- 目录
 
     /**
      * 因子目录（TSP list_factors 兼容形状；asset_type 过滤适用资产——财务 7 项
-     * 仅股票，etf 过滤 = 70 项）。降级标注：{@code available=false} 附
-     * {@code missing_dependencies}（缺失基准依赖列）。
+     * 仅股票，etf 过滤 = 70 项 + 自定义面）。降级标注：{@code available=false} 附
+     * {@code missing_dependencies}。票06：内置目录后并入本用户 custom/composite
+     * 因子（注册表动态位，运行期 id 暴露——DSL 引用即用该 id）。
      */
     @GetMapping
     public ResponseEntity<Map<String, Object>> factors(
@@ -58,8 +75,13 @@ public class FactorTspController {
         Map<String, FactorCoverage.Availability> byId = new LinkedHashMap<>();
         coverage.entries().forEach(e -> byId.put(e.spec().id(), e));
 
+        long userId = users.currentUserId();
         List<Map<String, Object>> factors = new ArrayList<>();
         for (FactorSpec spec : registry.all(assetType, false)) {
+            boolean ownCustom = CustomFactorSpecs.ownFactorId(spec.id(), userId).isPresent();
+            if (CustomFactorSpecs.ownUserIdOf(spec.id()).isPresent() && !ownCustom) {
+                continue;   // 他用户动态因子不出目录（内置目录 id 无 u{digits}_ 前缀不受影响）
+            }
             FactorCoverage.Availability availability = byId.get(spec.id());
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", spec.id());
@@ -76,8 +98,9 @@ public class FactorTspController {
             item.put("stability", spec.stability());
             item.put("scale_free", spec.scaleFree());
             item.put("dependencies", new TreeSet<>(spec.dependencies()));
-            item.put("available", availability.available());
-            item.put("missing_dependencies", new TreeSet<>(availability.missingDependencies()));
+            item.put("available", availability == null || availability.available());
+            item.put("missing_dependencies", availability == null ? Set.of()
+                    : new TreeSet<>(availability.missingDependencies()));
             factors.add(item);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -95,8 +118,12 @@ public class FactorTspController {
         if (invalid != null) {
             return invalid;
         }
-        return ResponseEntity.ok(
-                FactorDsl.compile(formula.toString(), registry).toPayload());
+        CompiledFormula compiled = FactorDsl.compile(formula.toString(), registry);
+        ResponseEntity<Map<String, Object>> foreign = rejectForeignRefs(compiled);
+        if (foreign != null) {
+            return foreign;
+        }
+        return ResponseEntity.ok(compiled.toPayload());
     }
 
     // ------------------------------------------------------------ 公式试算
@@ -137,8 +164,222 @@ public class FactorTspController {
         if (days < 20 || days > 120) {
             return badRequest("days 必须在 [20,120] 内");
         }
-        FactorTrialExe.TrialOutcome outcome = trialExe.trial(formula.toString(), days);
+        FactorTrialExe.TrialOutcome outcome =
+                trialExe.trial(users.currentUserId(), formula.toString(), days);
         return ResponseEntity.status(outcome.status()).body(outcome.body());
+    }
+
+    // ---------------------------------------------- 自定义/复合因子 CRUD（06）
+
+    /** 保存自定义公式因子：编译通过 + id 模式 + 引用链无环（fail-closed）。 */
+    @PostMapping("/custom")
+    public ResponseEntity<Map<String, Object>> createCustom(@RequestBody Map<String, Object> request) {
+        return create(request, false);
+    }
+
+    /** 保存复合因子：成员校验 + 循环引用检查（值由成员物化路径计算，无需试算）。 */
+    @PostMapping("/composite")
+    public ResponseEntity<Map<String, Object>> createComposite(@RequestBody Map<String, Object> request) {
+        return create(request, true);
+    }
+
+    /** 编辑已有自定义因子：与创建同一门禁；公式变化状态回 draft（版本提升注册）。 */
+    @PostMapping("/custom/{factorId}/update")
+    public ResponseEntity<Map<String, Object>> updateCustom(@PathVariable String factorId,
+                                                            @RequestBody Map<String, Object> request) {
+        ResponseEntity<Map<String, Object>> invalid = validateCustomBody(request, false);
+        if (invalid != null) {
+            return invalid;
+        }
+        try {
+            CustomFactorRecord record = customExe.update(users.currentUserId(), factorId,
+                    str(request.get("label")), groupOf(request), str(request.get("formula")),
+                    str(request.getOrDefault("description", "")),
+                    directionOf(request));
+            return ResponseEntity.ok(savedPayload(record.factorId(), record.version(),
+                    record.status()));
+        } catch (CustomFactorExe.CustomFactorException e) {
+            return error(e.status(), e.getMessage());
+        } catch (RuntimeException e) {
+            return error(400, String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** 删除自定义/复合因子：引用检查 fail-closed（?force=true 越过）。 */
+    @DeleteMapping("/custom/{factorId}")
+    public ResponseEntity<Map<String, Object>> deleteCustom(@PathVariable String factorId,
+                                                            @RequestParam(name = "force",
+                                                                    required = false) String force) {
+        boolean forceDelete = "true".equalsIgnoreCase(force) || "1".equals(force);
+        try {
+            CustomFactorExe.DeleteResult result =
+                    customExe.delete(users.currentUserId(), factorId, forceDelete);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", true);
+            body.put("id", factorId);
+            body.put("removed_references", result.references());
+            return ResponseEntity.ok(body);
+        } catch (CustomFactorExe.CustomFactorException e) {
+            if (e.status() == 409) {
+                // TSP 409 形状：detail = {message, references} 对象（api/factors.py 同构）
+                Map<String, Object> detail = new LinkedHashMap<>();
+                detail.put("message", e.getMessage());
+                detail.put("references", e.references());
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("detail", detail);
+                return ResponseEntity.status(409).body(body);
+            }
+            return error(e.status(), e.getMessage());
+        }
+    }
+
+    /** 生命周期状态迁移（draft→active→watch→retired 合法迁移矩阵，fail-closed）。 */
+    @PostMapping("/custom/{factorId}/status")
+    public ResponseEntity<Map<String, Object>> updateStatus(@PathVariable String factorId,
+                                                            @RequestBody Map<String, Object> request) {
+        Object status = request == null ? null : request.get("status");
+        try {
+            CustomFactorRecord record = customExe.updateStatus(users.currentUserId(), factorId,
+                    status == null ? null : status.toString());
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", true);
+            body.put("id", record.factorId());
+            body.put("status", record.status());
+            return ResponseEntity.ok(body);
+        } catch (CustomFactorExe.CustomFactorException e) {
+            return error(e.status(), e.getMessage());
+        }
+    }
+
+    /** 分组变更（内置因子分组与快照/预设绑定不可改；自定义/复合可改）。 */
+    @PostMapping("/custom/{factorId}/group")
+    public ResponseEntity<Map<String, Object>> updateGroup(@PathVariable String factorId,
+                                                           @RequestBody Map<String, Object> request) {
+        Object group = request == null ? null : request.get("group");
+        try {
+            CustomFactorRecord record = customExe.updateGroup(users.currentUserId(), factorId,
+                    group == null ? null : group.toString());
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", true);
+            body.put("id", record.factorId());
+            body.put("group", record.group());
+            return ResponseEntity.ok(body);
+        } catch (CustomFactorExe.CustomFactorException e) {
+            return error(e.status(), e.getMessage());
+        }
+    }
+
+    // ── 内部 ─────────────────────────────────────────────────────────────
+
+    /** custom/composite 创建公共路径（TSP create_custom_factor/create_composite_factor）。 */
+    private ResponseEntity<Map<String, Object>> create(Map<String, Object> request,
+                                                       boolean composite) {
+        ResponseEntity<Map<String, Object>> invalid =
+                validateCustomBody(request, composite);
+        if (invalid != null) {
+            return invalid;
+        }
+        try {
+            CustomFactorRecord record = customExe.create(users.currentUserId(), composite,
+                    str(request.get("id")), str(request.get("label")), groupOf(request),
+                    composite ? null : str(request.get("formula")),
+                    composite ? membersOf(request) : null,
+                    str(request.getOrDefault("description", "")),
+                    directionOf(request));
+            return ResponseEntity.ok(savedPayload(record.factorId(), record.version(), null));
+        } catch (CustomFactorExe.CustomFactorException e) {
+            return error(e.status(), e.getMessage());
+        } catch (RuntimeException e) {
+            return error(400, String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** {ok, id, version[, status]} 响应形状。 */
+    private static Map<String, Object> savedPayload(String factorId, int version, String status) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("id", factorId);
+        body.put("version", version);
+        if (status != null) {
+            body.put("status", status);
+        }
+        return body;
+    }
+
+    /** 创建/编辑基础校验（TSP pydantic 界限：label 1..32、formula 1..2000、group 0..16、
+     *  description 0..500、方向枚举——超长 400，不撞 DB 列宽）。 */
+    private static ResponseEntity<Map<String, Object>> validateCustomBody(
+            Map<String, Object> request, boolean composite) {
+        if (request == null) {
+            return badRequest("请求体不能为空");
+        }
+        String label = str(request.get("label"));
+        if (label == null || label.isBlank()) {
+            return badRequest("label 不能为空");
+        }
+        if (label.length() > 32) {
+            return badRequest("label 长度超限: > 32");
+        }
+        if (!composite) {
+            String formula = str(request.get("formula"));
+            if (formula == null || formula.isBlank()) {
+                return badRequest("formula 不能为空");
+            }
+            if (formula.length() > 2000) {
+                return badRequest("formula 长度超限: > 2000");
+            }
+        } else if (!(request.get("members") instanceof Map<?, ?> members)
+                || members.size() < 2 || members.size() > CustomFactorSpecs.MAX_COMPOSITE_MEMBERS) {
+            return badRequest("members 必须是 2~" + CustomFactorSpecs.MAX_COMPOSITE_MEMBERS + " 个");
+        }
+        String group = groupOf(request);
+        if (group != null && group.length() > 16) {
+            return badRequest("group 长度超限: > 16");
+        }
+        String description = str(request.get("description"));
+        if (description != null && description.length() > 500) {
+            return badRequest("description 长度超限: > 500");
+        }
+        String direction = directionOf(request);
+        if (!"high".equals(direction) && !"low".equals(direction) && !"none".equals(direction)) {
+            return badRequest("direction 必须为 high|low|none");
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Double> membersOf(Map<String, Object> request) {
+        Object raw = request.get("members");
+        if (!(raw instanceof Map<?, ?> rawMap)) {
+            return Map.of();
+        }
+        Map<String, Double> members = new LinkedHashMap<>();   // 保插入序（TSP dict 同序）
+        for (Map.Entry<?, ?> e : rawMap.entrySet()) {
+            Double weight;
+            if (e.getValue() instanceof Number n) {
+                weight = n.doubleValue();
+            } else {
+                try {
+                    weight = Double.parseDouble(String.valueOf(e.getValue()));
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException(
+                            "成员 " + e.getKey() + " 权重必须是数字");
+                }
+            }
+            members.put(String.valueOf(e.getKey()), weight);
+        }
+        return members;
+    }
+
+    private static String groupOf(Map<String, Object> request) {
+        Object group = request.get("group");
+        return group == null || String.valueOf(group).isBlank()
+                ? null : String.valueOf(group);
+    }
+
+    private static String directionOf(Map<String, Object> request) {
+        Object direction = request.get("direction");
+        return direction == null ? "none" : String.valueOf(direction);
     }
 
     /** 公式基础校验（TSP pydantic min_length=1/max_length=2000 → 400 同语义）。 */
@@ -152,10 +393,38 @@ public class FactorTspController {
         return null;
     }
 
-    private static ResponseEntity<Map<String, Object>> badRequest(String message) {
+    /**
+     * 他用户自定义因子引用拒止（编译通过后对引用面逐个属主校验——注册表共享下
+     * {@code u{digits}_} 前缀 id 编译可过，fail-closed 回「不支持的因子」不泄露
+     * 存在性；内置因子与热列/面板列等非注册因子不在检查面）。编译失败不在此拦，
+     * 结构化错误面照常返回。
+     */
+    private ResponseEntity<Map<String, Object>> rejectForeignRefs(CompiledFormula compiled) {
+        if (!compiled.ok()) {
+            return null;
+        }
+        long userId = users.currentUserId();
+        for (String ref : compiled.referencedFactors()) {
+            java.util.OptionalLong owner = CustomFactorSpecs.ownUserIdOf(ref);
+            if (owner.isPresent() && owner.getAsLong() != userId) {
+                return badRequest("不支持的因子: " + ref);
+            }
+        }
+        return null;
+    }
+
+    private static String str(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static ResponseEntity<Map<String, Object>> error(int status, String message) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("detail", message);
         body.put("message", message);
-        return ResponseEntity.badRequest().body(body);
+        return ResponseEntity.status(status).body(body);
+    }
+
+    private static ResponseEntity<Map<String, Object>> badRequest(String message) {
+        return error(400, message);
     }
 }

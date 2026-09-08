@@ -71,6 +71,14 @@ app:
     max-registrations-per-user: 20
     # 记账/信号保留窗口天数（写时惰性清理，alerts 同款；0 = 不清理）
     retention-days: 365
+  # 热度因子数据面（票 M4-08）：per-user key 按需拉取 + TTL 正负缓存 + 快照累积
+  factor:
+    hotness:
+      # (用户,榜型) 拉取缓存窗口：榜单「上游当日响应」低频变化，保守 300s
+      # （AnomalyReasonExe 同值）；无 key/失败负缓存同窗——不重试风暴
+      cache-ttl-sec: 300
+      # 快照保留窗口天数（上游排名走势可查窗口最近一年；拉取成功后惰性清理）
+      retention-days: 365
   # SSE 实时推送（票12，GET /api/intraday/stream）
   realtime:
     heartbeat-sec: 15              # 心跳注释行间隔（防中间层空闲断连）

@@ -1,0 +1,46 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-hot-001",
+  "data": {
+    "timestamp": 1757236800000,
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "name": "热度榜首股",
+        "rank": 1,
+        "heat": 9851234.5,
+        "rank_change": 2,
+        "rank_trend": "up"
+      },
+      {
+        "thscode": "000001.sz",
+        "ticker": "000001",
+        "name": "热度次席股",
+        "rank": 2,
+        "heat": null,
+        "rank_change": -1,
+        "rank_trend": "down"
+      },
+      {
+        "thscode": "300750.SZ",
+        "ticker": "300750",
+        "name": "热度第三股",
+        "rank": 3,
+        "heat": 1200500.0,
+        "rank_change": 0,
+        "rank_trend": "flat"
+      },
+      {
+        "thscode": "not-a-code",
+        "ticker": "XXXXXX",
+        "name": "畸形行",
+        "rank": 4,
+        "heat": 1.0,
+        "rank_change": 0,
+        "rank_trend": "flat"
+      }
+    ]
+  }
+}

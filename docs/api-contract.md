@@ -639,10 +639,13 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
 ```ts
 { factor_name: string; symbols?: string[] | null; start?: string | null; end?: string | null
   n_groups?: number; rebalance?: 'daily'|'weekly'|'monthly'; weight?: 'equal'|'factor_weight'
-  fees_pct?: number; slippage_bps?: number; asset_type?: 'stock'|'etf'|'index' }
+  fees_pct?: number; slippage_bps?: number; asset_type?: 'stock'|'etf' }
 ```
   → `FactorBacktestResult`（见源 L1145-1161）[M4]
-- `POST /api/backtest/factor/batch` — 体同上（factor_names: string[]）→ `FactorBatchResult`（见源 L1163-1192，含 metrics_v2 NW/FDR 字段）[M4]
+  （`asset_type` 本仓只接受 `'stock'|'etf'`，与实现一致——TSP pydantic 口径另有
+  `'index'`，本仓不支持。）
+- `POST /api/backtest/factor/batch` — 体同上（factor_names: string[]；`asset_type`
+  约束同 run）→ `FactorBatchResult`（见源 L1163-1192，含 metrics_v2 NW/FDR 字段）[M4]
 
 #### 挖掘 mining
 ```ts

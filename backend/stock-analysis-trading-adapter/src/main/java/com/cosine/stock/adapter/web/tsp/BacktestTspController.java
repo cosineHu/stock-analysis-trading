@@ -234,11 +234,7 @@ public class BacktestTspController {
         return notEnabledCancel();
     }
 
-    /** 研究候选目录（§2.8 M4 面）：轻量存取，本票先回空形成功（候选 CRUD 归因子票）。 */
-    @GetMapping("/candidates")
-    public Map<String, Object> candidatesList() {
-        return Map.of("items", List.of());
-    }
+    // （票 M4-07：/candidates CRUD 迁出至 CandidateTspController 真实现，占位空形移除）
 
     // ── SSE 泵（progress 回放 → 终态 done/error） ───────────────────── */
 

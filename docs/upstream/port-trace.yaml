@@ -54,6 +54,32 @@ traces:
       infrastructure/start 模块 src/test/resources/fuyao/*.json（WireMock 回放）。
 
 
+  - java_class: com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient   # 热度数据面三族（M4 票08 扩展）
+    upstream:
+      repo: financial-api
+      path: docs/api/            # 契约快照目录（endpoints-special-data.md）
+      files: [endpoints-special-data.md]   # §5 飙升榜 / §6 热股榜 / §8 热股排名趋势
+    baseline_commit: 765513c26160   # docs@2026-08-27
+    status: adapted
+    milestone: M4                  # 票 M4-08（热度因子——fuyao 热榜数据面 + 排名因子族）
+    notes: >
+      三族端点按契约手写扩展 FuyaoClient：GET /api/a-share/special-data/hot-stock-list
+      与 /skyrocket-list（period=day|hour，本仓显式传 wire 值不依赖服务端默认；
+      data={timestamp,item[]}，item 7 字段 thscode/ticker/name/rank/heat/
+      rank_change/rank_trend）、/hot-stock-rank-trend（单 thscode + start_date/
+      end_date，YYYY-MM-DD 字符串形态与毫秒戳模型区分；区间 ≤1 年；无排名日期
+      属正常行为不补行）。两榜排名逻辑不同（契约避错要点）不得互替。错误码矩阵
+      沿用客户端既有策略（3002→empty 不补零、4001 退避≤3、1xxx 零重试）。
+      Normalizer 归一：thscode canonical、畸形行跳过不中止整批、null=未披露
+      原样保留（heat/rank_change/rank_trend/rank 可空）。数据面消费：per-user
+      key 按需拉取（user_secrets → env 兜底，MarketDumpImporter 同链——热度属
+      用户数据面非全局管道）+ 进程内 TTL 正负缓存（AnomalyReasonExe 同款）+
+      单飞合并并发拉取；快照累积 fuyao_hot_snapshots（V19，全局共享、本仓新增
+      语义不在本 trace 消费面内——此为入库形，端点接线以本条目为准）。
+      契约快照可执行形态：infrastructure 模块 src/test/resources/fuyao/*.json
+      （WireMock 回放，FuyaoHotListWireMockTest 真跑三族端点）。
+
+
   - java_class: com.cosine.stock.domain.market.MarketSessions
     upstream:
       repo: tick-stock-panel
@@ -1397,3 +1423,134 @@ traces:
       FactorRegistryGoldenTest（registry-golden.json = 真跑 registry.py 全字段
       快照逐项一致）+ FactorVirtualGoldenTest（virtual-golden.json = 真跑
       scoring_value_expr 的 52 虚拟因子逐值对拍）。
+
+
+  - java_class: com.cosine.stock.domain.factor.FactorBacktestService
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/factor.py   # 因子回测服务 (IC/分层/多空/换手)
+      files: [backend/app/backtest/factor.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M4                  # 票 M4-07（检验面纯计算核心，app 编排分离）
+    notes: >
+      factor.py _evaluate_panel 静态管线逐段移植：_attach_shared_next_return
+      （全局交易日轴 JOIN 的 horizon 1/3/5 前瞻 + weekly=ISO 周首交易日/
+      monthly=月首交易日调仓期收益，仅调仓日行有效、目标日缺价 null）→
+      _calc_ic（逐日截面 Spearman——平均秩 Pearson，先过滤次期收益非空再秩）→
+      IC 统计（mean/std ddof=0/IR 门限 1e-8/胜率）→ _calc_yearly_ic（单元素
+      std=0.0 的 ddof=0 口径）/ _calc_ic_decay（<b>秩在全日期组、相关在双非空对
+      ——Polars corr 逐对剔除 null，与 _calc_ic 的先过滤再秩不同（golden
+      锁定该差异：decay[0]=0.0497 ≠ ic_mean=0.0486）</b>）→ _add_groups
+      （tie-aware：floor((rank−1)·n/count)+1 夹取，并列秩不拆组；
+      strength=|rank−(count+1)/2|+0.5）→ _calc_group_nav（等权/因子强度加权、
+      逐期扣往返成本 2×佣金+印花税+2×滑点、cumprod 缺组日补 0）→
+      _calc_group_stats（年化 max(年,0.01)/回撤 peak=max(历史峰,1)/夏普年化
+      系数随调仓频率 252/52/12）→ _calc_turnover（最高组逐日归一权重平均绝对
+      变动×0.5）→ _calc_long_short（最高−最低 50/50 理论两腿，
+      executable_short=false）。舍入位置逐一一致（group sharpe 2 位、其余 4 位，
+      NumericCompat.pyRound round-half-even）。<b>adapted（声明）</b>：
+      ① regime_stats 恒空列表——regime_by_date 环境管线本仓未接线，与 TSP
+      生产 api 层同形（api 层从不传 regime_by_date）；② 引擎/generation 校验面
+      不适用（进程内装载）；③ 因子面板装载/物化归 app 层 FactorPanelLoader
+      （全历史窗）/FactorMaterializer。round_elapsed_ms 由 app 编排计时。
+      证据：testfix FactorBacktestGoldenTest——factor-backtest-golden.json
+      （generate_factor_backtest_golden.py 真跑上游 staticmethod，调用序严格
+      复刻 _evaluate_panel）三套配置（daily/equal 94 IC 日、weekly/
+      factor_weight 全成本、monthly/equal）IC 序列原始值/统计/年度/衰减/分组
+      净值全格/分组统计/换手/多空净值与 stats 逐值（rel 1e-9、NaN≡null）。
+
+  - java_class: com.cosine.stock.domain.factor.FactorStatsV2
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/stats_v2.py   # metrics_v2 (NW HAC/BH-FDR/DSR)
+      files: [backend/app/backtest/stats_v2.py]
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M4                  # 票 M4-07（metrics_v2 零依赖手写移植）
+    notes: >
+      stats_v2.py 逐函数移植：newey_west_t（Bartlett 核长方差
+      γ0+2Σ(1−l/(L+1))γl，样本 n≤lag+2 或零方差 fail-closed null）、naive_t
+      （ddof=1）、normal_two_sided_p（erfc(|t|/√2)）、bh_fdr_qvalues（BH 步进
+      从大到小单调回填、m=可检验数、null 透传）、_normal_ppf（Acklam 逆逼近
+      三分支）、expected_max_sharpe（欧拉-马歇罗尼 γ·Φ⁻¹ 组合）、
+      deflated_sharpe_psr（PSR 对 EM 校正，n<5/分母≤0 null）。<b>实现置换
+      （声明）</b>：JDK 无 Math.erf——erf/erfc 以正则化不完全伽马 P/Q(1/2,x²)
+      手写（NR gser 级数/gcf 连分式 + Lanczos logΓ，相对精度 ~1e-14）。
+      metrics_v2 装配口径与 factor.py run_batch 一致：t/p 以<b>舍入后</b> IC
+      序列计算（lag=1 日频 1 日前瞻）、批内 BH-FDR q 回填。证据：testfix
+      FactorStatsV2GoldenTest——stats-v2-golden.json（同生成脚本真跑
+      stats_v2.py 固定向量：seed42 cumsum/AR(0.9) NW t lags 1/3/5、Wikipedia
+      BH 经典例、ppf 三分支含 0.02425 边界、EM 单调、DSR 校正/退化 null 面）
+      逐值（rel 1e-9）。
+
+  - java_class: com.cosine.stock.domain.factor.CustomFactorSpecs
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/factors/store.py   # 自定义/复合因子存储 (P3)
+      files: [backend/app/factors/store.py, backend/app/api/factors.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M4                  # 票 M4-06（定义→spec 装配 + id 方案 + 环检测）
+    notes: >
+      store.py to_spec/register_definition 语义移植：label/id 模式
+      （uf_/cf_ regex 逐字）/status 取值校验；custom = DSL 编译推导依赖/预热
+      （编译失败拒绝）；composite = 成员 2~8、权重非零、不引用自身、成员=
+      注册因子或基准列，求值承载为「w*zscore(member) 加权和」DSL 渲染
+      （TSP Σ wᵢ·zscore 同构）。<b>adapted（声明）</b>：① 注册表运行期 id =
+      u{userId}_{factorId} 前缀防撞（TSP 单用户文件体系无此维度；本仓
+      FactorRegistry 单例共享，保存即全局可求值、目录按 user 过滤——工单
+      裁量方案）；② composite 链式环检测以<b>直接引用链 DFS</b> 替代上游
+      seen-walk（custom 的 DSL 引用 + composite 成员链，含晚绑定环
+      A→B→A 拦截——依赖展开式检测的盲区）；③ 跨用户引用拒止（u{digits}_
+      前缀属主解析，共享注册表下编译可过但用户面不可越权）；④ 保存前置
+      _trial_nonempty 门禁不移植（工单口径：编译+依赖存在+无环；非空性归
+      trial 端点判别，行情缺席时不阻塞保存）。生命周期 draft→active→watch→
+      retired 于 FactorLifecycle 收紧为合法迁移矩阵（上游任意改写，本仓按
+      工单 fail-closed；draft→retired 直达/同态 no-op 放行为裁量）。证据：
+      FactorCustomLifecycleTest（矩阵/越权/晚绑定环）+
+      FactorPlatformApiFlowTest（CRUD/迁移/引用 force/隔离 HTTP 面）。
+
+  - java_class: com.cosine.stock.adapter.web.tsp.FactorBacktestTspController
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/backtest.py   # 因子检验端点族 (/factor/columns|run|batch)
+      files: [backend/app/api/backtest.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M4                  # 票 M4-07（columns/run/batch 三端点）
+    notes: >
+      api/backtest.py factor_columns/factor_run/factor_batch 形状移植：
+      columns = factor_columns_view（含运行期自定义因子，本仓按当前用户收窄）；
+      run/batch 参数校验（factor_name 目录存在性 400「不支持的因子」、
+      n_groups∈[2,10]、rebalance/weight 枚举、symbols≤FACTOR_MAX_SYMBOLS=1000、
+      factor_names≤96 去重保序 dict.fromkeys）；start 缺省 end−180d
+      （FACTOR_DEFAULT_DAYS）、显式 null=全历史（model_fields_set 语义）、
+      end 缺省=enriched 最新交易日（<b>adapted：TSP 挂钟 date.today()，
+      本仓本地数据面口径</b>）；业务失败 200+error 字段（无数据/过滤后空/
+      因子列缺失）。batch metrics_v2 字段（t_naive/t_newey_west/nw_lag/p_value/
+      q_value）+ 单因子失败不中止批次。settings.backtest_range_guard 护栏不
+      移植（进程内引擎无 1.8GB 约束前提，声明）。同票新增 CandidateTspController
+      （candidates CRUD，config/metrics 白名单写侧过滤、每用户≤200、
+      <b>KeyError→404 映射（上游 500，声明改进）</b>）与 MiningTspController
+      （mining 未启用态空形占位：runs 空列表/config 默认/availability 空形/
+      任务创建族 501——M4.5 顺延面，前端零改动探测降级）。
+
+  - java_class: com.cosine.stock.app.factor.FactorPanelLoader
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/factor.py   # _load_factor_panel / FACTOR_WARMUP_DAYS
+      files: [backend/app/backtest/factor.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M4                  # 票 M4-07（检验面板全历史窗装载）
+    notes: >
+      _load_factor_panel 的本仓对应物：enriched 分区全历史装载（数据起点→end
+      全分区，<b>收口票05 trial 的 120 分区回看截断——长窗因子
+      （momentum_120d/position_240d 等）检验端点预热完整，前 N 日不出值
+      不补零</b>）。9+1 基础列按需加载由列构造面等价覆盖（三族指标计算器
+      一次产出全部 47 可用列，超集无额外 IO——ScreenerMarketView.barsOf
+      同一条 golden 构造路径）；缺列现算走 FactorMaterializer（custom/
+      composite 引用链递归物化，M4-07 扩展）。tradingDatesUpTo 提供全局
+      交易日轴（TSP _global_trading_dates 对应物）。FACTOR_WARMUP_DAYS=120
+      自然日预热常量留作语义登记（全历史窗下不再是截断源）。

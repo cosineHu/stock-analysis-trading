@@ -2,6 +2,7 @@ package com.cosine.stock.app.factor;
 
 import com.cosine.stock.app.screener.ScreenerMarketView;
 import com.cosine.stock.domain.factor.CompiledFormula;
+import com.cosine.stock.domain.factor.CustomFactorSpecs;
 import com.cosine.stock.domain.factor.FactorDsl;
 import com.cosine.stock.domain.factor.FactorDslError;
 import com.cosine.stock.domain.factor.FactorMaterializer;
@@ -48,13 +49,18 @@ public class FactorTrialExe {
     }
 
     /**
+     * @param userId     当前登录用户（他用户自定义前缀引用 fail-closed 拒止）
      * @param formula    公式文本（已过控制器基础校验）
      * @param days       IC 截面数（20~120，TSP 同界）
      */
-    public TrialOutcome trial(String formula, int days) {
+    public TrialOutcome trial(long userId, String formula, int days) {
         CompiledFormula compiled = FactorDsl.compile(formula, registry);
         if (!compiled.ok()) {
             return badRequest(compiled);
+        }
+        TrialOutcome foreign = rejectForeignRefs(userId, compiled);
+        if (foreign != null) {
+            return foreign;
         }
 
         var latest = marketView.latestDate();
@@ -95,5 +101,24 @@ public class FactorTrialExe {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("errors", errors);
         return new TrialOutcome(400, body);
+    }
+
+    /**
+     * 他用户自定义因子引用拒止（编译后对引用面逐个属主校验——注册表共享下他用户
+     * {@code u{digits}_} 前缀 id 编译可过，fail-closed 回「不支持的因子」不泄露
+     * 存在性；内置因子与热列/面板列非注册因子不在检查面）。
+     */
+    private static TrialOutcome rejectForeignRefs(long userId, CompiledFormula compiled) {
+        for (String ref : compiled.referencedFactors()) {
+            java.util.OptionalLong owner = CustomFactorSpecs.ownUserIdOf(ref);
+            if (owner.isPresent() && owner.getAsLong() != userId) {
+                Map<String, Object> body = new LinkedHashMap<>();
+                String message = "不支持的因子: " + ref;
+                body.put("detail", message);
+                body.put("message", message);
+                return new TrialOutcome(400, body);
+            }
+        }
+        return null;
     }
 }

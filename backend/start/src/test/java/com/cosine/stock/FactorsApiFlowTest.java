@@ -41,10 +41,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * S1（票 M4-05）：/api/factors 三端点 HTTP 端到端（api-contract §2.8 因子节）。
- * 种子 7 标的 × 36 交易日 enriched → GET /api/factors（77 目录 + 64/13 降级标注
- * + asset_type 过滤/非法 400）、POST /api/factors/validate（OK 形状 + E001 结构化
- * 错误 + 空公式 400）、POST /api/factors/trial（rank(close) 真算 IC 摘要形状 +
- * days 越界 400 + 编译失败 400 + 降级依赖 E013 fail-closed 400）。未登录 401。
+ * 种子 7 标的 × 36 交易日 enriched → GET /api/factors（77 目录 + 热度族 2 动态
+ * 注册（票 M4-08）= 79 条 + 64/15 降级标注 + asset_type 过滤/非法 400）、
+ * POST /api/factors/validate（OK 形状 + E001 结构化错误 + 空公式 400）、
+ * POST /api/factors/trial（rank(close) 真算 IC 摘要形状 + days 越界 400 +
+ * 编译失败 400 + 降级依赖 E013 fail-closed 400）。未登录 401。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
@@ -211,11 +212,14 @@ class FactorsApiFlowTest {
 
     @Test
     @Order(2)
-    void catalogLists77WithCoverageTiers() throws Exception {
+    void catalogListsWithCoverageTiers() throws Exception {
         JsonNode resp = callGet("/api/factors");
         assertThat(resp.get("status").asInt()).isEqualTo(200);
         JsonNode factors = resp.at("/body/factors");
-        assertThat(factors.size()).isEqualTo(77);
+        // 77 builtin（目录顺序不重排）+ 热度族 2 动态注册（票 M4-08，尾部追加）
+        assertThat(factors.size()).isEqualTo(79);
+        assertThat(factors.get(77).get("id").asText()).isEqualTo("heat_rank_level");
+        assertThat(factors.get(78).get("id").asText()).isEqualTo("heat_rank_change");
 
         // 目录顺序 = FACTOR_COLUMNS 历史（首元素锚点 + 前缀）
         assertThat(factors.get(0).get("id").asText()).isEqualTo("momentum_5d");
@@ -231,7 +235,7 @@ class FactorsApiFlowTest {
         assertThat(pb.get("pit").asBoolean()).isTrue();
         assertThat(pb.get("asset_types").size()).isEqualTo(1);
 
-        // 降级标注: 64 available / 13 degraded（turnover 系 6 + 财务 PIT 7）
+        // 降级标注: 64 available / 15 degraded（turnover 系 6 + 财务 PIT 7 + 热度族 2）
         int available = 0;
         Set<String> degradedIds = new HashSet<>();
         for (JsonNode f : factors) {
@@ -247,12 +251,17 @@ class FactorsApiFlowTest {
                 "turnover_rate", "turnover_ratio_5d", "turnover_z_60d",
                 "log_float_mv", "turnover_mean_20d", "turnover_std_20d",
                 "pb_latest", "roe_latest", "gross_margin_latest", "net_margin_latest",
-                "revenue_yoy_latest", "net_income_yoy_latest", "debt_ratio_latest");
+                "revenue_yoy_latest", "net_income_yoy_latest", "debt_ratio_latest",
+                "heat_rank_level", "heat_rank_change");
         // 降级根因列透出
         assertThat(item(resp, "turnover_rate").get("missing_dependencies").get(0).asText())
                 .isEqualTo("turnover_rate");
         assertThat(item(resp, "log_float_mv").get("missing_dependencies").get(0).asText())
                 .isEqualTo("turnover_rate");
+        // 热度族降级根因 = 快照累积列（票 M4-08；fuyao 数据面就绪后自动点亮）
+        assertThat(item(resp, "heat_rank_level").get("group").asText()).isEqualTo("热度");
+        assertThat(item(resp, "heat_rank_level").get("missing_dependencies").get(0).asText())
+                .isEqualTo("heat_rank");
     }
 
     @Test
@@ -260,9 +269,10 @@ class FactorsApiFlowTest {
     void catalogAssetTypeFilter() throws Exception {
         JsonNode etf = callGet("/api/factors?asset_type=etf");
         assertThat(etf.get("status").asInt()).isEqualTo(200);
-        assertThat(etf.at("/body/factors").size()).isEqualTo(70);   // 77 − 财务 7
+        // 79 − 财务 7 − 热度 2（仅股票；A 股热度数据面无 etf）
+        assertThat(etf.at("/body/factors").size()).isEqualTo(70);
         JsonNode stock = callGet("/api/factors?asset_type=stock");
-        assertThat(stock.at("/body/factors").size()).isEqualTo(77);
+        assertThat(stock.at("/body/factors").size()).isEqualTo(79);
         // 非法资产类型 → 400 (fail-closed, 不静默回退全量)
         assertThat(callGet("/api/factors?asset_type=index").get("status").asInt()).isEqualTo(400);
     }
@@ -356,6 +366,13 @@ class FactorsApiFlowTest {
         JsonNode financial = callPost("/api/factors/trial", "{\"formula\":\"pb_latest + 1\"}");
         assertThat(financial.get("status").asInt()).isEqualTo(400);
         assertThat(financial.at("/body/errors/0/code").asText()).isEqualTo("E013");
+
+        // 热度因子（票 M4-08）：fuyao 数据面未就绪（heat_rank 列未注入）→ E013
+        // fail-closed——降级点亮：值恒 null 不冒充，缺失根因列如实透出
+        JsonNode heat = callPost("/api/factors/trial", "{\"formula\":\"heat_rank_level\"}");
+        assertThat(heat.get("status").asInt()).isEqualTo(400);
+        assertThat(heat.at("/body/errors/0/code").asText()).isEqualTo("E013");
+        assertThat(heat.at("/body/errors/0/detail/missing/0").asText()).isEqualTo("heat_rank");
     }
 
     @Test

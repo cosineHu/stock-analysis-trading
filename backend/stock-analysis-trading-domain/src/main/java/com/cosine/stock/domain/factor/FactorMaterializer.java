@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 注册因子物化器（票 M4-05，TSP materialize_scoring_columns 的 Java 对应物）。
@@ -23,27 +24,68 @@ public final class FactorMaterializer {
     /**
      * 在面板上物化指定因子（已是面板列的跳过；依赖缺失或无法求值的因子静默
      * 跳过——下游以缺列 fail-closed 表达，与 TSP materialize 语义一致）。
-     * virtual 与 custom 同走表达式路径（TSP materialize_scoring_columns 同语义；
-     * composite 归票 M4-06）。返回派生面板（原列共享，新增列追加）。
+     * virtual/custom/composite 同走表达式路径（TSP materialize_scoring_columns
+     * 同语义）；<b>票 M4-07 起：custom/composite 的 DSL 直接引用（referenced
+     * factors）先递归物化再求值——链式引用（复合引用自定义再引用虚拟）一次
+     * 调用补齐</b>。返回派生面板（原列共享，新增列追加）。
      */
     public static FactorMatrix materialize(FactorMatrix matrix, Iterable<String> factorIds,
                                            FactorRegistry registry) {
-        Map<String, double[]> added = new LinkedHashMap<>();
+        MutableMatrix working = new MutableMatrix(matrix);
+        Set<String> seen = new java.util.HashSet<>();
         for (String id : factorIds) {
-            if (matrix.hasColumn(id) || added.containsKey(id)) {
-                continue;
-            }
-            FactorSpec spec = registry.get(id);
-            if (spec == null || (spec.kind() != FactorSpec.Kind.VIRTUAL
-                    && spec.kind() != FactorSpec.Kind.CUSTOM)) {
-                continue;
-            }
-            double[] column = evaluate(spec, matrix, registry);
-            if (column != null) {
-                added.put(id, column);
+            working = ensure(working, id, registry, seen);
+        }
+        return working.matrix();
+    }
+
+    /** 可物化种类（composite 为票 M4-06 接入）。 */
+    private static final Set<FactorSpec.Kind> DERIVABLE_KINDS = Set.of(
+            FactorSpec.Kind.VIRTUAL, FactorSpec.Kind.CUSTOM, FactorSpec.Kind.COMPOSITE);
+
+    /** 递归物化单因子（引用链先补；环由注册面保存期拦截——此处 seen 防御）。 */
+    private static MutableMatrix ensure(MutableMatrix working, String id, FactorRegistry registry,
+                                        Set<String> seen) {
+        if (working.matrix().hasColumn(id) || !seen.add(id)) {
+            return working;
+        }
+        FactorSpec spec = registry.get(id);
+        if (spec == null || !DERIVABLE_KINDS.contains(spec.kind())) {
+            return working;
+        }
+        // 直接引用（custom 公式/composite 成员的注册因子）先物化（依赖列校验在 evaluate）
+        if (spec.expression() != null) {
+            CompiledFormula refs = FactorDsl.compile(spec.expression(), registry,
+                    FactorInputs.PANEL_COLUMNS_SET);
+            if (refs.ok()) {
+                for (String ref : refs.referencedFactors()) {
+                    working = ensure(working, ref, registry, seen);
+                }
             }
         }
-        return added.isEmpty() ? matrix : matrix.withColumns(added);
+        double[] column = evaluate(spec, working.matrix(), registry);
+        if (column != null) {
+            working = working.with(id, column);
+        }
+        return working;
+    }
+
+    /** 物化过程中的可增长面板（浅包装——逐列追加，求值读走最新视图）。 */
+    private static final class MutableMatrix {
+        private FactorMatrix matrix;
+
+        MutableMatrix(FactorMatrix matrix) {
+            this.matrix = matrix;
+        }
+
+        FactorMatrix matrix() {
+            return matrix;
+        }
+
+        MutableMatrix with(String id, double[] column) {
+            matrix = matrix.withColumns(Map.of(id, column));
+            return this;
+        }
     }
 
     /** 单因子求值：DSL 表达式优先，无表达式走原生计算器；依赖缺失 → null。 */
@@ -66,8 +108,50 @@ public final class FactorMaterializer {
         return switch (spec.id()) {
             case "ret_skew_20d" -> retSkew20d(matrix);
             case "up_days_20d" -> upDays20d(matrix);
+            case "heat_rank_level" -> heatRankLevel(matrix);
+            case "heat_rank_change" -> heatRankChange(matrix);
             default -> null;
         };
+    }
+
+    /**
+     * heat_rank_level 原生计算器（票 M4-08，排名水平 = 1 / 热股榜排名）：值域
+     * (0,1]，越大越热（排名 1 → 1.0），跨标的可比。表达式路径不可用——DSL 标识符
+     * 宇宙为基准列 + 注册因子 id，heat_rank 是装载器注入的物理列而非注册因子
+     * （ret_skew_20d 同款原生路径先例）。rank 缺值/非正 → NaN（null 不补零）。
+     */
+    private static double[] heatRankLevel(FactorMatrix matrix) {
+        double[] rank = matrix.columnRaw(HeatColumns.RANK);
+        double[] out = nanOf(rank.length);
+        for (int i = 0; i < rank.length; i++) {
+            if (!Double.isNaN(rank[i]) && rank[i] > 0) {
+                out[i] = 1.0 / rank[i];
+            }
+        }
+        return out;
+    }
+
+    /**
+     * heat_rank_change 原生计算器（票 M4-08，排名变化率 = (前一日名次 − 当日名次)
+     * / 前一日名次）：正值代表排名提升（名次变小）。窗口 = 相邻面板交易日（DSL
+     * ts_delay(·,1) 同语义）；邻行缺值（快照累积稀疏日/冷启动）→ NaN——如实 null，
+     * 不跨缺值日插补。段首行无前日 → NaN。
+     */
+    private static double[] heatRankChange(FactorMatrix matrix) {
+        double[] rank = matrix.columnRaw(HeatColumns.RANK);
+        double[] out = nanOf(rank.length);
+        for (int s = 0; s < matrix.segmentCount(); s++) {
+            int start = matrix.segmentStart(s);
+            int end = matrix.segmentEnd(s);
+            for (int t = start + 1; t < end; t++) {
+                double prev = rank[t - 1];
+                double cur = rank[t];
+                if (!Double.isNaN(prev) && !Double.isNaN(cur) && prev != 0) {
+                    out[t] = (prev - cur) / prev;
+                }
+            }
+        }
+        return out;
     }
 
     /**

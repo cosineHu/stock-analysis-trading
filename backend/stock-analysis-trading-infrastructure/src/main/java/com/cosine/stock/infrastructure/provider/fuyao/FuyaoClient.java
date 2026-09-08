@@ -245,6 +245,59 @@ public class FuyaoClient {
                 .queryParam("thscodes", String.join(",", thscodes)));
     }
 
+    // ---------------- 热度数据面三族（票 M4-08，endpoints-special-data.md §5/§6/§8）----
+
+    /** 热榜统计周期（endpoints-special-data.md §5/§6 period 参数）：day=24 小时榜 / hour。 */
+    public enum HotListPeriod {
+        DAY("day"), HOUR("hour");
+
+        private final String wire;
+
+        HotListPeriod(String wire) {
+            this.wire = wire;
+        }
+
+        String wire() {
+            return wire;
+        }
+    }
+
+    /**
+     * 热股榜（endpoints-special-data.md §6）：GET
+     * /api/a-share/special-data/hot-stock-list，period=day|hour（缺省 day 可不传，
+     * 本仓显式传 wire 值避免隐式默认漂移）。data = {timestamp, item[]}，item 7 字段
+     * （thscode/ticker/name/rank/heat/rank_change/rank_trend，null 原样透传不补零）。
+     * 与飙升榜排名逻辑不同（契约避错要点），两榜数据不得互替。
+     */
+    public Optional<JsonNode> hotStockList(String apiKey, HotListPeriod period) {
+        return get(apiKey, uri -> uri.path("/api/a-share/special-data/hot-stock-list")
+                .queryParam("period", period.wire()));
+    }
+
+    /**
+     * 飙升榜（endpoints-special-data.md §5）：GET
+     * /api/a-share/special-data/skyrocket-list，period 语义/响应形状同热股榜。
+     */
+    public Optional<JsonNode> skyrocketList(String apiKey, HotListPeriod period) {
+        return get(apiKey, uri -> uri.path("/api/a-share/special-data/skyrocket-list")
+                .queryParam("period", period.wire()));
+    }
+
+    /**
+     * 个股热榜排名走势（endpoints-special-data.md §8）：GET
+     * /api/a-share/special-data/hot-stock-rank-trend，单 thscode（多只属调用方
+     * 错误——批量轮询由调用方负责）+ start_date/end_date（YYYY-MM-DD 字符串形态，
+     * 与毫秒戳模型类型层区分；区间 ≤1 年，start ≤ end）。某些日期无排名数据属
+     * 正常行为，item[] 不补行。
+     */
+    public Optional<JsonNode> hotStockRankTrend(String apiKey, String thscode,
+                                                String startDate, String endDate) {
+        return get(apiKey, uri -> uri.path("/api/a-share/special-data/hot-stock-rank-trend")
+                .queryParam("thscode", thscode)
+                .queryParam("start_date", startDate)
+                .queryParam("end_date", endDate));
+    }
+
     // ------------------------------------------------------------------
 
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {
