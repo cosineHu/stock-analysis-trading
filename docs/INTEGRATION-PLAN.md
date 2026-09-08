@@ -8,6 +8,7 @@
 >
 > | 版本 | 日期 | 变更 |
 > |---|---|---|
+> | v2.10 | 2026-09-09 | M4 完成 + M4.5 拆分：挖掘（mining）面按 ADR-0007 改受管 Python sidecar 直跑 TSP 原码（放弃移植、上游自动跟随），optimizer/walk-forward 随之顺延，M4 交付其未启用态（§六） |
 > | v2.9 | 2026-09-06 | M2 首票勘误（vendored TSP 实测口径）：指标流水线「68 列」→ enriched 落盘 15 列 + 计算态指标列约 20（§三/§六/§12.6）；builtin 策略「28」→ 26；`backend/testfix/` 对拍模块落地（§12.6） |
 > | v2.8 | 2026-09-06 | M0 主体实施：COLA 6.x-SNAPSHOT（spring-boot-4 分支）接入完成；cola-archetype-web 六模块骨架落地并编译/上下文测试通过；工程按 TSP 惯例重组为 frontend/ + backend/ 双目录 |
 > | v2.7 | 2026-09-06 | 二次审视：新增 §12.11 数据规范与数据质量（canonical 标识/Normalizer/双源复权合并/契约陷阱/保留归档）；补 Agent 的 MCP 密钥归属（per-user Toolkit）；§10.6 借鉴 fuyao Agent Skill 资产 |
@@ -336,6 +337,7 @@ git subtree pull --prefix=external/tick-stock-panel tsp main --squash   # 每个
 | **M2 指标+选股** | domain/indicator（enriched 落盘 15 列 + 计算态指标列约 20 的增量流水线 + 市场级派生指标组 §10.1）+ strategy（26 builtin）；app/screener 两阶段编排；估值域接入（fuyao valuations：选股/监控估值条件） | Screener 页点亮；与 TSP 对拍一致 |
 | **M3 监控+推送** | domain/monitor 规则树/异动 + 异动原因解释层（§10.10）+ 竞价类规则（fuyao auction）；infrastructure/notify 四渠道 | 盘中触发→SSE 弹窗+带原因外推送 |
 | **M4 回测+因子** | domain/backtest T+1 引擎；因子一期（含热度因子 §10.1）；SSE 进度；策略持续观察·注册跟踪模式（§10.3） | Backtest/Factors 页点亮；口径对拍 |
+| **M4.5（拆分注记，2026-09-09）** | 挖掘（mining）面按 ADR-0007 改受管 Python sidecar 直跑 TSP 原码（放弃移植、上游自动跟随），optimizer/walk-forward 随之顺延；本里程碑交付其未启用态 | mining/optimizer/walk-forward 相关 tab「未启用」干净降级（后端空形/501 占位，无全局报错） |
 | **M5 AI 多专家分析** | AgentScope fan-out/fan-in 四专家 + 结构化输出；三时段日报（盘前/午盘/盘后 §10.2）；DSA prompt/模板移植 + 可信度披露规范（§10.7）；报告页+推送；RedisAgentStateStore | 每日报告可用；DSA sidecar 退役评估 |
 | **M6 ReAct 研究 Agent** | ResearchAgentFactory + 自研聚合域 @Tool + streamEvents SSE + HITL；MCP 挂载 fuyao 官方×4 + vibe-trading-mcp（§4.3-B） | 工作台内自然语言研究→回测 run card；fuyao/VT 工具经 MCP 可调 |
 | **M7 上游同步中心** | upstream 域 REST 化 + 前端页面 | 6 上游 checkpoint 可视化 |
