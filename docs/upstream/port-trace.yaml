@@ -1065,3 +1065,47 @@ traces:
       列表序 id ASC = TSP load_all 文件名序投影；全部读写谓词携带 user_id
       （票03 教训）；update 保留 created_at 仅改业务列 + updated_at（TSP 编辑
       保留原值同语义）；lotsForAllUsers (user_id, id) 排序供引擎每轮全量扫描。
+
+  - java_class: com.cosine.stock.domain.backtest.BacktestEngine
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/engine.py   # 两条 matrix-native 生产路径 + 统计/蒙卡
+      files: [backend/app/backtest/engine.py]
+    baseline_commit: 9e91bd6c97d3
+    status: ported
+    milestone: M4                  # 票 M4-01（回测内核）
+    notes: >
+      只移植生产实际使用的两条 matrix-native 路径：
+      simulate_independent_market_matrix（_simulate_independent_matrix，mode=full）与
+      simulate_market_matrix（_simulate_portfolio_matrix，mode=position）；panel 版四方法
+      （simulate/simulate_independent_candidates/simulate_portfolio 及 legacy 双路径）
+      生产零调用不移植。统计面 _calc_stats/_calc_independent_candidate_result/
+      _calc_portfolio_stats_from_values/_calc_per_symbol/_per_trade_block/_sortino_ratio/
+      _mc_drawdown_percentiles 全量移植（SimStats 并集承载）。逐日固定顺序、T+1 口径
+      （open_t+1 信号右移/sold_today 禁当日回买/pending_exit 续卖/一字禁买卖 +
+      停牌拒单）、费用口径（commission 回退 fees_pct + stamp + slippage）逐字镜像；
+      golden 对拍 = testfix BacktestGoldenTest（4 案例 × trades 逐笔/曲线/stats 全绿，
+      rel tol 1e-9）。<b>裁量（声明）</b>：① 蒙卡自助重抽样逐位复刻 numpy PCG64
+      （NumpyPcg64：SeedSequence + XSL-RR + Lemire 有界整数），固定种子 42 下与
+      numpy 1.24 随机流一致——golden 含 mc_maxdd_p50/p95 逐值对拍；② 分钟级
+      （minute_fill/signal_next_minute/entry_price 覆盖）spec out-of-scope 不移植；
+      ③ stats 的 statistics_ms/market_matrix_bytes 非确定值不移植、双侧剔除；
+      ④ PanelCache/数据加载（repo 依赖面）不属本票（编排层后续票上收）。
+
+  - java_class: com.cosine.stock.domain.backtest.MarketMatrixBuilder
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/matrix.py   # 撮合消费面：build_market_data_matrix + build_market_matrix + _delay_signal_matrix
+      files: [backend/app/backtest/matrix.py]
+    baseline_commit: 9e91bd6c97d3
+    status: adapted
+    milestone: M4                  # 票 M4-01（回测内核）
+    notes: >
+      移植撮合消费的矩阵构建面：轴编码排序去重、float32 存储收敛、
+      _tradable_matrix 派生（零量+四价同价判停牌）、_signal_code_matrix
+      （first-true-wins 列码）、_delay_signal_matrix（信号右移到下一有行情行、
+      signal_time/code 记信号源）。<b>adapted（声明）</b>：锁标志
+      signal_limit_up/down 由面板列直接携带（与 TSP build_market_data_matrix 同为
+      panel 列散射；从 PriceLimits+instruments 现算属票 M4-02）；磁盘缓存/箭头扫描/
+      分区覆盖加载（load_market_data_matrix_from_parquet 及 cache 族）不移植——
+      本仓矩阵由内存面板单入口构建；RealtimeMarketDataMatrix/切片视图不属撮合面。

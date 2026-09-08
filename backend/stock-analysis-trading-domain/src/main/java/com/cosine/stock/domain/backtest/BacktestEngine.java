@@ -1,0 +1,1291 @@
+package com.cosine.stock.domain.backtest;
+
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
+
+/**
+ * 回测引擎 — 撮合模拟 + 统计计算（移植 TSP engine.py 的两条 matrix-native 生产路径）。
+ *
+ * <p>只移植生产路径：<b>independent</b>（mode=full，
+ * {@code simulate_independent_market_matrix}——每个买入信号独立执行、不受资金约束，
+ * 100 股样本腿）与 <b>portfolio</b>（mode=position，{@code simulate_market_matrix}——
+ * 账户级槽位/敞口/现金三重闸）。TSP 的 panel 版四方法与 legacy 双路径生产零调用，
+ * 不移植；legacy 统计口径（_calc_stats）保留为公共工具并锁定单元证据。
+ *
+ * <p>逐日固定顺序（portfolio）：持仓天数推进 → 风控退出（止损/移动止损/移动止盈：
+ * open 穿线按 open 成交、盘中穿线按线价成交；固定止盈 open/高点触线成交）→
+ * 计划出场（pending_exit 挂单续卖 &gt; 卖点信号 &gt; max_hold 到期 &gt; 末日 end）→
+ * 买入（score 降序、槽位/敞口/现金三重闸、等权或 score_weight、100 股整手 floor）。
+ *
+ * <p>T+1 成交口径（CONTEXT.md，TSP 逐字镜像）：open_t+1 由矩阵构建期信号右移表达；
+ * 当日卖出禁当日回买（sold_today）；卖出受阻（一字跌停/停牌/无有效价）挂
+ * pending_exit 次日续卖；一字涨停禁买/一字跌停禁卖（锁标志 + OHLC 四价一致，
+ * 容差 max(|close|×1e-4, 0.01 元)）；停牌（tradable=false）拒单。
+ * 无显式「当日买不可当日卖」检查——由成交口径表达（TSP 语义）。
+ *
+ * <p>分钟级精确成交（minute_fill / signal_next_minute）属 out-of-scope 不移植；
+ * 相关分支（_refill/_minute_trigger）与 entry_price 逐格覆盖均省略。
+ *
+ * <p>纯 Java、无 Spring/IO 依赖：输入内存矩阵 + 配置，输出结果对象。
+ */
+public final class BacktestEngine {
+
+    /** 蒙卡默认模拟次数与固定种子（TSP _mc_drawdown_percentiles 硬编码口径）。 */
+    public static final int MONTE_CARLO_SIMS = 1000;
+    public static final long MONTE_CARLO_SEED = 42L;
+    /** 内存护栏：samples/equity/peak/dd 合计 ≤ 2M 单元（~64MB 峰值）。 */
+    static final int MONTE_CARLO_CELL_BUDGET = 2_000_000;
+    private static final double SQRT_252 = Math.sqrt(252.0);
+
+    /** 进度回调（portfolio 约 20 交易日 / independent 约 500 候选一报，SSE 编排层消费）。 */
+    @FunctionalInterface
+    public interface ProgressListener {
+        void onProgress(int day, int total, String date, double equity);
+    }
+
+    public BacktestEngine() {
+    }
+
+    // ── independent 路径（mode=full） ──────────────────────────────────
+
+    /** {@code simulate_independent_market_matrix}：预构建矩阵上的全候选独立执行。 */
+    public SimResult simulateIndependentMarketMatrix(MarketMatrix matrix, int rawCandidates,
+                                                     MatcherConfig config, SimulationOptions options) {
+        return simulateIndependentMarketMatrix(matrix, rawCandidates, config, options, null, null);
+    }
+
+    public SimResult simulateIndependentMarketMatrix(
+            MarketMatrix matrix, int rawCandidates, MatcherConfig config, SimulationOptions options,
+            ProgressListener progress, BooleanSupplier cancel) {
+        options = options == null ? SimulationOptions.DEFAULT : options;
+        double buyCostPct = config.buyCostPct();
+        double sellCostPct = config.sellCostPct();
+        List<TradeRecord> trades = new ArrayList<>();
+        Map<String, Long> execution = independentExecutionStats(
+                Math.max((long) rawCandidates - matrix.entryCount(), 0L));
+
+        // 候选顺序：np.nonzero(行主) 后按 (asset, time) 字典序（np.lexsort）
+        List<int[]> candidates = new ArrayList<>();
+        for (int t = 0; t < matrix.timeCount(); t++) {
+            for (int a = 0; a < matrix.assetCount(); a++) {
+                if (matrix.entry(t, a)) {
+                    candidates.add(new int[] {a, t});
+                }
+            }
+        }
+        candidates.sort((x, y) -> x[0] != y[0] ? Integer.compare(x[0], y[0])
+                : Integer.compare(x[1], y[1]));
+
+        int seq = 0;
+        for (int[] candidate : candidates) {
+            seq++;
+            if (cancel != null && cancel.getAsBoolean()) {
+                break;
+            }
+            if (progress != null && (seq == 1 || seq % 500 == 0)) {
+                progress.onProgress(seq, candidates.size(), matrix.timestampLabel(candidate[1]), 0.0);
+            }
+            int timeId = candidate[1];
+            int assetId = candidate[0];
+            String blocked = canBuy(matrix, config, timeId, assetId);
+            if (blocked != null) {
+                execution.merge(blocked, 1L, Long::sum);
+                continue;
+            }
+            double score = entryScore(matrix, timeId, assetId);
+            if (config.scoreMin() != null && score < config.scoreMin()) {
+                execution.merge("buy_score_filter", 1L, Long::sum);
+                continue;
+            }
+            if (config.scoreMax() != null && score > config.scoreMax()) {
+                execution.merge("buy_score_filter", 1L, Long::sum);
+                continue;
+            }
+            List<Integer> futureTimes = new ArrayList<>();
+            for (int future = timeId + 1; future < matrix.timeCount(); future++) {
+                if (matrix.present(future, assetId)) {
+                    futureTimes.add(future);
+                }
+            }
+            if (futureTimes.isEmpty()) {
+                execution.merge("sell_no_future", 1L, Long::sum);
+                continue;
+            }
+            double entryPrice = entryPrice(matrix, config, timeId, assetId);
+            String entryDate = matrix.timestampLabel(timeId);
+            double highAtEntry = matrix.high(timeId, assetId);
+            IndependentPosition pos = new IndependentPosition();
+            pos.entryTime = timeId;
+            pos.entryDate = entryDate;
+            pos.entrySignalDate = signalDate(matrix.entrySignalTime(timeId, assetId), entryDate, matrix);
+            pos.entrySignalId = matrix.entrySignalId(matrix.entrySignalCode(timeId, assetId));
+            pos.entryPrice = entryPrice;
+            pos.entryScore = score;
+            pos.holdDays = 0;
+            // Python max(entry_price, high)：high 为 NaN 时比较为假、取 entry_price
+            pos.maxHigh = Double.isFinite(highAtEntry) && highAtEntry > entryPrice
+                    ? highAtEntry : entryPrice;
+            pos.pendingExitReason = null;
+            pos.pendingExitSignalDate = null;
+            pos.pendingExitSignalId = null;
+            pos.blockedExitDays = 0;
+
+            boolean closed = false;
+            for (int futurePos = 0; futurePos < futureTimes.size(); futurePos++) {
+                int future = futureTimes.get(futurePos);
+                pos.holdDays++;
+                String dateText = matrix.timestampLabel(future);
+                RiskExit risk = riskExit(matrix, config, pos.entryTime, pos.entryPrice, pos.maxHigh,
+                        pos.pendingExitReason != null, future, assetId);
+                if (risk != null && tryCloseIndependent(matrix, config, pos, future, assetId,
+                        risk.reason(), risk.override(), dateText, trades, execution,
+                        buyCostPct, sellCostPct)) {
+                    closed = true;
+                    break;
+                }
+                String reason = null;
+                String exitSignalDate = dateText;
+                if (pos.pendingExitReason != null) {
+                    reason = pos.pendingExitReason;
+                    exitSignalDate = pos.pendingExitSignalDate != null
+                            ? pos.pendingExitSignalDate : dateText;
+                } else if (matrix.exit(future, assetId)) {
+                    reason = "signal";
+                    exitSignalDate = signalDate(matrix.exitSignalTime(future, assetId), dateText, matrix);
+                } else if (config.maxHoldDays() != null && pos.holdDays >= config.maxHoldDays()) {
+                    reason = "max_hold";
+                } else if (futurePos == futureTimes.size() - 1) {
+                    reason = "end";
+                }
+                if (reason != null && tryCloseIndependent(matrix, config, pos, future, assetId,
+                        reason, null, exitSignalDate, trades, execution, buyCostPct, sellCostPct)) {
+                    closed = true;
+                    break;
+                }
+                double highPrice = matrix.high(future, assetId);
+                if (Double.isFinite(highPrice) && highPrice > pos.maxHigh) {
+                    pos.maxHigh = highPrice;
+                }
+            }
+            // 兜底：候选期走完仍持仓且从未受阻 → 末日 end 平仓（TSP 同款防御分支）
+            if (!closed && pos.pendingExitReason == null) {
+                int lastTime = futureTimes.get(futureTimes.size() - 1);
+                tryCloseIndependent(matrix, config, pos, lastTime, assetId, "end", null,
+                        matrix.timestampLabel(lastTime), trades, execution, buyCostPct, sellCostPct);
+            }
+        }
+
+        return calcIndependentCandidateResult(trades, rawCandidates, execution, matrix, options);
+    }
+
+    /** _try_close（independent）：受阻挂 pending，成功记逐笔；minute 分支不移植。 */
+    private boolean tryCloseIndependent(MarketMatrix matrix, MatcherConfig config,
+                                        IndependentPosition pos, int timeId, int assetId,
+                                        String reason, Double overridePrice, String signalDate,
+                                        List<TradeRecord> trades, Map<String, Long> execution,
+                                        double buyCostPct, double sellCostPct) {
+        String signalId = "signal".equals(reason)
+                ? matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)) : null;
+        String blocked = canSell(matrix, config, timeId, assetId, overridePrice);
+        if (blocked != null) {
+            if (pos.pendingExitReason == null) {
+                pos.pendingExitReason = reason;
+                pos.pendingExitSignalDate = signalDate;
+                pos.pendingExitSignalId = signalId;
+                execution.merge("pending_exit", 1L, Long::sum);
+            }
+            pos.blockedExitDays++;
+            execution.merge(blocked, 1L, Long::sum);
+            return false;
+        }
+        double exitPrice = overridePrice != null
+                ? overridePrice : exitPrice(matrix, config, timeId, assetId);
+        double shares = 100.0;
+        double entryValue = shares * pos.entryPrice * (1 + buyCostPct);
+        double exitValue = shares * exitPrice * (1 - sellCostPct);
+        double pnlAmount = exitValue - entryValue;
+        double pnlPct = entryValue > 0 ? pnlAmount / entryValue : 0.0;
+        trades.add(new TradeRecord(
+                matrix.symbol(assetId), matrix.name(assetId),
+                LocalDate.parse(pos.entryDate), LocalDate.parse(matrix.timestampLabel(timeId)),
+                NumericCompat.pyRound(pos.entryPrice, 4), NumericCompat.pyRound(exitPrice, 4),
+                NumericCompat.pyRound(pnlPct, 6), pos.holdDays, reason,
+                shares, 1.0, 0.0,
+                NumericCompat.pyRound(entryValue, 2), NumericCompat.pyRound(exitValue, 2),
+                NumericCompat.pyRound(pnlAmount, 2), NumericCompat.pyRound(pos.entryScore, 2),
+                LocalDate.parse(pos.entrySignalDate), LocalDate.parse(signalDate),
+                pos.blockedExitDays, pos.entrySignalId,
+                "signal".equals(reason)
+                        ? (pos.pendingExitSignalId != null ? pos.pendingExitSignalId : signalId)
+                        : null));
+        return true;
+    }
+
+    /** _calc_independent_candidate_result：按候选执行样本聚合（mode=full）。 */
+    private SimResult calcIndependentCandidateResult(List<TradeRecord> trades, long nCandidates,
+                                                     Map<String, Long> execution, MarketMatrix matrix,
+                                                     SimulationOptions options) {
+        List<Integer> shape = List.of(matrix.timeCount(), matrix.assetCount());
+        if (trades.isEmpty()) {
+            SimStats stats = SimStats.builder()
+                    .mode("full").fullKind("candidate_execution")
+                    .error("no executable trades")
+                    .nCandidates(nCandidates).nTrades(0L)
+                    .execution(execution)
+                    .marketMatrixShape(shape)
+                    .build();
+            return new SimResult(List.of(), List.of(), List.of(), List.of(), stats);
+        }
+        double[] pnls = new double[trades.size()];
+        double[] durations = new double[trades.size()];
+        for (int i = 0; i < trades.size(); i++) {
+            pnls[i] = trades.get(i).pnlPct();
+            durations[i] = trades.get(i).duration();
+        }
+        double avgWin = meanAbove(pnls, 0.0);
+        double avgLoss = Math.abs(meanBelowOrEqual(pnls, 0.0));
+
+        // 按退出日聚合已实现样本收益，构造「样本收益曲线」（非账户净值）
+        Map<String, List<Double>> dailyReturns = new TreeMap<>();
+        for (TradeRecord trade : trades) {
+            dailyReturns.computeIfAbsent(trade.exitDate().toString(), k -> new ArrayList<>())
+                    .add(trade.pnlPct());
+        }
+        List<SimResult.EquityPoint> equityCurve = new ArrayList<>();
+        List<SimResult.DatedValue> drawdownCurve = new ArrayList<>();
+        List<Double> equityValues = new ArrayList<>();
+        double equity = 1.0;
+        double peak = 1.0;
+        double[] dailyAvg = new double[dailyReturns.size()];
+        int dayIdx = 0;
+        for (Map.Entry<String, List<Double>> entry : dailyReturns.entrySet()) {
+            double[] values = toArray(entry.getValue());
+            double avgRet = NumericCompat.mean(values);
+            dailyAvg[dayIdx++] = avgRet;
+            equity *= (1 + avgRet);
+            peak = Math.max(peak, equity);
+            double dd = peak > 0 ? (equity - peak) / peak : 0.0;
+            double equityValue = NumericCompat.pyRound(equity, 4);
+            equityValues.add(equityValue);
+            if (options.includeCurves()) {
+                equityCurve.add(new SimResult.EquityPoint(entry.getKey(), equityValue, null,
+                        values.length, null));
+                drawdownCurve.add(new SimResult.DatedValue(entry.getKey(),
+                        NumericCompat.pyRound(dd, 4)));
+            }
+        }
+
+        double[] values = toArray(equityValues);
+        double totalReturn = values.length > 0 ? values[values.length - 1] - 1.0 : 0.0;
+        double runningPeak = values.length > 0 ? values[0] : 0.0;
+        double maxDrawdown = 0.0;
+        for (double v : values) {
+            runningPeak = Math.max(runningPeak, v);
+            maxDrawdown = Math.min(maxDrawdown, v / runningPeak - 1);
+        }
+        double std = NumericCompat.std(dailyAvg);
+        double sharpe = dailyAvg.length > 1 && std > 0
+                ? NumericCompat.mean(dailyAvg) / std * SQRT_252 : 0.0;
+        Double sortino = sortinoRatio(dailyAvg);
+        double[] block = perTradeBlock(pnls, durations);
+        Double mcP50 = null;
+        Double mcP95 = null;
+        if (options.includeMonteCarlo()) {
+            double[] mc = mcDrawdownPercentiles(pnls, MONTE_CARLO_SIMS);
+            mcP50 = nanToNull(mc[0]);
+            mcP95 = nanToNull(mc[1]);
+        }
+        SimStats.Builder builder = SimStats.builder()
+                .mode("full").fullKind("candidate_execution")
+                .nCandidates(nCandidates)
+                .nTrades((long) trades.size())
+                .nDays((long) dailyReturns.size())
+                .avgDailyCandidates(NumericCompat.pyRound(
+                        (double) trades.size() / Math.max(dailyReturns.size(), 1), 1))
+                .avgReturn(NumericCompat.pyRound(NumericCompat.mean(pnls), 4))
+                .medianReturn(NumericCompat.pyRound(NumericCompat.median(pnls), 4))
+                .winRate(NumericCompat.pyRound(countAbove(pnls, 0.0) / (double) pnls.length, 4))
+                .profitFactor(avgLoss > 0 ? NumericCompat.pyRound(avgWin / avgLoss, 2) : null)
+                .best(block[0]).worst(block[1])
+                .avgDuration(NumericCompat.pyRound(NumericCompat.mean(durations), 1))
+                .totalReturn(NumericCompat.pyRound(totalReturn, 4))
+                .maxDrawdown(NumericCompat.pyRound(maxDrawdown, 4))
+                .sharpe(NumericCompat.pyRound(sharpe, 2))
+                .sortino(sortino == null ? null : NumericCompat.pyRound(sortino, 2))
+                .execution(execution)
+                .marketMatrixShape(shape);
+        if (options.includeReturnDistribution()) {
+            builder.returnDistribution(returnDistribution(pnls));
+        }
+        builder.mcMaxdd(mcP50, mcP95);
+        SimStats stats = builder.build();
+        return new SimResult(
+                options.includeCurves() ? equityCurve : List.of(),
+                options.includeCurves() ? drawdownCurve : List.of(),
+                options.includeTrades() ? trades : List.of(),
+                options.includePerSymbolStats() ? calcPerSymbol(trades) : List.of(),
+                stats);
+    }
+
+    // ── portfolio 路径（mode=position） ────────────────────────────────
+
+    /** {@code simulate_market_matrix}：预构建矩阵上的账户级撮合（入口无信号 → 空结果）。 */
+    public SimResult simulateMarketMatrix(MarketMatrix matrix, MatcherConfig config,
+                                          SimulationOptions options) {
+        return simulateMarketMatrix(matrix, config, options, null, null);
+    }
+
+    public SimResult simulateMarketMatrix(MarketMatrix matrix, MatcherConfig config,
+                                          SimulationOptions options, ProgressListener progress,
+                                          BooleanSupplier cancel) {
+        options = options == null ? SimulationOptions.DEFAULT : options;
+        if (!matrix.hasAnyEntry()) {
+            return emptyResult();
+        }
+        PortfolioRun run = new PortfolioRun(matrix, config, options);
+        int timeCount = matrix.timeCount();
+        for (int timeId = 0; timeId < timeCount; timeId++) {
+            String dateText = matrix.timestampLabel(timeId);
+            if (timeId % 20 == 0) {
+                if (cancel != null && cancel.getAsBoolean()) {
+                    break;
+                }
+                if (progress != null) {
+                    progress.onProgress(timeId + 1, timeCount, dateText,
+                            NumericCompat.pyRound(run.cash + run.marketValue(), 2));
+                }
+            }
+
+            Set<Integer> soldToday = new LinkedHashSet<>();
+            for (Position pos : run.positions.values()) {
+                pos.holdDays++;
+            }
+
+            // 风控退出（保护性离场，最高优先级；当日新建仓与 pending 持仓不受风控）
+            for (Integer assetId : new ArrayList<>(run.positions.keySet())) {
+                Position pos = run.positions.get(assetId);
+                if (pos == null || pos.pendingExitReason != null || pos.entryDate.equals(dateText)) {
+                    continue;
+                }
+                if (!matrix.tradable(timeId, assetId) || pos.entryPrice <= 0) {
+                    continue;
+                }
+                RiskExit risk = riskExit(matrix, config, -1, pos.entryPrice, pos.maxHigh, false,
+                        timeId, assetId);
+                if (risk != null) {
+                    run.trySell(timeId, assetId, risk.reason(), dateText, soldToday, risk.override());
+                    continue;
+                }
+                if (config.takeProfitPct() != null) {
+                    double takeProfit = pos.entryPrice * (1 + Math.abs(config.takeProfitPct()));
+                    double openPrice = matrix.open(timeId, assetId);
+                    double highPrice = matrix.high(timeId, assetId);
+                    if (Double.isFinite(openPrice) && openPrice >= takeProfit) {
+                        run.trySell(timeId, assetId, "take_profit", dateText, soldToday, openPrice);
+                    } else if (Double.isFinite(highPrice) && highPrice >= takeProfit) {
+                        run.trySell(timeId, assetId, "take_profit", dateText, soldToday, takeProfit);
+                    }
+                }
+            }
+
+            // 计划出场：pending_exit 续卖 > 卖点信号 > max_hold 到期 > 末日 end
+            for (Integer assetId : new ArrayList<>(run.positions.keySet())) {
+                Position pos = run.positions.get(assetId);
+                if (pos == null) {
+                    continue;
+                }
+                String reason = "";
+                String signalDate = dateText;
+                if (pos.pendingExitReason != null) {
+                    reason = pos.pendingExitReason;
+                    signalDate = pos.pendingExitSignalDate != null
+                            ? pos.pendingExitSignalDate : dateText;
+                } else if (matrix.exit(timeId, assetId)) {
+                    reason = "signal";
+                    signalDate = signalDate(matrix.exitSignalTime(timeId, assetId), dateText, matrix);
+                } else if (config.maxHoldDays() != null && pos.holdDays >= config.maxHoldDays()) {
+                    reason = "max_hold";
+                } else if (timeId == timeCount - 1) {
+                    reason = "end";
+                }
+                if (!reason.isEmpty()) {
+                    run.trySell(timeId, assetId, reason, signalDate, soldToday, null);
+                }
+            }
+
+            run.processEntries(timeId, soldToday);
+
+            // 峰值价推进（含当日新建仓）+ 最新收盘缓存
+            for (Map.Entry<Integer, Position> entry : run.positions.entrySet()) {
+                double highPrice = matrix.high(timeId, entry.getKey());
+                if (Double.isFinite(highPrice) && highPrice > entry.getValue().maxHigh) {
+                    entry.getValue().maxHigh = highPrice;
+                }
+            }
+            for (int assetId = 0; assetId < matrix.assetCount(); assetId++) {
+                double close = matrix.close(timeId, assetId);
+                if (Double.isFinite(close) && close > 0) {
+                    run.lastClose[assetId] = close;
+                }
+            }
+
+            double marketValue = run.marketValue();
+            double equity = run.cash + marketValue;
+            double peak = Math.max(run.peak, equity);
+            run.peak = peak;
+            double drawdown = peak > 0 ? (equity - peak) / peak : 0.0;
+            double exposure = equity > 0 ? marketValue / equity : 0.0;
+            double equityValue = NumericCompat.pyRound(equity, 2);
+            double exposureValue = NumericCompat.pyRound(exposure, 4);
+            run.equityValues.add(equityValue);
+            run.exposureValues.add(exposureValue);
+            if (options.includeCurves()) {
+                run.equityCurve.add(new SimResult.EquityPoint(dateText, equityValue,
+                        NumericCompat.pyRound(run.cash, 2), run.positions.size(), exposureValue));
+                run.drawdownCurve.add(new SimResult.DatedValue(dateText,
+                        NumericCompat.pyRound(drawdown, 4)));
+            }
+        }
+
+        SimStats stats = run.calcStats();
+        return new SimResult(
+                options.includeCurves() ? run.equityCurve : List.of(),
+                options.includeCurves() ? run.drawdownCurve : List.of(),
+                options.includeTrades() ? run.trades : List.of(),
+                options.includePerSymbolStats() ? calcPerSymbol(run.trades) : List.of(),
+                stats);
+    }
+
+    /** 账户级撮合运行态（TSP 闭包 cash/positions/trades/execution 的 Java 形态）。 */
+    private final class PortfolioRun {
+        private final MarketMatrix matrix;
+        private final MatcherConfig config;
+        private final SimulationOptions options;
+        private final double buyCostPct;
+        private final double sellCostPct;
+        private final int maxPositions;
+        private final double maxExposurePct;
+        private double cash;
+        private double peak;
+        private final Map<Integer, Position> positions = new LinkedHashMap<>();
+        private final double[] lastClose;
+        private final List<TradeRecord> trades = new ArrayList<>();
+        private final List<SimResult.EquityPoint> equityCurve = new ArrayList<>();
+        private final List<SimResult.DatedValue> drawdownCurve = new ArrayList<>();
+        private final List<Double> equityValues = new ArrayList<>();
+        private final List<Double> exposureValues = new ArrayList<>();
+        private final Map<String, Long> execution = portfolioExecutionStats();
+
+        private PortfolioRun(MarketMatrix matrix, MatcherConfig config, SimulationOptions options) {
+            this.matrix = matrix;
+            this.config = config;
+            this.options = options;
+            this.buyCostPct = config.buyCostPct();
+            this.sellCostPct = config.sellCostPct();
+            this.maxPositions = Math.max(config.maxPositions(), 0);
+            this.maxExposurePct = Math.min(Math.max(config.maxExposurePct(), 0.0), 1.0);
+            this.cash = config.initialCapital();
+            this.peak = config.initialCapital();
+            this.lastClose = new double[matrix.assetCount()];
+            Arrays.fill(lastClose, Double.NaN);
+        }
+
+        /** _market_value：最新收盘估值，缺价回落成本价（按仓位开立顺序累加）。 */
+        private double marketValue() {
+            double total = 0.0;
+            for (Map.Entry<Integer, Position> entry : positions.entrySet()) {
+                double mark = lastClose[entry.getKey()];
+                if (!validPrice(mark)) {
+                    mark = entry.getValue().entryPrice;
+                }
+                total += entry.getValue().shares * mark;
+            }
+            return total;
+        }
+
+        /** _process_entries：score 降序 + 槽位/敞口/现金三重闸 + 100 股整手 floor。 */
+        private void processEntries(int timeId, Set<Integer> soldToday) {
+            if (timeId >= matrix.timeCount() - 1 || maxPositions <= 0) {
+                return;
+            }
+            List<double[]> candidates = new ArrayList<>(); // {assetId, score}
+            for (int assetId = 0; assetId < matrix.assetCount(); assetId++) {
+                if (!matrix.entry(timeId, assetId)) {
+                    continue;
+                }
+                if (positions.containsKey(assetId)) {
+                    continue;
+                }
+                if (soldToday.contains(assetId)) {
+                    execution.merge("buy_same_day_reentry", 1L, Long::sum);
+                    continue;
+                }
+                String blocked = canBuy(matrix, config, timeId, assetId);
+                if (blocked != null) {
+                    execution.merge(blocked, 1L, Long::sum);
+                    continue;
+                }
+                double score = entryScore(matrix, timeId, assetId);
+                if (config.scoreMin() != null && score < config.scoreMin()) {
+                    execution.merge("buy_score_filter", 1L, Long::sum);
+                    continue;
+                }
+                if (config.scoreMax() != null && score > config.scoreMax()) {
+                    execution.merge("buy_score_filter", 1L, Long::sum);
+                    continue;
+                }
+                candidates.add(new double[] {assetId, score});
+            }
+            // Python list.sort 稳定：score 相同保持 asset 升序
+            candidates.sort((x, y) -> Double.compare(y[1], x[1]));
+            int slots = maxPositions - positions.size();
+            if (slots <= 0) {
+                execution.merge("buy_no_slot", (long) candidates.size(), Long::sum);
+                return;
+            }
+            if (candidates.isEmpty()) {
+                return;
+            }
+            List<double[]> selected = candidates.subList(0, Math.min(slots, candidates.size()));
+            double marketValueBefore = marketValue();
+            double equityBefore = cash + marketValueBefore;
+            double targetValue = equityBefore * maxExposurePct / maxPositions;
+            double exposureCapacity = equityBefore * maxExposurePct - marketValueBefore;
+            if (equityBefore <= 0 || exposureCapacity <= 0 || maxExposurePct <= 0) {
+                execution.merge("buy_exposure", (long) selected.size(), Long::sum);
+                return;
+            }
+            int n = selected.size();
+            double[] weights = new double[n];
+            Arrays.fill(weights, 1.0 / n);
+            if (config.positionSizing() == MatcherConfig.PositionSizing.SCORE_WEIGHT) {
+                double rawSum = 0.0;
+                for (double[] item : selected) {
+                    rawSum += Math.max(item[1], 0.0);
+                }
+                if (rawSum > 0) {
+                    for (int i = 0; i < n; i++) {
+                        weights[i] = Math.max(selected.get(i)[1], 0.0) / rawSum;
+                    }
+                }
+            }
+            double totalBudget = Math.min(Math.min(cash, exposureCapacity), targetValue * n);
+            for (int i = 0; i < n; i++) {
+                int assetId = (int) selected.get(i)[0];
+                double entryScore = selected.get(i)[1];
+                if (positions.size() >= maxPositions) {
+                    execution.merge("buy_no_slot", 1L, Long::sum);
+                    break;
+                }
+                double marketValue = marketValue();
+                double equity = cash + marketValue;
+                double capacity = equity * maxExposurePct - marketValue;
+                double allocation = Math.min(
+                        Math.min(Math.min(totalBudget * weights[i], targetValue), cash), capacity);
+                if (allocation <= 0) {
+                    execution.merge("buy_exposure", 1L, Long::sum);
+                    continue;
+                }
+                double entryPrice = entryPrice(matrix, config, timeId, assetId);
+                double shares = Math.floor(allocation / (entryPrice * (1 + buyCostPct)) / 100) * 100;
+                double entryValue = shares * entryPrice * (1 + buyCostPct);
+                if (shares <= 0) {
+                    execution.merge("buy_lot_size", 1L, Long::sum);
+                    continue;
+                }
+                if (entryValue > cash + 1e-6) {
+                    execution.merge("buy_cash", 1L, Long::sum);
+                    continue;
+                }
+                if (entryValue > capacity + 1e-6) {
+                    execution.merge("buy_exposure", 1L, Long::sum);
+                    continue;
+                }
+                cash -= entryValue;
+                Position pos = new Position();
+                pos.entryDate = matrix.timestampLabel(timeId);
+                pos.entrySignalDate = signalDate(
+                        matrix.entrySignalTime(timeId, assetId), pos.entryDate, matrix);
+                pos.entrySignalId = matrix.entrySignalId(matrix.entrySignalCode(timeId, assetId));
+                pos.entryPrice = entryPrice;
+                pos.entryValue = entryValue;
+                pos.shares = shares;
+                pos.lots = shares / 100;
+                pos.positionPct = equityBefore > 0 ? entryValue / equityBefore : 0.0;
+                pos.entryScore = entryScore;
+                pos.maxHigh = entryPrice;
+                pos.holdDays = 0;
+                pos.pendingExitReason = null;
+                pos.pendingExitSignalDate = null;
+                pos.pendingExitSignalId = null;
+                pos.blockedExitDays = 0;
+                positions.put(assetId, pos);
+            }
+        }
+
+        /** _mark_pending + _try_sell（portfolio）：受阻挂单（首阻记 pending_exit、逐日计 blocked）。 */
+        private boolean trySell(int timeId, int assetId, String reason, String signalDate,
+                                Set<Integer> soldToday, Double overridePrice) {
+            String blocked = canSell(matrix, config, timeId, assetId, overridePrice);
+            if (blocked != null) {
+                Position pos = positions.get(assetId);
+                if (pos.pendingExitReason == null) {
+                    pos.pendingExitReason = reason;
+                    pos.pendingExitSignalDate = signalDate;
+                    pos.pendingExitSignalId = "signal".equals(reason)
+                            ? matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)) : null;
+                    execution.merge("pending_exit", 1L, Long::sum);
+                }
+                pos.blockedExitDays++;
+                execution.merge(blocked, 1L, Long::sum);
+                return false;
+            }
+            sell(timeId, assetId, reason, signalDate, soldToday, overridePrice);
+            return true;
+        }
+
+        /** _sell（portfolio）：落账 + 记逐笔（exit 价 = 口径价或风控 override）。 */
+        private void sell(int timeId, int assetId, String reason, String signalDate,
+                          Set<Integer> soldToday, Double overridePrice) {
+            Position pos = positions.remove(assetId);
+            double exitPrice = overridePrice != null ? overridePrice
+                    : exitPrice(matrix, config, timeId, assetId);
+            double exitValue = pos.shares * exitPrice * (1 - sellCostPct);
+            cash += exitValue;
+            double pnlAmount = exitValue - pos.entryValue;
+            double pnlPct = pos.entryValue > 0 ? pnlAmount / pos.entryValue : 0.0;
+            soldToday.add(assetId);
+            trades.add(new TradeRecord(
+                    matrix.symbol(assetId), matrix.name(assetId),
+                    LocalDate.parse(pos.entryDate), LocalDate.parse(matrix.timestampLabel(timeId)),
+                    NumericCompat.pyRound(pos.entryPrice, 4), NumericCompat.pyRound(exitPrice, 4),
+                    NumericCompat.pyRound(pnlPct, 6), pos.holdDays, reason,
+                    NumericCompat.pyRound(pos.shares, 4), NumericCompat.pyRound(pos.lots, 2),
+                    NumericCompat.pyRound(pos.positionPct, 6),
+                    NumericCompat.pyRound(pos.entryValue, 2), NumericCompat.pyRound(exitValue, 2),
+                    NumericCompat.pyRound(pnlAmount, 2), NumericCompat.pyRound(pos.entryScore, 2),
+                    LocalDate.parse(pos.entrySignalDate), LocalDate.parse(signalDate),
+                    pos.blockedExitDays, pos.entrySignalId,
+                    "signal".equals(reason)
+                            ? (pos.pendingExitSignalId != null ? pos.pendingExitSignalId
+                            : matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)))
+                            : null));
+        }
+
+        /** _calc_portfolio_stats_from_values + execution/pending/shape 附带。 */
+        private SimStats calcStats() {
+            long pendingExitCount = 0;
+            for (Position pos : positions.values()) {
+                if (pos.pendingExitReason != null) {
+                    pendingExitCount++;
+                }
+            }
+            SimStats stats = calcPortfolioStatsFromValues(equityValues, exposureValues, trades,
+                    config.initialCapital(), options.includeMonteCarlo());
+            return SimStats.builder()
+                    .mode(stats.mode()).fullKind(stats.fullKind()).error(stats.error())
+                    .nCandidates(stats.nCandidates()).nTrades(stats.nTrades())
+                    .nDays(stats.nDays()).avgDailyCandidates(stats.avgDailyCandidates())
+                    .avgReturn(stats.avgReturn()).medianReturn(stats.medianReturn())
+                    .winRate(stats.winRate()).profitFactor(stats.profitFactor())
+                    .best(stats.best()).worst(stats.worst()).avgDuration(stats.avgDuration())
+                    .totalReturn(stats.totalReturn()).annualReturn(stats.annualReturn())
+                    .maxDrawdown(stats.maxDrawdown()).sharpe(stats.sharpe()).sortino(stats.sortino())
+                    .calmar(stats.calmar()).avgPnl(stats.avgPnl()).avgWin(stats.avgWin())
+                    .avgLoss(stats.avgLoss()).medianPnl(stats.medianPnl())
+                    .avgHoldingDays(stats.avgHoldingDays()).finalEquity(stats.finalEquity())
+                    .initialCapital(stats.initialCapital()).avgExposure(stats.avgExposure())
+                    .maxExposure(stats.maxExposure()).mcMaxdd(stats.mcMaxddP50(), stats.mcMaxddP95())
+                    .pendingExitPositions(pendingExitCount)
+                    .marketMatrixShape(List.of(matrix.timeCount(), matrix.assetCount()))
+                    .execution(execution)
+                    .build();
+        }
+    }
+
+    // ── 统计计算（移植 _calc_* / _per_trade_block / _sortino / _mc_*） ──
+
+    /** _calc_per_symbol：按 symbol 聚合，total_return 降序（稳定，同值保持首现序）。 */
+    public static List<SimResult.SymbolStats> calcPerSymbol(List<TradeRecord> trades) {
+        if (trades.isEmpty()) {
+            return List.of();
+        }
+        Map<String, double[]> bySymbol = new LinkedHashMap<>(); // {n, cum, best, worst, wins}
+        Map<String, List<Double>> pnlsBySymbol = new LinkedHashMap<>();
+        for (TradeRecord trade : trades) {
+            double[] agg = bySymbol.computeIfAbsent(trade.symbol(),
+                    k -> new double[] {0, 1.0, -999.0, 999.0, 0});
+            List<Double> list = pnlsBySymbol.computeIfAbsent(trade.symbol(), k -> new ArrayList<>());
+            agg[0]++;
+            list.add(trade.pnlPct());
+            agg[1] *= (1 + trade.pnlPct());
+            agg[2] = Math.max(agg[2], trade.pnlPct());
+            agg[3] = Math.min(agg[3], trade.pnlPct());
+            if (trade.pnlPct() > 0) {
+                agg[4]++;
+            }
+        }
+        List<SimResult.SymbolStats> result = new ArrayList<>();
+        for (Map.Entry<String, double[]> entry : bySymbol.entrySet()) {
+            double[] agg = entry.getValue();
+            result.add(new SimResult.SymbolStats(entry.getKey(), (long) agg[0],
+                    NumericCompat.pyRound(agg[1] - 1.0, 4),
+                    NumericCompat.pyRound(agg[0] > 0 ? agg[4] / agg[0] : 0.0, 4),
+                    NumericCompat.pyRound(agg[2], 4), NumericCompat.pyRound(agg[3], 4)));
+        }
+        result.sort((x, y) -> Double.compare(y.totalReturn(), x.totalReturn()));
+        return result;
+    }
+
+    /** _sortino_ratio：下行偏差年化；样本 &lt; 2 → 0.0，无下行波动 → null。 */
+    public static Double sortinoRatio(double[] returns) {
+        double[] finite = filterFinite(returns);
+        if (finite.length < 2) {
+            return 0.0;
+        }
+        double mean = NumericCompat.mean(finite);
+        double downsideSum = 0.0;
+        for (double v : finite) {
+            downsideSum += Math.min(v, 0.0) * Math.min(v, 0.0);
+        }
+        double downsideDev = Math.sqrt(downsideSum / finite.length);
+        if (downsideDev <= 0) {
+            return null;
+        }
+        return mean / downsideDev * SQRT_252;
+    }
+
+    /**
+     * _mc_drawdown_percentiles：逐笔收益自助重抽样（有放回）估计最大回撤分布。
+     * 固定种子 42、默认 1000 次；样本 &lt; 3 返回 {null, null}；大样本按 2M 单元
+     * 上限压降模拟次数。返回 {mc_maxdd_p50, mc_maxdd_p95}（p95 = 分布 5 分位），
+     * null 以 NaN 表示。
+     */
+    public static double[] mcDrawdownPercentiles(double[] pnlsIn, int nSims) {
+        double[] pnls = filterFinite(pnlsIn);
+        for (int i = 0; i < pnls.length; i++) {
+            // 单笔 pnl ≤ -100% 会让 cumprod 符号翻转，兜底 clip（TSP 同款防御）
+            pnls[i] = Math.max(pnls[i], -0.9999);
+        }
+        int n = pnls.length;
+        if (n < 3) {
+            return new double[] {Double.NaN, Double.NaN};
+        }
+        int effSims = Math.min(nSims, Math.max(200, MONTE_CARLO_CELL_BUDGET / n));
+        NumpyPcg64 rng = NumpyPcg64.fromSeed(MONTE_CARLO_SEED);
+        long[] indices = rng.integers(0, n, effSims * n);
+        double[] maxdds = new double[effSims];
+        for (int s = 0; s < effSims; s++) {
+            double equity = 1.0;
+            double peak = 0.0;
+            double minDd = 0.0;
+            for (int j = 0; j < n; j++) {
+                equity *= 1.0 + pnls[(int) indices[s * n + j]];
+                // np.maximum.accumulate 峰值自首样本起（不含 1.0 锚点）
+                if (j == 0 || equity > peak) {
+                    peak = equity;
+                }
+                double dd = (equity - peak) / peak;
+                if (dd < minDd) {
+                    minDd = dd;
+                }
+            }
+            maxdds[s] = minDd;
+        }
+        return new double[] {
+                NumericCompat.pyRound(NumericCompat.percentile(maxdds, 50), 4),
+                NumericCompat.pyRound(NumericCompat.percentile(maxdds, 5), 4)};
+    }
+
+    /** _per_trade_block：best/worst/median_pnl/avg_holding_days（无成交全 0）。 */
+    private static double[] perTradeBlock(double[] pnls, double[] durations) {
+        double[] finitePnls = filterFinite(pnls);
+        double[] finiteDurations = filterFinite(durations);
+        if (finitePnls.length == 0) {
+            return new double[] {0.0, 0.0, 0.0, 0.0};
+        }
+        return new double[] {
+                NumericCompat.pyRound(max(finitePnls), 4),
+                NumericCompat.pyRound(min(finitePnls), 4),
+                NumericCompat.pyRound(NumericCompat.median(finitePnls), 4),
+                finiteDurations.length > 0
+                        ? NumericCompat.pyRound(NumericCompat.mean(finiteDurations), 1) : 0.0};
+    }
+
+    /** _calc_stats（legacy panel 路径统计口径；本票保留供口径完整性 + 单元锁定）。 */
+    public static SimStats calcStats(List<TradeRecord> trades, double initialCapital,
+                                     LocalDate start, LocalDate end, boolean includeMonteCarlo) {
+        if (trades.isEmpty()) {
+            return SimStats.builder().totalReturn(0.0).nTrades(0L).build();
+        }
+        double[] pnls = new double[trades.size()];
+        double[] durations = new double[trades.size()];
+        for (int i = 0; i < trades.size(); i++) {
+            pnls[i] = trades.get(i).pnlPct();
+            durations[i] = trades.get(i).duration();
+        }
+        double cumulative = 1.0;
+        for (double p : pnls) {
+            cumulative *= (1 + p);
+        }
+        double totalReturn = cumulative - 1.0;
+        long nDays = Math.max(ChronoUnit.DAYS.between(start, end), 1);
+        double years = nDays / 365.25;
+        double annualReturn = totalReturn > -1.0 && years > 0
+                ? Math.pow(1 + totalReturn, 1 / years) - 1 : totalReturn;
+        double winRate = countAbove(pnls, 0.0) / (double) pnls.length;
+        double avgWin = meanAbove(pnls, 0.0);
+        double avgLoss = Math.abs(meanBelowOrEqual(pnls, 0.0));
+        double profitFactorRaw = avgLoss > 0 ? avgWin / avgLoss
+                : (avgWin > 0 ? Double.POSITIVE_INFINITY : 0.0);
+        double equity = initialCapital;
+        double peak = initialCapital;
+        double maxDd = 0.0;
+        for (double p : pnls) {
+            equity *= (1 + p);
+            peak = Math.max(peak, equity);
+            maxDd = Math.min(maxDd, (equity - peak) / peak);
+        }
+        double std = NumericCompat.std(pnls);
+        double sharpe = std > 0 ? NumericCompat.mean(pnls) / std * SQRT_252 : 0.0;
+        Double sortino = sortinoRatio(pnls);
+        double calmar = Math.abs(maxDd) > 0.001 ? annualReturn / Math.abs(maxDd) : 0.0;
+        double[] block = perTradeBlock(pnls, durations);
+        Double mcP50 = null;
+        Double mcP95 = null;
+        if (includeMonteCarlo) {
+            double[] mc = mcDrawdownPercentiles(pnls, MONTE_CARLO_SIMS);
+            mcP50 = nanToNull(mc[0]);
+            mcP95 = nanToNull(mc[1]);
+        }
+        return SimStats.builder()
+                .nTrades((long) trades.size())
+                .winRate(NumericCompat.pyRound(winRate, 4))
+                .profitFactor(Double.isFinite(profitFactorRaw)
+                        ? NumericCompat.pyRound(profitFactorRaw, 2) : null)
+                .best(block[0]).worst(block[1])
+                .totalReturn(NumericCompat.pyRound(totalReturn, 4))
+                .annualReturn(NumericCompat.pyRound(annualReturn, 4))
+                .maxDrawdown(NumericCompat.pyRound(maxDd, 4))
+                .sharpe(NumericCompat.pyRound(sharpe, 2))
+                .sortino(sortino == null ? null : NumericCompat.pyRound(sortino, 2))
+                .calmar(NumericCompat.pyRound(calmar, 2))
+                .avgPnl(NumericCompat.pyRound(NumericCompat.mean(pnls), 4))
+                .avgWin(NumericCompat.pyRound(avgWin, 4))
+                .avgLoss(NumericCompat.pyRound(avgLoss, 4))
+                .medianPnl(block[2]).avgHoldingDays(block[3])
+                .mcMaxdd(mcP50, mcP95)
+                .build();
+    }
+
+    /** _calc_portfolio_stats_from_values：账户级统计（净值曲线推算）。 */
+    private SimStats calcPortfolioStatsFromValues(List<Double> equityValuesIn,
+                                                  List<Double> exposureValuesIn,
+                                                  List<TradeRecord> trades, double initialCapital,
+                                                  boolean includeMonteCarlo) {
+        if (equityValuesIn.isEmpty()) {
+            return SimStats.builder().totalReturn(0.0).nTrades(0L).build();
+        }
+        double[] values = toArray(equityValuesIn);
+        double[] exposures = toArray(exposureValuesIn);
+        double finalEquity = values[values.length - 1];
+        double totalReturn = initialCapital > 0 ? finalEquity / initialCapital - 1 : 0.0;
+        double[] daily = new double[values.length - 1];
+        for (int i = 1; i < values.length; i++) {
+            daily[i - 1] = values[i] / values[i - 1] - 1;
+        }
+        double annualReturn = totalReturn > -1
+                ? Math.pow(1 + totalReturn, 252.0 / Math.max(values.length, 1)) - 1 : totalReturn;
+        double runningPeak = values[0];
+        double maxDrawdown = 0.0;
+        for (double v : values) {
+            runningPeak = Math.max(runningPeak, v);
+            maxDrawdown = Math.min(maxDrawdown, v / runningPeak - 1);
+        }
+        double std = NumericCompat.std(daily);
+        double sharpe = daily.length > 0 && std > 0
+                ? NumericCompat.mean(daily) / std * SQRT_252 : 0.0;
+        Double sortino = sortinoRatio(daily);
+        double[] pnls = new double[trades.size()];
+        double[] durations = new double[trades.size()];
+        for (int i = 0; i < trades.size(); i++) {
+            pnls[i] = trades.get(i).pnlPct();
+            durations[i] = trades.get(i).duration();
+        }
+        double avgWin = meanAbove(pnls, 0.0);
+        double avgLoss = Math.abs(meanBelowOrEqual(pnls, 0.0));
+        double[] block = perTradeBlock(pnls, durations);
+        Double mcP50 = null;
+        Double mcP95 = null;
+        if (includeMonteCarlo) {
+            double[] mc = mcDrawdownPercentiles(pnls, MONTE_CARLO_SIMS);
+            mcP50 = nanToNull(mc[0]);
+            mcP95 = nanToNull(mc[1]);
+        }
+        return SimStats.builder()
+                .nTrades((long) trades.size())
+                .winRate(NumericCompat.pyRound(
+                        pnls.length > 0 ? countAbove(pnls, 0.0) / (double) pnls.length : 0.0, 4))
+                .profitFactor(avgLoss > 0 ? NumericCompat.pyRound(avgWin / avgLoss, 2) : null)
+                .best(block[0]).worst(block[1])
+                .totalReturn(NumericCompat.pyRound(totalReturn, 4))
+                .annualReturn(NumericCompat.pyRound(annualReturn, 4))
+                .maxDrawdown(NumericCompat.pyRound(maxDrawdown, 4))
+                .sharpe(NumericCompat.pyRound(sharpe, 2))
+                .sortino(sortino == null ? null : NumericCompat.pyRound(sortino, 2))
+                .calmar(Math.abs(maxDrawdown) > 0.001
+                        ? NumericCompat.pyRound(annualReturn / Math.abs(maxDrawdown), 2) : 0.0)
+                .avgPnl(NumericCompat.pyRound(pnls.length > 0 ? NumericCompat.mean(pnls) : 0.0, 4))
+                .avgWin(NumericCompat.pyRound(avgWin, 4))
+                .avgLoss(NumericCompat.pyRound(avgLoss, 4))
+                .medianPnl(block[2]).avgHoldingDays(block[3])
+                .finalEquity(NumericCompat.pyRound(finalEquity, 2))
+                .initialCapital(NumericCompat.pyRound(initialCapital, 2))
+                .avgExposure(NumericCompat.pyRound(
+                        exposures.length > 0 ? NumericCompat.mean(exposures) : 0.0, 4))
+                .maxExposure(NumericCompat.pyRound(exposures.length > 0 ? max(exposures) : 0.0, 4))
+                .mcMaxdd(mcP50, mcP95)
+                .build();
+    }
+
+    // ── 撮合共用谓词 ──────────────────────────────────────────────────
+
+    /** _matrix_entry_score：信号源行的 score（无信号源记 0）。 */
+    private static double entryScore(MarketMatrix matrix, int timeId, int assetId) {
+        int sourceTime = matrix.entrySignalTime(timeId, assetId);
+        return sourceTime < 0 ? 0.0 : matrix.score(sourceTime, assetId);
+    }
+
+    private static double entryPrice(MarketMatrix matrix, MatcherConfig config, int timeId, int assetId) {
+        return config.entryFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1
+                ? matrix.open(timeId, assetId) : matrix.close(timeId, assetId);
+    }
+
+    private static double exitPrice(MarketMatrix matrix, MatcherConfig config, int timeId, int assetId) {
+        return config.exitFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1
+                ? matrix.open(timeId, assetId) : matrix.close(timeId, assetId);
+    }
+
+    private static boolean validPrice(double value) {
+        return Double.isFinite(value) && value > 0;
+    }
+
+    /** 一字板：锁标志 + OHLC 四价一致（容差 max(|close|×1e-4, 0.01 元)）。 */
+    private static boolean onePriceLimit(MarketMatrix matrix, int timeId, int assetId, boolean up) {
+        if (!matrix.tradable(timeId, assetId)) {
+            return false;
+        }
+        double open = matrix.open(timeId, assetId);
+        double high = matrix.high(timeId, assetId);
+        double low = matrix.low(timeId, assetId);
+        double close = matrix.close(timeId, assetId);
+        if (!(validPrice(open) && validPrice(high) && validPrice(low) && validPrice(close))) {
+            return false;
+        }
+        double max = Math.max(Math.max(open, high), Math.max(low, close));
+        double min = Math.min(Math.min(open, high), Math.min(low, close));
+        boolean same = max - min <= Math.max(Math.abs(close) * 1e-4, 0.01);
+        boolean locked = up ? matrix.limitUpLocked(timeId, assetId)
+                : matrix.limitDownLocked(timeId, assetId);
+        return locked && same;
+    }
+
+    /** _can_buy：停牌拒单 → 无效价 → 一字涨停禁买；可买返回 null，否则返回拒绝计数键。 */
+    private static String canBuy(MarketMatrix matrix, MatcherConfig config, int timeId, int assetId) {
+        if (!matrix.tradable(timeId, assetId)) {
+            return "buy_suspended";
+        }
+        if (!validPrice(entryPrice(matrix, config, timeId, assetId))) {
+            return "buy_invalid_price";
+        }
+        if (onePriceLimit(matrix, timeId, assetId, true)) {
+            return "buy_limit_up";
+        }
+        return null;
+    }
+
+    /** _can_sell：停牌拒单 → 无效价 → 一字跌停禁卖。 */
+    private static String canSell(MarketMatrix matrix, MatcherConfig config, int timeId, int assetId,
+                                  Double overridePrice) {
+        if (!matrix.tradable(timeId, assetId)) {
+            return "sell_suspended";
+        }
+        double price = overridePrice != null ? overridePrice
+                : exitPrice(matrix, config, timeId, assetId);
+        if (!validPrice(price)) {
+            return "sell_invalid_price";
+        }
+        if (onePriceLimit(matrix, timeId, assetId, false)) {
+            return "sell_limit_down";
+        }
+        return null;
+    }
+
+    private record RiskExit(String reason, Double override) {
+    }
+
+    /**
+     * _risk_exit：止损/移动止损/移动止盈取最高风控线，open 穿线按 open 成交、
+     * 盘中穿线按线价成交；固定止盈 open/高点触线成交。
+     * entryTime ≥ 0 且等于当日 → 跳过（independent 用）；hasPendingExit → 跳过。
+     */
+    private static RiskExit riskExit(MarketMatrix matrix, MatcherConfig config, int entryTime,
+                                     double entryPrice, double peakPrice, boolean hasPendingExit,
+                                     int timeId, int assetId) {
+        if (hasPendingExit || entryTime == timeId) {
+            return null;
+        }
+        double openPrice = matrix.open(timeId, assetId);
+        double lowPrice = matrix.low(timeId, assetId);
+        double highPrice = matrix.high(timeId, assetId);
+        List<double[]> lines = new ArrayList<>(); // {linePrice, reasonIndex}
+        if (config.stopLossPct() != null) {
+            lines.add(new double[] {entryPrice * (1 - Math.abs(config.stopLossPct())), 0.0});
+        }
+        if (config.trailingStopPct() != null) {
+            lines.add(new double[] {peakPrice * (1 - Math.abs(config.trailingStopPct())), 1.0});
+        }
+        Double activate = config.trailingTakeProfitActivatePct();
+        Double drawdown = config.trailingTakeProfitDrawdownPct();
+        if (activate != null && drawdown != null && peakPrice > entryPrice
+                && peakPrice / entryPrice - 1 >= Math.abs(activate)) {
+            lines.add(new double[] {peakPrice * (1 - Math.abs(drawdown)), 2.0});
+        }
+        List<double[]> validLines = new ArrayList<>();
+        for (double[] line : lines) {
+            // _valid_price：finite 且 > 0（线价 ≤ 0 的配置被剔除，engine.py:953）
+            if (Double.isFinite(line[0]) && line[0] > 0) {
+                validLines.add(line);
+            }
+        }
+        if (!validLines.isEmpty()) {
+            // Python max(key=line)：并列取先出现者（stop_loss > trailing_stop > trailing_tp）
+            double[] top = validLines.get(0);
+            for (double[] line : validLines) {
+                if (line[0] > top[0]) {
+                    top = line;
+                }
+            }
+            String reason = top[1] == 0.0 ? "stop_loss"
+                    : top[1] == 1.0 ? "trailing_stop" : "trailing_take_profit";
+            double stopPrice = top[0];
+            if (Double.isFinite(openPrice) && openPrice <= stopPrice) {
+                return new RiskExit(reason, openPrice);
+            }
+            if (Double.isFinite(lowPrice) && lowPrice <= stopPrice) {
+                return new RiskExit(reason, stopPrice);
+            }
+        }
+        if (config.takeProfitPct() != null) {
+            double takeProfit = entryPrice * (1 + Math.abs(config.takeProfitPct()));
+            if (Double.isFinite(openPrice) && openPrice >= takeProfit) {
+                return new RiskExit("take_profit", openPrice);
+            }
+            if (Double.isFinite(highPrice) && highPrice >= takeProfit) {
+                return new RiskExit("take_profit", takeProfit);
+            }
+        }
+        return null;
+    }
+
+    /** 信号日期：signal_time ≥ 0 取信号源行日期，否则回落当日（_signal_date）。 */
+    private static String signalDate(int signalTime, String fallback, MarketMatrix matrix) {
+        return signalTime >= 0 ? matrix.timestampLabel(signalTime) : fallback;
+    }
+
+    /** 收益分布直方图（-20%~+20% 共 20 格，np.histogram 均匀分箱含边缘修正）。 */
+    private static List<SimStats.ReturnBin> returnDistribution(double[] pnls) {
+        double lo = -0.20;
+        double hi = 0.20;
+        int nbins = 20;
+        double step = (hi - lo) / nbins;
+        double[] bins = new double[nbins + 1];
+        for (int i = 0; i < nbins; i++) {
+            bins[i] = lo + step * i;
+        }
+        bins[nbins] = hi;
+        int[] counts = new int[nbins];
+        double norm = nbins / (hi - lo);
+        for (double v : pnls) {
+            double clipped = Math.min(Math.max(v, lo), hi);
+            if (!(clipped >= lo && clipped <= hi)) {
+                continue;
+            }
+            int idx = (int) ((clipped - lo) * norm);
+            if (idx == nbins) {
+                idx -= 1;
+            }
+            if (clipped < bins[idx]) {
+                idx -= 1;
+            }
+            if (clipped >= bins[idx + 1] && idx != nbins - 1) {
+                idx += 1;
+            }
+            counts[idx]++;
+        }
+        List<SimStats.ReturnBin> out = new ArrayList<>();
+        for (int i = 0; i < nbins; i++) {
+            String range = String.format("%+.0f~%+.0f%%", bins[i] * 100, bins[i + 1] * 100);
+            out.add(new SimStats.ReturnBin(range, counts[i],
+                    NumericCompat.pyRound(counts[i] / (double) pnls.length, 4)));
+        }
+        return out;
+    }
+
+    // ── 小工具 ────────────────────────────────────────────────────────
+
+    private static double[] toArray(List<Double> values) {
+        double[] out = new double[values.size()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = values.get(i);
+        }
+        return out;
+    }
+
+    private static double[] filterFinite(double[] values) {
+        int n = 0;
+        double[] out = new double[values.length];
+        for (double v : values) {
+            if (Double.isFinite(v)) {
+                out[n++] = v;
+            }
+        }
+        return n == values.length ? out : Arrays.copyOf(out, n);
+    }
+
+    private static double max(double[] values) {
+        double max = values[0];
+        for (double v : values) {
+            max = Math.max(max, v);
+        }
+        return max;
+    }
+
+    private static double min(double[] values) {
+        double min = values[0];
+        for (double v : values) {
+            min = Math.min(min, v);
+        }
+        return min;
+    }
+
+    private static long countAbove(double[] values, double threshold) {
+        long count = 0;
+        for (double v : values) {
+            if (v > threshold) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static double meanAbove(double[] values, double threshold) {
+        double sum = 0.0;
+        long count = 0;
+        for (double v : values) {
+            if (v > threshold) {
+                sum += v;
+                count++;
+            }
+        }
+        return count > 0 ? sum / count : 0.0;
+    }
+
+    private static double meanBelowOrEqual(double[] values, double threshold) {
+        double sum = 0.0;
+        long count = 0;
+        for (double v : values) {
+            if (v <= threshold) {
+                sum += v;
+                count++;
+            }
+        }
+        return count > 0 ? sum / count : 0.0;
+    }
+
+    private static Double nanToNull(double value) {
+        return Double.isNaN(value) ? null : value;
+    }
+
+    private static Map<String, Long> independentExecutionStats(long buyNoNextBar) {
+        Map<String, Long> execution = new LinkedHashMap<>();
+        execution.put("buy_invalid_price", 0L);
+        execution.put("buy_suspended", 0L);
+        execution.put("buy_limit_up", 0L);
+        execution.put("buy_score_filter", 0L);
+        execution.put("buy_no_next_bar", buyNoNextBar);
+        execution.put("sell_invalid_price", 0L);
+        execution.put("sell_suspended", 0L);
+        execution.put("sell_limit_down", 0L);
+        execution.put("sell_no_future", 0L);
+        execution.put("pending_exit", 0L);
+        return execution;
+    }
+
+    private static Map<String, Long> portfolioExecutionStats() {
+        Map<String, Long> execution = new LinkedHashMap<>();
+        execution.put("buy_invalid_price", 0L);
+        execution.put("buy_suspended", 0L);
+        execution.put("buy_limit_up", 0L);
+        execution.put("buy_no_slot", 0L);
+        execution.put("buy_cash", 0L);
+        execution.put("buy_lot_size", 0L);
+        execution.put("buy_same_day_reentry", 0L);
+        execution.put("buy_exposure", 0L);
+        execution.put("buy_score_filter", 0L);
+        execution.put("sell_invalid_price", 0L);
+        execution.put("sell_suspended", 0L);
+        execution.put("sell_limit_down", 0L);
+        execution.put("pending_exit", 0L);
+        return execution;
+    }
+
+    private static SimResult emptyResult() {
+        return new SimResult(List.of(), List.of(), List.of(), List.of(),
+                SimStats.builder().error("no data or no signals").build());
+    }
+
+    /** 持仓状态（portfolio 路径可变内部态）。 */
+    private static final class Position {
+        String entryDate;
+        String entrySignalDate;
+        String entrySignalId;
+        double entryPrice;
+        double entryValue;
+        double shares;
+        double lots;
+        double positionPct;
+        double entryScore;
+        double maxHigh;
+        int holdDays;
+        String pendingExitReason;
+        String pendingExitSignalDate;
+        String pendingExitSignalId;
+        int blockedExitDays;
+    }
+
+    /** 独立候选持仓状态（independent 路径可变内部态）。 */
+    private static final class IndependentPosition {
+        int entryTime;
+        String entryDate;
+        String entrySignalDate;
+        String entrySignalId;
+        double entryPrice;
+        double entryScore;
+        int holdDays;
+        double maxHigh;
+        String pendingExitReason;
+        String pendingExitSignalDate;
+        String pendingExitSignalId;
+        int blockedExitDays;
+    }
+}

@@ -28,6 +28,8 @@
     python scripts/testfix/generate-fixtures.py [--tsp-data DIR]     # 全量再生成
     python scripts/testfix/generate-fixtures.py --indicators-only    # 只（重）算指标期望，
                                                                      # 不动票01 既有切片
+    python scripts/testfix/generate-fixtures.py --backtest-only     # 只（重）算回测 golden 期望
+                                                                     # （M4 票01，合成面板驱动 TSP 引擎）
 
 依赖：pyarrow + polars + pydantic-settings（vendored pipeline 的依赖链；
 生成步骤是显式动作，CI 不执行 Python，只跑已入库 fixture 的 Java 比对）。
@@ -540,8 +542,14 @@ def main() -> int:
     ap.add_argument("--signals-only", action="store_true",
                     help="只（重）算 expected/strategies 策略信号期望：输入读已入库 fixtures，"
                          "不动既有切片/指标期望（需 polars 环境，票06）")
+    ap.add_argument("--backtest-only", action="store_true",
+                    help="只（重）算 backtest/ 回测 golden 期望：合成面板 + 驱动 vendored TSP "
+                         "回测引擎两条 matrix-native 路径产 expected（需 polars/numpy/pyarrow/duckdb 环境，M4 票01）")
     args = ap.parse_args()
 
+    if args.backtest_only:
+        from generate_backtest_fixtures import run as run_backtest
+        return run_backtest()
     if args.signals_only:
         return regenerate_signals_only()
     if args.indicators_only:

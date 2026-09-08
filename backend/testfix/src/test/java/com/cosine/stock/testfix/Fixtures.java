@@ -199,7 +199,8 @@ final class Fixtures {
         return byStrategy;
     }
 
-    private static List<GenericRecord> readAll(Path file) {
+    /** generic 读取（BacktestFixtures 复用同一 avro generic 读取路径）。 */
+    static List<GenericRecord> readAll(Path file) {
         List<GenericRecord> records = new ArrayList<>();
         try (org.apache.parquet.hadoop.ParquetReader<GenericRecord> reader = AvroParquetReader
                 .<GenericRecord>builder(new org.apache.parquet.io.LocalInputFile(file))

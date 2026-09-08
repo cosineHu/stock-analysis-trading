@@ -2789,5 +2789,36 @@
       },
       "directions": {}
     }
+  },
+  "expected_backtest": {
+    "rows": {
+      "panel": 2495,
+      "raw_candidates": 281
+    },
+    "cases": {
+      "p_close_t": {
+        "path": "portfolio",
+        "trades": 123,
+        "curve_points": 250
+      },
+      "p_open_t1": {
+        "path": "portfolio",
+        "trades": 94,
+        "curve_points": 250
+      },
+      "i_close_t": {
+        "path": "independent",
+        "trades": 198,
+        "curve_points": 136
+      },
+      "i_open_t1": {
+        "path": "independent",
+        "trades": 276,
+        "curve_points": 165
+      }
+    },
+    "engine": "vendored engine.py 两条 matrix-native 路径（simulate_independent_market_matrix / simulate_market_matrix），build_market_matrix 面板入口，statistics_ms/market_matrix_bytes 剔除",
+    "scenarios": "涨停一字禁买（含锁标志在但四价不一致对照）/跌停一字禁卖挂 pending_exit 次日续卖/停牌拒单（零量四价同价 + 缺行情行）/当日卖出禁当日回买/open_t+1 vs close_t/费用滑点（fees_pct 回退与 commission+stamp 拆分）/风控退出/max_hold/槽位敞口现金三重闸/score_weight",
+    "generator": "scripts/testfix/generate_backtest_fixtures.py（--backtest-only）"
   }
 }

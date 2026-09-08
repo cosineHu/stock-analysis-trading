@@ -35,6 +35,20 @@
 turnover_rate（依赖当时流通股本）、其余指标族（macd/rsi/boll/kdj/atr/…）与
 26 个 builtin 策略信号随 M2 后续票落地对拍。
 
+- `BacktestGoldenTest`（M4 票01）：domain `backtest` 纯 Java 撮合引擎对拍 vendored
+  TSP engine.py **两条 matrix-native 生产路径**（independent=mode full /
+  portfolio=mode position）。fixture 为合成面板 `backtest/panel`（10 标的 × 250 交易日，
+  构造涨停一字禁买（含锁标志在但四价不一致对照）、跌停一字禁卖挂 pending_exit 次日
+  续卖、停牌拒单（零量四价同价 + 缺行情行）、当日卖出禁当日回买、open_t+1 vs close_t、
+  费用/滑点（fees_pct 回退与 commission+stamp 拆分）、风控退出、max_hold、
+  槽位/敞口/现金三重闸、score_weight），由
+  `generate-fixtures.py --backtest-only`（generate_backtest_fixtures.py）驱动 vendored
+  引擎真跑产 expected（`backtest/expected/<case>/`，4 案例）。对齐 = trades 逐笔 +
+  净值/回撤曲线 + per-symbol + stats 扁平化逐值（statistics_ms/market_matrix_bytes 剔除）；
+  蒙卡 p50/p95 逐值对拍依赖 domain `NumpyPcg64`（numpy PCG64 随机流逐位复刻，
+  固定种子 42，参考序列锁定于 NumpyPcg64Test）。运行需本机 Python 依赖 duckdb
+  （engine.py import 链经 tickflow.repository 拉入；仅生成期需要，CI 不跑 Python）。
+
 ## fixture 再生成（显式动作）
 
 ```bash

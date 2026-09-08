@@ -1,0 +1,205 @@
+package com.cosine.stock.domain.backtest;
+
+/**
+ * 撮合配置（移植 TSP engine.py {@code MatcherConfig} dataclass，字段/默认值一一对应）。
+ *
+ * <p>成交口径（CONTEXT.md T+1 成交口径）：{@code close_t}=信号当日收盘、
+ * {@code open_t+1}=信号右移一日次日开盘；matching 为向后兼容入口——仅传 matching 时
+ * entry/exit 都取同值，显式传 entryFill/exitFill 时以二者为准（允许建仓/清仓口径不同）。
+ *
+ * <p>费用口径：买入腿 = 佣金 + 滑点；卖出腿 = 佣金 + 印花税 + 滑点；
+ * commission 未显式给出时回退 fees_pct 作为双边佣金（无印花税，向后兼容）；
+ * 滑点默认 5bps。
+ *
+ * <p>裁量：TSP 的 {@code exit_fill="signal_next_minute"}（分钟K精确成交）属 M4
+ * out-of-scope（spec「分钟级：minute_fill 不移植」），本类不建模该口径。
+ */
+public record MatcherConfig(
+        FillPolicy matching,
+        FillPolicy entryFill,
+        FillPolicy exitFill,
+        double feesPct,
+        Double commissionPct,
+        Double stampTaxPct,
+        double slippageBps,
+        Double stopLossPct,
+        Double takeProfitPct,
+        Double trailingStopPct,
+        Double trailingTakeProfitActivatePct,
+        Double trailingTakeProfitDrawdownPct,
+        Integer maxHoldDays,
+        int maxPositions,
+        double maxExposurePct,
+        Double scoreMin,
+        Double scoreMax,
+        double initialCapital,
+        PositionSizing positionSizing) {
+
+    /** 成交口径（TSP Literal["close_t", "open_t+1"]；signal_next_minute 不移植）。 */
+    public enum FillPolicy {
+        /** 信号当日收盘成交。 */
+        CLOSE_T,
+        /** 信号右移一日、次日开盘成交。 */
+        OPEN_T_PLUS_1
+    }
+
+    /** 仓位分配（TSP Literal["equal", "score_weight"]）。 */
+    public enum PositionSizing {
+        /** 等权：当日入选候选均分预算。 */
+        EQUAL,
+        /** 按 score 归一化加权（score ≤ 0 的候选权重取 0，全 0 时回退等权）。 */
+        SCORE_WEIGHT
+    }
+
+    /** TSP dataclass 同款默认值。 */
+    public static MatcherConfig defaults() {
+        return builder().build();
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /** 佣金生效值：显式 commission_pct 优先，否则回退 fees_pct（双边佣金）。 */
+    public double commissionPctResolved() {
+        return commissionPct != null ? commissionPct : feesPct;
+    }
+
+    /** 买入腿成本：佣金 + 滑点。 */
+    public double buyCostPct() {
+        return commissionPctResolved() + slippageBps / 10000.0;
+    }
+
+    /** 卖出腿成本：佣金 + 印花税（未设为 0）+ 滑点。 */
+    public double sellCostPct() {
+        return commissionPctResolved() + (stampTaxPct != null ? stampTaxPct : 0.0) + slippageBps / 10000.0;
+    }
+
+    /** 可变参构建器：未给字段取 TSP dataclass 默认；entryFill/exitFill 未给时回退 matching。 */
+    public static final class Builder {
+        private FillPolicy matching = FillPolicy.CLOSE_T;
+        private FillPolicy entryFill;
+        private FillPolicy exitFill;
+        private double feesPct = 0.0002;
+        private Double commissionPct;
+        private Double stampTaxPct;
+        private double slippageBps = 5.0;
+        private Double stopLossPct;
+        private Double takeProfitPct;
+        private Double trailingStopPct;
+        private Double trailingTakeProfitActivatePct;
+        private Double trailingTakeProfitDrawdownPct;
+        private Integer maxHoldDays;
+        private int maxPositions = 10;
+        private double maxExposurePct = 1.0;
+        private Double scoreMin;
+        private Double scoreMax;
+        private double initialCapital = 1_000_000.0;
+        private PositionSizing positionSizing = PositionSizing.EQUAL;
+
+        private Builder() {
+        }
+
+        /** 向后兼容入口：同时设定 entry/exit 口径。 */
+        public Builder matching(FillPolicy matching) {
+            this.matching = matching;
+            return this;
+        }
+
+        public Builder entryFill(FillPolicy entryFill) {
+            this.entryFill = entryFill;
+            return this;
+        }
+
+        public Builder exitFill(FillPolicy exitFill) {
+            this.exitFill = exitFill;
+            return this;
+        }
+
+        public Builder feesPct(double feesPct) {
+            this.feesPct = feesPct;
+            return this;
+        }
+
+        public Builder commissionPct(Double commissionPct) {
+            this.commissionPct = commissionPct;
+            return this;
+        }
+
+        public Builder stampTaxPct(Double stampTaxPct) {
+            this.stampTaxPct = stampTaxPct;
+            return this;
+        }
+
+        public Builder slippageBps(double slippageBps) {
+            this.slippageBps = slippageBps;
+            return this;
+        }
+
+        public Builder stopLossPct(Double stopLossPct) {
+            this.stopLossPct = stopLossPct;
+            return this;
+        }
+
+        public Builder takeProfitPct(Double takeProfitPct) {
+            this.takeProfitPct = takeProfitPct;
+            return this;
+        }
+
+        public Builder trailingStopPct(Double trailingStopPct) {
+            this.trailingStopPct = trailingStopPct;
+            return this;
+        }
+
+        public Builder trailingTakeProfit(Double activatePct, Double drawdownPct) {
+            this.trailingTakeProfitActivatePct = activatePct;
+            this.trailingTakeProfitDrawdownPct = drawdownPct;
+            return this;
+        }
+
+        public Builder maxHoldDays(Integer maxHoldDays) {
+            this.maxHoldDays = maxHoldDays;
+            return this;
+        }
+
+        public Builder maxPositions(int maxPositions) {
+            this.maxPositions = maxPositions;
+            return this;
+        }
+
+        public Builder maxExposurePct(double maxExposurePct) {
+            this.maxExposurePct = maxExposurePct;
+            return this;
+        }
+
+        public Builder scoreMin(Double scoreMin) {
+            this.scoreMin = scoreMin;
+            return this;
+        }
+
+        public Builder scoreMax(Double scoreMax) {
+            this.scoreMax = scoreMax;
+            return this;
+        }
+
+        public Builder initialCapital(double initialCapital) {
+            this.initialCapital = initialCapital;
+            return this;
+        }
+
+        public Builder positionSizing(PositionSizing positionSizing) {
+            this.positionSizing = positionSizing;
+            return this;
+        }
+
+        public MatcherConfig build() {
+            FillPolicy entry = entryFill != null ? entryFill : matching;
+            FillPolicy exit = exitFill != null ? exitFill : matching;
+            return new MatcherConfig(matching, entry, exit, feesPct, commissionPct, stampTaxPct,
+                    slippageBps, stopLossPct, takeProfitPct, trailingStopPct,
+                    trailingTakeProfitActivatePct, trailingTakeProfitDrawdownPct,
+                    maxHoldDays, maxPositions, maxExposurePct, scoreMin, scoreMax,
+                    initialCapital, positionSizing);
+        }
+    }
+}
