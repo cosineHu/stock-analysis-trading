@@ -49,6 +49,15 @@ turnover_rate（依赖当时流通股本）、其余指标族（macd/rsi/boll/kd
   固定种子 42，参考序列锁定于 NumpyPcg64Test）。运行需本机 Python 依赖 duckdb
   （engine.py import 链经 tickflow.repository 拉入；仅生成期需要，CI 不跑 Python）。
 
+- `DerivedIndicatorGoldenTest`（M4 票04）：domain `DerivedIndicatorCalculator`
+  对拍 expected/indicators 扩展的派生族 16 列（momentum_5..60d、ema5..60、
+  annual_vol_20d、amplitude、prev_close、vol_ma10、high_60d/low_60d）：
+  momentum 分母 = close.shift(N)、EMA 种子 = 首个复权 close、annual_vol_20d
+  首个非 null 在第 21 行（首行收益 null 污染 20 日 std 窗）、high/low_60d =
+  close（非 high/low 价）60 日滚动极值（含当日）——warmup 期 null 逐列锚定；
+  种子/分母/窗口边界另有 emaSeed/momentumDenominator/highLowWindow 锚点测试
+  （用前复权重放序列独立复核）。fixture 由 `--indicators-only` 再生成（38 列）。
+
 ## fixture 再生成（显式动作）
 
 ```bash

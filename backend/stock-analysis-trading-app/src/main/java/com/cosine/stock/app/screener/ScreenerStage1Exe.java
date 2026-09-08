@@ -48,7 +48,12 @@ public class ScreenerStage1Exe {
         this.enrichedRepository = enrichedRepository;
     }
 
-    /** 单个候选：初筛通过的 as-of 日 bar。 */
+    /**
+     * 单个候选：初筛通过的 as-of 日 bar。<b>注意</b>：初筛门控只用 enriched 基础列，
+     * 此 bar 的 derived 指标族为 null（{@code new StrategyBar(row, null, null, null)}）——
+     * 指标/因子消费<b>必须</b>经 {@code ScreenerMarketView.loadWindows} 取全量计算窗口
+     * bar，直接在 Candidate.bar() 上求派生列会静默 fail-closed 成 NaN（票 M4-05 陷阱）。
+     */
     public record Candidate(String symbol, StrategyBar bar) {
     }
 
@@ -101,7 +106,7 @@ public class ScreenerStage1Exe {
             if (wanted != null && !wanted.contains(row.symbol())) {
                 continue;
             }
-            StrategyBar bar = new StrategyBar(row, null, null);
+            StrategyBar bar = new StrategyBar(row, null, null, null);
             if (gate.test(bar)) {
                 candidates.add(new Candidate(row.symbol(), bar));
             }

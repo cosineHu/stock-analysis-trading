@@ -28,7 +28,7 @@ class ScreenerLadderAssemblerTest {
                            int upStreak) {
         KlineRow raw = new KlineRow(symbol, DAY, open, high, low, close, 1_000_000.0, 5e7);
         return new StrategyBar(EnrichedRow.builder(raw, raw)
-                .streaks(new LimitStreak(upStreak, 0)).build(), null, null);
+                .streaks(new LimitStreak(upStreak, 0)).build(), null, null, null);
     }
 
     // ---------------- 涨停池行 ----------------

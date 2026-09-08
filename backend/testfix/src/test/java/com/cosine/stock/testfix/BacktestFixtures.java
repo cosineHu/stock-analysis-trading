@@ -1,6 +1,7 @@
 package com.cosine.stock.testfix;
 
 import com.cosine.stock.domain.backtest.BacktestPanel;
+import com.cosine.stock.domain.backtest.LimitLockFlags;
 import com.cosine.stock.domain.backtest.SimResult;
 import com.cosine.stock.domain.backtest.SimStats;
 import com.cosine.stock.domain.backtest.TradeRecord;
@@ -101,15 +102,18 @@ final class BacktestFixtures {
         return cases;
     }
 
-    /** 长表面板 → domain BacktestPanel（含 signal_buy/sell 双通道信号参考列）。 */
-    static BacktestPanel panel() {
-        List<GenericRecord> records = Fixtures.readAll(backtestRoot().resolve("panel/part.parquet"));
-        BacktestPanel.Builder builder = BacktestPanel.builder();
-        boolean[] signalBuy = new boolean[records.size()];
-        boolean[] signalSell = new boolean[records.size()];
-        int row = 0;
-        for (GenericRecord rec : records) {
-            builder.addRow(
+    /** 长表面板原始行（合成面板全列；锁标志等价断言与双形态装配共用）。 */
+    record PanelRow(String symbol, LocalDate date, Double open, Double high, Double low,
+                    Double close, Double volume, Double score, String name,
+                    boolean fixtureLimitUp, boolean fixtureLimitDown,
+                    boolean entry, boolean exit) {
+    }
+
+    /** 合成面板全量行（parquet 顺序，逐行读出）。 */
+    static List<PanelRow> panelRows() {
+        List<PanelRow> rows = new ArrayList<>();
+        for (GenericRecord rec : Fixtures.readAll(backtestRoot().resolve("panel/part.parquet"))) {
+            rows.add(new PanelRow(
                     text(rec, "symbol"),
                     LocalDate.parse(text(rec, "date")),
                     number(rec, "open"),
@@ -122,10 +126,55 @@ final class BacktestFixtures {
                     (Boolean) value(rec, "signal_limit_up"),
                     (Boolean) value(rec, "signal_limit_down"),
                     (Boolean) value(rec, "signal_buy"),
-                    (Boolean) rec.get("signal_sell"));
-            signalBuy[row] = (Boolean) value(rec, "signal_buy");
-            signalSell[row] = (Boolean) value(rec, "signal_sell");
-            row++;
+                    (Boolean) value(rec, "signal_sell")));
+        }
+        return rows;
+    }
+
+    /** 长表面板 → domain BacktestPanel（含 signal_buy/sell 双通道信号参考列）。 */
+    static BacktestPanel panel() {
+        return assemblePanel(panelRows(), null);
+    }
+
+    /**
+     * 同一面板，但涨跌停锁标志改为 {@link LimitLockFlags#compute} 现算（票 02 等价断言：
+     * 引擎可见行为应与 fixture 携带锁标志逐笔等价——对照 BacktestGoldenTest 四案例）。
+     */
+    static BacktestPanel panelWithComputedLockFlags() {
+        List<PanelRow> rows = panelRows();
+        double[] closes = rows.stream().mapToDouble(r -> r.close() == null ? Double.NaN : r.close())
+                .toArray();
+        LimitLockFlags computed = LimitLockFlags.compute(
+                rows.stream().map(PanelRow::symbol).toList(),
+                rows.stream().map(PanelRow::date).toList(),
+                closes,
+                rows.stream().map(PanelRow::name).toList());
+        return assemblePanel(rows, computed);
+    }
+
+    /** flags 为 null 时用 fixture 携带标志，否则用现算结果。 */
+    private static BacktestPanel assemblePanel(List<PanelRow> rows, LimitLockFlags flags) {
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        boolean[] signalBuy = new boolean[rows.size()];
+        boolean[] signalSell = new boolean[rows.size()];
+        for (int row = 0; row < rows.size(); row++) {
+            PanelRow r = rows.get(row);
+            builder.addRow(
+                    r.symbol(),
+                    r.date(),
+                    r.open(),
+                    r.high(),
+                    r.low(),
+                    r.close(),
+                    r.volume(),
+                    r.score(),
+                    r.name(),
+                    flags != null ? flags.limitUp()[row] : r.fixtureLimitUp(),
+                    flags != null ? flags.limitDown()[row] : r.fixtureLimitDown(),
+                    r.entry(),
+                    r.exit());
+            signalBuy[row] = r.entry();
+            signalSell[row] = r.exit();
         }
         builder.entrySignalColumn("signal_buy", signalBuy);
         builder.exitSignalColumn("signal_sell", signalSell);

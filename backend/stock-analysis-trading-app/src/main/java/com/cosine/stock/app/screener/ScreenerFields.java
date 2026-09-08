@@ -13,7 +13,9 @@ import java.util.function.Function;
  * 命中行透出共用的<b>唯一</b>字段表（{@link StrategyBar} → double，NaN = 不可用，
  * fail-closed：NaN 参与任何比较恒为 false，与 TSP numpy NaN 口径一致）。
  * 列名即 TSP enriched/指标列 snake_case（thscode 为 canonical 形态，非数值列
- * 不入本表）。
+ * 不入本表）。票 M4-04 追加派生族 16 列（momentum/ema/annual_vol/amplitude/
+ * prev_close/vol_ma10/high_60d/low_60d）——既有 32 bar 列定义序不变、新列追加
+ * （行形状向后兼容）。
  */
 public final class ScreenerFields {
 
@@ -98,6 +100,25 @@ public final class ScreenerFields {
         m.put("kdj_d", StrategyBar::kdjD);
         m.put("kdj_j", StrategyBar::kdjJ);
         m.put("atr_14", StrategyBar::atr14);
+        // ---- 派生族 16 列（票 M4-04：追加于既有列序之后，行形状向后兼容）----
+        // 列名 = TSP enriched/指标列 snake_case（momentum_5d/…/ema5/…/
+        // annual_vol_20d/amplitude/prev_close/vol_ma10/high_60d/low_60d）。
+        m.put("momentum_5d", StrategyBar::momentum5d);
+        m.put("momentum_10d", StrategyBar::momentum10d);
+        m.put("momentum_20d", StrategyBar::momentum20d);
+        m.put("momentum_30d", StrategyBar::momentum30d);
+        m.put("momentum_60d", StrategyBar::momentum60d);
+        m.put("ema5", StrategyBar::ema5);
+        m.put("ema10", StrategyBar::ema10);
+        m.put("ema20", StrategyBar::ema20);
+        m.put("ema30", StrategyBar::ema30);
+        m.put("ema60", StrategyBar::ema60);
+        m.put("annual_vol_20d", StrategyBar::annualVol20d);
+        m.put("amplitude", StrategyBar::amplitude);
+        m.put("prev_close", StrategyBar::prevClose);
+        m.put("vol_ma10", StrategyBar::volMa10);
+        m.put("high_60d", StrategyBar::high60d);
+        m.put("low_60d", StrategyBar::low60d);
         return m;
     }
 

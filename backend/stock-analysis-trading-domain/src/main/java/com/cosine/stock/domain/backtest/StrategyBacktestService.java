@@ -1,0 +1,455 @@
+package com.cosine.stock.domain.backtest;
+
+import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
+import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.domain.strategy.StrategyParams;
+import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.domain.strategy.StrategySignal;
+import com.cosine.stock.domain.strategy.StrategyWindow;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Function;
+
+/**
+ * 策略回测编排核心（移植 TSP strategy.py {@code StrategyBacktestService} 的
+ * 「信号加载 → 掩码合并 → 矩阵构建 → 引擎执行」纯 Java 段）。
+ *
+ * <p>编排管线（TSP run() 的矩阵准备段镜像）：
+ * <ol>
+ *   <li><b>信号加载</b>：registry fail-closed 解析策略 id，逐日「截至当日前缀窗口」
+ *       评估（{@link StrategyWindow} 有效 bar 语义；截面策略按 symbol 升序整日截面），
+ *       产 {@code signal_{id}} entry/exit 命名布尔列 + score 列；</li>
+ *   <li><b>掩码合并</b>：{@link SignalMaskBuilder#merge}——多策略 entry/exit 列逐列 OR
+ *       （{@code signal_}/{@code csg_} 前缀规则）；</li>
+ *   <li><b>锁标志现算</b>：{@link LimitLockFlags#compute}（PriceLimits + ST 名称口径 +
+ *       未复权前收盘，矩阵构建期行为——非 enriched 落盘列）；</li>
+ *   <li><b>score/参考列物化</b>：score 缺省 0（TSP {@code nan_to_num} 口径）、
+ *       ma5/ma10/ma20 参考列（{@code build_market_matrix} 固定请求 field_columns
+ *       {@code {"score","ma5","ma10","ma20"}}）；</li>
+ *   <li><b>矩阵 + 引擎</b>：{@link MarketMatrixBuilder#build}（信号右移根数由成交口径
+ *       推导：open_t+1 → 1、close_t → 0）→ {@link BacktestEngine} portfolio /
+ *       independent 双路径 → {@link SimResult}（曲线/逐笔/per-symbol 由
+ *       {@link SimulationOptions} 物化开关控制）。</li>
+ * </ol>
+ *
+ * <p>分层边界：本类为纯 Java（无 IO/Spring）——enriched/instruments 数据装载属 app 层
+ * 编排（票 03 接 HTTP）；本票以 domain 内端到端为完成线（testfix 真实 enriched fixture
+ * 数据全流程验证）。TSP 的 candidate filter 层、regime 过滤、benchmark 曲线与因子归因
+ * 装配依赖行情仓库/指数数据，不在纯 Java 边界内（后续票接线）。
+ *
+ * <p><b>adapted（声明）</b>：TSP 信号在全量（warmup+正式）面板上计算后以
+ * {@code formal_range} 排除预热段、模拟仅取 {@code [start, sim_end]}（strategy.py
+ * L1559/L1571）——本编排把 PanelData 全部行当模拟域，<b>预热段排除未移植</b>：
+ * 调用方喂入 warmup bar 会在预热段开仓；票 03 接线时补 range 参数位。
+ */
+public final class StrategyBacktestService {
+
+    /** 策略回测路径（TSP mode=position/full 的编排语义名）。 */
+    public enum Path {
+        /** 账户级组合撮合（{@code simulate_market_matrix}，TSP 默认）。 */
+        PORTFOLIO,
+        /** 候选独立执行（{@code simulate_independent_market_matrix}）。 */
+        INDEPENDENT
+    }
+
+    /**
+     * 数据面：per-symbol 有效 bar 序列（升序、停牌日缺席）+ instruments 名称表
+     * （ST 风险警示判定与矩阵名列来源；名称缺失记空串）。
+     */
+    public record PanelData(Map<String, List<StrategyBar>> barsBySymbol,
+                            Map<String, String> names) {
+
+        public PanelData {
+            barsBySymbol = barsBySymbol == null ? Map.of() : Map.copyOf(barsBySymbol);
+            if (names == null) {
+                names = Map.of();
+            } else {
+                Map<String, String> normalized = new LinkedHashMap<>();
+                names.forEach((key, value) -> normalized.put(key, value == null ? "" : value));
+                names = Map.copyOf(normalized);
+            }
+        }
+    }
+
+    /**
+     * 编排请求（builder 装配；entry/exit 策略 id 列表即掩码合并的信号名清单，
+     * 裸 id 经 {@code signal_} 前缀规则解析为列名）。
+     */
+    public record StrategyBacktestRequest(
+            PanelData data,
+            StrategyRegistry registry,
+            List<String> entryStrategies,
+            List<String> exitStrategies,
+            Map<String, StrategyParams> params,
+            Path path,
+            Integer rawCandidates,
+            MatcherConfig matcher,
+            SimulationOptions options) {
+
+        public StrategyBacktestRequest {
+            entryStrategies = entryStrategies == null ? List.of() : List.copyOf(entryStrategies);
+            exitStrategies = exitStrategies == null ? List.of() : List.copyOf(exitStrategies);
+            params = params == null ? Map.of() : Map.copyOf(params);
+        }
+
+        public static Builder builder() {
+            return new Builder();
+        }
+
+        /** 可变参构建器（未给字段取缺省：portfolio 路径 + 默认撮合/选项）。 */
+        public static final class Builder {
+            private PanelData data;
+            private StrategyRegistry registry;
+            private List<String> entryStrategies = List.of();
+            private List<String> exitStrategies = List.of();
+            private Map<String, StrategyParams> params = Map.of();
+            private Path path = Path.PORTFOLIO;
+            private Integer rawCandidates;
+            private MatcherConfig matcher;
+            private SimulationOptions options;
+
+            public Builder data(PanelData data) {
+                this.data = data;
+                return this;
+            }
+
+            public Builder registry(StrategyRegistry registry) {
+                this.registry = registry;
+                return this;
+            }
+
+            public Builder entryStrategies(String... ids) {
+                this.entryStrategies = List.of(ids);
+                return this;
+            }
+
+            public Builder exitStrategies(String... ids) {
+                this.exitStrategies = List.of(ids);
+                return this;
+            }
+
+            public Builder params(Map<String, StrategyParams> params) {
+                this.params = params;
+                return this;
+            }
+
+            public Builder path(Path path) {
+                this.path = path;
+                return this;
+            }
+
+            public Builder rawCandidates(Integer rawCandidates) {
+                this.rawCandidates = rawCandidates;
+                return this;
+            }
+
+            public Builder matcher(MatcherConfig matcher) {
+                this.matcher = matcher;
+                return this;
+            }
+
+            public Builder options(SimulationOptions options) {
+                this.options = options;
+                return this;
+            }
+
+            public StrategyBacktestRequest build() {
+                if (data == null) {
+                    throw new IllegalArgumentException("PanelData is required");
+                }
+                if (registry == null) {
+                    throw new IllegalArgumentException("StrategyRegistry is required");
+                }
+                return new StrategyBacktestRequest(data, registry, entryStrategies, exitStrategies,
+                        params, path == null ? Path.PORTFOLIO : path, rawCandidates,
+                        matcher, options);
+            }
+        }
+    }
+
+    private StrategyBacktestService() {
+    }
+
+    /** 端到端编排：信号加载 → 掩码 → 矩阵 → 引擎 → {@link SimResult}。 */
+    public static SimResult run(StrategyBacktestRequest request) {
+        return execute(request).result();
+    }
+
+    /** 矩阵准备段（票 03 app 层复用/测试检视：锁标志、score、参考列都可经矩阵验证）。 */
+    public static MarketMatrix prepareMatrix(StrategyBacktestRequest request) {
+        return execute(request).matrix();
+    }
+
+    private record Execution(MarketMatrix matrix, SimResult result) {
+    }
+
+    private static Execution execute(StrategyBacktestRequest request) {
+        MatcherConfig matcher = request.matcher() != null
+                ? request.matcher() : MatcherConfig.defaults();
+        SimulationOptions options = request.options() != null
+                ? request.options() : SimulationOptions.DEFAULT;
+
+        // 1. 信号加载：逐日评估全部涉及策略 → 命名布尔列 + score 列
+        PanelData data = request.data();
+        if (data.barsBySymbol().isEmpty()) {
+            throw new IllegalArgumentException("PanelData requires at least one symbol");
+        }
+        List<Row> rows = flattenRows(data);
+        int rowCount = rows.size();
+        SignalColumns columns = loadSignals(request, rows);
+
+        // 2. 掩码合并（entry/exit 各自列空间，同名列不互撞）
+        boolean[] mergedEntry = SignalMaskBuilder.merge(columns.entry, request.entryStrategies(),
+                rowCount);
+        boolean[] mergedExit = SignalMaskBuilder.merge(columns.exit, request.exitStrategies(),
+                rowCount);
+
+        // 3. 涨跌停锁现算（未复权收盘 + PriceLimits + ST 名称口径）
+        double[] closes = new double[rowCount];
+        for (int i = 0; i < rowCount; i++) {
+            closes[i] = rows.get(i).bar.rawClose();
+        }
+        LimitLockFlags locks = LimitLockFlags.compute(rowSymbols(rows), rowDates(rows), closes,
+                rowNames(rows));
+
+        // 4. 面板装配：merged 掩码 + 命名列（信号编码）+ score/ma 参考列物化
+        BacktestPanel panel = assemblePanel(rows, columns, mergedEntry, mergedExit, locks);
+        int entryDelay = matcher.entryFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1 ? 1 : 0;
+        int exitDelay = matcher.exitFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1 ? 1 : 0;
+        MarketMatrix matrix = MarketMatrixBuilder.build(panel, entryDelay, exitDelay);
+
+        // 5. 引擎执行
+        SimResult result;
+        if (request.path() == Path.INDEPENDENT) {
+            int rawCandidates = request.rawCandidates() != null
+                    ? request.rawCandidates() : countTrue(mergedEntry);
+            result = new BacktestEngine().simulateIndependentMarketMatrix(
+                    matrix, rawCandidates, matcher, options);
+        } else {
+            result = new BacktestEngine().simulateMarketMatrix(matrix, matcher, options);
+        }
+        return new Execution(matrix, result);
+    }
+
+    // ── 信号加载 ──────────────────────────────────────────────────────
+
+    /** 长表行（构建期内部态）：bar 引用 + 标的名称。 */
+    private static final class Row {
+        final String symbol;
+        final String name;
+        final StrategyBar bar;
+
+        Row(String symbol, String name, StrategyBar bar) {
+            this.symbol = symbol;
+            this.name = name;
+            this.bar = bar;
+        }
+    }
+
+    /** 行序 = (date, symbol) 升序（矩阵轴序同构，确定性输出）；重复 (date,symbol) 行 fail-closed。 */
+    private static List<Row> flattenRows(PanelData data) {
+        TreeMap<LocalDate, TreeMap<String, StrategyBar>> grid = new TreeMap<>();
+        for (Map.Entry<String, List<StrategyBar>> entry : data.barsBySymbol().entrySet()) {
+            for (StrategyBar bar : entry.getValue()) {
+                StrategyBar previous = grid.computeIfAbsent(bar.date(), k -> new TreeMap<>())
+                        .putIfAbsent(entry.getKey(), bar);
+                if (previous != null) {
+                    // fail-closed：重复行在面板构建期拒重（MarketMatrixBuilder 同纪律），
+                    // 静默覆盖会让数据缺陷产错果不报错
+                    throw new IllegalArgumentException("duplicate (date, symbol) bar: "
+                            + entry.getKey() + "@" + bar.date());
+                }
+            }
+        }
+        List<Row> rows = new ArrayList<>();
+        for (TreeMap<String, StrategyBar> day : grid.values()) {
+            for (Map.Entry<String, StrategyBar> cell : day.entrySet()) {
+                rows.add(new Row(cell.getKey(),
+                        data.names().getOrDefault(cell.getKey(), ""), cell.getValue()));
+            }
+        }
+        return rows;
+    }
+
+    /** 全部涉及策略的信号加载产物：entry/exit 命名列 + score 物化列。 */
+    private record SignalColumns(Map<String, boolean[]> entry, Map<String, boolean[]> exit,
+                                 double[] score) {
+    }
+
+    /**
+     * 逐日前缀窗口评估（窗口按 symbol 升序、末日对齐——截面策略资产轴序语义；
+     * 截面/单标的分派与 StrategySignalsGoldenTest 同款）。
+     * score 列 = entry 清单中评分策略的当日分（缺省 0，TSP nan_to_num 口径）。
+     */
+    private static SignalColumns loadSignals(StrategyBacktestRequest request, List<Row> rows) {
+        List<String> involved = new ArrayList<>(request.entryStrategies());
+        for (String id : request.exitStrategies()) {
+            if (!involved.contains(id)) {
+                involved.add(id);
+            }
+        }
+        Map<String, BuiltinStrategy> strategies = new LinkedHashMap<>();
+        Map<String, StrategyParams> params = new HashMap<>();
+        for (String id : involved) {
+            BuiltinStrategy strategy = request.registry().get(id); // fail-closed
+            strategies.put(id, strategy);
+            StrategyParams resolved = request.params().get(id);
+            params.put(id, resolved != null
+                    ? resolved : StrategyParams.defaults(strategy.paramsSchema()));
+        }
+        int rowCount = rows.size();
+        Map<String, boolean[]> entryColumns = new LinkedHashMap<>();
+        Map<String, boolean[]> exitColumns = new LinkedHashMap<>();
+        for (String id : involved) {
+            entryColumns.put(SignalMaskBuilder.resolveColumnName(id), new boolean[rowCount]);
+            exitColumns.put(SignalMaskBuilder.resolveColumnName(id), new boolean[rowCount]);
+        }
+        double[] score = new double[rowCount];
+        boolean[] scoreWritten = new boolean[rowCount];
+
+        // 预备：per-symbol bar 列表（行序已按 date 升序）+ date → 位置（窗口前缀切片）
+        Map<String, List<StrategyBar>> barsBySymbol = groupBars(rows);
+        Map<String, Map<LocalDate, Integer>> positionBySymbol = new HashMap<>();
+        for (Map.Entry<String, List<StrategyBar>> entry : barsBySymbol.entrySet()) {
+            Map<LocalDate, Integer> positions = new HashMap<>();
+            List<StrategyBar> bars = entry.getValue();
+            for (int i = 0; i < bars.size(); i++) {
+                positions.put(bars.get(i).date(), i);
+            }
+            positionBySymbol.put(entry.getKey(), positions);
+        }
+
+        // 逐日分组行号（行序 (date, symbol) 升序 → 组内天然 symbol 升序）
+        Map<LocalDate, List<Integer>> rowsByDate = new LinkedHashMap<>();
+        for (int row = 0; row < rowCount; row++) {
+            rowsByDate.computeIfAbsent(rows.get(row).bar.date(), k -> new ArrayList<>()).add(row);
+        }
+        for (List<Integer> dayRows : rowsByDate.values()) {
+            List<StrategyWindow> windows = new ArrayList<>(dayRows.size());
+            for (int row : dayRows) {
+                Row r = rows.get(row);
+                int pos = positionBySymbol.get(r.symbol).get(r.bar.date());
+                windows.add(new StrategyWindow(r.symbol,
+                        r.name.isEmpty() ? null : r.name,
+                        barsBySymbol.get(r.symbol).subList(0, pos + 1)));
+            }
+            for (Map.Entry<String, BuiltinStrategy> entry : strategies.entrySet()) {
+                String id = entry.getKey();
+                BuiltinStrategy strategy = entry.getValue();
+                boolean[] entryColumn = entryColumns.get(SignalMaskBuilder.resolveColumnName(id));
+                boolean[] exitColumn = exitColumns.get(SignalMaskBuilder.resolveColumnName(id));
+                boolean scores = request.entryStrategies().contains(id);
+                double[] scoreTarget = scores ? score : null;
+                boolean[] written = scores ? scoreWritten : null;
+                if (strategy instanceof CrossSectionalStrategy cs) {
+                    List<StrategySignal> signals = cs.evaluateCrossSection(windows, params.get(id));
+                    if (signals.size() != windows.size()) {
+                        // 同序契约防御（CrossSectionalStrategy javadoc 契约的运行期校验）
+                        throw new IllegalStateException("cross-sectional strategy " + id
+                                + " returned " + signals.size() + " signals for "
+                                + windows.size() + " windows");
+                    }
+                    for (int i = 0; i < signals.size(); i++) {
+                        recordSignal(dayRows.get(i), signals.get(i), entryColumn, exitColumn,
+                                scoreTarget, written);
+                    }
+                } else {
+                    for (int i = 0; i < windows.size(); i++) {
+                        StrategySignal signal = strategy.evaluate(windows.get(i), params.get(id));
+                        recordSignal(dayRows.get(i), signal, entryColumn, exitColumn,
+                                scoreTarget, written);
+                    }
+                }
+            }
+        }
+        return new SignalColumns(entryColumns, exitColumns, score);
+    }
+
+    private static void recordSignal(int row, StrategySignal signal, boolean[] entryColumn,
+                                     boolean[] exitColumn, double[] score, boolean[] scoreWritten) {
+        entryColumn[row] |= signal.hit();
+        exitColumn[row] |= signal.exit();
+        // 多策略同评：entry 清单序首个评分策略胜（involved 序 = entry 清单序在前），
+        // 后续策略不覆写——port-trace 声明口径
+        if (score != null && signal.score() != null && !scoreWritten[row]) {
+            score[row] = signal.score();
+            scoreWritten[row] = true;
+        }
+    }
+
+    private static Map<String, List<StrategyBar>> groupBars(List<Row> rows) {
+        Map<String, List<StrategyBar>> bySymbol = new TreeMap<>();
+        for (Row row : rows) {
+            bySymbol.computeIfAbsent(row.symbol, k -> new ArrayList<>()).add(row.bar);
+        }
+        return bySymbol;
+    }
+
+    // ── 面板装配 ──────────────────────────────────────────────────────
+
+    private static BacktestPanel assemblePanel(List<Row> rows, SignalColumns columns,
+                                               boolean[] mergedEntry, boolean[] mergedExit,
+                                               LimitLockFlags locks) {
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        boolean[] upFlags = locks.limitUp();
+        boolean[] downFlags = locks.limitDown();
+        for (int i = 0; i < rows.size(); i++) {
+            StrategyBar bar = rows.get(i).bar;
+            builder.addRow(rows.get(i).symbol, bar.date(),
+                    bar.open(), bar.high(), bar.low(), bar.close(), bar.volume(),
+                    columns.score[i], rows.get(i).name,
+                    upFlags[i], downFlags[i],
+                    mergedEntry[i], mergedExit[i]);
+        }
+        // 信号命名列（矩阵 signal code 编码按注入顺序 first-true-wins）
+        for (Map.Entry<String, boolean[]> entry : columns.entry().entrySet()) {
+            builder.entrySignalColumn(entry.getKey(), entry.getValue());
+        }
+        for (Map.Entry<String, boolean[]> entry : columns.exit().entrySet()) {
+            builder.exitSignalColumn(entry.getKey(), entry.getValue());
+        }
+        // 参考列（build_market_matrix 固定请求 field_columns 的 ma 族；顺序即解析优先级）
+        builder.referenceColumn("ma5", trendColumn(rows, StrategyBar::ma5));
+        builder.referenceColumn("ma10", trendColumn(rows, StrategyBar::ma10));
+        builder.referenceColumn("ma20", trendColumn(rows, StrategyBar::ma20));
+        return builder.build();
+    }
+
+    private static double[] trendColumn(List<Row> rows, Function<StrategyBar, Double> getter) {
+        double[] column = new double[rows.size()];
+        for (int i = 0; i < rows.size(); i++) {
+            Double value = getter.apply(rows.get(i).bar);
+            column[i] = value == null ? Double.NaN : value;
+        }
+        return column;
+    }
+
+    private static List<String> rowSymbols(List<Row> rows) {
+        return rows.stream().map(r -> r.symbol).toList();
+    }
+
+    private static List<LocalDate> rowDates(List<Row> rows) {
+        return rows.stream().map(r -> r.bar.date()).toList();
+    }
+
+    private static List<String> rowNames(List<Row> rows) {
+        return rows.stream().map(r -> r.name).toList();
+    }
+
+    private static int countTrue(boolean[] flags) {
+        int count = 0;
+        for (boolean flag : flags) {
+            if (flag) {
+                count++;
+            }
+        }
+        return count;
+    }
+}

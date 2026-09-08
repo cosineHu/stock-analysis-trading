@@ -96,7 +96,7 @@ class StrategySignalsGoldenTest {
                     optNum(osc.value(key, "kdj_k")), optNum(osc.value(key, "kdj_d")),
                     optNum(osc.value(key, "kdj_j")), optNum(osc.value(key, "atr_14")));
             barGrid.computeIfAbsent(symbol, k -> new TreeMap<>())
-                    .put(date, new StrategyBar(row, t, o));
+                    .put(date, new StrategyBar(row, t, o, null));
         }
         for (Map.Entry<String, Map<LocalDate, StrategyBar>> e : barGrid.entrySet()) {
             List<StrategyBar> bars = new ArrayList<>(e.getValue().values());

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""testfix golden 对拍 fixture 生成（M2 票01/02，spec §对拍体系 / INTEGRATION-PLAN §12.6）。
+"""testfix golden 对拍 fixture 生成（M2 票01/02/03 + M4 票04，spec §对拍体系 / INTEGRATION-PLAN §12.6）。
 
 从真实 TSP 数据目录切片产出对拍 fixtures：
 
@@ -9,7 +9,8 @@
       seed/instruments/instruments.parquet            种子标的名称/涨跌停价/股本切片
       expected/kline_daily_enriched/date=…/part.parquet  TSP compute_enriched 落盘 15 列切片
       expected/indicators/part.parquet                计算态指标列（票02 趋势/基础族 +
-                                                       票03 振荡/波动族，vendored
+                                                       票03 振荡/波动族 + 票04 派生族
+                                                       16 列，vendored
                                                        compute_enriched 真跑产出）
       manifest.json                                   种子构成/窗口/校验结果/文件清单
 
@@ -92,16 +93,25 @@ ENRICHED_COLS = ["symbol", "date", "open", "high", "low", "close", "volume", "am
                  "raw_close", "raw_high", "raw_low", "turnover_rate",
                  "consecutive_limit_ups", "consecutive_limit_downs", "quote_ts"]
 
-# 计算态指标期望列（票02 趋势/基础族 + 票03 振荡/波动族；pipeline.compute_indicators
-# 产出、不落盘）。票03 注意：TSP 实际列名是 rsi_6/rsi_14/rsi_24（无 rsi_12）；
-# BOLL 只有 upper/lower（无 mid——mid 即 ma20）；口径以 pipeline.py 为准。
+# 计算态指标期望列（票02 趋势/基础族 + 票03 振荡/波动族 + 票04 派生族；
+# pipeline.compute_indicators 产出、不落盘）。票03 注意：TSP 实际列名是
+# rsi_6/rsi_14/rsi_24（无 rsi_12）；BOLL 只有 upper/lower（无 mid——mid 即 ma20）；
+# 票04 派生族注意：high_60d/low_60d 是 close（非 high/low 价）的 60 日滚动极值
+# （含当日）；momentum_Nd 分母 = close.shift(N)；annual_vol_20d = 日简单收益的
+# rolling_std(20)（ddof=1，窗口含首行 null 即 null）× 252**0.5；emaN 种子 = 首个
+# close（adjust=False，行 0 即非 null）；口径以 pipeline.py 为准。
 INDICATOR_COLS = ["symbol", "date", "ma5", "ma10", "ma20", "ma30", "ma60",
                   "vol_ma5", "vol_ratio_5d", "change_pct",
                   "macd_dif", "macd_dea", "macd_hist",
                   "rsi_6", "rsi_14", "rsi_24",
                   "boll_upper", "boll_lower",
                   "kdj_k", "kdj_d", "kdj_j",
-                  "atr_14"]
+                  "atr_14",
+                  "momentum_5d", "momentum_10d", "momentum_20d", "momentum_30d",
+                  "momentum_60d",
+                  "ema5", "ema10", "ema20", "ema30", "ema60",
+                  "annual_vol_20d", "amplitude", "prev_close",
+                  "vol_ma10", "high_60d", "low_60d"]
 EXPECTED_INDICATORS_REL = "expected/indicators/part.parquet"
 
 # ---- 票06：策略信号期望（vendored matrix_native 策略真跑产出）----
@@ -251,12 +261,14 @@ def verify_slices(kline, enriched, adj, inst) -> list[str]:
 
 def generate_indicator_expectations(kline: pa.Table, adj: pa.Table,
                                     enriched: pa.Table) -> tuple[pa.Table, list[str], dict]:
-    """真跑 vendored compute_enriched 产出计算态指标期望（票02 趋势/基础族 + 票03 振荡/波动族）。
+    """真跑 vendored compute_enriched 产出计算态指标期望（票02 趋势/基础族 +
+    票03 振荡/波动族 + 票04 派生族 16 列）。
 
     - 输入 = seed kline 切片（未复权 8 列）+ seed adj_factor（与 Java 侧完全同一份）；
     - instruments 不传：涨跌停信号/换手率不在本族期望列内；
     - 冷启动口径：源数据无窗口前历史，窗口头部 null（窗口未满）本身是 golden 一部分；
-    - 交叉复核：重算出的 15 列基础列（前复权 OHLC + 直通列）必须与真实落盘切片
+    - 交叉复核：重算出的 11 列基础列子集（前复权 OHLC + 直通列中可复算面；
+      turnover_rate/连板计数/quote_ts 依赖 instruments 未纳入）必须与真实落盘切片
       逐值一致，证明「重算语义 == 落盘语义」——期望指标列由此同一语义产出。
 
     返回 (arrow 期望表, 问题列表, 元数据)。
@@ -477,7 +489,7 @@ def regenerate_indicators_only() -> int:
     kline, enriched, adj = load_fixture_tables()
     print(f"输入（已入库 fixtures）：kline {kline.num_rows} 行 / enriched {enriched.num_rows} 行"
           f" / 因子 {adj.num_rows} 行")
-    print("真跑 vendored compute_enriched 生成指标期望（趋势/基础族）…")
+    print("真跑 vendored compute_enriched 生成指标期望（趋势/基础 + 振荡/波动 + 派生族 38 列）…")
     expected, problems, meta = generate_indicator_expectations(kline, adj, enriched)
     if problems:
         print("重算 vs 落盘复核失败——中止：", file=sys.stderr)
@@ -581,7 +593,7 @@ def main() -> int:
         return 1
     print("复核通过：键集/直通列/前复权/连板计数 全部一致")
 
-    print("真跑 vendored compute_enriched 生成指标期望（趋势/基础族）…")
+    print("真跑 vendored compute_enriched 生成指标期望（趋势/基础 + 振荡/波动 + 派生族 38 列）…")
     expected_ind, ind_problems, ind_meta = generate_indicator_expectations(kline, adj, enriched)
     if ind_problems:
         print("指标期望重算复核失败——中止：", file=sys.stderr)

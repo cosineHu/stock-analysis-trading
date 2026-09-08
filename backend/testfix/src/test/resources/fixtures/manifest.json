@@ -2470,8 +2470,8 @@
     },
     "expected/indicators/part.parquet": {
       "rows": 4684,
-      "bytes": 857034,
-      "sha256_16": "b5d38ab74b04011f"
+      "bytes": 1451103,
+      "sha256_16": "e7ceec5e590f5e06"
     },
     "expected/strategies/part.parquet": {
       "rows": 25019,
@@ -2501,7 +2501,23 @@
       "kdj_k",
       "kdj_d",
       "kdj_j",
-      "atr_14"
+      "atr_14",
+      "momentum_5d",
+      "momentum_10d",
+      "momentum_20d",
+      "momentum_30d",
+      "momentum_60d",
+      "ema5",
+      "ema10",
+      "ema20",
+      "ema30",
+      "ema60",
+      "annual_vol_20d",
+      "amplitude",
+      "prev_close",
+      "vol_ma10",
+      "high_60d",
+      "low_60d"
     ],
     "engine": "vendored compute_enriched (polars 1.44.1), cold-start",
     "cross_check_vs_stored": "passed",

@@ -1,5 +1,7 @@
 package com.cosine.stock.app.screener;
 
+import com.cosine.stock.domain.indicator.DerivedIndicatorCalculator;
+import com.cosine.stock.domain.indicator.DerivedIndicators;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.HaltDayFilter;
 import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicatorCalculator;
@@ -23,9 +25,10 @@ import java.util.TreeMap;
  * 策略窗口视图（票 M2-07）：从 enriched Parquet 组装 {@link StrategyWindow}
  * ——与票06 golden 对拍完全同一条构造路径（StrategySignalsGoldenTest）：
  * enriched 15 列行 → {@link EnrichedRow#adjusted()} 前复权视图 →
- * （安全冗余的）{@link HaltDayFilter} → 双族指标计算器逐行 zip 成
+ * （安全冗余的）{@link HaltDayFilter} → 三族指标计算器逐行 zip 成
  * {@link StrategyBar}（{@link TrendBasicIndicatorCalculator} +
- * {@link OscillatorVolatilityIndicatorCalculator}）。本类不另造第二套特征计算。
+ * {@link OscillatorVolatilityIndicatorCalculator} + 票 M4-04
+ * {@link DerivedIndicatorCalculator}）。本类不另造第二套特征计算。
  *
  * <p>窗口语义：每标的仅含<b>有效 bar</b>（停牌/缺口日无行，shift 与滚动窗口
  * 按有效观测推进）；prefix 一律截到 as_of（含当日）。指标对「该标的本地全前缀」
@@ -102,7 +105,7 @@ public class ScreenerMarketView {
 
     /**
      * 单标的 bar 序列（golden 路径）：adjusted 视图 → 停牌剔除（enriched 落盘侧
-     * 已过滤，此处对直写种子数据冗余设防，语义同源）→ 双族计算器 zip。
+     * 已过滤，此处对直写种子数据冗余设防，语义同源）→ 三族计算器 zip。
      */
     private static List<StrategyBar> barsOf(Map<LocalDate, EnrichedRow> byDate) {
         if (byDate.isEmpty()) {
@@ -121,9 +124,11 @@ public class ScreenerMarketView {
         List<TrendBasicIndicators> trend = TrendBasicIndicatorCalculator.compute(adjusted);
         List<OscillatorVolatilityIndicators> oscillator =
                 OscillatorVolatilityIndicatorCalculator.compute(adjusted);
+        List<DerivedIndicators> derived = DerivedIndicatorCalculator.compute(adjusted);
         List<StrategyBar> bars = new ArrayList<>(rows.size());
         for (int i = 0; i < rows.size(); i++) {
-            bars.add(new StrategyBar(rows.get(i), trend.get(i), oscillator.get(i)));
+            bars.add(new StrategyBar(rows.get(i), trend.get(i), oscillator.get(i),
+                    derived.get(i)));
         }
         return bars;
     }

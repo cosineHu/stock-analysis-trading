@@ -1,0 +1,261 @@
+package com.cosine.stock.domain.backtest;
+
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.indicator.TrendBasicIndicators;
+import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.domain.strategy.StrategyParam;
+import com.cosine.stock.domain.strategy.StrategyParams;
+import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.domain.strategy.StrategySignal;
+import com.cosine.stock.domain.strategy.StrategyWindow;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 策略回测编排核心单元证据：信号加载（逐日前缀窗口）→ 掩码合并 → 锁标志现算
+ * （ST 5% 历史口径）→ score 缺省 0 / ma 参考列物化 → 矩阵 → 引擎双路径。
+ * 策略注入面用 ma_golden_cross（指标值直接注入 bar，金叉/死叉日确定可控）。
+ */
+class StrategyBacktestServiceTest {
+
+    private static final LocalDate D1 = LocalDate.of(2025, 6, 2);
+    private static final LocalDate D2 = LocalDate.of(2025, 6, 3);
+    private static final LocalDate D3 = LocalDate.of(2025, 6, 4);
+    private static final LocalDate D4 = LocalDate.of(2025, 6, 5);
+
+    /** A.SZ：D3 金叉入场；B.SZ（ST 名称）：D3 死叉出场 + D4 触 5% 跌停。 */
+    private static StrategyBacktestService.PanelData panelData() {
+        Map<String, List<StrategyBar>> bars = new TreeMap<>();
+        bars.put("A.SZ", List.of(
+                bar("A.SZ", D1, 10.0, 10.2, 9.9, 10.0, 9.5, 10.0, 9.0, 1.0),
+                bar("A.SZ", D2, 10.0, 10.7, 10.3, 10.5, 9.8, 10.0, 9.0, 1.0),
+                bar("A.SZ", D3, 10.5, 11.2, 10.8, 11.0, 11.5, 10.0, 9.0, 2.0),
+                bar("A.SZ", D4, 11.0, 11.7, 11.3, 11.55, 11.6, 10.2, 9.0, 1.0)));
+        bars.put("B.SZ", List.of(
+                bar("B.SZ", D1, 20.0, 20.3, 19.9, 20.0, 20.5, 20.0, 19.0, 1.0),
+                bar("B.SZ", D2, 20.0, 20.1, 19.7, 19.8, 20.5, 20.0, 19.0, 1.0),
+                bar("B.SZ", D3, 19.8, 19.9, 19.1, 19.0, 18.5, 19.0, 19.0, 1.0),
+                bar("B.SZ", D4, 19.0, 19.0, 18.0, 18.0, 18.0, 19.0, 19.0, 1.0)));
+        return new StrategyBacktestService.PanelData(bars,
+                Map.of("A.SZ", "模拟A", "B.SZ", "ST乙"));
+    }
+
+    private static StrategyBar bar(String symbol, LocalDate date, double open, double high,
+                                   double low, double close, double ma5, double ma20,
+                                   double ma60, double volRatio5d) {
+        EnrichedRow row = new EnrichedRow(symbol, date, open, high, low, close,
+                1_000_000.0, null, close, high, low, null, 0, 0, null);
+        TrendBasicIndicators trend = new TrendBasicIndicators(
+                ma5, null, ma20, null, ma60, null, volRatio5d, null);
+        return new StrategyBar(row, trend, null, null);
+    }
+
+    private static StrategyBacktestService.StrategyBacktestRequest request(
+            StrategyBacktestService.Path path) {
+        return StrategyBacktestService.StrategyBacktestRequest.builder()
+                .data(panelData())
+                .registry(StrategyRegistry.withBuiltinDefaults())
+                .entryStrategies("ma_golden_cross")
+                .exitStrategies("ma_golden_cross")
+                .path(path)
+                .build();
+    }
+
+    @Test
+    void prepareMatrixMaterializesSignalsLocksScoreAndReference() {
+        MarketMatrix matrix = StrategyBacktestService.prepareMatrix(request(
+                StrategyBacktestService.Path.PORTFOLIO));
+        // 轴：A.SZ=0 / B.SZ=1；行 0..3 = D1..D4
+        assertThat(matrix.timeCount()).isEqualTo(4);
+        assertThat(matrix.assetCount()).isEqualTo(2);
+        // 金叉入场（close_t 无右移 → 留在信号行 D3）
+        assertThat(matrix.entry(2, 0)).isTrue();
+        assertThat(matrix.entrySignalTime(2, 0)).isEqualTo(2);
+        assertThat(matrix.entrySignalId(matrix.entrySignalCode(2, 0)))
+                .isEqualTo("signal_ma_golden_cross");
+        // 死叉出场（B.SZ D3）
+        assertThat(matrix.exit(2, 1)).isTrue();
+        // 锁标志现算：B.SZ D4 = 19.0×0.95 - 容差内触 5% 跌停（ST 历史口径）；A 全程无触板
+        assertThat(matrix.limitDownLocked(3, 1)).isTrue();
+        assertThat(matrix.limitUpLocked(3, 1)).isFalse();
+        assertThat(matrix.limitUpLocked(2, 0)).isFalse();
+        assertThat(matrix.limitDownLocked(2, 0)).isFalse();
+        // score 缺省 0；ma 参考列 = ma5（首个有限正值，float32 收敛）
+        assertThat(matrix.score(2, 0)).isEqualTo(0.0);
+        assertThat(matrix.referencePrice(2, 0)).isEqualTo((double) (float) 11.5);
+        assertThat(matrix.referencePrice(0, 0)).isEqualTo((double) (float) 9.5);
+        // 名称透传（矩阵名列 = instruments 名称表）
+        assertThat(matrix.name(0)).isEqualTo("模拟A");
+        assertThat(matrix.name(1)).isEqualTo("ST乙");
+    }
+
+    @Test
+    void portfolioRunProducesTradeWithTEndExit() {
+        SimResult result = StrategyBacktestService.run(request(StrategyBacktestService.Path.PORTFOLIO));
+        assertThat(result.stats().error()).isNull();
+        assertThat(result.trades()).hasSize(1);
+        TradeRecord trade = result.trades().getFirst();
+        assertThat(trade.symbol()).isEqualTo("A.SZ");
+        assertThat(trade.entryDate()).isEqualTo(D3);
+        assertThat(trade.entryPrice()).isEqualTo(11.0);
+        assertThat(trade.exitDate()).isEqualTo(D4);
+        assertThat(trade.exitReason()).isEqualTo("end");
+        // per-symbol 统计随默认选项装配（SimResult 接线验收）
+        assertThat(result.perSymbolStats()).hasSize(1);
+        assertThat(result.equityCurve()).hasSize(4);
+    }
+
+    @Test
+    void independentRunCountsRawCandidatesFromMasks() {
+        SimResult result = StrategyBacktestService.run(request(StrategyBacktestService.Path.INDEPENDENT));
+        assertThat(result.stats().fullKind()).isEqualTo("candidate_execution");
+        assertThat(result.stats().nCandidates()).isEqualTo(1L); // 掩码真值行数
+        assertThat(result.trades()).hasSize(1);
+    }
+
+    @Test
+    void paramOverridesFlowThroughSignalLoading() {
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panelData())
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .entryStrategies("ma_golden_cross")
+                        .exitStrategies("ma_golden_cross")
+                        .params(Map.of("ma_golden_cross", StrategyParams.of(
+                                StrategyRegistry.withBuiltinDefaults()
+                                        .get("ma_golden_cross").paramsSchema(),
+                                Map.of("vol_ratio_min", 5.0))))
+                        .build();
+        SimResult result = StrategyBacktestService.run(request);
+        // 量比过滤（2.0 < 5.0）拒掉唯一入场 → 引擎空结果
+        assertThat(result.stats().error()).isEqualTo("no data or no signals");
+        assertThat(result.trades()).isEmpty();
+    }
+
+    @Test
+    void unknownStrategyIdFailsClosed() {
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panelData())
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .entryStrategies("not_a_strategy")
+                        .build();
+        assertThatThrownBy(() -> StrategyBacktestService.run(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("not_a_strategy");
+    }
+
+    @Test
+    void scoreGoesToFirstEntryListStrategy() {
+        // 两个评分策略同日同评：entry 清单序首个评分胜，后位不覆写（port-trace 声明口径）
+        BuiltinStrategy first = scoringStrategy("test_first", 5.0);
+        BuiltinStrategy second = scoringStrategy("test_second", 9.0);
+        StrategyBacktestService.StrategyBacktestRequest forward =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panelData())
+                        .registry(StrategyRegistry.of(List.of(first, second)))
+                        .entryStrategies("test_first", "test_second")
+                        .build();
+        // 末根 bar 为第 3 根（D3）时命中：两策略同日给出 entry+score
+        assertThat(StrategyBacktestService.prepareMatrix(forward).score(2, 0)).isEqualTo(5.0);
+        StrategyBacktestService.StrategyBacktestRequest reversed =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panelData())
+                        .registry(StrategyRegistry.of(List.of(first, second)))
+                        .entryStrategies("test_second", "test_first")
+                        .build();
+        assertThat(StrategyBacktestService.prepareMatrix(reversed).score(2, 0)).isEqualTo(9.0);
+    }
+
+    @Test
+    void duplicateDateSymbolBarsFailClosed() {
+        // 同 (date, symbol) 重复行在编排层拒重（不得到矩阵构建期才炸——静默覆盖会产错果不报错）
+        Map<String, List<StrategyBar>> bars = new TreeMap<>();
+        bars.put("A.SZ", List.of(
+                bar("A.SZ", D1, 10.0, 10.2, 9.9, 10.0, 9.5, 10.0, 9.0, 1.0),
+                bar("A.SZ", D1, 10.1, 10.3, 10.0, 10.1, 9.5, 10.0, 9.0, 1.0)));
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(new StrategyBacktestService.PanelData(bars, Map.of()))
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .build();
+        assertThatThrownBy(() -> StrategyBacktestService.prepareMatrix(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("duplicate");
+    }
+
+    @Test
+    void nullInstrumentNamesNormalizedToEmpty() {
+        // instruments 名称表 null 值（Fixtures.instrumentNames 可产出）归一空串，不 NPE
+        Map<String, List<StrategyBar>> bars = new TreeMap<>();
+        bars.put("A.SZ", List.of(
+                bar("A.SZ", D1, 10.0, 10.2, 9.9, 10.0, 9.5, 10.0, 9.0, 1.0),
+                bar("A.SZ", D2, 10.0, 10.7, 10.3, 10.5, 9.8, 10.0, 9.0, 1.0)));
+        Map<String, String> names = new java.util.HashMap<>();
+        names.put("A.SZ", null);
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(new StrategyBacktestService.PanelData(bars, names))
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .build();
+        MarketMatrix matrix = StrategyBacktestService.prepareMatrix(request);
+        assertThat(matrix.name(0)).isEmpty();
+    }
+
+    @Test
+    void exitOnlyStrategiesContributeExitSignalsOnly() {
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panelData())
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .exitStrategies("ma_golden_cross")
+                        .build();
+        MarketMatrix matrix = StrategyBacktestService.prepareMatrix(request);
+        // B.SZ D3 死叉进出场列；入场列全 false（exit-only 策略不贡献 entry）
+        assertThat(matrix.exit(2, 1)).isTrue();
+        for (int t = 0; t < matrix.timeCount(); t++) {
+            assertThat(matrix.entry(t, 0)).isFalse();
+            assertThat(matrix.entry(t, 1)).isFalse();
+        }
+    }
+
+    /** 测试双：末根 bar 为窗口第 3 根时全标的命中并评分（两策略同日同评的受控面）。 */
+    private static BuiltinStrategy scoringStrategy(String id, double score) {
+        return new BuiltinStrategy() {
+            @Override
+            public String id() {
+                return id;
+            }
+
+            @Override
+            public String name() {
+                return id;
+            }
+
+            @Override
+            public String description() {
+                return id;
+            }
+
+            @Override
+            public List<StrategyParam> paramsSchema() {
+                return List.of();
+            }
+
+            @Override
+            public StrategySignal evaluate(StrategyWindow window, StrategyParams params) {
+                return window.size() == 3
+                        ? StrategySignal.scored(true, false, score)
+                        : StrategySignal.none();
+            }
+        };
+    }
+}

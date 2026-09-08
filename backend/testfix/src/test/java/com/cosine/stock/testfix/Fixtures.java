@@ -70,6 +70,21 @@ final class Fixtures {
             "kdj_k", "kdj_d", "kdj_j",
             "atr_14");
 
+    /**
+     * 计算态指标期望列（票 M4-04 派生族；同一 expected/indicators/part.parquet）。
+     * 口径要点（TSP pipeline.compute_indicators 为准）：momentum_Nd 分母 =
+     * close.shift(N)；emaN 种子 = 首个 close（adjust=False）；annual_vol_20d =
+     * 日简单收益 rolling_std(20, ddof=1) × √252（首行 null 污染 → 首个非 null
+     * 在第 21 行）；amplitude 分母 = prev_close（≤0/null → null）；high_60d/low_60d
+     * = <b>close</b>（非 high/low 价）60 日滚动极值（含当日）。
+     */
+    static final List<String> DERIVED_INDICATOR_COLUMNS = List.of(
+            "symbol", "date",
+            "momentum_5d", "momentum_10d", "momentum_20d", "momentum_30d", "momentum_60d",
+            "ema5", "ema10", "ema20", "ema30", "ema60",
+            "annual_vol_20d", "amplitude", "prev_close",
+            "vol_ma10", "high_60d", "low_60d");
+
     private static Path cachedRoot;
 
     private Fixtures() {
@@ -160,8 +175,28 @@ final class Fixtures {
                     rec.get("macd_dif"), rec.get("macd_dea"), rec.get("macd_hist"),
                     rec.get("rsi_6"), rec.get("rsi_14"), rec.get("rsi_24"),
                     rec.get("boll_upper"), rec.get("boll_lower"),
-                    rec.get("kdj_k"), rec.get("kdj_d"), rec.get("kdj_j"),
-                    rec.get("atr_14"));
+                    rec.get("kdj_k"), rec.get("kdj_d"),
+                    rec.get("kdj_j"), rec.get("atr_14"));
+        }
+        return builder.build();
+    }
+
+    /** 期望计算态指标 golden 表（票 M4-04 派生族，同一 parquet 的新增列）。 */
+    static GoldenTable expectedDerivedIndicators() {
+        Path file = root().resolve("expected/indicators/part.parquet");
+        GoldenTable.Builder builder = GoldenTable.builder(DERIVED_INDICATOR_COLUMNS);
+        for (GenericRecord rec : readAll(file)) {
+            String symbol = String.valueOf(rec.get("symbol"));
+            LocalDate date = LocalDate.ofEpochDay(((Number) rec.get("date")).longValue());
+            builder.row(key(symbol, date), symbol, date,
+                    rec.get("momentum_5d"), rec.get("momentum_10d"),
+                    rec.get("momentum_20d"), rec.get("momentum_30d"),
+                    rec.get("momentum_60d"),
+                    rec.get("ema5"), rec.get("ema10"), rec.get("ema20"),
+                    rec.get("ema30"), rec.get("ema60"),
+                    rec.get("annual_vol_20d"), rec.get("amplitude"),
+                    rec.get("prev_close"), rec.get("vol_ma10"),
+                    rec.get("high_60d"), rec.get("low_60d"));
         }
         return builder.build();
     }

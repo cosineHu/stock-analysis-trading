@@ -1109,3 +1109,117 @@ traces:
       panel 列散射；从 PriceLimits+instruments 现算属票 M4-02）；磁盘缓存/箭头扫描/
       分区覆盖加载（load_market_data_matrix_from_parquet 及 cache 族）不移植——
       本仓矩阵由内存面板单入口构建；RealtimeMarketDataMatrix/切片视图不属撮合面。
+
+  - java_class: com.cosine.stock.domain.indicator.DerivedIndicatorCalculator
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/indicators/pipeline.py   # compute_indicators 派生段（Pass1 极值/量均线 + Pass4 动量/波动/振幅）
+      files: [backend/app/indicators/pipeline.py]   # ema5..ema60/momentum_Nd/annual_vol_20d/amplitude/prev_close/vol_ma10/high_60d/low_60d 段
+    baseline_commit: e9359c4fa77e
+    status: ported
+    milestone: M4                  # 票 M4-04（16 个派生指标列 + golden，因子平台 64 全功能档位解锁前提）
+    notes: >
+      派生族 16 列逐列镜像（复权价上计算，同文件前复权/停牌过滤复用票02 约定；
+      与票02/03 并列的第三个族级计算器 + 族级状态——60 close + 10 volume +
+      20 daily_pct 窗 + EMA 递推标量，不并入既有 record 保持契约稳定）：
+      momentum_5/10/20/30/60d = close/close.shift(N) − 1（<b>分母基准 = N 行前收盘</b>
+      而非 prev_close；前置 N 行 null、分母 0 → inf → 清洗 null）；
+      ema5..ema60 = ewm_mean(α=2/(N+1), adjust=False)（<b>种子 = 首个复权 close</b>，
+      行 0 即非 null、无预热）；annual_vol_20d = _daily_pct（close.pct_change，
+      简单收益，首行 null）的 rolling_std(20)（样本标准差 ddof=1，<b>窗口含 null 即
+      null → 首个非 null 在第 21 行</b>）× 252**0.5；amplitude = when(prev_close > 0)
+      .then((high − low)/prev_close).otherwise(None)（首行/昨收 ≤ 0 → null）；
+      prev_close = close.shift(1)（首行 null）；vol_ma10 = volume rolling_mean(10)
+      （含当日，null 量污染整窗）；high_60d/low_60d = <b>close</b>（非 high/low 价）的
+      rolling_max/min(60)（<b>含当日</b>，头部 59 行 null）。
+      全部浮点列 NaN/Inf → null（compute_all 落盘前清洗镜像，票02/03 同语义）。
+      增量 append 与全量折叠共享同一算术 → 逐位相等（随机序列 × 随机切分点
+      不变量测试）。对拍：testfix expected/indicators fixture 扩至 38 列 =
+      vendored compute_enriched 真跑产出（--indicators-only 再生成，manifest
+      expected_indicators 同步登记；冷启动口径，momentum_Nd 首置 N 行/
+      annual_vol 首置 20 行/high_low_60d 首置 59 行 null 参与 golden，20 标的
+      全量逐列通过）。ScreenerFields 白名单追加 16 列（既有 32 bar 列定义序
+      不变、新列追加——screener/watchlist enriched 行形状向后兼容）。
+
+  - java_class: com.cosine.stock.domain.backtest.SignalMaskBuilder
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/strategy.py   # StrategyBacktestService._build_signal_mask
+      files: [backend/app/backtest/strategy.py]
+    baseline_commit: 9e91bd6c97d3
+    status: ported
+    milestone: M4                  # 票 M4-02（信号矩阵 + 策略编排）
+    notes: >
+      _build_signal_mask 逐条镜像：signal_{name}/csg_{name} 前缀列名解析
+      （signal_/csg_ 开头直用、否则补 signal_）、缺席列跳过不报错、逐列 OR、
+      空清单全 false。纯函数化：输入命名布尔列映射 + 信号名清单（TSP 面板列
+      与掩码的对应关系以 Map 承载）。
+
+  - java_class: com.cosine.stock.domain.backtest.LimitLockFlags
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/matrix.py   # _limit_lock_matrices（撮合消费面锁标志现算）
+      files: [backend/app/backtest/matrix.py, backend/app/price_limits.py]
+    baseline_commit: 9e91bd6c97d3
+    status: adapted
+    milestone: M4                  # 票 M4-02（现算涨跌停锁，矩阵构建期行为）
+    notes: >
+      _limit_lock_matrices 触板口径移植：参考价 = 同标的上一有行情行收盘（停牌缺口
+      不占位）、生效涨跌幅 PriceLimits.priceLimitPct（主板 ST 5% 历史口径依名称
+      is_risk_warning_name）、涨跌停价 PriceLimits.limitPrice（= price_limits.py
+      numpy_limit_price 整数分半进位）、触板容差 0.005。等价证据：testfix
+      BacktestLimitLockEquivalenceTest——逐格对齐（2495 格中 2492 格全对齐，3 格
+      已登记偏差：fixture 两行「锁标志在但四价不一致」对照 + 一行场景副作用真实
+      触板未标注）+ 行为等价（锁标志整体替换为现算后票01 四 golden 案例全部
+      逐笔/逐值不变）。<b>adapted（声明）</b>：① <b>除权日参考价切换未移植</b>
+      （matrix.py L2185-2210：close/raw_close 复权比跳变 &gt;1e-6 时参考价切前复权
+      昨收）——本边界只携带单价格序列（服务侧 raw_close），除权日参考价取未复权
+      昨收会产生虚假触跌停锁 → 引擎误挂 pending_exit；<b>票 M4-03 接真实 enriched
+      数据时必须以 close+raw_close 双序列移植该口径</b>（enriched 15 列两者俱备）；
+      ② 末行 instruments 权威涨跌停价覆盖（latest_limits）：instruments 面板不含
+      该列，留待后续票；③ 行存在但价格 NaN 时保留上一有效价（TSP 写 NaN 污染次日
+      参考，本仓保守值，单测锁定）。
+
+  - java_class: com.cosine.stock.domain.backtest.PanelCache
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/engine.py   # PanelCache（LRU + TTL + single-flight）
+      files: [backend/app/backtest/engine.py]
+    baseline_commit: 9e91bd6c97d3
+    status: ported
+    milestone: M4                  # 票 M4-02（面板缓存，纯内存 domain 化）
+    notes: >
+      语义逐条移植：LRU 容量逐出（命中移队尾）、单调时钟 TTL 过期丢弃重算
+      （条目 ts 取请求起点，TSP 同款）、single-flight（同 key 并发 miss 只放
+      leader 真算、跟随者等待复用）、失败不缓存（摘除 inflight + 异常透传跟随者）、
+      stats() 遥测（compute_count/compute_seconds 只计 leader、hit/reuse 分计）。
+      实现置换（声明）：threading.Event → CompletableFuture、OrderedDict+Lock →
+      synchronized LinkedHashMap（命中删插回队尾表达 access-order）；时钟可注入
+      供 TTL 测试。默认档同 TSP（容量 2、TTL 180s）。
+
+  - java_class: com.cosine.stock.domain.backtest.StrategyBacktestService
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/strategy.py   # StrategyBacktestService 编排段（run 的矩阵准备 + 引擎执行）
+      files: [backend/app/backtest/strategy.py, backend/app/backtest/matrix.py]
+    baseline_commit: 9e91bd6c97d3
+    status: adapted
+    milestone: M4                  # 票 M4-02（编排核心：信号加载→掩码→矩阵→引擎→SimResult）
+    notes: >
+      编排管线移植：逐日「截至当日前缀窗口」评估策略（有效 bar 语义、截面策略
+      symbol 升序整日截面——StrategySignalsGoldenTest 同款分派）→ signal_{id}
+      命名布尔列 + score 物化（缺省 0 = nan_to_num 口径）→ SignalMaskBuilder
+      掩码合并 → LimitLockFlags 锁标志现算（矩阵构建期行为，非 enriched 落盘列）
+      → ma5/ma10/ma20 参考列物化（build_market_matrix 固定请求 field_columns
+      {"score","ma5","ma10","ma20"}）→ MarketMatrixBuilder（信号右移根数由成交
+      口径推导：open_t+1→1/close_t→0）→ BacktestEngine portfolio/independent
+      双路径。行序 (date,symbol) 升序确定性。<b>adapted（声明）</b>：TSP 的
+      candidate filter 层、regime 过滤（T-1 强制）、benchmark 曲线、因子归因装配
+      与 minute_fill 分支不在纯 Java 边界内（依赖行情仓库/指数/分钟数据面，
+      app 层后续票接线）；score 列多策略时取 entry 清单序首个评分策略（TSP 单策略
+      语义的平凡推广）；<b>warmup/formal_range 预热段排除未移植</b>（TSP 信号在
+      全量面板评估后以 formal_range 排除预热段、模拟仅取 [start, sim_end]——本编排
+      以 PanelData 全部行为模拟域，喂入 warmup bar 会在预热段开仓，票 M4-03 接线时
+      补 range 参数位）。端到端证据：testfix StrategyBacktestEndToEndTest（真实
+      enriched fixture 20 标的 × 241 日，factor_rank_research 完整回测 + score
+      降序买入前缀复算 + ma 参考价全格物化 + 双策略掩码 OR 并集）。

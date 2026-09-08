@@ -181,7 +181,7 @@ public final class TestBars {
             OscillatorVolatilityIndicators osc = new OscillatorVolatilityIndicators(
                     macdDif, macdDea, null, rsi6, rsi14, rsi24, bollUpper, bollLower,
                     kdjK, kdjD, kdjJ, atr14);
-            return new StrategyBar(enriched, trend, osc);
+            return new StrategyBar(enriched, trend, osc, null);
         }
     }
 
