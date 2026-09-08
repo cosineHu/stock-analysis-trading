@@ -1142,6 +1142,172 @@ class MonitorEngineFlowTest {
                         10.0, NOW.get().toEpochMilli())));
     }
 
+    // ================================================================ 票08 lots 持仓提醒
+
+    /** lot 快照面重种（与 seedVolumeSnapshots 同价，无量——lot 到价不走量面）。 */
+    void reseedLotPriceSnapshots() {
+        seedVolumeSnapshots(1000.0);
+    }
+
+    String createLot(String body) throws Exception {
+        JsonNode resp = call(alice, "POST", "/api/lots", body);
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        return resp.at("/body/lot/id").asText();
+    }
+
+    List<JsonNode> lotAlerts() throws Exception {
+        List<JsonNode> out = new ArrayList<>();
+        alertsOf(alice).at("/body/alerts").forEach(a -> {
+            if ("lot".equals(a.path("source").asText())) {
+                out.add(a);
+            }
+        });
+        return out;
+    }
+
+    List<JsonNode> alertsByRuleId(List<JsonNode> alerts, String ruleId) {
+        List<JsonNode> out = new ArrayList<>();
+        alerts.forEach(a -> {
+            if (ruleId.equals(a.path("rule_id").asText())) {
+                out.add(a);
+            }
+        });
+        return out;
+    }
+
+    /**
+     * 票08 到价提醒端到端：lots HTTP 登记 → 引擎每轮现读 lots 派生虚拟 price 规则
+     * → 快照价命中 → source='lot' 事件（止盈到位/止损预警 + lot_id/target_price/
+     * stop_price ext）经 alerts 落库 + SSE strategy_alert + MONITOR_HIT webhook 外推
+     * 全链。联动即时生效：POST 后第一轮 onQuoteTick 即触发（无缓存无重启）。
+     */
+    @Test
+    @Order(14)
+    void lotPriceAlertsFireFullChainWithLotContext() throws Exception {
+        NOW.set(Instant.parse("2026-07-10T02:25:00Z"));   // 10:25 连续竞价（非竞价窗口）
+        reseedLotPriceSnapshots();
+        // lot A：茅台 cost 1500 target 5% → 目标价 1575，快照 1600 ≥ 1575 → 止盈到位
+        String lotA = createLot("""
+                {"symbol":"600519.SH","qty":100,"cost_price":1500,
+                 "target_pct":5,"stop_pct":0}
+                """);
+        // lot B：平安 cost 20 stop 5% → 止损价 19，快照 19 ≤ 19 → 止损预警（目标 50% 未到）
+        String lotB = createLot("""
+                {"symbol":"000001.SZ","qty":200,"cost_price":20,
+                 "target_pct":50,"stop_pct":5}
+                """);
+
+        SseConnect stream = openStream(alice);
+        int webhookBefore = WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/engine"))).size();
+        try {
+            engine.onQuoteTick();
+
+            // SSE 两帧（止盈 + 止损；按 source='lot' 过滤——既有规则冷却窗过期后
+            // 可能同轮复燃，非本单断言面），rule_id 位 = lot_{id}_p（per-lot 冷却载体）
+            List<JsonNode> frames = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                stream.body().awaitLine(l -> l.contains("event:strategy_alert"),
+                        Duration.ofSeconds(15));
+                String data = stream.body().awaitLine(l -> l.startsWith("data:")
+                        && l.contains("\"source\":\"lot\""), Duration.ofSeconds(5));
+                frames.add(JSON.readTree(data.substring("data:".length())).at("/alerts/0"));
+            }
+            List<String> ruleIds = new ArrayList<>();
+            frames.forEach(f -> ruleIds.add(f.path("rule_id").asText()));
+            assertThat(ruleIds).containsExactlyInAnyOrder("lot_" + lotA + "_p", "lot_" + lotB + "_p");
+            // 密钥不回显（§9.4）
+            assertThat(frames.toString()).doesNotContain(SECRET);
+        } finally {
+            stream.body().cancel();
+        }
+
+        // 落库面逐键断言
+        List<JsonNode> alerts = lotAlerts();
+        assertThat(alerts).hasSize(2);
+        JsonNode target = alertsByRuleId(alerts, "lot_" + lotA + "_p").get(0);
+        assertThat(target.path("type").asText()).isEqualTo("止盈到位");
+        assertThat(target.path("symbol").asText()).isEqualTo(MOUTAI);
+        assertThat(target.path("name").asText()).isEqualTo("贵州茅台");
+        assertThat(target.path("price").asDouble()).isEqualTo(1600.0);   // 快照价口径
+        assertThat(target.path("change_pct").asDouble()).isEqualTo(-0.05);
+        assertThat(target.path("severity").asText()).isEqualTo("warn");
+        assertThat(target.path("lot_id").asText()).isEqualTo(lotA);
+        assertThat(target.path("target_price").asDouble()).isEqualTo(1575.0);
+        assertThat(target.path("stop_price").isNull()).isTrue();
+        assertThat(target.path("message").asText()).contains("止盈到位").contains("1600.0")
+                .contains("目标价 1575.0").contains("100股");
+        JsonNode stop = alertsByRuleId(alerts, "lot_" + lotB + "_p").get(0);
+        assertThat(stop.path("type").asText()).isEqualTo("止损预警");
+        assertThat(stop.path("price").asDouble()).isEqualTo(19.0);
+        assertThat(stop.path("lot_id").asText()).isEqualTo(lotB);
+        assertThat(stop.path("stop_price").asDouble()).isEqualTo(19.0);
+        assertThat(stop.path("target_price").asDouble()).isEqualTo(30.0);
+        assertThat(stop.path("message").asText()).contains("止损预警").contains("止损价 19.0");
+
+        // 外推收口：MONITOR_HIT webhook 正文携带 lot 告警文案
+        awaitAssert(() -> assertThat(
+                WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/engine"))).size())
+                .isGreaterThanOrEqualTo(webhookBefore + 2));
+        var requests = WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/engine")));
+        assertThat(requests.stream().anyMatch(r -> new String(r.getBody(),
+                java.nio.charset.StandardCharsets.UTF_8).contains("止盈到位"))).isTrue();
+    }
+
+    /** 到期提醒端到端 + cooldown 幂等：per-day 冷却键（lot_{id}_d|_date_{today}）、
+     *  到价 per-lot 冷却二轮不重复。 */
+    @Test
+    @Order(15)
+    void lotDateReminderFiresOncePerDayAndPriceCooldownHolds() throws Exception {
+        // lot C：纯到期提醒（pct 全零 + remind_date 今日 → priceRule null 不产生到价面）
+        String lotC = createLot("""
+                {"symbol":"600001.SH","qty":200,"cost_price":10,
+                 "remind_date":"2026-07-10","lead_days":2}
+                """);
+        int webhookBefore = WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/engine"))).size();
+        engine.onQuoteTick();
+
+        List<JsonNode> dates = alertsByRuleId(lotAlerts(), "lot_" + lotC + "_d");
+        assertThat(dates).hasSize(1);
+        JsonNode event = dates.get(0);
+        assertThat(event.path("source").asText()).isEqualTo("lot");
+        assertThat(event.path("type").asText()).isEqualTo("到期提醒");
+        assertThat(event.path("symbol").asText()).isEqualTo(STREAK);
+        assertThat(event.path("lot_id").asText()).isEqualTo(lotC);
+        assertThat(event.path("message").asText()).contains("批次到期").contains("600001.SH")
+                .contains("200股").contains("今日到期");
+
+        // 二轮幂等：到价（per-lot 86400s）与到期（per-day 键）均不重复
+        engine.onQuoteTick();
+        assertThat(lotAlerts()).hasSize(3);
+        assertThat(alertsByRuleId(lotAlerts(), "lot_" + lotC + "_d")).hasSize(1);
+    }
+
+    /** 删除 lot 即撤销：批次删光后（冷却经拨钟过期）不再触发——与冷却静默可区分。 */
+    @Test
+    @Order(16)
+    void deletedLotStopsFiringAfterCooldownExpires() throws Exception {
+        // 先证「批次存活 + 冷却过期 → 会再触发」的对照面：新 lot E 触发一次
+        NOW.set(Instant.parse("2026-07-10T02:30:00Z"));
+        reseedLotPriceSnapshots();
+        String lotE = createLot("""
+                {"symbol":"600001.SH","qty":100,"cost_price":10,"target_pct":5}
+                """);   // 目标价 10.5，快照 13.31 → 止盈到位
+        engine.onQuoteTick();
+        assertThat(alertsByRuleId(lotAlerts(), "lot_" + lotE + "_p")).hasSize(1);
+
+        // 删除全部批次（E/A/B/C），拨钟 +2 天（>86400s 冷却过期）
+        for (JsonNode l : call(alice, "GET", "/api/lots", null).at("/body/lots")) {
+            assertThat(call(alice, "DELETE", "/api/lots/" + l.get("id").asText(), null)
+                    .get("status").asInt()).isEqualTo(200);
+        }
+        NOW.set(Instant.parse("2026-07-12T02:30:00Z"));   // 10:30，非竞价窗口
+        engine.onQuoteTick();
+
+        // 判定：lot 命名空间零新增（若批次仍存活，冷却过期后会再触发——对照面成立）
+        assertThat(lotAlerts().size()).isEqualTo(4);   // A/B/C/E 各一次，无复活
+        assertThat(alertsByRuleId(lotAlerts(), "lot_" + lotE + "_p")).hasSize(1);
+    }
+
     /** 官方涨停池 fixture：600001 封单 520 万（≤ eng_ladder_official 阈值 1000 万）。 */
     void stubOfficialPools() {
         FUYAO.stubFor(get(urlPathEqualTo("/api/a-share/special-data/limit-up-pool"))

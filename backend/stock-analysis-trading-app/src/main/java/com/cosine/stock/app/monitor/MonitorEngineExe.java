@@ -15,6 +15,7 @@ import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.monitor.AbnormalMoves;
+import com.cosine.stock.domain.monitor.Lots;
 import com.cosine.stock.domain.monitor.MonitorEvaluate;
 import com.cosine.stock.domain.monitor.MonitorRuleFields;
 import com.cosine.stock.domain.monitor.VolumeDeltaWindows;
@@ -26,6 +27,8 @@ import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
+import com.cosine.stock.infrastructure.storage.monitor.LotRepository;
+import com.cosine.stock.infrastructure.storage.monitor.LotRepository.LotRow;
 import com.cosine.stock.infrastructure.storage.monitor.MonitorRuleRepository;
 import com.cosine.stock.infrastructure.storage.monitor.MonitorRuleRepository.MonitorRuleRow;
 import com.cosine.stock.infrastructure.storage.user.UserEntity;
@@ -153,6 +156,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * 的 price 规则不进竞价轮（竞价批量面按显式代码集设计，500 只上游批量上限）。
  * 竞价轮与主轮共享 cooldown（竞价命中后主轮同规则×标的在冷却窗内不重复告警）。
  *
+ * <p><b>票08 lots 联动</b>：每轮从 lots 表现读激活批次（{@link LotRepository}
+ * lotsForAllUsers，无跨 tick 缓存）→ {@link Lots#priceRule}/{@link Lots#dateRule}
+ * 派生<b>虚拟内部规则</b>（id {@code lot_{批次id}_p/_d}，不进 monitor_rules 表）
+ * 注入既有 price/date 求值路径——lot 增删改下一轮即反映、删除即撤销；到价命中
+ * 独立事件组装（source='lot'、type 止盈到位/止损预警、ext lot_id/target_price/
+ * stop_price，{@link #evaluateLotPriceRule}），到期命中复用 date 路径（source='lot'、
+ * type 到期提醒、ext lot_id）；per-lot cooldown 键 ruleId 位 = lot id；不进竞价轮。
+ *
  * <p><b>成本防护</b>：单轮数据面只装配一次全轮共享（enriched 窗口一次装载、
  * 条件树对共享行快照逐规则求值——非逐标的逐规则重算）；每用户启用规则数
  * 上限二次防护（app.monitor.max-rules-per-user）；每用户每轮发布事件上限
@@ -185,6 +196,11 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     static final String EVT_MARKET = "market";
     static final String EVT_ABNORMAL_UP = "abnormal_up";
     static final String EVT_ABNORMAL_DOWN = "abnormal_down";
+    /** 票08 lot 事件词汇（工单：source='lot' + 中文 type；TSP lot 派生规则为普通
+     * price/date 规则无专属词汇，本仓按工单词汇自定并声明）。 */
+    static final String EVT_LOT_TARGET = "止盈到位";
+    static final String EVT_LOT_STOP = "止损预警";
+    static final String EVT_LOT_DATE = "到期提醒";
     /** volume_delta 批量事件键（TSP _volume_delta_batch 镜像；>5 只命中合并防刷屏）。 */
     static final String VD_BATCH_KEY = "_volume_delta_batch";
     /** market 行的 cooldown 键标的段（市场行无标的身份）。 */
@@ -207,6 +223,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     static final double ABNORMAL_RAPID_PCT = 0.03;
 
     private final MonitorRuleRepository ruleRepository;
+    private final LotRepository lotRepository;
     private final UserRepository userRepository;
     private final WatchlistRepository watchlistRepository;
     private final ScreenerStage1Exe stage1Exe;
@@ -226,6 +243,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private final ConcurrentHashMap<String, Long> lastFireMs = new ConcurrentHashMap<>();
     /** 规则数上限 WARN 一次性去重（防持续超限用户每 tick 刷屏）。 */
     private final Set<Long> cappedUsersWarned = ConcurrentHashMap.newKeySet();
+    /** 上一轮 lot 派生规则 id 集（lot 读失败轮沿用——冷却不因瞬时读失败被误清）。 */
+    private volatile Set<String> lastLotRuleIds = java.util.Set.of();
     /** 策略池基线：ruleId|strategyId → 上期入场/出场集（首轮仅记基线不触发）。 */
     private final ConcurrentHashMap<String, PoolState> strategyPools = new ConcurrentHashMap<>();
 
@@ -251,6 +270,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private volatile String lastError;
 
     public MonitorEngineExe(MonitorRuleRepository ruleRepository,
+                            LotRepository lotRepository,
                             UserRepository userRepository,
                             WatchlistRepository watchlistRepository,
                             ScreenerStage1Exe stage1Exe,
@@ -268,6 +288,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                             @Value("${app.monitor.max-rules-per-user:"
                                     + MonitorRuleExe.DEFAULT_MAX_RULES_PER_USER + "}") int maxRulesPerUser) {
         this.ruleRepository = ruleRepository;
+        this.lotRepository = lotRepository;
         this.userRepository = userRepository;
         this.watchlistRepository = watchlistRepository;
         this.stage1Exe = stage1Exe;
@@ -364,13 +385,32 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             log.warn("monitor engine rule load failed (round skipped): {}", e.getMessage());
             return List.of();
         }
-        if (rows.isEmpty()) {
-            clearInactiveCooldowns(java.util.Set.of());
-            abnormalStates.clear();   // 规则全空：边缘状态一并出清（审查收口）
-            volumeSeries.clear();
-            return List.of();
+        // 票08：lots 持仓批次每轮现读（无跨 tick 缓存）——增删改后下一轮评估即反映。
+        // 读失败降级跳过本轮 lot 评估，但冷却沿用上一轮存活集（防冷却窗被误清——审查收口）
+        List<LotRow> lotRows = List.of();
+        boolean lotLoadFailed = false;
+        try {
+            lotRows = lotRepository.lotsForAllUsers();
+        } catch (RuntimeException e) {
+            lotLoadFailed = true;
+            lastError = truncate("lots: " + e.getMessage());
+            log.warn("monitor engine lot load failed (lots skipped this round): {}", e.getMessage());
         }
         Map<Long, List<Map<String, Object>>> byUser = groupByUser(rows);
+        Set<String> lotRuleIds = lastLotRuleIds;
+        if (!lotLoadFailed) {
+            lotRuleIds = appendLotRules(byUser, lotRows);
+            lastLotRuleIds = lotRuleIds;
+        }
+        if (rows.isEmpty() && lotRows.isEmpty()) {
+            // lot 读失败轮仅保 lot 冷却（规则冷却照常清）；正常空态全清
+            clearInactiveCooldowns(lotLoadFailed ? lotRuleIds : java.util.Set.of());
+            if (!lotLoadFailed) {
+                abnormalStates.clear();   // 规则全空：边缘状态一并出清（审查收口）
+                volumeSeries.clear();
+            }
+            return List.of();
+        }
         if (byUser.isEmpty()) {
             return List.of();
         }
@@ -442,6 +482,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                 activeRuleIds.add(String.valueOf(rule.get("id")));
             }
         }
+        activeRuleIds.addAll(lotRuleIds);   // lot 读失败轮：保住派生规则冷却不被误清
 
         // 盘中轮：竞价窗口内的竞价落定专项轮（price × 竞价价 / ladder × 竞价封单）
         if (!postMarket && barsReady && hasType(byUser, "price", "ladder")) {
@@ -467,8 +508,14 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     switch (String.valueOf(rule.get("type"))) {
                         case "price", "signal" -> {
                             if (!postMarket && barsReady) {
-                                evaluateThresholdRule(budget, rule, bars, snapshots,
-                                        Map.<String, AuctionQuote>of(), asOf, false);
+                                if (rule.get("lot_id") != null) {
+                                    // 票08：lot 派生价格规则（虚拟）走独立事件组装
+                                    //（source='lot' + 止盈到位/止损预警 + lot 上下文 ext）
+                                    evaluateLotPriceRule(budget, rule, bars, snapshots, asOf);
+                                } else {
+                                    evaluateThresholdRule(budget, rule, bars, snapshots,
+                                            Map.<String, AuctionQuote>of(), asOf, false);
+                                }
                             }
                         }
                         case "strategy" -> {
@@ -526,13 +573,19 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     }
 
     /**
-     * 冷却登记出清：键首段 = 规则 id（ID_RE 无竖线），本轮不在场的规则（已删除）
-     * 其冷却键移除——否则同 id 删除重建继承旧冷却、且 Map 无界增长（审查收口）。
+     * 冷却登记出清：键次段 = 规则 id（首段 userId，ID_RE 均无竖线），本轮不在场
+     * 的规则（已删除）其冷却键移除——否则同 id 删除重建继承旧冷却、且 Map 无界
+     * 增长（审查收口）。
      */
     private void clearInactiveCooldowns(java.util.Set<String> activeRuleIds) {
         lastFireMs.keySet().removeIf(key -> {
-            int cut = key.indexOf('|');
-            return cut <= 0 || !activeRuleIds.contains(key.substring(0, cut));
+            int first = key.indexOf('|');
+            if (first <= 0) {
+                return true;
+            }
+            int second = key.indexOf('|', first + 1);
+            return second <= first + 1
+                    || !activeRuleIds.contains(key.substring(first + 1, second));
         });
     }
 
@@ -570,7 +623,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             if (!MonitorEvaluate.conditionsMet(conditions, logic, row)) {
                 continue;
             }
-            String cooldownKey = cooldownKey(rule, symbol, type);
+            String cooldownKey = cooldownKey(budget.userId, rule, symbol, type);
             long now = clock.millis();
             if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                     rule.get("cooldown_seconds"))) {
@@ -789,7 +842,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         List<String> sorted = new ArrayList<>(symbols);
         java.util.Collections.sort(sorted);
         for (String symbol : sorted) {
-            String cooldownKey = cooldownKey(rule, symbol, eventType);
+            String cooldownKey = cooldownKey(budget.userId, rule, symbol, eventType);
             long now = clock.millis();
             if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                     rule.get("cooldown_seconds"))) {
@@ -858,7 +911,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             return;
         }
         String todayIso = today.toString();
-        String cooldownKey = rule.get("id") + "|_date_" + todayIso + "|date";
+        String cooldownKey = cooldownKey(budget.userId, rule, "_date_" + todayIso, "date");
         long now = clock.millis();
         if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                 rule.get("cooldown_seconds"))) {
@@ -876,12 +929,15 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         }
         LocalDate remindDate = parseDate(remind);
         long remainDays = remindDate == null ? 0 : java.time.temporal.ChronoUnit.DAYS.between(today, remindDate);
+        boolean lotDerived = rule.get("lot_id") != null;   // 票08：lot 到期提醒（source='lot' + lot 上下文）
         String message = text(rule.get("message"), "");
         if (message.isEmpty()) {
-            message = "日期提醒 · " + todayIso;
+            message = lotDerived
+                    ? "批次到期 · " + (symbols.isEmpty() ? "" : symbols.get(0)) + lotQtyText(rule)
+                    : "日期提醒 · " + todayIso;
         }
         message += remainDays <= 0 ? " · 今日到期" : " · " + remainDays + "天后到期";
-        if (symbols.size() > 1) {
+        if (!lotDerived && symbols.size() > 1) {
             String shown = String.join("、", symbols.subList(0, Math.min(3, symbols.size())))
                     + (symbols.size() > 3 ? "等" : "");
             message += " · " + shown;
@@ -894,8 +950,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         event.put("rule_id", rule.get("id"));
         event.put("rule_name", rule.get("name"));
         event.put("strategy_id", null);
-        event.put("source", "date");
-        event.put("type", TYPE_DATE_REMINDER);
+        event.put("source", lotDerived ? "lot" : "date");
+        event.put("type", lotDerived ? EVT_LOT_DATE : TYPE_DATE_REMINDER);
         event.put("symbol", single);
         event.put("name", singleSnapshot == null ? null : singleSnapshot.name());
         event.put("message", message);
@@ -905,9 +961,130 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         event.put("severity", rule.get("severity"));
         event.put("conditions", new ArrayList<>());
         event.put("logic", "and");
+        if (lotDerived) {
+            event.put("lot_id", rule.get("lot_id"));
+        }
         if (budget.accept(event)) {
             lastFireMs.put(cooldownKey, now);
         }
+    }
+
+    // ─────────────────────────────────────────────── lot 持仓提醒（票08）
+
+    /**
+     * lots 表 → 派生虚拟规则注入（票08，{@link Lots#priceRule}/{@link Lots#dateRule}
+     * 纯映射）：<b>不落 monitor_rules 表、每轮现读现派生、无跨 tick 缓存</b>——
+     * lot 增删改后下一轮评估即时反映（工单「联动即时生效」语义，实现方式声明）。
+     * 虚拟规则 id = {@code lot_{批次id}_p/_d}（cooldown 键 ruleId 位即 lot id，
+     * per-lot 冷却自然成立）；批次删除后规则消失 → 下一轮不再触发，冷却残留由
+     * {@link #clearInactiveCooldowns} 出清。
+     */
+    private java.util.Set<String> appendLotRules(Map<Long, List<Map<String, Object>>> byUser,
+                                                 List<LotRow> lotRows) {
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+        for (LotRow row : lotRows) {
+            Map<String, Object> lot = new LinkedHashMap<>();
+            lot.put("id", String.valueOf(row.id()));
+            lot.put("symbol", row.symbol());
+            lot.put("qty", row.qty());
+            lot.put("cost_price", row.costPrice());
+            lot.put("buy_date", row.buyDate() == null ? null : row.buyDate().toString());
+            lot.put("target_pct", row.targetPct());
+            lot.put("stop_pct", row.stopPct());
+            lot.put("remind_date", row.remindDate() == null ? null : row.remindDate().toString());
+            lot.put("lead_days", row.leadDays());
+            Map<String, Object> priceRule = Lots.priceRule(lot);
+            if (priceRule != null) {
+                byUser.computeIfAbsent(row.userId(), id -> new ArrayList<>()).add(priceRule);
+                ids.add(String.valueOf(priceRule.get("id")));
+            }
+            Map<String, Object> dateRule = Lots.dateRule(lot);
+            if (dateRule != null) {
+                byUser.computeIfAbsent(row.userId(), id -> new ArrayList<>()).add(dateRule);
+                ids.add(String.valueOf(dateRule.get("id")));
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * lot 到价提醒求值（票08）：派生虚拟 price 规则的逐条件判定——快照价
+     * （无快照回落 enriched close）≥ 目标价 → 「止盈到位」、≤ 止损价 → 「止损预警」
+     *（止盈优先，一轮至多一事件）；per-lot cooldown 键 = {@code lot_{id}_p|symbol|事件}
+     *（虚拟规则 cooldown_seconds=86400，重启清空同引擎口径）。事件 ext 携带
+     * lot_id/target_price/stop_price（工单「告警带 lot 上下文」）。
+     */
+    private void evaluateLotPriceRule(EventBudget budget, Map<String, Object> rule,
+                                      Map<String, StrategyBarLike> bars,
+                                      Map<String, SnapshotQuote> snapshots, LocalDate asOf) {
+        List<String> symbols = normalizedSymbols(symbolsOf(rule));
+        if (symbols.size() != 1) {
+            return;   // 派生规则恒单标的（Lots.priceRule symbols=[symbol]），防御性门
+        }
+        String symbol = symbols.get(0);
+        StrategyBarLike bar = bars.get(symbol);
+        if (bar == null) {
+            return;   // enriched 无当日行：跳过（不告警不补零）
+        }
+        Overlay overlay = liveOverlay(snapshots.get(symbol));
+        Double price = overlay != null && overlay.price() != null
+                ? overlay.price() : nanToNull(bar, "close");
+        if (price == null) {
+            return;   // 无价格口径（不补零）
+        }
+        Double changePct = overlay != null && overlay.changePct() != null
+                ? overlay.changePct() : nanToNull(bar, "change_pct");
+        Double targetPrice = number(rule.get("target_price"));
+        Double stopPrice = number(rule.get("stop_price"));
+        boolean targetHit = targetPrice != null && price >= targetPrice;
+        boolean stopHit = stopPrice != null && price <= stopPrice;
+        if (!targetHit && !stopHit) {
+            return;
+        }
+        String eventType = targetHit ? EVT_LOT_TARGET : EVT_LOT_STOP;
+        String cooldownKey = cooldownKey(budget.userId, rule, symbol, eventType);
+        long now = clock.millis();
+        if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
+                rule.get("cooldown_seconds"))) {
+            return;
+        }
+        SnapshotQuote snapshot = snapshots.get(symbol);
+        String name = snapshot != null && snapshot.name() != null ? snapshot.name() : symbol;
+        String message = (targetHit ? "止盈到位 · " : "止损预警 · ") + name + " 现价 " + price
+                + (targetHit ? " ≥ 目标价 " + targetPrice : " ≤ 止损价 " + stopPrice)
+                + lotQtyText(rule);
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("ts", now);
+        event.put("rule_id", rule.get("id"));
+        event.put("rule_name", rule.get("name"));
+        event.put("strategy_id", null);
+        event.put("source", "lot");
+        event.put("type", eventType);
+        event.put("symbol", symbol);
+        event.put("name", name);
+        event.put("message", message);
+        event.put("price", price);
+        event.put("change_pct", changePct);
+        event.put("signals", new ArrayList<>());
+        event.put("severity", rule.get("severity"));
+        event.put("conditions", conditionsOf(rule));
+        event.put("logic", text(rule.get("logic"), "or"));
+        event.put("evaluated_as_of", asOf == null ? null : asOf.toString());
+        // lot 上下文 ext（工单明示三键；target/stop 未设置侧如实 null）
+        event.put("lot_id", rule.get("lot_id"));
+        event.put("target_price", targetPrice);
+        event.put("stop_price", stopPrice);
+        // 预算受理后才登记冷却（同 price 路径：被截断的事件不进冷却窗）
+        if (budget.accept(event)) {
+            lastFireMs.put(cooldownKey, now);
+        }
+    }
+
+    /** lot 股数尾串（TSP qty_text 镜像：qty>0 才带「 · N股」）。 */
+    private static String lotQtyText(Map<String, Object> rule) {
+        Double qty = number(rule.get("lot_qty"));
+        return qty != null && qty > 0 ? " · " + (qty == Math.rint(qty)
+                ? String.valueOf(qty.longValue()) : String.valueOf(qty)) + "股" : "";
     }
 
     // ─────────────────────────────────────────────── 竞价专项轮
@@ -934,7 +1111,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             long uid = userEntry.getKey();
             for (Map<String, Object> rule : userEntry.getValue()) {
                 String type = String.valueOf(rule.get("type"));
-                boolean priceOrLadder = "price".equals(type) || "ladder".equals(type);
+                boolean lotDerived = rule.get("lot_id") != null;   // 票08：lot 到价提醒只在主轮（快照/enriched close 口径，不进竞价轮）
+                boolean priceOrLadder = ("price".equals(type) && !lotDerived) || "ladder".equals(type);
                 if (!priceOrLadder || ("ladder".equals(type) && ladderPlane == null)) {
                     continue;
                 }
@@ -975,8 +1153,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             }
             for (Map<String, Object> rule : entry.getValue()) {
                 String type = String.valueOf(rule.get("type"));
-                if (!"price".equals(type) && !"ladder".equals(type)) {
-                    continue;
+                if ((!"price".equals(type) && !"ladder".equals(type)) || rule.get("lot_id") != null) {
+                    continue;   // 票08：lot 派生规则不进竞价轮（主轮专属，声明语义）
                 }
                 try {
                     if ("price".equals(type)) {
@@ -1061,7 +1239,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             if (!MonitorEvaluate.ladderSealHit(value, threshold)) {
                 continue;
             }
-            String cooldownKey = cooldownKey(rule, symbol, EVT_LADDER);
+            String cooldownKey = cooldownKey(budget.userId, rule, symbol, EVT_LADDER);
             long now = clock.millis();
             if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                     rule.get("cooldown_seconds"))) {
@@ -1124,7 +1302,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             if (!MonitorEvaluate.ladderSealHit(value, threshold)) {
                 continue;
             }
-            String cooldownKey = cooldownKey(rule, symbol, EVT_LADDER);
+            String cooldownKey = cooldownKey(budget.userId, rule, symbol, EVT_LADDER);
             long now = clock.millis();
             if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                     rule.get("cooldown_seconds"))) {
@@ -1250,7 +1428,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                 message = "放量 · " + windowMinutes + "分钟增量 >= " + thresholdText(threshold,
                         amountMetric) + " · 共 " + hits.size() + " 只: " + names;
             }
-            String cooldownKey = cooldownKey(rule, VD_BATCH_KEY, EVT_VOLUME_DELTA);
+            String cooldownKey = cooldownKey(budget.userId, rule, VD_BATCH_KEY, EVT_VOLUME_DELTA);
             long now = clock.millis();
             if (!MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                     rule.get("cooldown_seconds"))
@@ -1261,7 +1439,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             return;
         }
         for (VdHit hit : hits) {
-            String cooldownKey = cooldownKey(rule, hit.symbol(), EVT_VOLUME_DELTA);
+            String cooldownKey = cooldownKey(budget.userId, rule, hit.symbol(), EVT_VOLUME_DELTA);
             long now = clock.millis();
             if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                     rule.get("cooldown_seconds"))) {
@@ -1351,7 +1529,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         if (!MonitorEvaluate.conditionsMet(conditions, logic, marketRow)) {
             return;
         }
-        String cooldownKey = cooldownKey(rule, MARKET_ROW_KEY, EVT_MARKET);
+        String cooldownKey = cooldownKey(budget.userId, rule, MARKET_ROW_KEY, EVT_MARKET);
         long now = clock.millis();
         if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                 rule.get("cooldown_seconds"))) {
@@ -1468,7 +1646,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                 continue;   // 首轮观测不触发 / 持续超阈不重复 / 未达阈
             }
             String eventType = best.value() > 0 ? EVT_ABNORMAL_UP : EVT_ABNORMAL_DOWN;
-            String cooldownKey = cooldownKey(rule, symbol, eventType);
+            String cooldownKey = cooldownKey(budget.userId, rule, symbol, eventType);
             long now = clock.millis();
             if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
                     rule.get("cooldown_seconds"))) {
@@ -1971,8 +2149,14 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
 
     // ─────────────────────────────────────────────── 辅助
 
-    private static String cooldownKey(Map<String, Object> rule, String symbol, Object eventType) {
-        return rule.get("id") + "|" + symbol + "|" + eventType;
+    /**
+     * 冷却键 = {@code userId|ruleId|symbol|eventType}（userId 段为票08 审查收口：
+     * 用户 B 的存储规则 id 恰为 {@code lot_{A批次id}_p} 形状时，全局键会把 A 的
+     * lot 派生告警压入冷却——按用户分域后互不影响）。
+     */
+    private static String cooldownKey(long userId, Map<String, Object> rule, String symbol,
+                                      Object eventType) {
+        return userId + "|" + rule.get("id") + "|" + symbol + "|" + eventType;
     }
 
     private static Set<String> diff(Set<String> current, Set<String> previous) {

@@ -38,6 +38,8 @@ public final class MonitorErrors {
     public static final String DEV_EVAL_UNAVAILABLE = "MONITOR-012";
     /** abnormal 查询参数越界（TSP FastAPI Query ge/le 校验 → 422；本仓统一 400）。 */
     public static final String ABNORMAL_PARAM_INVALID = "MONITOR-013";
+    /** 批次托管规则（lot 派生命名空间且批次存活）不可经监控中心改删（票 M3-08 承接票03 审查遗留；TSP 409 同语义）。 */
+    public static final String LOT_CUSTODY = "MONITOR-014";
 
     private MonitorErrors() {
     }
@@ -207,6 +209,17 @@ public final class MonitorErrors {
     /** abnormal 查询参数越界（TSP FastAPI Query ge/le 同语义，本仓 400）。 */
     public static BizException abnormalParamInvalid(String reason) {
         return new BizException(ABNORMAL_PARAM_INVALID, "abnormal 查询参数非法: " + safe(reason));
+    }
+
+    /**
+     * 批次托管规则改删拦截（票 M3-08 承接票03 审查遗留；TSP monitor_rules.py
+     * save/delete 409 同文案）——「持仓提醒」页托管的 lot 派生规则（本仓为
+     * 虚拟规则 lot_{id}_p/_d，规则表内该命名空间且批次存活者同判）监控中心只读。
+     */
+    public static BizException lotCustodied(boolean deleting) {
+        return new BizException(LOT_CUSTODY, deleting
+                ? "该规则由「持仓提醒」页托管, 请在持仓提醒页删除批次"
+                : "该规则由「持仓提醒」页托管, 请在持仓提醒页修改");
     }
 
     /** 错误信息里只允许回显受限字符并截断，防注入/防泄露/防超长放大。 */

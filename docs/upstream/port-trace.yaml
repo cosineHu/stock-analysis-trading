@@ -999,3 +999,69 @@ traces:
       缓存/无密钥零调用）、AbnormalApiFlowTest（双端点形状/401/参数越界/
       快照叠加）、MonitorEngineFlowTest Order12-13（引擎触发→SSE+落库+
       webhook 三面同带原因、3002 降级无原因不阻塞）。
+
+  - java_class: com.cosine.stock.adapter.web.tsp.LotTspController
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/lots.py   # 端点语义：GET {lots}/POST {ok,lot} upsert/DELETE {ok:true}
+      files: [backend/app/api/lots.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-08（lots CRUD 三端点，ADR-0006 原生 JSON）
+    notes: >
+      路径/形状 TSP 蛇形兼容；未知 id 语义 TSP 文件存储无此分支 → 本票契约定
+      400 LOT-001（票03 monitor-rules 同偏离口径）；鉴权统一会话链（TSP 无
+      多用户——本仓 per-user 隔离为自仓扩展）；校验/持久化下沉 app/domain
+      （TSP API 层胶水 + domain 文件存储同构）。
+
+  - java_class: com.cosine.stock.app.monitor.LotExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/lots.py   # upsert_lot（服务端生成 id）/ delete_lot（未知 400）
+      files: [backend/app/api/lots.py, backend/app/strategy/lots.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-08（CRUD 用例 + per-user 上限护栏）
+    notes: >
+      upsert 语义 = TSP lotSave 同（无 id 新建/带数字 id 更新，created_at 保留
+      建行值）；id 由 TSP 客户端生成（lot_{hex}_{token}）上收为 BIGSERIAL
+      服务端生成（string 契约形态保留）；per-user 上限
+      （app.monitor.max-lots-per-user 默认 50，仅新建计数）为 §9.5 引擎
+      全量扫描面护栏（TSP 单人自托管无此界）；TSP sync_lot 写派生规则文件 +
+      _sync_engine 重载 → 本仓撤销（引擎每轮现读 lots，见 Lots 条目）。
+
+  - java_class: com.cosine.stock.domain.monitor.Lots
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/lots.py   # validate_lot / normalize_lot / lot_to_rules
+      files: [backend/app/strategy/lots.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-08（批次域模型 + 派生虚拟规则纯映射）
+    notes: >
+      validate/normalize 逐条镜像（qty/cost/pct/lead_days/日期 fail-closed，
+      「止盈%/止损%/到期日至少一项」同语义）；语义差异（有据）：工单 qty>0
+      （TSP ≥0 允许 0 股批次）、symbol canonical 归一（TSP 仅去空白）、
+      数值上限护栏（pct≤10000/lead_days≤365/qty≤1e12/cost≤1e9，TSP 无上限）。
+      lot_to_rules 镜像：目标价=cost×(1+target_pct/100)、止损价=cost×(1−
+      stop_pct/100)（round 4）OR 条件组 → price 虚拟规则；remind_date+lead_days
+      → date 虚拟规则（无 remind_date 不产到期面）。<b>架构差异（声明）</b>：
+      TSP 把派生规则写进 monitor_rules 存储并重载引擎；本仓派生规则为引擎
+      每轮从 lots 表现读的虚拟规则（MonitorEngineExe.appendLotRules），不落
+      monitor_rules 表——联动即时生效（增删改下一轮即反映）、删除即撤销、
+      无规则残留；托管保护面随之改为「lot_{存活批次id}_p/_d 命名空间」
+      （MONITOR-014，TSP monitor_rules.py rule.lot_id 409 同语义）。
+
+  - java_class: com.cosine.stock.infrastructure.storage.monitor.LotRepository
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/strategy/lots.py   # load_all / save_one / delete_one（文件存储）
+      files: [backend/app/strategy/lots.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-08（V15 lots 单表，文件存储上收 PG）
+    notes: >
+      TSP data/user_data/lots/lot_{id}.json 一对象一文件 → PG 单表（V15）；
+      列表序 id ASC = TSP load_all 文件名序投影；全部读写谓词携带 user_id
+      （票03 教训）；update 保留 created_at 仅改业务列 + updated_at（TSP 编辑
+      保留原值同语义）；lotsForAllUsers (user_id, id) 排序供引擎每轮全量扫描。

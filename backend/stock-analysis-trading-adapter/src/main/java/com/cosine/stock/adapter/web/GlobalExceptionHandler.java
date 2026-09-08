@@ -3,6 +3,7 @@ package com.cosine.stock.adapter.web;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.AlertErrors;
 import com.cosine.stock.client.exception.AuthErrors;
+import com.cosine.stock.client.exception.MonitorErrors;
 import com.cosine.stock.client.exception.WatchlistErrors;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,12 +33,19 @@ public class GlobalExceptionHandler {
             Set.of(WatchlistErrors.SYMBOL_NOT_FOUND, WatchlistErrors.GROUP_NOT_FOUND,
                     AlertErrors.ALERT_NOT_FOUND);
 
+    /** 冲突（票 M3-08：批次托管规则改删——TSP monitor_rules.py HTTPException 409
+     *  「该规则由持仓提醒页托管」同语义映射，与既有 401/404 集合同风格）。 */
+    private static final Set<String> CONFLICT_ERROR_CODES =
+            Set.of(MonitorErrors.LOT_CUSTODY);
+
     @ExceptionHandler(BizException.class)
     public ResponseEntity<Map<String, Object>> onBizException(BizException e) {
         HttpStatus status = CREDENTIALS_ERROR_CODES.contains(e.getErrCode())
                 ? HttpStatus.UNAUTHORIZED
                 : NOT_FOUND_ERROR_CODES.contains(e.getErrCode())
                 ? HttpStatus.NOT_FOUND
+                : CONFLICT_ERROR_CODES.contains(e.getErrCode())
+                ? HttpStatus.CONFLICT
                 : HttpStatus.BAD_REQUEST;
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", false);

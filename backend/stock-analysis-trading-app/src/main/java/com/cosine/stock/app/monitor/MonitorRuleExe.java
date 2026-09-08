@@ -2,6 +2,7 @@ package com.cosine.stock.app.monitor;
 
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.MonitorErrors;
+import com.cosine.stock.domain.monitor.Lots;
 import com.cosine.stock.domain.monitor.MonitorRules;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.storage.monitor.MonitorRuleRepository;
@@ -23,6 +24,10 @@ import java.util.UUID;
 
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
+import com.cosine.stock.infrastructure.storage.monitor.LotRepository;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * monitor-rules CRUD + seed 用例（票 M3-03，api-contract §2.7 端点族后端）。
@@ -79,6 +84,7 @@ public class MonitorRuleExe {
             "市场级指标产物未落盘 (盘后管道未产出), 市场规则当前不会评估触发";
 
     private final MonitorRuleRepository repository;
+    private final LotRepository lotRepository;
     private final WatchlistRepository watchlistRepository;
     private final StrategyRegistry strategyRegistry;
     private final ParquetEnrichedRepository enrichedRepository;
@@ -87,6 +93,7 @@ public class MonitorRuleExe {
     private final int maxRulesPerUser;
 
     public MonitorRuleExe(MonitorRuleRepository repository,
+                          LotRepository lotRepository,
                           WatchlistRepository watchlistRepository,
                           StrategyRegistry strategyRegistry,
                           ParquetEnrichedRepository enrichedRepository,
@@ -95,6 +102,7 @@ public class MonitorRuleExe {
                           @Value("${app.monitor.max-rules-per-user:" + DEFAULT_MAX_RULES_PER_USER + "}")
                           int maxRulesPerUser) {
         this.repository = repository;
+        this.lotRepository = lotRepository;
         this.watchlistRepository = watchlistRepository;
         this.strategyRegistry = strategyRegistry;
         this.enrichedRepository = enrichedRepository;
@@ -129,6 +137,7 @@ public class MonitorRuleExe {
         Map<String, Object> rule = MonitorRules.normalize(stripped);
         String id = resolveId(rule);
         rule.put("id", id);
+        requireNotLotCustodied(userContext.currentUserId(), id, false);
         MonitorRules.validate(rule);
 
         long userId = userContext.currentUserId();
@@ -159,8 +168,29 @@ public class MonitorRuleExe {
             throw MonitorErrors.idInvalid(ruleId);
         }
         long userId = userContext.currentUserId();
+        requireNotLotCustodied(userId, ruleId, true);
         if (repository.delete(userId, ruleId) == 0) {
             throw MonitorErrors.ruleNotFound(ruleId);
+        }
+    }
+
+    /**
+     * 批次托管保护（票 M3-08 承接票03 审查遗留；TSP monitor_rules.py save/delete
+     * 对 {@code rule.lot_id} 非空规则回 409「该规则由持仓提醒页托管」同语义）。
+     * 本仓 lot 派生规则为引擎每轮从 lots 表现读的<b>虚拟规则</b>（不落
+     * monitor_rules 表），故判定面 = lot_{批次id}_p/_d 命名空间 × 该批次存活
+     * （批次已删 → 命名空间释放，可正常建删）。批次不存在/他人批次一律放行
+     * （他人批次 id 命名空间与本人不冲突——引擎只挂本人批次）。
+     */
+    private static final java.util.regex.Pattern LOT_DERIVED_ID =
+            java.util.regex.Pattern.compile("^lot_(\\d+)(" + Lots.PRICE_RULE_SUFFIX + "|"
+                    + Lots.DATE_RULE_SUFFIX + ")$");
+
+    private void requireNotLotCustodied(long userId, String ruleId, boolean deleting) {
+        java.util.regex.Matcher matcher = LOT_DERIVED_ID.matcher(ruleId);
+        if (matcher.matches()
+                && lotRepository.lot(userId, Long.parseLong(matcher.group(1))).isPresent()) {
+            throw MonitorErrors.lotCustodied(deleting);
         }
     }
 
