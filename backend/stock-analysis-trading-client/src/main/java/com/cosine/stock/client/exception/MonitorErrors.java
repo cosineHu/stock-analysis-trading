@@ -36,6 +36,8 @@ public final class MonitorErrors {
     public static final String RULE_TOO_LARGE = "MONITOR-011";
     /** dev 端点（test/trigger-ladder）求值数据面缺失/不适用（TSP HTTPException 400 同语义）。 */
     public static final String DEV_EVAL_UNAVAILABLE = "MONITOR-012";
+    /** abnormal 查询参数越界（TSP FastAPI Query ge/le 校验 → 422；本仓统一 400）。 */
+    public static final String ABNORMAL_PARAM_INVALID = "MONITOR-013";
 
     private MonitorErrors() {
     }
@@ -200,6 +202,11 @@ public final class MonitorErrors {
     /** 路径定位的规则不存在（DELETE/按 id 写；本票契约 400，偏离 TSP 404）。 */
     public static BizException ruleNotFound(String ruleId) {
         return new BizException(RULE_NOT_FOUND, "规则不存在: " + safe(ruleId));
+    }
+
+    /** abnormal 查询参数越界（TSP FastAPI Query ge/le 同语义，本仓 400）。 */
+    public static BizException abnormalParamInvalid(String reason) {
+        return new BizException(ABNORMAL_PARAM_INVALID, "abnormal 查询参数非法: " + safe(reason));
     }
 
     /** 错误信息里只允许回显受限字符并截断，防注入/防泄露/防超长放大。 */

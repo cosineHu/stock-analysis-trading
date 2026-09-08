@@ -33,6 +33,9 @@ import java.util.Optional;
  *       隔离全部复用其自身语义），防御性 try/catch 留 WARN。</li>
  * </ul>
  *
+ * <p>票 M3-07：publish 链前插入可选 {@link AlertReasonEnricher} 原因富化
+ * （canonical 化后注入——落库/SSE/外推三面同带；失败降级为无原因不阻断，
+ * 见 {@link AnomalyReasonExe} 注入点声明）。
  * <p>事件形状：canonical 化为 api-contract §2.7 AlertEvent 契约键全集
  * （缺源 null 保留、不补零），存储 payload 与 SSE 元素共用同一 Map——
  * §2.1 StrategyAlertEvent 键为其中子集（逐键对齐）。ts = 毫秒 epoch
@@ -67,6 +70,7 @@ public class AlertEventPublisher {
     private final AlertRepository repository;
     private final Optional<AlertPushPort> sse;
     private final NotifyDispatchExe notify;
+    private final Optional<AlertReasonEnricher> reasonEnricher;
     private final Clock clock;
     private final long retentionDays;
     private final int maxRecords;
@@ -74,6 +78,7 @@ public class AlertEventPublisher {
     public AlertEventPublisher(AlertRepository repository,
                                Optional<AlertPushPort> sse,
                                NotifyDispatchExe notify,
+                               Optional<AlertReasonEnricher> reasonEnricher,
                                Clock clock,
                                @Value("${app.monitor.alert-retention-days:"
                                        + DEFAULT_RETENTION_DAYS + "}") int retentionDays,
@@ -82,6 +87,7 @@ public class AlertEventPublisher {
         this.repository = repository;
         this.sse = sse;
         this.notify = notify;
+        this.reasonEnricher = reasonEnricher;
         this.clock = clock;
         this.retentionDays = Math.max(1, retentionDays);
         this.maxRecords = Math.max(1, maxRecords);
@@ -90,9 +96,18 @@ public class AlertEventPublisher {
     /**
      * 全链发布（落库 + SSE + 外推）。返回 canonical 化后的事件（含解析后的 ts）。
      * {@code username} 用于 SSE 定向推送（多用户隔离：告警只推归属用户连接）。
+     * 发布前三步链前先经 {@link AlertReasonEnricher} 原因富化（票 M3-07：
+     * canonical 化后注入使落库/SSE/外推三面同带；失败降级无原因不阻断——
+     * 富化器契约 + 此处防御性 catch 双保险）。seed 演示数据
+     * （{@link #storeAndBroadcast}）不富化（不打扰外部渠道、不打上游）。
      */
     public Map<String, Object> publish(long userId, String username, Map<String, Object> event) {
         Map<String, Object> canonical = canonicalize(event);
+        try {
+            reasonEnricher.ifPresent(enricher -> enricher.enrich(canonical));
+        } catch (RuntimeException e) {
+            log.warn("alert reason enrich failed (published without reason): {}", e.getMessage());
+        }
         store(userId, List.of(canonical));
         broadcast(username, List.of(canonical));
         dispatchNotify(userId, canonical);

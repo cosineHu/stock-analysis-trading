@@ -904,3 +904,98 @@ traces:
       （test_date_rule.py::test_window_pure_unit_cases 等）固化为
       domain/src/test/resources/monitor/monitor-evaluate-vectors.json 逐例断言
       （MonitorEvaluateTest.tspVectorsReplayedCaseByCase）。
+
+  # ── 票 M3-07：异动解释层（fuyao anomaly 注入）+ abnormal 双端点 ─────────────
+
+  - java_class: com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient   # 异动原因端点（M3 票07 扩展）
+    upstream:
+      repo: financial-api
+      path: docs/api/            # 契约快照目录（endpoints-special-data.md）
+      files: [endpoints-special-data.md]   # §3 anomaly-analysis-list / §4 anomaly-analysis-stock
+    baseline_commit: 765513c26160   # docs@2026-08-27
+    status: adapted
+    milestone: M3                  # 票 M3-07（异动解释层数据面）
+    notes: >
+      按标的族接线：GET /api/a-share/special-data/anomaly-analysis-stock
+      （thscodes 1–50 逗号批量，上限按去重前计数、超出 code=1003 调用方错误
+      零重试；缺参 1001；item[] 携 stock_name/analysis_content/keyword_list/
+      tag_name；仅当日快照无历史查询面）。错误码矩阵沿用客户端既有策略
+      （3002→empty、1xxx 零重试、4001 退避≤3）。Normalizer 归一：thscode
+      canonical（畸形行跳过不中止整批）、null=未披露原样保留、keyword_list
+      非文本元素跳过。REST-only 语义声明：§3 anomaly-analysis-list（全市场
+      扫描）无对应 MCP 工具、不经 MCP 通道，本仓亦不消费该族（无全市场
+      原因消费面，按标的族已覆盖告警解释层需求）。契约快照可执行形态：
+      infrastructure 模块 src/test/resources/fuyao/anomaly-analysis-stock-ok.json
+      （WireMock 回放，含畸形行/缺代码行/null 保留向量）。
+
+  - java_class: com.cosine.stock.domain.market.AnomalyReason
+    upstream:
+      repo: financial-api
+      path: docs/api/endpoints-special-data.md   # §3/§4 item[] 归一形
+      files: [endpoints-special-data.md]
+    baseline_commit: 765513c26160
+    status: ported
+    milestone: M3                  # 票 M3-07（异动原因域模型：解读文本/标签/关键词）
+    notes: >
+      fuyao anomaly-analysis item[] 的领域归一形（thscode/stock_name/tag_name/
+      analysis_content/keywords）。词表为 fuyao 官方六类（LIMIT_UP/LIMIT_DOWN/
+      SHARP_RISE/SHARP_FALL/RAPID_RALLY/RAPID_DECLINE——与票06
+      AbnormalMoves 六类标签同名词表）；同标的多标签多行不合并不丢弃
+      （消费侧首行胜出）。null=未披露，禁止补零。
+
+  - java_class: com.cosine.stock.app.monitor.AnomalyReasonExe
+    upstream:
+      repo: financial-api
+      path: docs/INTEGRATION-PLAN.md   # §10.10 异动解释层（TSP 无对应实现——上游无此面）
+      files: [endpoints-special-data.md]
+    baseline_commit: 765513c26160
+    status: adapted
+    milestone: M3                  # 票 M3-07（告警原因注入：AlertReasonEnricher 实现）
+    notes: >
+      注入点（声明）：AlertEventPublisher.publish canonical 化后、落库/SSE/
+      外推三步链之前调用 enrich——单一发布口保证三面同带原因；seed 演示
+      数据（storeAndBroadcast）不富化。尽力而为：无 SYSTEM 密钥/3002/网络/
+      限流退避耗尽一律降级为无原因不阻断（message 附加「原因: {官方解读}」
+      + ext 键 anomaly_reason/anomaly_labels/anomaly_keywords——TSP 无该面，
+      键名为本仓定义，abnormal_* 已被票06 自检标签占用）。缓存语义（声明）：
+      异动原因是「上游当日响应」短 TTL 正/负缓存（app.monitor.anomaly.
+      cache-ttl-sec 默认 300s，LadderOfficialExe 同模式，与 bars/stage1 可变
+      数据面区分），负缓存=失败同 TTL 至多一次上游调用（不重试风暴收口）；
+      批量 ≤50/批（契约上限）。密钥边界：SYSTEM 链（env FUYAO_API_KEY →
+      sys_data_source_pool），绝不读用户密钥。
+
+  - java_class: com.cosine.stock.app.monitor.AbnormalViewExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/services/abnormal_moves.py   # build_overview / build_intraday
+      files: [backend/app/services/abnormal_moves.py, backend/app/api/abnormal.py, backend/app/indicators/pipeline.py]   # + 端点语义 + signal_* 条件
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M3                  # 票 M3-07（abnormal overview/intraday 双端点视图）
+    notes: >
+      无状态端点侧计算（与 TSP 服务侧独立计算同构；不读引擎内存态，
+      引擎未开启时端点可用）。overview：build_overview 镜像——规则表
+      （RULES_META 三板块逐值，阈值取自票06 AbnormalMoves 板块表单源）、
+      3d/10d/30d 接近度过滤排序、status ≥1/≥0.7 分界、counts 于 limit 截断
+      前统计、includes_today=false 的实时叠加（rt_delta；bench 项=0——指数
+      实时面未接线，TSP 缺数据同值）。差异（声明）：deviate_Nd 个股−基准
+      指数动量，本仓裸动量近似（票06 同口径）；盘中 rt_delta 只取快照活值、
+      不拿 enriched change_pct 充当「今日」（已完成交易日已在窗口动量内，
+      叠加即重复计数——TSP enriched 盘中刷新故无此缝）。intraday：
+      build_intraday 镜像——七类信号词表/优先级行序（limit_up>broken>
+      recovery>limit_down>new_high>new_low>volume_surge）/counts chips/limit
+      截断不截计数；enriched 无 signal_* 落盘列，信号由日频行+板块涨跌幅
+      限制逐行推导（pipeline.py 同款条件：broken=raw_high 触涨停价±0.005
+      未封住、recovery=raw_low 触跌停价未跌停且收阳、new_high/new_low=
+      收盘 60 日窗极值、volume_surge=量比≥2、limit_up/down=连板计数>0）；
+      盘中活值（close/change_pct/amplitude/name）经快照覆盖、信号面为
+      enriched 日频终态（TSP 为盘中刷新 enriched——声明）。未接线键如实
+      null/0（bench_rt_pct=0.0、turnover_rate null、name 快照缺失 null）。
+      端点：GET /api/abnormal/overview（min_closeness 默认 0.5/limit 默认
+      200，ge/le 校验越界 400 MONITOR-013——TSP FastAPI 422 本仓统一 400）、
+      GET /api/abnormal/intraday（limit 默认 500）。全市场视图登录即可读
+      （非 per-user 数据，TSP 同）。S2/S1：FuyaoAnomalyWireMockTest（成功/
+      3002/1003/4001/1001/畸形行）、AnomalyReasonExeTest（注入/TTL 正负
+      缓存/无密钥零调用）、AbnormalApiFlowTest（双端点形状/401/参数越界/
+      快照叠加）、MonitorEngineFlowTest Order12-13（引擎触发→SSE+落库+
+      webhook 三面同带原因、3002 降级无原因不阻塞）。

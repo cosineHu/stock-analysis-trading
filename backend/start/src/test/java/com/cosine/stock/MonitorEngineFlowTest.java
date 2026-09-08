@@ -1009,6 +1009,125 @@ class MonitorEngineFlowTest {
         assertThat(alertsByRule(alertsOf(alice), "eng_abnormal_edge")).hasSize(1);
     }
 
+    // ================================================================ 票07 异动解释层
+
+    static final String ABN2 = "600700.SH";   // 注入面标的（此前订单未拉取过——缓存冷）
+    static final String ABN3 = "600800.SH";   // 降级面标的
+
+    static void stubAnomalyOk() {
+        FUYAO.stubFor(get(urlPathEqualTo("/api/a-share/special-data/anomaly-analysis-stock"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"code":0,"message":"ok","request_id":"r","data":{
+                                  "timestamp":1783190400000,"item":[
+                                   {"stock_name":"异动注入股",
+                                    "analysis_content":"主力资金持续流入，题材催化集中发酵",
+                                    "keyword_list":["主力净流入","板块异动"],
+                                    "thscode":"%s","tag_name":"大幅上涨"}]}}
+                                """.formatted(ABN2))));
+    }
+
+    static void stubAnomalyNotReady() {
+        FUYAO.stubFor(get(urlPathEqualTo("/api/a-share/special-data/anomaly-analysis-stock"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody(ERROR_3002)));
+    }
+
+    @Test
+    @Order(12)
+    void abnormalAlertCarriesFuyaoReasonAcrossSsePersistAndNotify() throws Exception {
+        NOW.set(Instant.parse("2026-07-10T02:15:00Z"));
+        // 3 日累计 10% → 接近度 0.5（阈值 70% 之下：观测不触发）
+        seed(ABN2, i -> i >= 4 ? 11.0 : 10.0, i -> 0);
+        createRule(alice, """
+                {"id":"eng_abnormal_reason","name":"异动带因","type":"abnormal","scope":"symbols",
+                 "symbols":["%s"],"threshold_pct":70,"direction":"both","abnormal_window":"any",
+                 "cooldown_seconds":0}
+                """.formatted(ABN2));
+        stubAnomalyOk();   // 竞价 3002 stub 保持：anomaly stub 与其并存
+
+        SseConnect stream = openStream(alice);
+        try {
+            // 首轮观测不触发（边缘语义）
+            engine.onQuoteTick();
+            assertThat(alertsByRule(alertsOf(alice), "eng_abnormal_reason")).isEmpty();
+
+            // 翻转 fixture：3d 15% → 接近度 0.75 ≥ 0.7 → 触发 + 原因注入
+            List<com.cosine.stock.domain.indicator.EnrichedRow> rows = new ArrayList<>();
+            double close = 11.5;
+            com.cosine.stock.domain.market.KlineRow raw = new com.cosine.stock.domain.market.KlineRow(
+                    ABN2, LAST, close * 0.995, close * 1.01, close * 0.99, close, 1_500_000.0, 5e8);
+            rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
+                    .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+                    .turnoverRate(5.0)
+                    .build());
+            enrichedRepository.upsert(rows);
+            engine.onQuoteTick();
+
+            // SSE strategy_alert 帧同带原因文案
+            stream.body().awaitLine(l -> l.contains("主力资金持续流入"), Duration.ofSeconds(15));
+        } finally {
+            stream.body().cancel();
+        }
+
+        // 落库事件：message 追加「原因:」+ anomaly_* ext 三键
+        List<JsonNode> hits = alertsByRule(alertsOf(alice), "eng_abnormal_reason");
+        assertThat(hits).hasSize(1);
+        JsonNode event = hits.get(0);
+        assertThat(event.path("message").asText()).contains("原因:").contains("主力资金持续流入，题材催化集中发酵");
+        assertThat(event.path("anomaly_reason").asText()).contains("主力资金持续流入");
+        assertThat(event.path("anomaly_labels").asText()).isEqualTo("大幅上涨");
+        assertThat(event.path("anomaly_keywords").isArray()).isTrue();
+        assertThat(event.path("anomaly_keywords").get(0).asText()).isEqualTo("主力净流入");
+        assertThat(event.path("anomaly_keywords").get(1).asText()).isEqualTo("板块异动");
+
+        // 外推收口：MONITOR_HIT webhook 正文携带原因文案
+        awaitAssert(() -> {
+            var requests = WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/engine")));
+            assertThat(requests).isNotEmpty();
+            assertThat(requests.stream().anyMatch(r -> new String(r.getBody(),
+                    java.nio.charset.StandardCharsets.UTF_8).contains("原因: 主力资金持续流入")))
+                    .isTrue();
+        });
+    }
+
+    @Test
+    @Order(13)
+    void abnormalAlertDegradesToNoReasonWhenAnomalyNotReady() throws Exception {
+        NOW.set(Instant.parse("2026-07-10T02:20:00Z"));
+        FUYAO.resetAll();
+        stubAuctionNotReady();
+        stubAnomalyNotReady();   // 3002 未就绪
+        seed(ABN3, i -> i >= 4 ? 11.0 : 10.0, i -> 0);
+        createRule(alice, """
+                {"id":"eng_abnormal_degrade","name":"异动降级","type":"abnormal","scope":"symbols",
+                 "symbols":["%s"],"threshold_pct":70,"direction":"both","abnormal_window":"any",
+                 "cooldown_seconds":0}
+                """.formatted(ABN3));
+
+        engine.onQuoteTick();   // 首轮观测
+        assertThat(alertsByRule(alertsOf(alice), "eng_abnormal_degrade")).isEmpty();
+
+        List<com.cosine.stock.domain.indicator.EnrichedRow> rows = new ArrayList<>();
+        double close = 11.5;
+        com.cosine.stock.domain.market.KlineRow raw = new com.cosine.stock.domain.market.KlineRow(
+                ABN3, LAST, close * 0.995, close * 1.01, close * 0.99, close, 1_500_000.0, 5e8);
+        rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
+                .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+                .turnoverRate(5.0)
+                .build());
+        enrichedRepository.upsert(rows);
+        engine.onQuoteTick();
+
+        // 降级不阻塞主路径：告警照常落库/SSE/外推，但无原因不补造文案
+        List<JsonNode> hits = alertsByRule(alertsOf(alice), "eng_abnormal_degrade");
+        assertThat(hits).hasSize(1);
+        JsonNode event = hits.get(0);
+        assertThat(event.path("message").asText()).doesNotContain("原因:");
+        assertThat(event.has("anomaly_reason")).isFalse();
+        assertThat(event.path("source").asText()).isEqualTo("abnormal");
+    }
+
     /** 全标的快照重种（统一带量：volume 入参 + 既有价/涨跌幅语义不变）。 */
     void seedVolumeSnapshots(double volume) {
         snapshotCache.replaceAll(List.of(

@@ -231,6 +231,20 @@ public class FuyaoClient {
                 .queryParam("stage", stage.wire()));
     }
 
+    /**
+     * 当日个股异动原因-按标的（endpoints-special-data.md §4，票 M3-07）：
+     * GET /api/a-share/special-data/anomaly-analysis-stock，thscodes 1–50 个
+     * 逗号分隔（上限按去重前计数，超出 code=1003 调用方错误零重试——批量
+     * 切分由调用方负责；缺参 code=1001）。item[] 携 stock_name/analysis_content/
+     * keyword_list/tag_name；仅当日快照无历史查询面。同文档 §3 的
+     * anomaly-analysis-list（全市场扫描）为 REST-only 无分页/过滤消费面，
+     * 本仓不接线（按标的族已覆盖告警解释层需求，port-trace 登记声明）。
+     */
+    public Optional<JsonNode> anomalyAnalysisStock(String apiKey, List<String> thscodes) {
+        return get(apiKey, uri -> uri.path("/api/a-share/special-data/anomaly-analysis-stock")
+                .queryParam("thscodes", String.join(",", thscodes)));
+    }
+
     // ------------------------------------------------------------------
 
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {
