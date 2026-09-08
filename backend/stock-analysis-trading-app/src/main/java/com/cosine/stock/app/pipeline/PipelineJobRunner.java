@@ -47,26 +47,29 @@ public class PipelineJobRunner {
     private final UserRepository userRepository;
     private final Map<String, MarketPipeline> pipelines;
     private final Clock clock;
-    /** 管道完成监听（票 M3-05：引擎挂 date 族盘后评估钩子；缺席 = 无监听）。 */
-    private final java.util.Optional<PipelineCompletionListener> completionListener;
+    /**
+     * 管道完成监听族（票 M3-05 接缝，票 M4-09 起 List 化——逐监听者通知的既述
+     * 语义落地：监控引擎 + 注册跟踪回调并存）：缺席/空表 = 无监听。
+     */
+    private final List<PipelineCompletionListener> completionListeners;
 
     public PipelineJobRunner(PipelineJobStore jobStore, UserRepository userRepository,
                              List<MarketPipeline> pipelineList, Clock clock) {
-        this(jobStore, userRepository, pipelineList, clock, java.util.Optional.empty());
+        this(jobStore, userRepository, pipelineList, clock, List.of());
     }
 
-    /** 完整装配（含管道完成监听；无监听者 = 既有形态）。 */
+    /** 完整装配（含管道完成监听族；无监听者 = 既有形态）。 */
     @org.springframework.beans.factory.annotation.Autowired
     public PipelineJobRunner(PipelineJobStore jobStore, UserRepository userRepository,
                              List<MarketPipeline> pipelineList, Clock clock,
-                             java.util.Optional<PipelineCompletionListener> completionListener) {
+                             List<PipelineCompletionListener> completionListeners) {
         this.jobStore = jobStore;
         this.userRepository = userRepository;
         this.pipelines = pipelineList.stream()
                 .collect(Collectors.toMap(MarketPipeline::name, Function.identity()));
         this.clock = clock;
-        this.completionListener = completionListener == null
-                ? java.util.Optional.empty() : completionListener;
+        this.completionListeners = completionListeners == null
+                ? List.of() : List.copyOf(completionListeners);
     }
 
     /** 执行管道任务（forced=true 为 admin 手动重跑；false 为调度幂等路径）。 */
@@ -103,16 +106,16 @@ public class PipelineJobRunner {
         }
     }
 
-    /** 完成回调（票 M3-05）：仅真实执行成功回调（skipped 幂等跳过不回调）；异常隔离。 */
+    /** 完成回调（票 M3-05）：仅真实执行成功回调（skipped 幂等跳过不回调）；逐监听者异常隔离。 */
     private void notifyCompletion(String jobName, LocalDate tradeDate) {
-        completionListener.ifPresent(listener -> {
+        for (PipelineCompletionListener listener : completionListeners) {
             try {
                 listener.onPipelineSucceeded(jobName, tradeDate);
             } catch (RuntimeException e) {
-                log.warn("pipeline completion listener failed (job result unaffected): {}",
-                        e.getMessage());
+                log.warn("pipeline completion listener {} failed (job result unaffected): {}",
+                        listener.getClass().getSimpleName(), e.getMessage());
             }
-        });
+        }
     }
 
     /** 调度面借用第一个 ACTIVE ADMIN 身份（设置链/用户密钥依赖登录上下文）。 */

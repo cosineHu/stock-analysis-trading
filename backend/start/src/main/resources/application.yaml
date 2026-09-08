@@ -65,6 +65,12 @@ app:
     # 每用户每轮评估发布事件上限（票 M3-05）：引擎单轮防刷屏/防放大
     # （50 规则×全市场 的极端截断），超限截断并 WARN 留痕
     max-events-per-user-per-tick: 20
+  # 注册跟踪（票 M4-09）：/api/track/*，盘后管道回调逐日增量记账
+  track:
+    # 每用户注册数上限：每条 ACTIVE 注册 = 盘后回调一次全区间模拟（负载上界防护）
+    max-registrations-per-user: 20
+    # 记账/信号保留窗口天数（写时惰性清理，alerts 同款；0 = 不清理）
+    retention-days: 365
   # SSE 实时推送（票12，GET /api/intraday/stream）
   realtime:
     heartbeat-sec: 15              # 心跳注释行间隔（防中间层空闲断连）

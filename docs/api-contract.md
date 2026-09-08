@@ -593,16 +593,16 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
 ### 2.8 回测 / 因子 / 挖掘 / 优化 / walk-forward [M4]
 
 #### 基础回测
-- `GET /api/backtest/status` → `{ available: boolean }` [M4]
+- `GET /api/backtest/status` → `{ available: boolean; quota: { daily_limit, used_today, remaining, running }; panel_cache: { compute_count, hit_count, reuse_count, compute_millis, job_count } }`（本仓扩展：配额与面板缓存遥测面板）[M4]
 - `POST /api/backtest/run` — 体:
 ```ts
 { symbols: string[]; entries: string[]; exits: string[]
   start?: string; end?: string; stop_loss_pct?: number; max_hold_days?: number
   matching?: 'close_t' | 'open_t+1'; asset_type?: 'stock' | 'etf' | 'index' }
 ```
-  → `BacktestResult`（`{ run_id; config: any; stats: Record<string,any>; equity_curve: {date,value}[]; trades: any[]; per_symbol_stats: {symbol,total_return}[] }`；config/trades 源码为 `any`）[M4]
+  → `BacktestResult`（`{ run_id; config: any; stats: Record<string,any>; equity_curve: {date,value}[]; trades: any[]; per_symbol_stats: {symbol,total_return}[] }`；config/trades 源码为 `any`）。**本仓实现**：matrix 引擎重实现（不引 vectorbt），与策略回测共用 per-user 日配额（超限 429 `{detail}`）[M4]
 
-#### 策略回测（同步 + SSE）
+#### 策略回测（异步发起 + SSE）
 - `POST /api/backtest/strategy/run` — 体:
 ```ts
 { strategy_id: string; symbols?: string[] | null; start?: string | null; end?: string | null
@@ -614,7 +614,7 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
   max_positions?: number; initial_capital?: number
   position_sizing?: 'equal' | 'score_weight'; asset_type?: 'stock' | 'etf' | 'index'; minute_fill?: boolean }
 ```
-  → `StrategyBacktestResult`（形状见源 api.ts L1487-1530，含 equity/drawdown/benchmark 曲线、trades、factor_attribution、per_symbol_stats、strategy_info）[M4]
+  **本仓实现为异步发起（偏离 TSP 同步契约，工单授权）**：→ `{ ok: true; run_id: string; job_key: string; status: 'running'|'done'|'error'[, result: StrategyBacktestResult][, error: string] }`（命中已完成任务直接回存 result）。**双 run_id 语义**：此处的 `run_id`/`job_key` = 全参数摘要 md5 前 12 位（job 标识）；done 负载内 `run_id` = 每次结果的 uuid 短码（TSP 同款）——两者不同源。超限 429 `{detail}` [M4]
 - `GET /api/backtest/strategy/stream` — **SSE**；Query（全部可省略，params/overrides/regime_filter 为 JSON 字符串）:
   `strategy_id, symbols(逗号), start, end, matching, entry_fill, exit_fill, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, params, overrides, mode('position'|'full'), holding_days, asset_type, minute_fill, regime_filter` [M4]
   SSE 事件:

@@ -227,6 +227,59 @@ class StrategyBacktestServiceTest {
         }
     }
 
+    // ── 模拟域 range（票 03：TSP formal_range 预热段排除参数位） ────── */
+
+    @Test
+    void rangeExcludesWarmupRowsButKeepsWarmupSignalEvaluation() {
+        // range [D2, D4]：D1 为预热段（指标/信号窗口评估输入），模拟域只含 D2..D4——
+        // 信号在全量面板评估后过滤（TSP formal_range → sim_range 语义）
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panelData())
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .entryStrategies("ma_golden_cross")
+                        .exitStrategies("ma_golden_cross")
+                        .range(new StrategyBacktestService.Range(D2, D4))
+                        .build();
+        MarketMatrix matrix = StrategyBacktestService.prepareMatrix(request);
+        assertThat(matrix.timeCount()).isEqualTo(3);
+        assertThat(matrix.timestampLabel(0)).isEqualTo(D2.toString());
+        // 金叉日 D3 保留（其前缀窗口评估含 D1 预热 bar——range 只滤模拟域不截信号窗）
+        assertThat(matrix.entry(1, 0)).isTrue();
+        SimResult result = StrategyBacktestService.run(request);
+        assertThat(result.equityCurve()).hasSize(3);
+        assertThat(result.trades()).hasSize(1);
+        assertThat(result.trades().getFirst().entryDate()).isEqualTo(D3);
+        assertThat(result.trades().getFirst().exitDate()).isEqualTo(D4);
+    }
+
+    @Test
+    void rangeOutsideSignalDayProducesNoTrades() {
+        // range [D1, D2]：金叉日 D3 在模拟域外 → 域内无入场 → 引擎空结果
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panelData())
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .entryStrategies("ma_golden_cross")
+                        .exitStrategies("ma_golden_cross")
+                        .range(new StrategyBacktestService.Range(D1, D2))
+                        .build();
+        SimResult result = StrategyBacktestService.run(request);
+        assertThat(result.stats().error()).isEqualTo("no data or no signals");
+        assertThat(result.trades()).isEmpty();
+        assertThat(StrategyBacktestService.prepareMatrix(request).timeCount()).isEqualTo(2);
+    }
+
+    @Test
+    void rangeRejectsInvalidBounds() {
+        assertThatThrownBy(() -> new StrategyBacktestService.Range(null, D2))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("range bounds are required");
+        assertThatThrownBy(() -> new StrategyBacktestService.Range(D3, D2))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("range end before start");
+    }
+
     /** 测试双：末根 bar 为窗口第 3 根时全标的命中并评分（两策略同日同评的受控面）。 */
     private static BuiltinStrategy scoringStrategy(String id, double score) {
         return new BuiltinStrategy() {

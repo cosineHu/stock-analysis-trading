@@ -120,4 +120,109 @@ class LimitLockFlagsTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("row-aligned");
     }
+
+    // ── 除权双序列（票 03：TSP matrix.py L2185-2210 移植面） ─────────── */
+
+    @Test
+    void adjustmentJumpSwitchesReferenceToAdjustedPrevClose() {
+        // 除权日场景（10 送 10 后真实价格跳半，前复权序列连续）：
+        //   D1: raw=10.00, close=5.00（历史已按除权因子 0.5 折半，复权比 0.5）
+        //   D2: raw=5.20, close=5.20（除权日真实价 5.2，因子归 1 → 复权比跳变 1.0）
+        //     → 参考价切「前复权昨收」= 5.00；跌停价 4.50；raw 5.20 不触跌停。
+        //     （若仍取未复权昨收 10.00 → 跌停价 9.00 → 5.20 虚假触跌停锁——正是要防的误挂）
+        LimitLockFlags flags = LimitLockFlags.compute(
+                List.of("A.SZ", "A.SZ"),
+                List.of(D1, D2),
+                new double[] {5.00, 5.20},
+                new double[] {10.00, 5.20},
+                List.of("甲", "甲"));
+        assertThat(flags.limitDown()[1]).isFalse();
+        assertThat(flags.limitUp()[1]).isFalse();
+    }
+
+    @Test
+    void referenceRevertsToRawPrevCloseAfterJumpDay() {
+        // 跳变日后（复权比恒定）：参考价回落「未复权昨收」口径——
+        //   D2: raw=5.20；D3: raw=4.60（真实 -11.5%）
+        //     → 参考价 = D2 raw 5.20 → 跌停价 4.68 → 4.60 ≤ 4.685 触跌停；
+        //     （若仍按前复权昨收 5.00 之外误用更早参考 → 4.50 → 不触——两种口径可区分）
+        LimitLockFlags flags = LimitLockFlags.compute(
+                List.of("A.SZ", "A.SZ", "A.SZ"),
+                List.of(D1, D2, D2.plusDays(1)),
+                new double[] {5.00, 5.20, 4.60},
+                new double[] {10.00, 5.20, 4.60},
+                List.of("甲", "甲", "甲"));
+        assertThat(flags.limitDown()[2]).isTrue();
+        // 涨停侧镜像：参考价 = D2 raw 5.20 → 涨停价 5.72（恰触）
+        LimitLockFlags up = LimitLockFlags.compute(
+                List.of("A.SZ", "A.SZ", "A.SZ"),
+                List.of(D1, D2, D2.plusDays(1)),
+                new double[] {5.00, 5.20, 5.72},
+                new double[] {10.00, 5.20, 5.72},
+                List.of("甲", "甲", "甲"));
+        assertThat(up.limitUp()[2]).isTrue();
+    }
+
+    @Test
+    void tinyAdjustmentRatioDriftDoesNotSwitchReference() {
+        // 复权比微漂（|Δ| ≤ 1e-6）不触发参考价切换（TSP 阈值语义）：
+        //   D1: raw=10.0, close=5.0（比 0.5）；D2: raw=9.0（真实 -10%）,
+        //   close=4.5+4.5e-6（比 0.5+5e-7，微漂）
+        //   → 参考价仍取未复权昨收 10.0 → 跌停价 9.0 → 9.0 ≤ 9.005 触跌停
+        //   （若误切前复权昨收 5.0 → 跌停价 4.5 → 不触——两口径可区分）
+        LimitLockFlags drift = LimitLockFlags.compute(
+                List.of("A.SZ", "A.SZ"),
+                List.of(D1, D2),
+                new double[] {5.0, 4.5 + 4.5e-6},
+                new double[] {10.0, 9.0},
+                List.of("甲", "甲"));
+        assertThat(drift.limitDown()[1]).isTrue();
+        // 对照：跳变口径（>1e-6）→ 参考价切前复权昨收 5.0 → 跌停价 4.5 → 9.0 不触
+        LimitLockFlags jump = LimitLockFlags.compute(
+                List.of("A.SZ", "A.SZ"),
+                List.of(D1, D2),
+                new double[] {5.0, 4.5 + 4.5e-4},
+                new double[] {10.0, 9.0},
+                List.of("甲", "甲"));
+        assertThat(jump.limitDown()[1]).isFalse();
+    }
+
+    @Test
+    void dualSequenceEqualsSingleSequenceWhenNoAdjustment() {
+        // 无除权输入（close == raw_close，复权比恒 1）→ 双序列与单序列口径逐格等价
+        //（fixture 全场景无除权 → 票02 golden 结果不变）
+        double[] closes = {14.17, 15.585, 14.10, Double.NaN, 11.0};
+        List<String> symbols = List.of("A.SZ", "A.SZ", "A.SZ", "A.SZ", "A.SZ");
+        List<LocalDate> dates = List.of(D1, D2, D2.plusDays(1), D2.plusDays(2), D2.plusDays(3));
+        List<String> names = List.of("甲", "甲", "甲", "甲", "甲");
+        LimitLockFlags single = LimitLockFlags.compute(symbols, dates, closes, names);
+        LimitLockFlags dual = LimitLockFlags.compute(symbols, dates, closes, closes.clone(), names);
+        assertThat(dual.limitUp()).isEqualTo(single.limitUp());
+        assertThat(dual.limitDown()).isEqualTo(single.limitDown());
+        assertThat(dual.limitUp()[1]).isTrue(); // 14.17 → 15.585 涨停触板（既有锚定场景）
+    }
+
+    @Test
+    void invalidRawRowDoesNotAdvanceAndProducesNoSignal() {
+        // raw 非有限/0 的行：无信号且不推进 previous_*（保守口径，不污染次日参考）
+        LimitLockFlags flags = LimitLockFlags.compute(
+                List.of("A.SZ", "A.SZ", "A.SZ"),
+                List.of(D1, D2, D2.plusDays(1)),
+                new double[] {10.0, Double.NaN, 9.0},
+                new double[] {10.0, 0.0, 11.0},
+                List.of("甲", "甲", "甲"));
+        assertThat(flags.limitDown()[1]).isFalse();
+        // NaN 行不占位 → D3 参考 = D1（复权比 1.0→0.818 跳变 → 切前复权昨收 10.0，
+        // 与未复权同值）→ 涨停价 11.0 恰触
+        assertThat(flags.limitUp()[2]).isTrue();
+    }
+
+    @Test
+    void dualSequenceRejectsMisalignedRaws() {
+        assertThatThrownBy(() -> LimitLockFlags.compute(
+                List.of("A.SZ", "A.SZ"), List.of(D1, D2),
+                new double[] {10.0, 11.0}, new double[] {10.0}, List.of("甲", "甲")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("row-aligned");
+    }
 }

@@ -1,0 +1,153 @@
+package com.cosine.stock.app.backtest;
+
+import com.cosine.stock.app.screener.ScreenerMarketView;
+import com.cosine.stock.domain.backtest.PanelCache;
+import com.cosine.stock.domain.backtest.StrategyBacktestService;
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * 回测面板装载视图（票 M4-03）：enriched Parquet 分区区间 →
+ * {@link StrategyBacktestService.PanelData}（per-symbol 有效 bar 升序）。
+ *
+ * <p>装载惯例（与 {@link ScreenerMarketView} 同源）：
+ * <ul>
+ *   <li><b>分区扫描</b>：[start, end] 区间 + start 前 {@value #LOOKBACK_DAYS} 个
+ *       交易日分区作指标预热（ScreenerMarketView.LOOKBACK_DAYS 同值同理由：
+ *       覆盖 ma60/60 日极值/momentum_60d 窗口需求）；分区一次性读入（读侧
+ *       per-symbol 接口会重复扫同一分区文件）；</li>
+ *   <li><b>bar 构造</b>：复用 {@link ScreenerMarketView#barsOf} 同一条 golden
+ *       构造路径（adjusted 视图 → 停牌剔除 → 三族计算器 zip）——不另造第二套
+ *       特征计算；</li>
+ *   <li><b>名称表</b>：本地无 instruments 名称数据面（TspInstrumentCatalog 亦以
+ *       symbol 兜底）→ 名称缺失记空串，ST 风险警示判定退化为非 ST（adapted，
+ *       与 screener 路径 null name 同口径）；</li>
+ *   <li><b>预热段排除</b>：装载含预热 bar（指标窗口需要），模拟域由编排请求
+ *       {@code range}（TSP formal_range 参数位）在信号评估后排除——本类只管装载。</li>
+ * </ul>
+ *
+ * <p><b>PanelCache 包裹</b>（票 03 验收项）：LRU + TTL + single-flight——同参数
+ * （symbols+start+end 摘要）并发请求合并为一次构建（TSP engine.py PanelCache 原始
+ * 语义）；默认档容量 4、TTL 180s（TSP 同量级，容量放宽到并发回测页签数）。
+ */
+@Component
+public class BacktestMarketView {
+
+    private static final Logger log = LoggerFactory.getLogger(BacktestMarketView.class);
+
+    /** 指标预热回看交易日分区数（ScreenerMarketView.LOOKBACK_DAYS 同源）。 */
+    public static final int LOOKBACK_DAYS = ScreenerMarketView.LOOKBACK_DAYS;
+
+    private final ParquetEnrichedRepository enrichedRepository;
+    private final PanelCache<StrategyBacktestService.PanelData> cache;
+
+    /** 生产构造（双构造需显式指认注入点）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public BacktestMarketView(ParquetEnrichedRepository enrichedRepository) {
+        this(enrichedRepository, new PanelCache<>(4, 180_000L));
+    }
+
+    /** 测试注厂（注入小 TTL/容量或受控时钟）。 */
+    BacktestMarketView(ParquetEnrichedRepository enrichedRepository,
+                       PanelCache<StrategyBacktestService.PanelData> cache) {
+        this.enrichedRepository = enrichedRepository;
+        this.cache = cache;
+    }
+    /**
+     * 装载 [start, end]（双端闭区间）+ 指标预热的 PanelData；symbols 空表 =
+     * 区间内 enriched 全量标的。结果经 PanelCache 缓存/合并。
+     */
+    public StrategyBacktestService.PanelData load(List<String> symbols, LocalDate start,
+                                                  LocalDate end) {
+        return cache.getOrCompute(cacheKey(symbols, start, end),
+                () -> doLoad(symbols, start, end));
+    }
+
+    /** 面板缓存遥测（/api/backtest/status 消费）。 */
+    public PanelCache.Stats cacheStats() {
+        return cache.stats();
+    }
+
+    /** enriched 最新交易日（end 缺省退让链第一环；无落盘 → null）。 */
+    public LocalDate latestDate() {
+        return enrichedRepository.latestPartitionDate();
+    }
+
+    private StrategyBacktestService.PanelData doLoad(List<String> symbols, LocalDate start,
+                                                     LocalDate end) {
+        // 分区升序（旧→新）；区间内分区 + start 前预热分区
+        List<LocalDate> partitions = new ArrayList<>(enrichedRepository.partitionDatesDesc());
+        partitions.sort(LocalDate::compareTo);
+        List<LocalDate> inRange = partitions.stream().filter(d -> !d.isAfter(end)).toList();
+        int firstFormal = 0;
+        while (firstFormal < inRange.size() && inRange.get(firstFormal).isBefore(start)) {
+            firstFormal++;
+        }
+        int from = Math.max(0, firstFormal - LOOKBACK_DAYS);
+        List<LocalDate> scan = inRange.subList(from, inRange.size());
+
+        boolean selectSymbols = symbols != null && !symbols.isEmpty();
+        Map<String, Map<LocalDate, EnrichedRow>> grid = new HashMap<>();
+        if (selectSymbols) {
+            for (String symbol : symbols) {
+                grid.put(symbol, new TreeMap<>());
+            }
+        }
+        for (LocalDate date : scan) {
+            for (EnrichedRow row : enrichedRepository.readPartitionAll(date)) {
+                Map<LocalDate, EnrichedRow> days = selectSymbols
+                        ? grid.get(row.symbol())
+                        : grid.computeIfAbsent(row.symbol(), k -> new TreeMap<>());
+                if (days != null) {
+                    days.put(row.date(), row);
+                }
+            }
+        }
+
+        Map<String, List<StrategyBar>> barsBySymbol = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<LocalDate, EnrichedRow>> e : grid.entrySet()) {
+            List<StrategyBar> bars = ScreenerMarketView.barsOf(e.getValue());
+            if (!bars.isEmpty()) {
+                barsBySymbol.put(e.getKey(), bars);
+            }
+        }
+        log.info("backtest panel loaded: symbols={}, bars={}, partitions={}",
+                barsBySymbol.size(),
+                barsBySymbol.values().stream().mapToInt(List::size).sum(),
+                scan.size());
+        // 名称表：无 instruments 名称数据面 → 空表（PanelData 记空串，非 ST 判定）
+        return new StrategyBacktestService.PanelData(barsBySymbol, Map.of());
+    }
+
+    /** 缓存键 = symbols+区间+预热窗摘要（md5 前 16 位足防碰撞，键短好排障）。 */
+    private static String cacheKey(List<String> symbols, LocalDate start, LocalDate end) {
+        List<String> normalized = symbols == null ? List.of() : symbols;
+        String raw = "bt|" + start + "|" + end + "|" + LOOKBACK_DAYS + "|"
+                + String.join(",", normalized);
+        try {
+            MessageDigest digest = MessageDigest.getInstance("MD5");
+            byte[] bytes = digest.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                sb.append(String.format("%02x", bytes[i]));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("MD5 unavailable", e);
+        }
+    }
+}

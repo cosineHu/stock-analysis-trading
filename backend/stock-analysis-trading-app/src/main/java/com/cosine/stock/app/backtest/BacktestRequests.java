@@ -1,0 +1,373 @@
+package com.cosine.stock.app.backtest;
+
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.exception.BacktestErrors;
+
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 策略回测请求参数面（api-contract §2.8 / TSP StrategyBacktestRequest 同字段集，
+ * 票 M4-03）：stream Query、/strategy/run 体、/strategy/cancel 的 {qs} 三条入口
+ * 共用同一解析与 job key 摘要口径——cancel 按参数重算 key 必须与 stream 逐字节
+ * 一致（TSP 同款约束）。
+ *
+ * <p>解析纪律（连接前 4xx 预检约定）：非法 JSON params/overrides、坏日期、未知
+ * 枚举值 → 400（{@code detail} 同 message，GlobalExceptionHandler 映射）；
+ * {@code minute_fill=true} / {@code exit_fill=signal_next_minute}（分钟级，spec
+ * out-of-scope）与非空 {@code regime_filter}（行情仓库 regime 数据面未接入）
+ * fail-closed 400。
+ *
+ * <p>job key 摘要：TSP _make_job_key 同字段序 {@code |} 连接后 md5 前 12 位
+ * （数值字段经统一格式化——stream 侧解析值与 cancel 侧重解析值必须同形）。
+ */
+public final class BacktestRequests {
+
+    /** 端点参数校验错误码（GlobalExceptionHandler 映射 400）。 */
+    public static final String ERR_PARAM = BacktestErrors.PARAM_INVALID;
+
+    /** 成交口径（TSP Literal["close_t","open_t+1"]；signal_next_minute 不移植）。 */
+    public record FillPolicy(String value) {
+        public boolean isOpenTPlus1() {
+            return "open_t+1".equals(value);
+        }
+    }
+
+    /**
+     * 解析后的全参数集（缺省值 = TSP BaseModel/stream Query 默认）。
+     * paramsJson/overridesJson/regimeJson 保留<b>原始字符串</b>（job key 摘要
+     * 与 TSP 同口径；结构化值按需另行解析）。
+     */
+    public record StrategyParams(
+            String strategyId,
+            List<String> symbols,
+            LocalDate start,
+            LocalDate end,
+            String paramsJson,
+            String overridesJson,
+            String matching,
+            String entryFill,
+            String exitFill,
+            double feesPct,
+            Double commissionPct,
+            Double stampTaxPct,
+            double slippageBps,
+            int maxPositions,
+            double maxExposurePct,
+            double initialCapital,
+            String positionSizing,
+            String mode,
+            int holdingDays,
+            String assetType,
+            boolean minuteFill,
+            String regimeJson) {
+
+        /** 生效入场口径：显式 entryFill 优先，否则回退 matching（TSP MatcherConfig 同式）。 */
+        public String effectiveEntryFill() {
+            return entryFill != null ? entryFill : matching;
+        }
+
+        /** 生效出场口径：显式 exitFill 优先，否则回退 matching。 */
+        public String effectiveExitFill() {
+            return exitFill != null ? exitFill : matching;
+        }
+
+        /** overrides 结构化视图（stream 侧原始 JSON 串的解析产物；坏 JSON 已在解析期拒绝）。 */
+        public Map<String, Object> overridesMap() {
+            return parseJsonObject(overridesJson);
+        }
+
+        /** params 结构化视图（per-strategy 参数；键 = 策略 id）。 */
+        public Map<String, Map<String, Object>> paramsMap() {
+            Map<String, Object> raw = parseJsonObject(paramsJson);
+            Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+            raw.forEach((key, value) -> {
+                if (value instanceof Map<?, ?> nested) {
+                    Map<String, Object> converted = new LinkedHashMap<>();
+                    nested.forEach((k, v) -> converted.put(String.valueOf(k), v));
+                    out.put(key, converted);
+                }
+            });
+            return out;
+        }
+    }
+
+    private BacktestRequests() {
+    }
+
+    // ── stream Query / cancel qs 解析 ─────────────────────────────────
+
+    /** 流端点 Query 参数集（§2.8：全可省略，params/overrides/regime_filter 为 JSON 串）。 */
+    public static StrategyParams fromQuery(Map<String, String> query) {
+        RawQuery raw = RawQuery.of(query);
+        return parse(raw);
+    }
+
+    /**
+     * cancel 体 {qs} → 参数（原样回传 stream 查询串；URL 解码口径与 TSP
+     * urllib.parse.parse_qs 一致：%XX 解码、{@code +} 视作空格）。
+     */
+    public static StrategyParams fromQs(String qs) {
+        if (qs == null || qs.isBlank()) {
+            throw new BizException(ERR_PARAM, "qs is required");
+        }
+        Map<String, String> query = new LinkedHashMap<>();
+        for (String pair : qs.split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            String key = eq < 0 ? pair : pair.substring(0, eq);
+            String value = eq < 0 ? "" : pair.substring(eq + 1);
+            query.put(URLDecoder.decode(key, StandardCharsets.UTF_8),
+                    URLDecoder.decode(value, StandardCharsets.UTF_8));
+        }
+        return parse(RawQuery.of(query));
+    }
+
+    /** /strategy/run JSON 体（Map 形态透传）→ 同一参数面。 */
+    public static StrategyParams fromBody(Map<String, Object> body) {
+        com.fasterxml.jackson.databind.ObjectMapper mapper =
+                new com.fasterxml.jackson.databind.ObjectMapper();
+        RawQuery raw = new RawQuery(new LinkedHashMap<>());
+        for (Map.Entry<String, Object> e : body.entrySet()) {
+            Object value = e.getValue();
+            if (value == null) {
+                continue;
+            }
+            // 结构化值（params/overrides/regime_filter 为嵌套对象）序列化回 JSON 串，
+            // 与 stream Query 的「JSON 字符串」形态归一（job key 摘要同口径）
+            raw.values.put(e.getKey(), value instanceof Map || value instanceof List
+                    ? toJson(mapper, value) : String.valueOf(value));
+        }
+        // symbols 为 JSON 数组：体侧直取字符串列表（逗号串兼容）
+        Object symbols = body.get("symbols");
+        raw.symbols = symbols instanceof List<?> list
+                ? list.stream().map(String::valueOf).map(String::trim).filter(s -> !s.isEmpty()).toList()
+                : null;
+        return parse(raw);
+    }
+
+    private static String toJson(com.fasterxml.jackson.databind.ObjectMapper mapper, Object value) {
+        try {
+            return mapper.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new BizException(ERR_PARAM, "cannot serialize " + value);
+        }
+    }
+
+    /** 原始字符串查询面（stream Map / run 体归一化载体）。 */
+    private static final class RawQuery {
+        private final Map<String, String> values;
+        private List<String> symbols;
+
+        private RawQuery(Map<String, String> values) {
+            this.values = values;
+        }
+
+        static RawQuery of(Map<String, String> query) {
+            return new RawQuery(new LinkedHashMap<>(query));
+        }
+
+        String get(String key) {
+            String value = values.get(key);
+            return value == null || value.isBlank() ? null : value.trim();
+        }
+
+        String get(String key, String defaultValue) {
+            String value = get(key);
+            return value != null ? value : defaultValue;
+        }
+
+        Double optDouble(String key) {
+            String value = get(key);
+            if (value == null) {
+                return null;
+            }
+            // 可选成本参数：缺省/空串 → null（与 stream 侧 float | None 口径一致，
+            // 保证 job key 对齐——TSP _get_opt_float 同语义）；解析失败 400 而非裸 NFE（审查 S3）
+            try {
+                return Double.parseDouble(value);
+            } catch (NumberFormatException e) {
+                throw new BizException(ERR_PARAM, key + " must be a number: " + value);
+            }
+        }
+    }
+
+    private static StrategyParams parse(RawQuery raw) {
+        String strategyId = raw.get("strategy_id");
+        List<String> symbols = raw.symbols != null ? raw.symbols : splitSymbols(raw.get("symbols"));
+        LocalDate start = parseDate(raw.get("start"), "start");
+        LocalDate end = parseDate(raw.get("end"), "end");
+        String paramsJson = raw.get("params");
+        String overridesJson = raw.get("overrides");
+        String regimeJson = raw.get("regime_filter");
+        // 坏 JSON fail-closed（连接前 4xx 预检 detail 约定）
+        parseJsonObject(paramsJson);
+        parseJsonObject(overridesJson);
+        String matching = raw.get("matching", "open_t+1");
+        String entryFill = raw.get("entry_fill");
+        String exitFill = raw.get("exit_fill");
+        double feesPct = parseDouble(raw.get("fees_pct"), 0.0002, "fees_pct");
+        Double commissionPct = raw.optDouble("commission_pct");
+        Double stampTaxPct = raw.optDouble("stamp_tax_pct");
+        double slippageBps = parseDouble(raw.get("slippage_bps"), 5.0, "slippage_bps");
+        int maxPositions = (int) parseDouble(raw.get("max_positions"), 10, "max_positions");
+        double maxExposurePct = parseDouble(raw.get("max_exposure_pct"), 1.0, "max_exposure_pct");
+        double initialCapital = parseDouble(raw.get("initial_capital"), 1_000_000.0, "initial_capital");
+        String positionSizing = raw.get("position_sizing", "equal");
+        String mode = raw.get("mode", "position");
+        int holdingDays = (int) parseDouble(raw.get("holding_days"), 5, "holding_days");
+        String assetType = raw.get("asset_type", "stock");
+        boolean minuteFill = Boolean.parseBoolean(raw.get("minute_fill", "false"));
+
+        validate(strategyId, matching, entryFill, exitFill, positionSizing, mode,
+                maxPositions, minuteFill, regimeJson);
+        return new StrategyParams(strategyId, symbols, start, end, paramsJson, overridesJson,
+                matching, entryFill, exitFill, feesPct, commissionPct, stampTaxPct, slippageBps,
+                maxPositions, maxExposurePct, initialCapital, positionSizing, mode, holdingDays,
+                assetType, minuteFill, regimeJson);
+    }
+
+    private static void validate(String strategyId, String matching, String entryFill,
+                                 String exitFill, String positionSizing, String mode,
+                                 int maxPositions, boolean minuteFill, String regimeJson) {
+        if (strategyId == null || strategyId.isBlank()) {
+            throw new BizException(ERR_PARAM, "strategy_id is required");
+        }
+        for (String[] pair : new String[][] {
+                {matching, "matching"}, {entryFill, "entry_fill"}, {exitFill, "exit_fill"}}) {
+            String value = pair[0];
+            if (value == null || "close_t".equals(value) || "open_t+1".equals(value)) {
+                continue;
+            }
+            if ("signal_next_minute".equals(value) && "exit_fill".equals(pair[1])) {
+                throw new BizException(ERR_PARAM,
+                        "signal_next_minute（分钟级成交）不在本仓支持范围（M4 out-of-scope）");
+            }
+            throw new BizException(ERR_PARAM, pair[1] + " must be close_t or open_t+1: " + value);
+        }
+        if (!"equal".equals(positionSizing) && !"score_weight".equals(positionSizing)) {
+            throw new BizException(ERR_PARAM,
+                    "position_sizing must be equal or score_weight: " + positionSizing);
+        }
+        if (!"position".equals(mode) && !"full".equals(mode)) {
+            throw new BizException(ERR_PARAM, "mode must be position or full: " + mode);
+        }
+        if (maxPositions < 1) {
+            throw new BizException(ERR_PARAM, "max_positions must be >= 1");
+        }
+        if (minuteFill) {
+            throw new BizException(ERR_PARAM, "minute_fill（分钟级回测）不在本仓支持范围");
+        }
+        if (regimeJson != null && !"null".equals(regimeJson)) {
+            Map<String, Object> regime = parseJsonObject(regimeJson);
+            if (!regime.isEmpty()) {
+                throw new BizException(ERR_PARAM, "regime_filter 数据面未接入（M4 不支持）");
+            }
+        }
+    }
+
+    // ── job key 摘要（TSP _make_job_key 同字段序） ──────────────────── */
+
+    /**
+     * TSP _make_job_key 字段序 canonical 串（{@code |} 连接）。
+     * 数值统一 {@code 双精度字符串化}——stream 与 cancel 两侧解析同一数值后必同形。
+     */
+    public static String canonicalKeyPayload(StrategyParams p) {
+        return String.join("|",
+                nvl(p.strategyId()),
+                p.symbols() == null || p.symbols().isEmpty() ? "" : String.join(",", p.symbols()),
+                nvl(p.start() == null ? null : p.start().toString()),
+                nvl(p.end() == null ? null : p.end().toString()),
+                nvl(p.matching()),
+                nvl(p.entryFill()),
+                nvl(p.exitFill()),
+                Double.toString(p.feesPct()),
+                Double.toString(p.slippageBps()),
+                Integer.toString(p.maxPositions()),
+                Double.toString(p.maxExposurePct()),
+                Double.toString(p.initialCapital()),
+                nvl(p.positionSizing()),
+                nvl(p.paramsJson()),
+                nvl(p.overridesJson()),
+                nvl(p.mode()),
+                Integer.toString(p.holdingDays()),
+                p.commissionPct() == null ? "" : Double.toString(p.commissionPct()),
+                p.stampTaxPct() == null ? "" : Double.toString(p.stampTaxPct()),
+                nvl(p.assetType()),
+                Boolean.toString(p.minuteFill()),
+                nvl(p.regimeJson()));
+    }
+
+    // ── 小工具 ────────────────────────────────────────────────────────
+
+    private static List<String> splitSymbols(String commaSeparated) {
+        if (commaSeparated == null || commaSeparated.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(commaSeparated.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private static LocalDate parseDate(String value, String field) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException e) {
+            throw new BizException(ERR_PARAM, field + " must be ISO date (yyyy-MM-dd): " + value);
+        }
+    }
+
+    private static double parseDouble(String value, double defaultValue, String field) {
+        if (value == null) {
+            return defaultValue;
+        }
+        try {
+            return Double.parseDouble(value);
+        } catch (NumberFormatException e) {
+            throw new BizException(ERR_PARAM, field + " must be a number: " + value);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseJsonObject(String json) {
+        if (json == null || json.isBlank() || "null".equals(json)) {
+            return Map.of();
+        }
+        try {
+            Object node = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readValue(json, Object.class);
+            if (node instanceof Map) {
+                return (Map<String, Object>) node;
+            }
+            throw new BizException(ERR_PARAM, "expected JSON object: " + json);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BizException(ERR_PARAM, "invalid JSON: " + e.getMessage());
+        }
+    }
+
+    private static String nvl(String value) {
+        return value == null ? "" : value;
+    }
+
+    /** 供测试构造参数面（builder-free 直造）。 */
+    public static StrategyParams minimal(String strategyId) {
+        return new StrategyParams(strategyId, new ArrayList<>(), null, null, null, null,
+                "open_t+1", null, null, 0.0002, null, null, 5.0, 10, 1.0, 1_000_000.0,
+                "equal", "position", 5, "stock", false, null);
+    }
+}

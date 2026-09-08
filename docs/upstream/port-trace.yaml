@@ -1162,23 +1162,134 @@ traces:
       files: [backend/app/backtest/matrix.py, backend/app/price_limits.py]
     baseline_commit: 9e91bd6c97d3
     status: adapted
-    milestone: M4                  # 票 M4-02（现算涨跌停锁，矩阵构建期行为）
+    milestone: M4                  # 票 M4-02（现算涨跌停锁）；票 M4-03 补除权双序列（L2185-2210）
     notes: >
-      _limit_lock_matrices 触板口径移植：参考价 = 同标的上一有行情行收盘（停牌缺口
-      不占位）、生效涨跌幅 PriceLimits.priceLimitPct（主板 ST 5% 历史口径依名称
-      is_risk_warning_name）、涨跌停价 PriceLimits.limitPrice（= price_limits.py
-      numpy_limit_price 整数分半进位）、触板容差 0.005。等价证据：testfix
-      BacktestLimitLockEquivalenceTest——逐格对齐（2495 格中 2492 格全对齐，3 格
-      已登记偏差：fixture 两行「锁标志在但四价不一致」对照 + 一行场景副作用真实
-      触板未标注）+ 行为等价（锁标志整体替换为现算后票01 四 golden 案例全部
-      逐笔/逐值不变）。<b>adapted（声明）</b>：① <b>除权日参考价切换未移植</b>
-      （matrix.py L2185-2210：close/raw_close 复权比跳变 &gt;1e-6 时参考价切前复权
-      昨收）——本边界只携带单价格序列（服务侧 raw_close），除权日参考价取未复权
-      昨收会产生虚假触跌停锁 → 引擎误挂 pending_exit；<b>票 M4-03 接真实 enriched
-      数据时必须以 close+raw_close 双序列移植该口径</b>（enriched 15 列两者俱备）；
-      ② 末行 instruments 权威涨跌停价覆盖（latest_limits）：instruments 面板不含
-      该列，留待后续票；③ 行存在但价格 NaN 时保留上一有效价（TSP 写 NaN 污染次日
-      参考，本仓保守值，单测锁定）。
+      _limit_lock_matrices 触板口径移植：生效涨跌幅 PriceLimits.priceLimitPct
+      （主板 ST 5% 历史口径依名称 is_risk_warning_name）、涨跌停价
+      PriceLimits.limitPrice（= price_limits.py numpy_limit_price 整数分半进位）、
+      触板容差 0.005。<b>票 M4-03 除权双序列已接线</b>（TSP matrix.py L2185-2210
+      逐行镜像）：compute(close[], raw[], names)——current_adjustment = close/raw
+      （raw 非有限或 0 → NaN）、adjustment_changed = 双端 finite 且 |Δ| &gt; 1e-6、
+      reference = changed ? previous_close（前复权昨收）: previous_raw（未复权昨收）、
+      valid = reference &gt; 0 且 current_raw &gt; 0，触板价恒取 current_raw；
+      previous_* 仅在 present 格推进（TSP seen[present] 同语义）。等价证据：
+      testfix BacktestLimitLockEquivalenceTest——逐格对齐（2495 格中 2492 格全对齐，
+      3 格已登记偏差）+ 行为等价（锁标志整体替换后票01 四 golden 案例逐笔/逐值
+      不变；fixture 无除权 → 复权比恒定 → 双序列口径结果不变）+ LimitLockFlagsTest
+      除权场景（跳变日参考价切前复权昨收防虚假跌停锁、跳变日后回落未复权昨收、
+      1e-6 阈值边界、close==raw 时单/双序列逐格等价）。
+      <b>adapted（声明）</b>：① 末行 instruments 权威涨跌停价覆盖（apply_latest_limits
+      = True 路径）：instruments 面板不含该列，留待后续票；② 行存在但价格 NaN 时
+      保留上一有效价（TSP 写 NaN 污染次日参考，本仓保守值，单测锁定）。
+
+  - java_class: com.cosine.stock.app.backtest.BacktestJobRegistry
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/backtest.py   # _BacktestJob/_running_jobs/_make_job_key（SSE 任务面）
+      files: [backend/app/api/backtest.py]
+    baseline_commit: 9e91bd6c97d3
+    status: adapted
+    milestone: M4                  # 票 M4-03（job 注册表：内存态 TTL 300s + progress 历史/结果/错误留存）
+    notes: >
+      内存任务表逐条移植：job key = 全参数摘要 md5 前 12 位（_make_job_key 同字段序
+      同长；<b>user 维度前置</b>——跨用户 cancel/取结果拒绝，TSP 单人自托管无此维度）、
+      完成后 TTL 300s 清理（_cleanup_stale_jobs + Timer 双保险 → 懒清理 + 自管清扫
+      线程，PipelineScheduler 惯例）、progress 追加历史（新连接游标回放，多连接互不
+      干扰）、done/error 终态留存供断线重连、cancel 置中断位（threading.Event →
+      AtomicBoolean；断连不取消任务，仅显式 cancel 生效，TSP 同语义）。一次性回测
+      结果不落盘（TSP 同语义）。
+
+  - java_class: com.cosine.stock.app.backtest.BacktestMarketView
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/engine.py   # PanelCache 包裹的共享面板装载（get_or_build）
+      files: [backend/app/backtest/engine.py]
+    baseline_commit: 9e91bd6c97d3
+    status: adapted
+    milestone: M4                  # 票 M4-03（enriched 装载 → PanelData + PanelCache single-flight）
+    notes: >
+      enriched 分区区间装载（[start,end] + start 前 120 交易日分区预热指标，
+      ScreenerMarketView 同惯例同 LOOKBACK）→ PanelData（bar 构造复用
+      ScreenerMarketView.barsOf 同一条 golden 路径）；<b>PanelCache 包裹</b>
+      （同参并发合并一次构建的原始语义落地，LRU 4/TTL 180s）。<b>adapted（声明）</b>：
+      TSP 装载走 market_data 共享全量面板 + formal_range/sim_range 过滤，本仓预热段
+      由编排请求 range 排除（StrategyBacktestService.Range）；instruments 名称数据面
+      本地缺席 → 名称空表（ST 判定退化非 ST，与 screener 路径 null name 同口径）。
+
+  - java_class: com.cosine.stock.app.backtest.BacktestQuotaService
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/services/heavy_job_limiter.py   # heavy job 并发闸（进程内护栏）
+      files: [backend/app/services/heavy_job_limiter.py]
+    baseline_commit: 9e91bd6c97d3
+    status: adapted
+    milestone: M4                  # 票 M4-03（per-user 日配额 quota.backtest.daily + 单用户并发上限）
+    notes: >
+      <b>adapted（增量面）</b>：TSP heavy_job_limiter 为全局 slot 并发闸，无 per-user
+      日配额；本仓补 quota.backtest.daily（config_definitions 注册，Flyway V17，
+      SettingResolveQryExe 配置链即时解析）+ 单用户并发上限（常量 2）+ 触达 429
+      （BACKTEST-QUOTA，GlobalExceptionHandler 映射）；计数器进程内内存态、随进程
+      重启清零（一次性回测不落盘语义同构）。
+
+  - java_class: com.cosine.stock.app.backtest.BacktestJobExe
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/backtest.py   # strategy_stream 的 _run_backtest 线程段 + StrategyBacktestService.run 装配
+      files: [backend/app/api/backtest.py, backend/app/backtest/strategy.py]
+    baseline_commit: 9e91bd6c97d3
+    status: adapted
+    milestone: M4                  # 票 M4-03（进程内虚拟线程执行 + 结果装配 + /run 同引擎重实现）
+    notes: >
+      TSP 后台线程（threading.Thread daemon）→ Java 虚拟线程（Thread.ofVirtual，
+      Java 无 GIL、不上子进程，spec §9.5 决议）；进度回调 → job.progress 历史、
+      cancel_event → AtomicBoolean；HeavyJobCancelledError → 「回测已取消」终态同语义。
+      StrategyBacktestResult 装配（run_id uuid[:10]/config/stats/trades/
+      per_symbol_stats/strategy_info snake_case 逐字段对齐 TSP _config_to_dict/
+      _trade_to_dict）；benchmark_curve 本地无指数日K → 恒空表（TSP _build_benchmark_curve
+      fail-open 同款）、factor_attribution 恒 null（因子平台票接线）。
+      <b>POST /run 重实现（声明）</b>：TSP 走 vectorbt（BacktestService），本仓
+      entries/exits 策略 id → 信号掩码直入同一 matrix 引擎（不引 vectorbt）——
+      BacktestApiFlowTest.basicRunParityWithStrategyPath 对拍 stats/逐笔等价面。
+      分钟级（minute_fill/exit_fill=signal_next_minute）与非空 regime_filter
+      fail-closed 400（spec out-of-scope / 数据面未接入）。
+
+  - java_class: com.cosine.stock.app.backtest.BacktestRequests
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/backtest.py   # stream Query 模型 + strategy_run 体模型 + cancel {qs} 解析
+      files: [backend/app/api/backtest.py]
+    baseline_commit: 9e91bd6c97d3
+    status: ported
+    milestone: M4                  # 票 M4-03（stream/body/cancel 三入口共用参数面 + job key 摘要）
+    notes: >
+      stream Query 全参数（params/overrides/regime_filter 为 JSON 字符串）、/strategy/run
+      体（嵌套对象序列化回 JSON 串与 Query 形态归一）、cancel 体 {qs}（urllib.parse.parse_qs
+      → 手工 URLDecoder 同口径）三入口共用解析与 _make_job_key canonical 串（字段序
+      逐位对齐，cancel 重算 key 必须与 stream 一致——TSP 同款约束）；缺省值同 TSP
+      BaseModel（open_t+1/0.0002/5bps/10 槽/1e6/equal/position/holding 5/stock）；
+      连接前 4xx 预检：坏 JSON/坏日期/未知枚举 400 {detail}（BACKTEST-001）。
+
+  - java_class: com.cosine.stock.adapter.web.tsp.BacktestTspController
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/api/backtest.py   # /status /run /strategy/run|stream|cancel /optimize /walkforward
+      files: [backend/app/api/backtest.py]
+    baseline_commit: 9e91bd6c97d3
+    status: adapted
+    milestone: M4                  # 票 M4-03（§2.8 回测端点族 + SSE + 未启用态占位）
+    notes: >
+      SSE 语义同构：相同参数任务只启动一次、断开不取消、结果留存 300s 供重连、
+      事件 progress{day,total,date,equity}（引擎 portfolio 检查点约每 20 交易日，
+      TSP is_disconnected 轮询 → Spring SseEmitter pump 200ms 轮询 + 15s 注释心跳）/
+      done 完整结果/error{message}；连接前 4xx 预检（参数 400 / 配额 429 {detail}）。
+      <b>adapted（声明）</b>：① /strategy/run TSP 为同步全结果（worker task 阻塞），
+      本契约为异步发起回 run_id/job key（工单明示），完成后经 stream/cancel 复用；
+      ② optimize/walkforward 任务创建端点 501 {detail}、cancel {ok:false}（M4.5
+      未启用态空形占位，spec Further Notes 修正：后端空形，非前端 quiet）；③
+      /run 除 vectorbt 重实现（见 BacktestJobExe 条目）；④ range guard（186 日
+      上限）TSP settings.backtest_range_guard 默认 False → 不移植。证据：
+      BacktestApiFlowTest（SSE 全流程/重连同 run_id/cancel 终态/跨用户隔离/429/
+      对拍/501 占位）。
 
   - java_class: com.cosine.stock.domain.backtest.PanelCache
     upstream:
@@ -1217,9 +1328,72 @@ traces:
       candidate filter 层、regime 过滤（T-1 强制）、benchmark 曲线、因子归因装配
       与 minute_fill 分支不在纯 Java 边界内（依赖行情仓库/指数/分钟数据面，
       app 层后续票接线）；score 列多策略时取 entry 清单序首个评分策略（TSP 单策略
-      语义的平凡推广）；<b>warmup/formal_range 预热段排除未移植</b>（TSP 信号在
-      全量面板评估后以 formal_range 排除预热段、模拟仅取 [start, sim_end]——本编排
-      以 PanelData 全部行为模拟域，喂入 warmup bar 会在预热段开仓，票 M4-03 接线时
-      补 range 参数位）。端到端证据：testfix StrategyBacktestEndToEndTest（真实
-      enriched fixture 20 标的 × 241 日，factor_rank_research 完整回测 + score
-      降序买入前缀复算 + ma 参考价全格物化 + 双策略掩码 OR 并集）。
+      语义的平凡推广）；<b>票 M4-03 已补 range 参数位</b>（TSP formal_range/
+      sim_range 语义：信号在全量面板评估后以模拟域 [start, end] 过滤面板行与掩码、
+      锁标志参考链在过滤后重建——build_market_matrix 作用于 sim_panel 同语义；
+      预热 bar 仅作指标/信号窗口输入）。端到端证据：testfix
+      StrategyBacktestEndToEndTest（真实 enriched fixture 20 标的 × 241 日，
+      factor_rank_research 完整回测 + score 降序买入前缀复算 + ma 参考价全格物化 +
+      双策略掩码 OR 并集）+ StrategyBacktestServiceTest range 用例（预热段排除/
+      信号窗口含预热/域外无成交）。
+
+  - java_class: com.cosine.stock.domain.factor.FactorDsl
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/factors/dsl.py   # 因子公式 DSL 编译器 (P2)
+      files: [backend/app/factors/dsl.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M4                  # 票 M4-05（tokenizer→递归下降 AST→语义检查→求值计划）
+    notes: >
+      流水线逐段移植：tokenizer（_TOKEN_RE 扫描器等价：数字/标识符/双字符比较符
+      优先，错误偏移 = \s* 匹配起点）、or<and<比较<加减<乘除<一元负<初等 递归
+      下降、语义检查（E001 未知标识符/E002 未知函数/E003 参数数量与常量形态
+      （含 clamp lo>hi）/E004 窗口与 q 范围/E005 负 shift/E006 AST 深度 12/
+      E007 token 200/E008 静态除零/E009 截面嵌时序/E010 power |c|≤4/
+      E011 winsorize k∈[1,6]/E014 语法/E016 常量表达式）、依赖展开/预热推导
+      （窗口 n+1 与引用因子声明取大）。求值语义以生成 Polars Expr 行为为准
+      （golden 逐值锁定）：NaN≡null、滚动 min_samples=n 窗口含 null 即 null、
+      安全除（分母 null/0→null）、if_else 条件 null 落 otherwise、Kleene
+      and/or、截面 rank=平均秩/非空数、winsorize=clip(mean±k·std)、横向
+      min/max 跳 null、ts_quantile nearest=floor(idx+0.5)、ts_rank 平均秩、
+      rolling_corr/cov ddof=1。<b>实现置换（声明）</b>：Polars Expr →
+      FactorExpression 纯函数树（symbol 段滚动 + date 分组显式求值），两阶段
+      临时列物化由嵌套求值天然表达（无临时列）。<b>adapted（声明）</b>：
+      ① winsorize(x) 省略 k 在上游实为 IndexError（dsl.py L322 对可选 k 未先
+      判长度，与「k 可省略, 默认 3」注释相悖）——本实现按注释意图给默认 k=3；
+      ② 嵌套截面（rank(rank(ts_sum))）上游因 with_columns 批量求值临时列未串行
+      而未捕获 ColumnNotFoundError（L728）——本实现显式嵌套求值天然支持（E009
+      拒绝面保持与上游一致：截面嵌时序仍编译期拒绝）；③ E012/E015 上游未用
+      （保留占位）。证据：testfix FactorDslGoldenTest——真跑上游 compile_formula
+      的 58 值用例逐值（NaN≡null + rel 1e-9）+ 编译元数据（dependencies/
+      referenced_factors/warmup_bars/cross_sectional）+ 28 错误用例错误码集/
+      首码/偏移逐项一致（含 tests/test_factor_dsl.py 面板原样复刻）。
+
+  - java_class: com.cosine.stock.domain.factor.FactorRegistry
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/factors/registry.py   # 因子注册表 (L-REG) 单一权威源
+      files: [backend/app/factors/registry.py, backend/app/strategy/scoring.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M4                  # 票 M4-05（77 内置目录 + 依赖展开 + 动态注册位 + 虚拟因子求值）
+    notes: >
+      _CATALOG 77 因子（25 base + 52 virtual）逐条移植：id/label/group/
+      formula_text/kind/version/dependencies/warmup_bars/pit/pit_source/
+      asset_types/scale_free/direction/unit/stability 全字段 + 目录顺序 =
+      历史 FACTOR_COLUMNS 顺序（mining_schedule 取前 48，首元素 momentum_5d，
+      不得重排）。factor_dependencies 递归展开（未知 id 原样保留）、register
+      版本门禁/unregister 内置 fail-closed、asset_type/stable 过滤逐语义移植。
+      虚拟因子值表达式：TSP scoring_value_expr（Polars Expr 分发）以本仓 DSL
+      内置表达式承载（50/52，内部编译放行面板物理列标识符——用户面 E001 宇宙
+      不变）；ret_skew_20d（rolling_skew bias=True）与 up_days_20d（(change>0)
+      cast 后滚动的 null 保留语义）无法以 DSL 精确表达，走原生计算器
+      （FactorMaterializer）。<b>adapted（声明）</b>：turnover_rate 与财务
+      PIT 7 列在本仓数据面缺席（历史时点流通股本/financials 同步链路未建），
+      按 FactorCoverage 依赖可用性推导降级（64 全功能 + 13 降级点亮：注册表
+      结构照移植、值恒 null、目录标注 missing_dependencies——CONTEXT.md 降级
+      点亮，数据面到位即自动点亮）。覆盖档位与目录漂移证据：testfix
+      FactorRegistryGoldenTest（registry-golden.json = 真跑 registry.py 全字段
+      快照逐项一致）+ FactorVirtualGoldenTest（virtual-golden.json = 真跑
+      scoring_value_expr 的 52 虚拟因子逐值对拍）。

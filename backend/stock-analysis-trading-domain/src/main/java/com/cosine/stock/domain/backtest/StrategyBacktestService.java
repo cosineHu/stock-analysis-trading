@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
@@ -25,29 +26,32 @@ import java.util.function.Function;
  * <ol>
  *   <li><b>信号加载</b>：registry fail-closed 解析策略 id，逐日「截至当日前缀窗口」
  *       评估（{@link StrategyWindow} 有效 bar 语义；截面策略按 symbol 升序整日截面），
- *       产 {@code signal_{id}} entry/exit 命名布尔列 + score 列；</li>
+ *       产 {@code signal_{id}} entry/exit 命名布尔列 + score 列——信号在<b>全量面板</b>
+ *       （含预热段）上计算（TSP formal_range 排除语义的前半段）；</li>
+ *   <li><b>模拟域过滤</b>：请求携带 {@link Range}（模拟域 [start, sim_end]，null = 全域）
+ *       时，在信号计算<b>之后</b>按日期过滤面板行与信号掩码——对齐 TSP 信号全量评估后
+ *       以 {@code formal_range}/{@code sim_range} 排除预热段（strategy.py L1559/L1571）；
+ *       锁标志参考链从 start 起重建（TSP build_market_matrix 作用于过滤后 sim_panel 同
+ *       语义）；</li>
  *   <li><b>掩码合并</b>：{@link SignalMaskBuilder#merge}——多策略 entry/exit 列逐列 OR
  *       （{@code signal_}/{@code csg_} 前缀规则）；</li>
  *   <li><b>锁标志现算</b>：{@link LimitLockFlags#compute}（PriceLimits + ST 名称口径 +
- *       未复权前收盘，矩阵构建期行为——非 enriched 落盘列）；</li>
+ *       close/raw_close <b>除权双序列</b>参考价，矩阵构建期行为——非 enriched 落盘列）；
+ *       票 03 接线：StrategyBar 携带 close（前复权）+ rawClose()（未复权）双序列，
+ *       除权日（复权比跳变 &gt; 1e-6）参考价切前复权昨收；</li>
  *   <li><b>score/参考列物化</b>：score 缺省 0（TSP {@code nan_to_num} 口径）、
  *       ma5/ma10/ma20 参考列（{@code build_market_matrix} 固定请求 field_columns
  *       {@code {"score","ma5","ma10","ma20"}}）；</li>
  *   <li><b>矩阵 + 引擎</b>：{@link MarketMatrixBuilder#build}（信号右移根数由成交口径
  *       推导：open_t+1 → 1、close_t → 0）→ {@link BacktestEngine} portfolio /
  *       independent 双路径 → {@link SimResult}（曲线/逐笔/per-symbol 由
- *       {@link SimulationOptions} 物化开关控制）。</li>
+ *       {@link SimulationOptions} 物化开关控制）；进度回调与取消标志（票 03 SSE/可中断
+ *       注册表消费）直通引擎。</li>
  * </ol>
  *
  * <p>分层边界：本类为纯 Java（无 IO/Spring）——enriched/instruments 数据装载属 app 层
- * 编排（票 03 接 HTTP）；本票以 domain 内端到端为完成线（testfix 真实 enriched fixture
- * 数据全流程验证）。TSP 的 candidate filter 层、regime 过滤、benchmark 曲线与因子归因
- * 装配依赖行情仓库/指数数据，不在纯 Java 边界内（后续票接线）。
- *
- * <p><b>adapted（声明）</b>：TSP 信号在全量（warmup+正式）面板上计算后以
- * {@code formal_range} 排除预热段、模拟仅取 {@code [start, sim_end]}（strategy.py
- * L1559/L1571）——本编排把 PanelData 全部行当模拟域，<b>预热段排除未移植</b>：
- * 调用方喂入 warmup bar 会在预热段开仓；票 03 接线时补 range 参数位。
+ * 编排（票 03 接 HTTP）。TSP 的 candidate filter 层、regime 过滤、benchmark 曲线与因子
+ * 归因装配依赖行情仓库/指数数据，不在纯 Java 边界内（后续票接线）。
  */
 public final class StrategyBacktestService {
 
@@ -81,6 +85,9 @@ public final class StrategyBacktestService {
     /**
      * 编排请求（builder 装配；entry/exit 策略 id 列表即掩码合并的信号名清单，
      * 裸 id 经 {@code signal_} 前缀规则解析为列名）。
+     *
+     * @param range 模拟域 [start, end]（双端闭区间；null = 全域）——TSP formal_range/
+     *              sim_range 参数位：信号在全量面板评估，模拟仅取区间内行
      */
     public record StrategyBacktestRequest(
             PanelData data,
@@ -88,6 +95,7 @@ public final class StrategyBacktestService {
             List<String> entryStrategies,
             List<String> exitStrategies,
             Map<String, StrategyParams> params,
+            Range range,
             Path path,
             Integer rawCandidates,
             MatcherConfig matcher,
@@ -110,6 +118,7 @@ public final class StrategyBacktestService {
             private List<String> entryStrategies = List.of();
             private List<String> exitStrategies = List.of();
             private Map<String, StrategyParams> params = Map.of();
+            private Range range;
             private Path path = Path.PORTFOLIO;
             private Integer rawCandidates;
             private MatcherConfig matcher;
@@ -137,6 +146,12 @@ public final class StrategyBacktestService {
 
             public Builder params(Map<String, StrategyParams> params) {
                 this.params = params;
+                return this;
+            }
+
+            /** 模拟域 [start, end]（双端闭区间；不设 = 全域，预热段照常进模拟）。 */
+            public Builder range(Range range) {
+                this.range = range;
                 return this;
             }
 
@@ -168,9 +183,27 @@ public final class StrategyBacktestService {
                     throw new IllegalArgumentException("StrategyRegistry is required");
                 }
                 return new StrategyBacktestRequest(data, registry, entryStrategies, exitStrategies,
-                        params, path == null ? Path.PORTFOLIO : path, rawCandidates,
+                        params, range, path == null ? Path.PORTFOLIO : path, rawCandidates,
                         matcher, options);
             }
+        }
+    }
+
+    /** 模拟域（双端闭区间；对齐 TSP formal_range [start, sim_end] 参数位）。 */
+    public record Range(LocalDate start, LocalDate end) {
+
+        public Range {
+            if (start == null || end == null) {
+                throw new IllegalArgumentException("range bounds are required (null = full domain)");
+            }
+            if (end.isBefore(start)) {
+                throw new IllegalArgumentException("range end before start: " + start + " > " + end);
+            }
+        }
+
+        /** 模拟域内含判定。 */
+        public boolean contains(LocalDate date) {
+            return !date.isBefore(start) && !date.isAfter(end);
         }
     }
 
@@ -179,24 +212,36 @@ public final class StrategyBacktestService {
 
     /** 端到端编排：信号加载 → 掩码 → 矩阵 → 引擎 → {@link SimResult}。 */
     public static SimResult run(StrategyBacktestRequest request) {
-        return execute(request).result();
+        return run(request, null, null);
     }
 
-    /** 矩阵准备段（票 03 app 层复用/测试检视：锁标志、score、参考列都可经矩阵验证）。 */
+    /**
+     * 编排 + 进度/取消直通（票 03 SSE 编排消费：portfolio 约每 20 交易日一报、
+     * cancel 置位后引擎在下一检查点退出）。null 回调 = 静默全量执行。
+     */
+    public static SimResult run(StrategyBacktestRequest request,
+                                BacktestEngine.ProgressListener progress,
+                                BooleanSupplier cancel) {
+        return execute(request, progress, cancel).result();
+    }
+
+    /** 矩阵准备段（app 层复用/测试检视：锁标志、score、参考列都可经矩阵验证）。 */
     public static MarketMatrix prepareMatrix(StrategyBacktestRequest request) {
-        return execute(request).matrix();
+        return execute(request, null, null).matrix();
     }
 
     private record Execution(MarketMatrix matrix, SimResult result) {
     }
 
-    private static Execution execute(StrategyBacktestRequest request) {
+    private static Execution execute(StrategyBacktestRequest request,
+                                     BacktestEngine.ProgressListener progress,
+                                     BooleanSupplier cancel) {
         MatcherConfig matcher = request.matcher() != null
                 ? request.matcher() : MatcherConfig.defaults();
         SimulationOptions options = request.options() != null
                 ? request.options() : SimulationOptions.DEFAULT;
 
-        // 1. 信号加载：逐日评估全部涉及策略 → 命名布尔列 + score 列
+        // 1. 信号加载：逐日评估全部涉及策略 → 命名布尔列 + score 列（全量面板，含预热段）
         PanelData data = request.data();
         if (data.barsBySymbol().isEmpty()) {
             throw new IllegalArgumentException("PanelData requires at least one symbol");
@@ -205,19 +250,36 @@ public final class StrategyBacktestService {
         int rowCount = rows.size();
         SignalColumns columns = loadSignals(request, rows);
 
+        // 1b. 模拟域过滤（TSP formal_range/sim_range：信号全量评估后排除预热段；
+        // 锁标志参考链在过滤后的面板上重建——TSP build_market_matrix 作用于 sim_panel 同语义）
+        if (request.range() != null) {
+            Range range = request.range();
+            IntList keep = new IntList(rowCount);
+            for (int i = 0; i < rowCount; i++) {
+                if (range.contains(rows.get(i).bar.date())) {
+                    keep.add(i);
+                }
+            }
+            rows = subsetRows(rows, keep);
+            columns = subsetColumns(columns, keep, rows.size());
+        }
+        rowCount = rows.size();
+
         // 2. 掩码合并（entry/exit 各自列空间，同名列不互撞）
-        boolean[] mergedEntry = SignalMaskBuilder.merge(columns.entry, request.entryStrategies(),
+        boolean[] mergedEntry = SignalMaskBuilder.merge(columns.entry(), request.entryStrategies(),
                 rowCount);
-        boolean[] mergedExit = SignalMaskBuilder.merge(columns.exit, request.exitStrategies(),
+        boolean[] mergedExit = SignalMaskBuilder.merge(columns.exit(), request.exitStrategies(),
                 rowCount);
 
-        // 3. 涨跌停锁现算（未复权收盘 + PriceLimits + ST 名称口径）
+        // 3. 涨跌停锁现算（close 前复权 + raw_close 未复权双序列 + PriceLimits + ST 名称口径）
         double[] closes = new double[rowCount];
+        double[] raws = new double[rowCount];
         for (int i = 0; i < rowCount; i++) {
-            closes[i] = rows.get(i).bar.rawClose();
+            closes[i] = rows.get(i).bar.close();
+            raws[i] = rows.get(i).bar.rawClose();
         }
-        LimitLockFlags locks = LimitLockFlags.compute(rowSymbols(rows), rowDates(rows), closes,
-                rowNames(rows));
+        LimitLockFlags locks = LimitLockFlags.compute(rowSymbols(rows), rowDates(rows),
+                closes, raws, rowNames(rows));
 
         // 4. 面板装配：merged 掩码 + 命名列（信号编码）+ score/ma 参考列物化
         BacktestPanel panel = assemblePanel(rows, columns, mergedEntry, mergedExit, locks);
@@ -225,17 +287,73 @@ public final class StrategyBacktestService {
         int exitDelay = matcher.exitFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1 ? 1 : 0;
         MarketMatrix matrix = MarketMatrixBuilder.build(panel, entryDelay, exitDelay);
 
-        // 5. 引擎执行
+        // 5. 引擎执行（进度/取消直通）
         SimResult result;
         if (request.path() == Path.INDEPENDENT) {
             int rawCandidates = request.rawCandidates() != null
                     ? request.rawCandidates() : countTrue(mergedEntry);
             result = new BacktestEngine().simulateIndependentMarketMatrix(
-                    matrix, rawCandidates, matcher, options);
+                    matrix, rawCandidates, matcher, options, progress, cancel);
         } else {
-            result = new BacktestEngine().simulateMarketMatrix(matrix, matcher, options);
+            result = new BacktestEngine().simulateMarketMatrix(matrix, matcher, options,
+                    progress, cancel);
         }
         return new Execution(matrix, result);
+    }
+
+    // ── 模拟域过滤（formal_range 排除预热段） ───────────────────────── */
+
+    /** 轻量可增长 int 列表（java.util.List<Integer> 装箱开销避免，行数可达数十万）。 */
+    private static final class IntList {
+        private int[] values;
+        private int size;
+
+        IntList(int capacity) {
+            values = new int[Math.max(capacity, 8)];
+        }
+
+        void add(int value) {
+            if (size == values.length) {
+                values = java.util.Arrays.copyOf(values, values.length * 2);
+            }
+            values[size++] = value;
+        }
+    }
+
+    private static List<Row> subsetRows(List<Row> rows, IntList keep) {
+        List<Row> out = new ArrayList<>(keep.size);
+        for (int i = 0; i < keep.size; i++) {
+            out.add(rows.get(keep.values[i]));
+        }
+        return out;
+    }
+
+    private static SignalColumns subsetColumns(SignalColumns columns, IntList keep, int newSize) {
+        Map<String, boolean[]> entry = new LinkedHashMap<>();
+        for (Map.Entry<String, boolean[]> e : columns.entry().entrySet()) {
+            entry.put(e.getKey(), subset(e.getValue(), keep, newSize));
+        }
+        Map<String, boolean[]> exit = new LinkedHashMap<>();
+        for (Map.Entry<String, boolean[]> e : columns.exit().entrySet()) {
+            exit.put(e.getKey(), subset(e.getValue(), keep, newSize));
+        }
+        return new SignalColumns(entry, exit, subset(columns.score(), keep, newSize));
+    }
+
+    private static boolean[] subset(boolean[] source, IntList keep, int newSize) {
+        boolean[] out = new boolean[newSize];
+        for (int i = 0; i < keep.size; i++) {
+            out[i] = source[keep.values[i]];
+        }
+        return out;
+    }
+
+    private static double[] subset(double[] source, IntList keep, int newSize) {
+        double[] out = new double[newSize];
+        for (int i = 0; i < keep.size; i++) {
+            out[i] = source[keep.values[i]];
+        }
+        return out;
     }
 
     // ── 信号加载 ──────────────────────────────────────────────────────

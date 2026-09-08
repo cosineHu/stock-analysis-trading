@@ -1,0 +1,483 @@
+package com.cosine.stock.app.backtest;
+
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.domain.backtest.BacktestEngine;
+import com.cosine.stock.domain.backtest.MatcherConfig;
+import com.cosine.stock.domain.backtest.SimResult;
+import com.cosine.stock.domain.backtest.SimStats;
+import com.cosine.stock.domain.backtest.StrategyBacktestService;
+import com.cosine.stock.domain.backtest.TradeRecord;
+import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.StrategyParams;
+import com.cosine.stock.domain.strategy.StrategyRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import jakarta.annotation.PreDestroy;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.function.BooleanSupplier;
+
+/**
+ * 回测执行编排（票 M4-03）：进程内<b>虚拟线程</b>执行（Java 无 GIL，不上子进程）+
+ * 可中断注册表（cancel 置中断位，引擎循环检查点退出）+ PanelCache 包裹的 enriched
+ * 装载（{@link BacktestMarketView}）。/strategy/run、/strategy/stream、/run 三条
+ * 入口共用同一编排与结果装配（同引擎同口径）。
+ *
+ * <p>区间/预热语义：{@code end} 缺省 = 本地 enriched 最新交易日、再退今天（TSP
+ * date.today() 同序退让）；{@code start} 缺省 = end − {@value #DEFAULT_DAYS} 日
+ * （TSP FACTOR_DEFAULT_DAYS=180 同值）——<b>裁量声明</b>：TSP stream 的 start 缺省
+ * 为 earliest_daily_date 优先全历史分支（api/backtest.py L544-547）未移植，本地取
+ * 180 日窗；模拟域 [start, end] 走编排请求
+ * {@code range}（TSP formal_range 排除预热段），装载按
+ * {@link BacktestMarketView#LOOKBACK_DAYS} 分区预热指标。
+ *
+ * <p>结果装配：StrategyBacktestResult 契约形状（api-contract §2.8，TSP dataclass
+ * 字段名 snake_case 逐字段对齐）；benchmark_curve 本地无指数日K数据面 → 恒空表
+ * （TSP _build_benchmark_curve fail-open 同款）；factor_attribution 恒 null（因子
+ * 快照归因归因子平台票接线）。
+ */
+@Component
+public class BacktestJobExe {
+
+    private static final Logger log = LoggerFactory.getLogger(BacktestJobExe.class);
+
+    /** start 缺省回看自然日（TSP FACTOR_DEFAULT_DAYS）。 */
+    public static final int DEFAULT_DAYS = 180;
+
+    private final BacktestJobRegistry registry;
+    private final BacktestMarketView marketView;
+    private final BacktestQuotaService quota;
+    private final UserContextResolver users;
+    private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
+    /** 虚拟线程执行器（任务自身 CPU 密集但以 IO 等待/长循环为主；上限由配额闸约束）。 */
+    private final ExecutorService executor;
+
+    public BacktestJobExe(BacktestJobRegistry registry, BacktestMarketView marketView,
+                          BacktestQuotaService quota, UserContextResolver users) {
+        this.registry = registry;
+        this.marketView = marketView;
+        this.quota = quota;
+        this.users = users;
+        ThreadFactory factory = Thread.ofVirtual().name("backtest-run-", 0).factory();
+        this.executor = Executors.newThreadPerTaskExecutor(factory);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        executor.shutdownNow();
+    }
+
+    /** stream 入口的启动产物：job + 是否本次创建（幂等订阅既有任务）。 */
+    public record Launch(BacktestJobRegistry.Job job, boolean created) {
+    }
+
+    /**
+     * 发起（或在同参同用户下复用）策略回测任务：job key 全参数摘要 + user 维度；
+     * 新任务经配额闸（日配额/并发上限，429 形状）后虚拟线程异步执行。
+     * 重复提交同参任务：命中既有 job（不重复计数不重复执行，TSP 订阅语义）。
+     */
+    public Launch launchStrategy(BacktestRequests.StrategyParams params) {
+        String user = users.currentUsername();
+        long userId = quota.currentUserId();
+        String key = BacktestJobRegistry.jobKey(user,
+                BacktestRequests.canonicalKeyPayload(params));
+        BacktestJobRegistry.Entry entry = registry.getOrCreateEntry(key, user);
+        if (!entry.created()) {
+            return new Launch(entry.job(), false);
+        }
+        BacktestQuotaService.ReleaseHandle handle;
+        try {
+            handle = quota.acquire(userId);
+        } catch (RuntimeException | Error e) {
+            // 配额拒绝也必须终态（TSP _finish_job 不变量：任何失败都有终态）——
+            // 否则孤儿 job 永不过期，同参重试命中 created=false 分支永无终态（审查 B1）
+            entry.job().complete(null,
+                    e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            registry.remove(key);
+            throw e;
+        }
+        executor.execute(() -> runJob(entry.job(), params, handle));
+        return new Launch(entry.job(), true);
+    }
+
+    /** 同步执行（/strategy/run / /run 体面）：直接产出完整结果负载。 */
+    public Map<String, Object> executeSync(BacktestRequests.StrategyParams params) {
+        return executeStrategy(params, null, null);
+    }
+
+    /** 基础回测（POST /run）：entries/exits 策略 id 列表 → 同一 matrix 引擎
+     * （信号掩码构造与策略路径完全同一条编排，不引 vectorbt）；与策略回测共用
+     * per-user 配额闸（V17 注册口径「策略回测/基础回测共用」）。 */
+    public Map<String, Object> runBasic(List<String> symbols, List<String> entries,
+                                        List<String> exits, LocalDate start, LocalDate end,
+                                        Double stopLossPct, Integer maxHoldDays, Double feesPct,
+                                        Double slippageBps, String matching) {
+        BacktestQuotaService.ReleaseHandle handle = quota.acquire(quota.currentUserId());
+        try {
+            BacktestRequests.StrategyParams normalized = new BacktestRequests.StrategyParams(
+                    "basic", symbols == null ? List.of() : symbols, start, end,
+                    null, null,
+                    matching == null ? "close_t" : matching, null, null,
+                    feesPct == null ? 0.0002 : feesPct, null, null,
+                    slippageBps == null ? 5.0 : slippageBps,
+                    10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null);
+            return executeBasic(normalized, entries == null ? List.of() : entries,
+                    exits == null ? List.of() : exits,
+                    stopLossPct, maxHoldDays);
+        } finally {
+            handle.release();
+        }
+    }
+
+    // ── 任务执行 ──────────────────────────────────────────────────────
+
+    private void runJob(BacktestJobRegistry.Job job, BacktestRequests.StrategyParams params,
+                       BacktestQuotaService.ReleaseHandle handle) {
+        try {
+            Map<String, Object> payload = executeStrategy(params,
+                    (day, total, date, equity) ->
+                            job.addProgress(new BacktestJobRegistry.Progress(day, total, date, equity)),
+                    job::cancelled);
+            job.complete(payload, job.cancelled() ? "回测已取消" : null);
+        } catch (RuntimeException | Error e) {
+            log.error("backtest job {} failed", job.key(), e);
+            job.complete(null, job.cancelled() ? "回测已取消"
+                    : (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        } finally {
+            handle.release();
+        }
+    }
+
+    /** 策略路径执行（id → entry/exit 双清单，M2 信号通道语义）+ 结果负载装配。 */
+    private Map<String, Object> executeStrategy(BacktestRequests.StrategyParams params,
+                                                BacktestEngine.ProgressListener progress,
+                                                BooleanSupplier cancel) {
+        ResolvedWindow window = resolveWindow(params.start(), params.end());
+        StrategyBacktestService.PanelData panel = marketView.load(
+                params.symbols(), window.start(), window.end());
+        MatcherConfig matcher = matcherOf(params);
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panel)
+                        .registry(strategyRegistry)
+                        .entryStrategies(params.strategyId())
+                        .exitStrategies(params.strategyId())
+                        .params(strategyParams(params))
+                        .range(new StrategyBacktestService.Range(window.start(), window.end()))
+                        .matcher(matcher)
+                        // mode=full → independent 路径（TSP strategy.py L1633-1643：
+                        // config.mode == "full" → simulate_independent_market_matrix）
+                        .path("full".equalsIgnoreCase(params.mode())
+                                ? StrategyBacktestService.Path.INDEPENDENT
+                                : StrategyBacktestService.Path.PORTFOLIO)
+                        .build();
+        long t0 = System.nanoTime();
+        SimResult sim = StrategyBacktestService.run(request, progress, cancel);
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        BuiltinStrategy strategy = strategyRegistry.get(params.strategyId());
+        return assembleStrategyResult(params, window, matcher, sim, strategy, elapsedMs);
+    }
+
+    /** 基础回测：entries/exits 直入编排（同一 matrix 引擎、同一结果装配）。 */
+    private Map<String, Object> executeBasic(BacktestRequests.StrategyParams params,
+                                             List<String> entries, List<String> exits,
+                                             Double stopLossPct, Integer maxHoldDays) {
+        ResolvedWindow window = resolveWindow(params.start(), params.end());
+        StrategyBacktestService.PanelData panel = marketView.load(
+                params.symbols(), window.start(), window.end());
+        MatcherConfig matcher = MatcherConfig.builder()
+                .matching(fill(params.matching()))
+                .feesPct(params.feesPct())
+                .slippageBps(params.slippageBps())
+                .stopLossPct(stopLossPct)
+                .maxHoldDays(maxHoldDays)
+                .build();
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panel)
+                        .registry(strategyRegistry)
+                        .entryStrategies(entries.toArray(new String[0]))
+                        .exitStrategies(exits.toArray(new String[0]))
+                        .range(new StrategyBacktestService.Range(window.start(), window.end()))
+                        .matcher(matcher)
+                        .build();
+        long t0 = System.nanoTime();
+        SimResult sim = StrategyBacktestService.run(request);
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        Map<String, Object> payload = assembleStrategyResult(params, window, matcher, sim,
+                null, elapsedMs);
+        payload.remove("strategy_info");
+        payload.remove("factor_attribution");
+        payload.remove("drawdown_curve");
+        payload.remove("benchmark_curve");
+        return payload;
+    }
+
+    // ── 解析与装配 ────────────────────────────────────────────────────
+
+    record ResolvedWindow(LocalDate start, LocalDate end) {
+    }
+
+    /** end 缺省 = 本地最新交易日 → 今天；start 缺省 = end − DEFAULT_DAYS 自然日。 */
+    private ResolvedWindow resolveWindow(LocalDate start, LocalDate end) {
+        LocalDate resolvedEnd = end;
+        if (resolvedEnd == null) {
+            resolvedEnd = marketViewLatestOrToday();
+        }
+        LocalDate resolvedStart = start != null ? start : resolvedEnd.minusDays(DEFAULT_DAYS);
+        if (resolvedStart.isAfter(resolvedEnd)) {
+            resolvedStart = resolvedEnd;
+        }
+        return new ResolvedWindow(resolvedStart, resolvedEnd);
+    }
+
+    private LocalDate marketViewLatestOrToday() {
+        LocalDate latest = marketView.latestDate();
+        return latest != null ? latest : LocalDate.now();
+    }
+
+    private static MatcherConfig matcherOf(BacktestRequests.StrategyParams params) {
+        Map<String, Object> overrides = params.overridesMap();
+        MatcherConfig.Builder builder = MatcherConfig.builder()
+                .matching(fill(params.matching()))
+                .entryFill(fill(params.effectiveEntryFill()))
+                .exitFill(fill(params.effectiveExitFill()))
+                .feesPct(params.feesPct())
+                .commissionPct(params.commissionPct())
+                .stampTaxPct(params.stampTaxPct())
+                .slippageBps(params.slippageBps())
+                .maxPositions(params.maxPositions())
+                .maxExposurePct(params.maxExposurePct())
+                .initialCapital(params.initialCapital())
+                .positionSizing("score_weight".equals(params.positionSizing())
+                        ? MatcherConfig.PositionSizing.SCORE_WEIGHT
+                        : MatcherConfig.PositionSizing.EQUAL);
+        Object scoreMin = overrides.get("score_min");
+        Object scoreMax = overrides.get("score_max");
+        if (scoreMin instanceof Number n) {
+            builder.scoreMin(n.doubleValue());
+        }
+        if (scoreMax instanceof Number n) {
+            builder.scoreMax(n.doubleValue());
+        }
+        return builder.build();
+    }
+
+    /** per-strategy 参数：请求 params JSON 的策略 id 键 → StrategyParams；缺省走 schema 默认。 */
+    private Map<String, StrategyParams> strategyParams(BacktestRequests.StrategyParams params) {
+        Map<String, Map<String, Object>> raw = params.paramsMap();
+        if (raw.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, StrategyParams> out = new LinkedHashMap<>();
+        raw.forEach((id, values) -> strategyRegistry.find(id).ifPresent(strategy ->
+                out.put(id, StrategyParams.of(strategy.paramsSchema(), values))));
+        return out;
+    }
+
+    private static MatcherConfig.FillPolicy fill(String value) {
+        return value != null && value.equals("open_t+1")
+                ? MatcherConfig.FillPolicy.OPEN_T_PLUS_1 : MatcherConfig.FillPolicy.CLOSE_T;
+    }
+
+    // ── 结果负载（StrategyBacktestResult 契约形状，snake_case 对齐 TSP） ── */
+
+    private Map<String, Object> assembleStrategyResult(BacktestRequests.StrategyParams params,
+                                                       ResolvedWindow window, MatcherConfig matcher,
+                                                       SimResult sim, BuiltinStrategy strategy,
+                                                       long elapsedMs) {
+        String runId = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("run_id", runId);
+        payload.put("config", configPayload(params, window, matcher));
+        payload.put("stats", statsPayload(sim.stats()));
+        payload.put("equity_curve", equityPayload(sim.equityCurve()));
+        payload.put("drawdown_curve", drawdownPayload(sim.drawdownCurve()));
+        payload.put("benchmark_curve", List.of()); // 本地无指数日K数据面（TSP fail-open 空表同款）
+        payload.put("trades", tradesPayload(sim.trades()));
+        payload.put("per_symbol_stats", perSymbolPayload(sim.perSymbolStats()));
+        payload.put("strategy_info", strategy == null ? Map.of() : strategyInfo(strategy, params, matcher));
+        payload.put("factor_attribution", null);
+        payload.put("elapsed_ms", (double) elapsedMs);
+        payload.put("error", null);
+        return payload;
+    }
+
+    private Map<String, Object> configPayload(BacktestRequests.StrategyParams params,
+                                              ResolvedWindow window, MatcherConfig matcher) {
+        Map<String, Object> overrides = params.overridesMap();
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("strategy_id", params.strategyId());
+        config.put("symbols", params.symbols() == null || params.symbols().isEmpty()
+                ? null : params.symbols());
+        config.put("start", window.start().toString());
+        config.put("end", window.end().toString());
+        config.put("params", params.paramsMap());
+        config.put("overrides", overrides);
+        config.put("score_min", overrides.get("score_min"));
+        config.put("score_max", overrides.get("score_max"));
+        config.put("matching", params.matching());
+        config.put("entry_fill", params.effectiveEntryFill());
+        config.put("exit_fill", params.effectiveExitFill());
+        boolean bothOpen = matcher.entryFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1
+                && matcher.exitFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1;
+        config.put("timing_mode", bothOpen ? "strict" : "custom");
+        config.put("fees_pct", params.feesPct());
+        config.put("commission_pct", params.commissionPct());
+        config.put("stamp_tax_pct", params.stampTaxPct());
+        config.put("slippage_bps", params.slippageBps());
+        config.put("max_positions", params.maxPositions());
+        config.put("max_exposure_pct", params.maxExposurePct());
+        config.put("initial_capital", params.initialCapital());
+        config.put("position_sizing", params.positionSizing());
+        config.put("mode", params.mode());
+        config.put("holding_days", params.holdingDays());
+        config.put("minute_fill", params.minuteFill());
+        config.put("regime_filter", params.regimeJson() == null ? null : params.regimeJson());
+        return config;
+    }
+
+    /** SimStats → TSP stats dict（snake_case 键全量对齐；null 保留）。 */
+    static Map<String, Object> statsPayload(SimStats s) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("mode", s.mode());
+        out.put("full_kind", s.fullKind());
+        out.put("error", s.error());
+        out.put("n_candidates", s.nCandidates());
+        out.put("n_trades", s.nTrades());
+        out.put("n_days", s.nDays());
+        out.put("avg_daily_candidates", s.avgDailyCandidates());
+        out.put("avg_return", s.avgReturn());
+        out.put("median_return", s.medianReturn());
+        out.put("win_rate", s.winRate());
+        out.put("profit_factor", s.profitFactor());
+        out.put("best", s.best());
+        out.put("worst", s.worst());
+        out.put("avg_duration", s.avgDuration());
+        out.put("total_return", s.totalReturn());
+        out.put("annual_return", s.annualReturn());
+        out.put("max_drawdown", s.maxDrawdown());
+        out.put("sharpe", s.sharpe());
+        out.put("sortino", s.sortino());
+        out.put("calmar", s.calmar());
+        out.put("avg_pnl", s.avgPnl());
+        out.put("avg_win", s.avgWin());
+        out.put("avg_loss", s.avgLoss());
+        out.put("median_pnl", s.medianPnl());
+        out.put("avg_holding_days", s.avgHoldingDays());
+        out.put("final_equity", s.finalEquity());
+        out.put("initial_capital", s.initialCapital());
+        out.put("avg_exposure", s.avgExposure());
+        out.put("max_exposure", s.maxExposure());
+        out.put("mc_maxdd_p50", s.mcMaxddP50());
+        out.put("mc_maxdd_p95", s.mcMaxddP95());
+        out.put("pending_exit_positions", s.pendingExitPositions());
+        out.put("market_matrix_shape", s.marketMatrixShape());
+        out.put("execution", s.execution());
+        out.put("return_distribution", s.returnDistribution() == null ? null
+                : s.returnDistribution().stream().map(b -> Map.of(
+                        "range", b.range(), "count", b.count(), "ratio", b.ratio())).toList());
+        return out;
+    }
+
+    private static List<Map<String, Object>> equityPayload(List<SimResult.EquityPoint> curve) {
+        List<Map<String, Object>> out = new ArrayList<>(curve.size());
+        for (SimResult.EquityPoint point : curve) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("date", point.date());
+            entry.put("value", point.value());
+            entry.put("cash", point.cash());
+            entry.put("positions", point.positions());
+            entry.put("exposure", point.exposure());
+            out.add(entry);
+        }
+        return out;
+    }
+
+    private static List<Map<String, Object>> drawdownPayload(List<SimResult.DatedValue> curve) {
+        List<Map<String, Object>> out = new ArrayList<>(curve.size());
+        for (SimResult.DatedValue point : curve) {
+            out.add(Map.of("date", point.date(), "value", point.value()));
+        }
+        return out;
+    }
+
+    /** TradeRecord → TSP _trade_to_dict（snake_case 全字段）。 */
+    static List<Map<String, Object>> tradesPayload(List<TradeRecord> trades) {
+        List<Map<String, Object>> out = new ArrayList<>(trades.size());
+        for (TradeRecord t : trades) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("symbol", t.symbol());
+            entry.put("name", t.name());
+            entry.put("entry_date", t.entryDate().toString());
+            entry.put("exit_date", t.exitDate().toString());
+            entry.put("entry_price", t.entryPrice());
+            entry.put("exit_price", t.exitPrice());
+            entry.put("pnl_pct", t.pnlPct());
+            entry.put("duration", t.duration());
+            entry.put("exit_reason", t.exitReason());
+            entry.put("shares", t.shares());
+            entry.put("lots", t.lots());
+            entry.put("position_pct", t.positionPct());
+            entry.put("entry_value", t.entryValue());
+            entry.put("exit_value", t.exitValue());
+            entry.put("pnl_amount", t.pnlAmount());
+            entry.put("entry_score", t.entryScore());
+            entry.put("entry_signal_date", t.entrySignalDate() == null ? null : t.entrySignalDate().toString());
+            entry.put("exit_signal_date", t.exitSignalDate() == null ? null : t.exitSignalDate().toString());
+            entry.put("blocked_exit_days", t.blockedExitDays());
+            entry.put("entry_signal_id", t.entrySignalId());
+            entry.put("exit_signal_id", t.exitSignalId());
+            out.add(entry);
+        }
+        return out;
+    }
+
+    private static List<Map<String, Object>> perSymbolPayload(List<SimResult.SymbolStats> stats) {
+        List<Map<String, Object>> out = new ArrayList<>(stats.size());
+        for (SimResult.SymbolStats s : stats) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("symbol", s.symbol());
+            entry.put("n_trades", s.nTrades());
+            entry.put("total_return", s.totalReturn());
+            entry.put("win_rate", s.winRate());
+            entry.put("best", s.best());
+            entry.put("worst", s.worst());
+            out.add(entry);
+        }
+        return out;
+    }
+
+    /** strategy_info（契约核心键；source/execution_backend 为 TSP 策略系统字段，本仓无此面 → 常量）。 */
+    private static Map<String, Object> strategyInfo(BuiltinStrategy strategy,
+                                                    BacktestRequests.StrategyParams params,
+                                                    MatcherConfig matcher) {
+        Map<String, Object> overrides = params.overridesMap();
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("id", strategy.id());
+        info.put("name", strategy.name());
+        info.put("description", strategy.description());
+        info.put("entry_signals", List.of(strategy.id()));
+        info.put("exit_signals", List.of(strategy.id()));
+        info.put("stop_loss", matcher.stopLossPct());
+        info.put("take_profit", matcher.takeProfitPct());
+        info.put("trailing_stop", matcher.trailingStopPct());
+        info.put("trailing_take_profit_activate", matcher.trailingTakeProfitActivatePct());
+        info.put("trailing_take_profit_drawdown", matcher.trailingTakeProfitDrawdownPct());
+        info.put("max_hold_days", matcher.maxHoldDays());
+        info.put("score_min", overrides.get("score_min"));
+        info.put("score_max", overrides.get("score_max"));
+        info.put("source", "builtin_java");
+        info.put("execution_backend", "matrix_native");
+        return info;
+    }
+}

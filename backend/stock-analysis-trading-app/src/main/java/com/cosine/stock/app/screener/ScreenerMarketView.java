@@ -106,8 +106,10 @@ public class ScreenerMarketView {
     /**
      * 单标的 bar 序列（golden 路径）：adjusted 视图 → 停牌剔除（enriched 落盘侧
      * 已过滤，此处对直写种子数据冗余设防，语义同源）→ 三族计算器 zip。
+     * 票 M4-03 起 public：回测装载视图（app/backtest BacktestMarketView）复用同一条
+     * 构造路径（本类不另造第二套特征计算的红线同样约束回测面）。
      */
-    private static List<StrategyBar> barsOf(Map<LocalDate, EnrichedRow> byDate) {
+    public static List<StrategyBar> barsOf(Map<LocalDate, EnrichedRow> byDate) {
         if (byDate.isEmpty()) {
             return List.of();
         }

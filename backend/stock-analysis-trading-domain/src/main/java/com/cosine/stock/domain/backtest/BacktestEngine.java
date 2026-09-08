@@ -414,7 +414,10 @@ public final class BacktestEngine {
                     signalDate = signalDate(matrix.exitSignalTime(timeId, assetId), dateText, matrix);
                 } else if (config.maxHoldDays() != null && pos.holdDays >= config.maxHoldDays()) {
                     reason = "max_hold";
-                } else if (timeId == timeCount - 1) {
+                } else if (timeId == timeCount - 1 && options.liquidateAtEnd()) {
+                    // 末日强平（TSP 报表口径）：liquidateAtEnd=false（注册跟踪增量
+                    // 口径，票09）时末日按连续持仓 interior 日处理，未平仓走
+                    // SimResult.openPositions（不产生 end 强平逐笔与强平费用）
                     reason = "end";
                 }
                 if (!reason.isEmpty()) {
@@ -457,12 +460,21 @@ public final class BacktestEngine {
         }
 
         SimStats stats = run.calcStats();
+        List<SimResult.OpenPosition> openPositions = new ArrayList<>();
+        for (Map.Entry<Integer, Position> entry : run.positions.entrySet()) {
+            Position pos = entry.getValue();
+            openPositions.add(new SimResult.OpenPosition(
+                    matrix.symbol(entry.getKey()), matrix.name(entry.getKey()),
+                    pos.entryDate, NumericCompat.pyRound(pos.entryPrice, 4),
+                    NumericCompat.pyRound(pos.shares, 4),
+                    NumericCompat.pyRound(pos.entryValue, 2), pos.holdDays));
+        }
         return new SimResult(
                 options.includeCurves() ? run.equityCurve : List.of(),
                 options.includeCurves() ? run.drawdownCurve : List.of(),
                 options.includeTrades() ? run.trades : List.of(),
                 options.includePerSymbolStats() ? calcPerSymbol(run.trades) : List.of(),
-                stats);
+                stats, List.copyOf(openPositions));
     }
 
     /** 账户级撮合运行态（TSP 闭包 cash/positions/trades/execution 的 Java 形态）。 */
@@ -514,7 +526,9 @@ public final class BacktestEngine {
 
         /** _process_entries：score 降序 + 槽位/敞口/现金三重闸 + 100 股整手 floor。 */
         private void processEntries(int timeId, Set<Integer> soldToday) {
-            if (timeId >= matrix.timeCount() - 1 || maxPositions <= 0) {
+            // 末日开仓跳过是 TSP 报表口径（liquidateAtEnd=true）；跟踪增量口径
+            // （false）末日=interior 日，与全区间一次跑的当日行为严格一致
+            if ((timeId >= matrix.timeCount() - 1 && options.liquidateAtEnd()) || maxPositions <= 0) {
                 return;
             }
             List<double[]> candidates = new ArrayList<>(); // {assetId, score}

@@ -3,6 +3,7 @@ package com.cosine.stock.adapter.web;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.AlertErrors;
 import com.cosine.stock.client.exception.AuthErrors;
+import com.cosine.stock.client.exception.BacktestErrors;
 import com.cosine.stock.client.exception.MonitorErrors;
 import com.cosine.stock.client.exception.WatchlistErrors;
 import org.springframework.http.HttpStatus;
@@ -38,14 +39,21 @@ public class GlobalExceptionHandler {
     private static final Set<String> CONFLICT_ERROR_CODES =
             Set.of(MonitorErrors.LOT_CUSTODY);
 
+    /** 配额触达（票 M4-03：回测 per-user 日配额/并发上限——HTTP 429 Too Many Requests，
+     *  detail 同 message 供前端 toast；/api/backtest/status 同步可见）。 */
+    private static final Set<String> TOO_MANY_REQUESTS_ERROR_CODES =
+            Set.of(BacktestErrors.QUOTA_EXCEEDED);
+
     @ExceptionHandler(BizException.class)
-    public ResponseEntity<Map<String, Object>> onBizException(BizException e) {
+    public ResponseEntity<String> onBizException(BizException e) {
         HttpStatus status = CREDENTIALS_ERROR_CODES.contains(e.getErrCode())
                 ? HttpStatus.UNAUTHORIZED
                 : NOT_FOUND_ERROR_CODES.contains(e.getErrCode())
                 ? HttpStatus.NOT_FOUND
                 : CONFLICT_ERROR_CODES.contains(e.getErrCode())
                 ? HttpStatus.CONFLICT
+                : TOO_MANY_REQUESTS_ERROR_CODES.contains(e.getErrCode())
+                ? HttpStatus.TOO_MANY_REQUESTS
                 : HttpStatus.BAD_REQUEST;
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", false);
@@ -53,6 +61,18 @@ public class GlobalExceptionHandler {
         body.put("errMessage", e.getMessage());
         body.put("message", e.getMessage());
         body.put("detail", e.getMessage());
-        return ResponseEntity.status(status).body(body);
+        // 手工序列化 + 显式 content-type：SSE 预检（Accept: text/event-stream）场景下
+        // Map 反射写会因内容协商失败变 500 空体（票 M4-03，TSP {detail} 形状须可写）
+        return ResponseEntity.status(status)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body(toJson(body));
+    }
+
+    private static String toJson(Map<String, Object> body) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(body);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            return "{\"success\":false,\"message\":\"error serialization failed\"}";
+        }
     }
 }

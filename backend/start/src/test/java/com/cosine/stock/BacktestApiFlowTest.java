@@ -1,0 +1,700 @@
+package com.cosine.stock;
+
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.indicator.LimitStreak;
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.setting.UserConfigValueRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.Timeout;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.DoubleUnaryOperator;
+import java.util.function.IntUnaryOperator;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * S1（票 M4-03）：backtest 端点族 HTTP/SSE 端到端（api-contract §2.8 + TSP
+ * api/backtest.py 语义对齐）。
+ *
+ * <p>种子：36 交易日 × 3 标的 enriched（1 连板序列股驱动 consecutive_limit_ups
+ * 信号 / 2 普通标的）。断言面：
+ * <ol>
+ *   <li>未登录 401（SSE 连接级鉴权）；</li>
+ *   <li>/status 形状（available + quota/panel_cache 面板）；</li>
+ *   <li>连接前 4xx 预检：坏 params JSON 400 {detail}、minute_fill 400、
+ *       regime_filter 400（数据面未接入 fail-closed）；</li>
+ *   <li>SSE 全流程：run → progress（day/total/date/equity，day 单调）→ done
+ *       （StrategyBacktestResult 形状全键）；</li>
+ *   <li>断线重连：同参同用户二次 stream 回放 progress 历史 + 同一 run_id 终态
+ *       （job 复用 + 结果留存）；</li>
+ *   <li>cancel 契约：运行中任务 cancel ok:true → 终态 error「回测已取消」
+ *       （重连可取）；未知/已完成任务 ok:false；</li>
+ *   <li>跨用户隔离：他用户同参 stream 是新任务（不同 run_id）、cancel 拒绝；</li>
+ *   <li>/run 基础回测与策略路径同引擎同口径（stats/逐笔对拍等价面）；</li>
+ *   <li>配额：SYSTEM 覆盖 quota.backtest.daily=1 → 第 2 个任务 429 {detail}、
+ *       /status 可见；</li>
+ *   <li>未启用态占位：optimize/walkforward stream 501 {detail}、cancel {ok:false}、
+ *       candidates 空形。</li>
+ * </ol>
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Testcontainers
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class BacktestApiFlowTest {
+
+    static final ObjectMapper JSON = new ObjectMapper();
+
+    static final Path dataDir = createTempDir();
+
+    static Path createTempDir() {
+        try {
+            return Files.createTempDirectory("backtest-s1-data");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry registry) {
+        registry.add("app.data.dir", () -> dataDir.toAbsolutePath().toString());
+        registry.add("app.pipeline.enabled", () -> "false");
+    }
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("pgvector/pgvector:pg18-trixie")
+            .withUrlParam("stringtype", "unspecified");
+
+    @Container
+    @ServiceConnection(name = "redis")
+    static GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    ParquetEnrichedRepository enrichedRepository;
+
+    @Autowired
+    UserConfigValueRepository userConfigValues;
+
+    static final List<LocalDate> DAYS = tradingDays(LocalDate.of(2026, 6, 1), 36);
+    static final LocalDate FIRST = DAYS.get(0);
+    static final LocalDate LAST = DAYS.get(DAYS.size() - 1);
+
+    static final String STREAK = "600001.SH";   // 末 3 日 1/2/3 板 → consecutive_limit_ups 信号
+    static final String PLAIN = "000002.SZ";
+
+    /** cancel 用大面板（分池 2027 年 500 交易日——装载期秒级，给 cancel 留出竞态窗）。 */
+    static final String SLOW_SYMBOL = "300999.SZ";
+    static final List<LocalDate> SLOW_DAYS = tradingDays(LocalDate.of(2027, 1, 4), 500);
+    volatile boolean slowSeeded;
+
+    // ---------------- HTTP/SSE helpers ----------------
+
+    HttpClient client() {
+        return HttpClient.newBuilder()
+                .cookieHandler(new CookieManager())
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    HttpClient loginClient(String username) throws Exception {
+        HttpClient c = client();
+        call(c, "POST", "/api/auth/register",
+                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
+        JsonNode login = call(c, "POST", "/api/auth/login",
+                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
+        if (login.get("status").asInt() != 200) {
+            throw new IllegalStateException("login failed: " + login);
+        }
+        return c;
+    }
+
+    private static JsonNode wrap(HttpResponse<String> raw) throws java.io.IOException {
+        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
+        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
+    }
+
+    JsonNode call(HttpClient c, String method, String path, String jsonBody) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(uri(path)))
+                .header("Content-Type", "application/json");
+        b = "POST".equals(method)
+                ? b.POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "" : jsonBody))
+                : b.GET();
+        return wrap(c.send(b.build(), HttpResponse.BodyHandlers.ofString()));
+    }
+
+    String uri(String path) {
+        return "http://127.0.0.1:" + port + path;
+    }
+
+    /** 逐行 SSE 收集器（只增列表：awaitLine 非破坏检索，drain 快照全量行）。 */
+    static final class LineCollector {
+        final List<String> received = new ArrayList<>();
+        volatile java.io.InputStream body;
+
+        void startReading(java.io.InputStream stream) {
+            this.body = stream;
+            Thread t = new Thread(() -> {
+                try (java.io.InputStream in = stream;
+                     java.io.BufferedReader r = new java.io.BufferedReader(
+                             new java.io.InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        synchronized (received) {
+                            received.add(line);
+                        }
+                    }
+                } catch (java.io.IOException ignored) {
+                    // 服务端断开：读线程退出
+                }
+            }, "sse-reader");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        void cancel() {
+            java.io.InputStream in = body;
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (java.io.IOException ignored) {
+                }
+            }
+        }
+
+        String awaitLine(java.util.function.Predicate<String> predicate, Duration timeout)
+                throws InterruptedException {
+            long deadline = System.nanoTime() + timeout.toNanos();
+            while (System.nanoTime() < deadline) {
+                synchronized (received) {
+                    for (String line : received) {
+                        if (predicate.test(line)) {
+                            return line;
+                        }
+                    }
+                }
+                Thread.sleep(100);
+            }
+            List<String> snapshot;
+            synchronized (received) {
+                snapshot = new ArrayList<>(received);
+            }
+            throw new AssertionError("expected SSE line not received within " + timeout
+                    + "; buffered=" + snapshot);
+        }
+
+        /** 全量行快照（到达序）。 */
+        List<String> snapshotLines() {
+            synchronized (received) {
+                return new ArrayList<>(received);
+            }
+        }
+    }
+
+    record SseConnect(int status, LineCollector body, String rawBody) {
+    }
+
+    SseConnect openStream(HttpClient c, String qs) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(
+                        URI.create(uri("/api/backtest/strategy/stream" + qs)))
+                .header("Accept", "text/event-stream")
+                .GET().build();
+        HttpResponse<java.io.InputStream> response = c.send(request,
+                HttpResponse.BodyHandlers.ofInputStream());
+        LineCollector collector = new LineCollector();
+        String raw = null;
+        if (response.statusCode() == 200) {
+            collector.startReading(response.body());
+        } else {
+            try {
+                raw = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
+            } catch (java.io.IOException ignored) {
+            }
+        }
+        return new SseConnect(response.statusCode(), collector, raw);
+    }
+
+    /** 已收事件的「event → data」对解析（跳过注释行）。 */
+    record SseEvent(String event, String data) {
+    }
+
+    static List<SseEvent> drainEvents(LineCollector collector) {
+        List<SseEvent> events = new ArrayList<>();
+        String current = null;
+        for (String line : collector.snapshotLines()) {
+            if (line.startsWith("event:")) {
+                current = line.substring("event:".length()).trim();
+            } else if (line.startsWith("data:") && current != null) {
+                events.add(new SseEvent(current, line.substring("data:".length()).trim()));
+                current = null;
+            }
+        }
+        return events;
+    }
+
+    /** 等 done 事件 + 其 data 行落队，再整体 drain（防 data 行滞后于 drain）。 */
+    static void awaitDoneWithPayload(LineCollector collector, Duration timeout) throws InterruptedException {
+        collector.awaitLine(l -> l.startsWith("event:done"), timeout);
+        collector.awaitLine(l -> l.startsWith("data:"), Duration.ofSeconds(10));
+    }
+
+    // ---------------- seeds ----------------
+
+    @BeforeAll
+    void seedAndLogin() {
+        seedStreakPanel();
+    }
+
+    static List<LocalDate> tradingDays(LocalDate from, int count) {
+        List<LocalDate> days = new ArrayList<>();
+        LocalDate day = from;
+        while (days.size() < count) {
+            if (day.getDayOfWeek().getValue() <= 5) {
+                days.add(day);
+            }
+            day = day.plusDays(1);
+        }
+        return days;
+    }
+
+    void seedStreakPanel() {
+        // 连板序列股（末 3 日 1/2/3 板，涨停日 high=close 锁板形态）+ 普通标的
+        seed(STREAK, DAYS.size(), i -> {
+            if (i == 34) {
+                return 11.0;
+            }
+            if (i == 35) {
+                return 12.1;
+            }
+            if (i == 36) {
+                return 13.31;
+            }
+            return 10.0;
+        }, i -> i >= 34 ? i - 33 : 0, 8e8);
+        seed(PLAIN, DAYS.size(), i -> 8.0 + i * 0.02, i -> 0, 3e8);
+    }
+
+    void seed(String symbol, int presentDays, DoubleUnaryOperator closeAt,
+              IntUnaryOperator streakUps, double amount) {
+        List<EnrichedRow> rows = new ArrayList<>();
+        for (int i = 1; i <= presentDays; i++) {
+            LocalDate date = DAYS.get(i - 1);
+            double close = closeAt.applyAsDouble(i);
+            int streak = streakUps.applyAsInt(i);
+            double high = streak > 0 ? close : close * 1.01;
+            KlineRow raw = new KlineRow(symbol, date, close * 0.995, high, close * 0.99,
+                    close, 1_000_000.0 + i * 1000.0, amount + i * 1e5);
+            rows.add(EnrichedRow.builder(raw, raw)
+                    .streaks(new LimitStreak(streak, 0))
+                    .turnoverRate(5.0)
+                    .build());
+        }
+        enrichedRepository.upsert(rows);
+    }
+
+    /** cancel 竞态窗种子：500 个独立分区（装载面秒级），只种一次。 */
+    synchronized void seedSlowPanel() {
+        if (slowSeeded) {
+            return;
+        }
+        List<EnrichedRow> rows = new ArrayList<>();
+        for (int i = 1; i <= SLOW_DAYS.size(); i++) {
+            LocalDate date = SLOW_DAYS.get(i - 1);
+            double close = 10.0 + i * 0.01;
+            KlineRow raw = new KlineRow(SLOW_SYMBOL, date, close * 0.995, close * 1.01,
+                    close * 0.99, close, 1_000_000.0, 5e8);
+            rows.add(EnrichedRow.builder(raw, raw)
+                    .streaks(new LimitStreak(0, 0))
+                    .build());
+            if (rows.size() == 50) {   // 分批落盘，防单列表过大
+                enrichedRepository.upsert(rows);
+                rows.clear();
+            }
+        }
+        enrichedRepository.upsert(rows);
+        slowSeeded = true;
+    }
+
+    // ---------------- QS 构造 ----------------
+
+    static String enc(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    /** 流程主用例的查询串（consecutive_limit_ups min_boards=1 → 开仓确定；显式区间——
+     * 不受 cancel 用例 2027 大面板种子挪动「最新交易日」缺省窗的影响）。 */
+    static String mainQs() {
+        return "?strategy_id=" + enc("consecutive_limit_ups")
+                + "&symbols=" + enc(STREAK + "," + PLAIN)
+                + "&matching=" + enc("open_t+1")
+                + "&params=" + enc("{\"consecutive_limit_ups\":{\"min_boards\":1}}")
+                + "&start=" + FIRST + "&end=" + LAST;
+    }
+
+    // ---------------- AC ----------------
+
+    @Test
+    @Order(1)
+    @Timeout(30)
+    void unauthenticatedStreamRejected401() throws Exception {
+        SseConnect connect = openStream(client(), mainQs());
+        assertThat(connect.status()).isEqualTo(401);
+    }
+
+    @Test
+    @Order(2)
+    @Timeout(30)
+    void statusShapeExposesQuotaAndPanelCache() throws Exception {
+        HttpClient c = loginClient("btstatus");
+        JsonNode resp = call(c, "GET", "/api/backtest/status", null);
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        JsonNode body = resp.get("body");
+        assertThat(body.get("available").asBoolean()).isTrue();
+        JsonNode quota = body.get("quota");
+        assertThat(quota.get("daily_limit").asInt()).isEqualTo(10);   // V17 注册默认
+        assertThat(quota.get("used_today").asInt()).isEqualTo(0);
+        assertThat(quota.get("max_concurrent").asInt()).isEqualTo(2);
+        assertThat(body.get("panel_cache").has("compute_count")).isTrue();
+    }
+
+    @Test
+    @Order(3)
+    @Timeout(30)
+    void preflightRejectsBadParamsWith400Detail() throws Exception {
+        HttpClient c = loginClient("btpreflight");
+        // 坏 params JSON（TSP json.loads 会炸的点）
+        JsonNode bad = call(c, "GET",
+                "/api/backtest/strategy/stream?strategy_id=x&params=%7Bbad", null);
+        assertThat(bad.get("status").asInt()).isEqualTo(400);
+        assertThat(bad.at("/body/detail").asText()).contains("JSON");
+        // 分钟级 fail-closed（spec out-of-scope）
+        JsonNode minute = call(c, "GET",
+                "/api/backtest/strategy/stream?strategy_id=x&minute_fill=true", null);
+        assertThat(minute.get("status").asInt()).isEqualTo(400);
+        assertThat(minute.at("/body/detail").asText()).contains("分钟");
+        // regime_filter 数据面未接入
+        JsonNode regime = call(c, "GET",
+                "/api/backtest/strategy/stream?strategy_id=x&regime_filter="
+                        + enc("{\"enabled\":true}"), null);
+        assertThat(regime.get("status").asInt()).isEqualTo(400);
+        assertThat(regime.at("/body/detail").asText()).contains("regime");
+        // 未知策略 id：连接前 200（引擎线程内 fail-closed → error 事件，TSP 同语义）
+        SseConnect unknown = openStream(c, "?strategy_id=not_a_strategy");
+        assertThat(unknown.status()).isEqualTo(200);
+        unknown.body().awaitLine(l -> l.startsWith("event:error"), Duration.ofSeconds(20));
+        unknown.body().cancel();
+    }
+
+    @Test
+    @Order(4)
+    @Timeout(90)
+    void sseFullFlowRunProgressDone() throws Exception {
+        alice = loginClient("btalice");
+        SseConnect connect = openStream(alice, mainQs());
+        assertThat(connect.status()).isEqualTo(200);
+        connect.body().awaitLine(l -> l.startsWith("event:progress"), Duration.ofSeconds(30));
+        awaitDoneWithPayload(connect.body(), Duration.ofSeconds(30));
+        List<SseEvent> events = drainEvents(connect.body());
+
+        // curl 级证据：SSE 原始事件序（data 截断）留痕到测试输出
+        for (String line : connect.body().snapshotLines()) {
+            System.out.println("[backtest-sse] " + (line.length() > 240
+                    ? line.substring(0, 240) + "...(" + line.length() + "B)" : line));
+        }
+
+        // progress 序列：day 单调、day/total/date/equity 全键
+        int lastDay = 0;
+        int progressCount = 0;
+        for (SseEvent event : events) {
+            if ("progress".equals(event.event())) {
+                JsonNode p = JSON.readTree(event.data());
+                assertThat(p.has("day")).isTrue();
+                assertThat(p.has("total")).isTrue();
+                assertThat(p.has("date")).isTrue();
+                assertThat(p.has("equity")).isTrue();
+                assertThat(p.get("day").asInt()).isGreaterThan(lastDay);
+                assertThat(p.get("total").asInt()).isEqualTo(DAYS.size());
+                lastDay = p.get("day").asInt();
+                progressCount++;
+            }
+        }
+        assertThat(progressCount).isGreaterThanOrEqualTo(1);
+
+        // done：StrategyBacktestResult 形状全键 + 内容断言
+        SseEvent done = events.stream().filter(e -> "done".equals(e.event()))
+                .findFirst().orElseThrow();
+        JsonNode result = JSON.readTree(done.data());
+        assertThat(result.get("run_id").asText()).hasSize(10);
+        assertThat(result.get("config").get("strategy_id").asText())
+                .isEqualTo("consecutive_limit_ups");
+        assertThat(result.get("config").get("matching").asText()).isEqualTo("open_t+1");
+        assertThat(result.get("stats").get("n_trades").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(result.get("equity_curve").size()).isEqualTo(DAYS.size());
+        assertThat(result.get("drawdown_curve").size()).isEqualTo(DAYS.size());
+        assertThat(result.get("benchmark_curve").size()).isEqualTo(0); // 无指数数据面 fail-open
+        assertThat(result.get("trades").size()).isGreaterThanOrEqualTo(1);
+        JsonNode trade = result.get("trades").get(0);
+        assertThat(trade.get("entry_date").asText()).isNotBlank();
+        assertThat(trade.has("exit_reason")).isTrue();
+        assertThat(trade.has("pnl_pct")).isTrue();
+        assertThat(result.get("per_symbol_stats").size()).isGreaterThanOrEqualTo(1);
+        assertThat(result.get("strategy_info").get("id").asText())
+                .isEqualTo("consecutive_limit_ups");
+        MAIN_RUN_ID.set(result.get("run_id").asText());
+        connect.body().cancel();
+    }
+
+    static final java.util.concurrent.atomic.AtomicReference<String> MAIN_RUN_ID =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    /** 主流程用户会话（跨用例复用：重连/同参复用同一 job）。 */
+    HttpClient alice;
+
+    @Test
+    @Order(5)
+    @Timeout(60)
+    void reconnectReplaysProgressAndSameRunId() throws Exception {
+        // 断线重连：同参同用户命中既有 job → 同一 run_id 终态（progress 历史随任务留存回放）
+        SseConnect reconnect = openStream(alice, mainQs());
+        assertThat(reconnect.status()).isEqualTo(200);
+        awaitDoneWithPayload(reconnect.body(), Duration.ofSeconds(30));
+        List<SseEvent> replay = drainEvents(reconnect.body());
+        SseEvent done = replay.stream().filter(e -> "done".equals(e.event()))
+                .findFirst().orElseThrow();
+        assertThat(JSON.readTree(done.data()).get("run_id").asText())
+                .isEqualTo(MAIN_RUN_ID.get());
+        reconnect.body().cancel();
+    }
+
+    @Test
+    @Order(6)
+    @Timeout(60)
+    void strategyRunEndpointReturnsJobKeyAndStoredResult() throws Exception {
+        // 同参（alice 既有已完成任务）→ run 端点复用 job 并回存结果
+        JsonNode resp = call(alice, "POST", "/api/backtest/strategy/run", """
+                {"strategy_id":"consecutive_limit_ups","symbols":["%s","%s"],
+                 "matching":"open_t+1",
+                 "params":{"consecutive_limit_ups":{"min_boards":1}},
+                 "start":"%s","end":"%s"}""".formatted(STREAK, PLAIN, FIRST, LAST));
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        JsonNode body = resp.get("body");
+        assertThat(body.get("ok").asBoolean()).isTrue();
+        assertThat(body.get("job_key").asText()).hasSize(12);
+        assertThat(body.get("run_id").asText()).isEqualTo(body.get("job_key").asText());
+        assertThat(body.get("status").asText()).isEqualTo("done");
+        assertThat(body.get("result").get("stats").get("n_trades").asInt())
+                .isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    @Order(7)
+    @Timeout(120)
+    void cancelRunningJobTerminatesWithErrorTerminalState() throws Exception {
+        seedSlowPanel();
+        HttpClient c = loginClient("btcancel");
+        String qs = "?strategy_id=" + enc("consecutive_limit_ups")
+                + "&symbols=" + enc(SLOW_SYMBOL)
+                + "&start=" + SLOW_DAYS.get(0)
+                + "&end=" + SLOW_DAYS.get(SLOW_DAYS.size() - 1);
+        SseConnect connect = openStream(c, qs);
+        assertThat(connect.status()).isEqualTo(200);
+        Thread.sleep(150);   // 任务在装载大面板（秒级）——运行中
+        JsonNode cancel = call(c, "POST", "/api/backtest/strategy/cancel",
+                "{\"qs\":\"" + qs.substring(1) + "\"}");
+        assertThat(cancel.get("status").asInt()).isEqualTo(200);
+        assertThat(cancel.at("/body/ok").asBoolean()).isTrue();
+
+        // 终态可经重连取得：error「回测已取消」
+        SseConnect reconnect = openStream(c, qs);
+        String errorLine = reconnect.body().awaitLine(
+                l -> l.startsWith("event:error"), Duration.ofSeconds(60));
+        assertThat(errorLine).startsWith("event:error");
+        // 读取 data 行
+        String data = reconnect.body().awaitLine(l -> l.startsWith("data:"), Duration.ofSeconds(10));
+        assertThat(data).contains("回测已取消");
+        reconnect.body().cancel();
+
+        // 已完成任务再 cancel → ok:false（终态拒绝）
+        JsonNode cancelAgain = call(c, "POST", "/api/backtest/strategy/cancel",
+                "{\"qs\":\"" + qs.substring(1) + "\"}");
+        assertThat(cancelAgain.at("/body/ok").asBoolean()).isFalse();
+        assertThat(cancelAgain.at("/body/message").asText()).isEqualTo("任务不存在或已完成");
+    }
+
+    @Test
+    @Order(8)
+    @Timeout(30)
+    void cancelUnknownJobReturnsOkFalse() throws Exception {
+        HttpClient c = loginClient("btcancel2");
+        JsonNode resp = call(c, "POST", "/api/backtest/strategy/cancel",
+                "{\"qs\":\"strategy_id=never_ran\"}");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        assertThat(resp.at("/body/ok").asBoolean()).isFalse();
+        assertThat(resp.at("/body/message").asText()).isEqualTo("任务不存在或已完成");
+    }
+
+    @Test
+    @Order(9)
+    @Timeout(90)
+    void crossUserJobIsolation() throws Exception {
+        // carl 用 alice 的查询串：不同 key → 新任务（不同 run_id）；cancel 他人的参数串 → 拒绝
+        HttpClient carl = loginClient("btcarl");
+        SseConnect connect = openStream(carl, mainQs());
+        awaitDoneWithPayload(connect.body(), Duration.ofSeconds(30));
+        List<SseEvent> events = drainEvents(connect.body());
+        String carlRunId = JSON.readTree(events.stream()
+                .filter(e -> "done".equals(e.event())).findFirst().orElseThrow().data())
+                .get("run_id").asText();
+        assertThat(carlRunId).isNotEqualTo(MAIN_RUN_ID.get());
+        connect.body().cancel();
+
+        // 同参再 cancel：carl 的 key 下查无此任务（alice 的任务对他不可见）
+        JsonNode cancel = call(carl, "POST", "/api/backtest/strategy/cancel",
+                "{\"qs\":\"" + mainQs().substring(1) + "\"}");
+        assertThat(cancel.at("/body/ok").asBoolean()).isFalse();
+    }
+
+    @Test
+    @Order(10)
+    @Timeout(120)
+    void basicRunParityWithStrategyPath() throws Exception {
+        // /run（entries/exits 布尔掩码直入 matrix 引擎）与策略路径同引擎同口径对拍：
+        // 同标的/同区间/同口径 close_t → stats 与逐笔等价
+        HttpClient c = loginClient("btparity");
+        JsonNode runResp = call(c, "POST", "/api/backtest/run", """
+                {"symbols":["%s","%s"],"entries":["consecutive_limit_ups"],
+                 "exits":["consecutive_limit_ups"],"matching":"close_t",
+                 "start":"%s","end":"%s"}""".formatted(STREAK, PLAIN, FIRST, LAST));
+        assertThat(runResp.get("status").asInt()).isEqualTo(200);
+        JsonNode basic = runResp.get("body");
+        assertThat(basic.get("run_id").asText()).hasSize(10);
+        assertThat(basic.get("stats").has("total_return")).isTrue();
+        assertThat(basic.get("equity_curve").size()).isEqualTo(DAYS.size());
+        assertThat(basic.get("trades").size()).isGreaterThanOrEqualTo(1);
+
+        // 策略路径（同参同区间 close_t）
+        String qs = "?strategy_id=" + enc("consecutive_limit_ups")
+                + "&symbols=" + enc(STREAK + "," + PLAIN)
+                + "&matching=" + enc("close_t")
+                + "&start=" + FIRST + "&end=" + LAST;
+        SseConnect connect = openStream(c, qs);
+        awaitDoneWithPayload(connect.body(), Duration.ofSeconds(60));
+        List<SseEvent> events = drainEvents(connect.body());
+        JsonNode strategy = JSON.readTree(events.stream()
+                .filter(e -> "done".equals(e.event())).findFirst().orElseThrow().data());
+        connect.body().cancel();
+
+        // 等价面：统计口径 + 逐笔（同引擎同编排的直接后果）
+        assertThat(basic.at("/stats/n_trades").asInt())
+                .isEqualTo(strategy.at("/stats/n_trades").asInt());
+        assertThat(basic.at("/stats/total_return").asDouble())
+                .isEqualTo(strategy.at("/stats/total_return").asDouble(), org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(basic.at("/stats/win_rate").asDouble())
+                .isEqualTo(strategy.at("/stats/win_rate").asDouble());
+        assertThat(basic.get("trades").size()).isEqualTo(strategy.get("trades").size());
+        for (int i = 0; i < basic.get("trades").size(); i++) {
+            JsonNode b = basic.get("trades").get(i);
+            JsonNode s = strategy.get("trades").get(i);
+            assertThat(b.get("symbol").asText()).isEqualTo(s.get("symbol").asText());
+            assertThat(b.get("entry_date").asText()).isEqualTo(s.get("entry_date").asText());
+            assertThat(b.get("exit_date").asText()).isEqualTo(s.get("exit_date").asText());
+            assertThat(b.get("entry_price").asDouble())
+                    .isEqualTo(s.get("entry_price").asDouble());
+            assertThat(b.get("exit_reason").asText()).isEqualTo(s.get("exit_reason").asText());
+        }
+    }
+
+    @Test
+    @Order(11)
+    @Timeout(120)
+    void dailyQuotaRejectsWith429AndStatusVisible() throws Exception {
+        // SYSTEM 层覆盖日配额 = 1（配置链即时生效）
+        userConfigValues.upsert(UserConfigValueRepository.SYSTEM_USER_ID,
+                "quota.backtest.daily", "1");
+        try {
+            HttpClient c = loginClient("btquota");
+            // 显式区间（该用例运行于 2027 大面板种子之后，缺省窗已不可依赖）
+            String quotaQs = "?strategy_id=ma_golden_cross&matching=" + enc("open_t+1")
+                    + "&start=" + FIRST + "&end=" + LAST;
+            // 第 1 个任务（配额 1/1）
+            SseConnect first = openStream(c, quotaQs);
+            assertThat(first.status()).isEqualTo(200);
+            awaitDoneWithPayload(first.body(), Duration.ofSeconds(60));
+            first.body().cancel();
+            // 第 2 个不同参任务 → 429（连接前预检 detail 形状）
+            SseConnect second = openStream(c,
+                    "?strategy_id=ma_death_cross&matching=" + enc("open_t+1")
+                            + "&start=" + FIRST + "&end=" + LAST);
+            assertThat(second.status())
+                    .as("second stream status; raw=%s", second.rawBody()).isEqualTo(429);
+            // /status 配额面板可见
+            JsonNode status = call(c, "GET", "/api/backtest/status", null);
+            assertThat(status.at("/body/quota/used_today").asInt()).isEqualTo(1);
+            assertThat(status.at("/body/quota/remaining").asInt()).isEqualTo(0);
+            // 已有任务的同参重连不占配额（订阅语义）
+            SseConnect resubscribe = openStream(c, quotaQs);
+            assertThat(resubscribe.status()).isEqualTo(200);
+            awaitDoneWithPayload(resubscribe.body(), Duration.ofSeconds(30));
+            resubscribe.body().cancel();
+        } finally {
+            userConfigValues.delete(UserConfigValueRepository.SYSTEM_USER_ID,
+                    "quota.backtest.daily");
+        }
+    }
+
+    @Test
+    @Order(12)
+    @Timeout(30)
+    void notEnabledPlaceholdersReturnContractShapes() throws Exception {
+        HttpClient c = loginClient("btplaceholder");
+        JsonNode optimize = call(c, "GET", "/api/backtest/optimize/stream", null);
+        assertThat(optimize.get("status").asInt()).isEqualTo(501);
+        assertThat(optimize.at("/body/detail").asText()).contains("未启用");
+        JsonNode wf = call(c, "GET", "/api/backtest/walkforward/stream", null);
+        assertThat(wf.get("status").asInt()).isEqualTo(501);
+        JsonNode optimizeCancel = call(c, "POST", "/api/backtest/optimize/cancel",
+                "{\"job_key\":\"x\"}");
+        assertThat(optimizeCancel.at("/body/ok").asBoolean()).isFalse();
+        JsonNode wfCancel = call(c, "POST", "/api/backtest/walkforward/cancel",
+                "{\"job_key\":\"x\"}");
+        assertThat(wfCancel.at("/body/ok").asBoolean()).isFalse();
+        JsonNode candidates = call(c, "GET", "/api/backtest/candidates", null);
+        assertThat(candidates.get("status").asInt()).isEqualTo(200);
+        assertThat(candidates.at("/body/items").size()).isEqualTo(0);
+    }
+}
