@@ -76,7 +76,7 @@
 ## F. 打包/启动踩坑（非契约偏差，随本票发现记录）
 
 - `-pl start spring-boot:run` 前必须先 `-pl start -am install -DskipTests` 刷新 `~/.m2` SNAPSHOT 构件（M2 F 节同条目，本票复现核实）；`spring-boot:run` 不能与 `-am` 同用。
-- **本机环境事实（mirrored WSL2）**：`.wslconfig networkingMode=mirrored + hostAddressLoopback=true` 下，Windows 侧 svchost 对 `[::1]:5432/6379` 的残留回环监听会同时占用 WSL 内 docker 的同名端口发布（`docker run -p 5432:5432` 报 address already in use，WSL 内 `ss -ltn` 无对应行）——本票以备用端口映射（55432→5432、56379→6379）+ 启动参数注入 `--spring.datasource.url=jdbc:postgresql://127.0.0.1:55432/stock?stringtype=unspecified --spring.data.redis.port=56379` 绕行，属环境绕行非代码偏差。容器：pgvector/pgvector:pg18-trixie（volume pgvector_data）+ redis:7.2-alpine（volume redis_data），Flyway 自动迁移 V1–V15。
+- **本机环境事实（mirrored WSL2，端口占位真凶=iphlpsvc）**：Windows 侧 svchost（实为 **iphlpsvc/IP Helper 服务**）对 5432/6379 幽灵监听（LISTEN 但连接全拒），docker `run -p 5432:5432` 报 address already in use；该占用**跨 winnat 重启、跨 HNS 重启、跨 `wsl --shutdown` 持续**（逐一实测排除），且镜像栈被快速重启搅乱后还会连带幻影占用 55432/2375 等其它端口（波动性）。已实施：**iphlpsvc 置为手动启动（demand）**——重启电脑后幻影不再回归，`scripts/dev/migrate-standard-ports.sh` 一键把容器迁回标准端口（命名卷数据无损，`MSYS_NO_PATHCONV=1` 必须——Git Bash 路径转换会毁掉 `-v`/`-e` 的 Linux 路径，本票实测踩坑）。**重启前过渡态**：容器在 55432→5432、56379→6379（启动注入 `--spring.datasource.url=jdbc:postgresql://127.0.0.1:55432/stock?stringtype=unspecified --spring.data.redis.port=56379`）。容器：pgvector/pgvector:pg18-trixie（volume pgvector_data，stock/stock_e2e 库）+ redis:7.2-alpine（volume redis_data），Flyway 自动迁移 V1–V15。
 - 其余同 M2 F 节：本地 PG+redis 常驻即可起后端；真实 TSP 数据目录 `--app.data.dir=D:/MyCode/PycharmProjects/tick-stock-panel/data` 只读挂载（enriched 241 分区/5548 标的，E2E 留证 as_of=2026-09-04）。
 
 ## G. E2E 演练口径
