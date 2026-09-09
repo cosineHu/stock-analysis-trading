@@ -3,8 +3,11 @@ package com.cosine.stock.infrastructure.storage.mining;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 
 /**
  * 挖掘周度调度配置（票 M4.5 遗留顺路；V23 单行表，系统级——区别 config_definitions
@@ -50,6 +53,26 @@ public class MiningScheduleRepository {
                    SET enabled = ?, weekday = ?, budget_profile = ?, updated_at = now()
                  WHERE id = 1
                 """, enabled, weekday, budgetProfile);
+    }
+
+    /**
+     * 周度触发留痕（票 M5-04，V25 列）：最近一次调度成功发起挖掘的日期；
+     * null/缺行 = 从未触发。只承载「当日窗口内已触发」判定，不记历史序列。
+     */
+    public Optional<LocalDate> lastTriggeredDate() {
+        return jdbc.query(
+                        "SELECT last_triggered_date FROM mining_schedule WHERE id = 1",
+                        (rs, i) -> rs.getObject("last_triggered_date", LocalDate.class))
+                .stream().filter(Objects::nonNull).findFirst();
+    }
+
+    /** 触发留痕回写（调度成功发起后调用；幂等覆盖写同日值）。 */
+    public void markTriggered(LocalDate date) {
+        jdbc.update("""
+                UPDATE mining_schedule
+                   SET last_triggered_date = ?, updated_at = now()
+                 WHERE id = 1
+                """, date);
     }
 
     private static Map<String, Object> defaults() {

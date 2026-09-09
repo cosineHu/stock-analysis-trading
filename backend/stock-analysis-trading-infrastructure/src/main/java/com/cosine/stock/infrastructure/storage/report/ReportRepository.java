@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -75,6 +76,21 @@ public class ReportRepository {
                 FROM reports
                 WHERE id = ?
                 """, ROW_MAPPER, id);
+        return hits.isEmpty() ? Optional.empty() : Optional.of(hits.getFirst());
+    }
+
+    /**
+     * 时段+交易日定位（票 M5-04 幂等复用面，新增方法不改既有签名）：
+     * UNIQUE(period, trade_date) 半键查询——调度重触发/并发落库前先查，
+     * 命中即复用既有报告不重复生成；不存在 → empty。
+     */
+    public Optional<Report> findByPeriodAndTradeDate(String period, LocalDate tradeDate) {
+        List<Report> hits = jdbc.query("""
+                SELECT id, period, trade_date, title, content_html, provenance::text AS provenance,
+                       created_at, updated_at
+                FROM reports
+                WHERE period = ? AND trade_date = ?
+                """, ROW_MAPPER, period, Date.valueOf(tradeDate));
         return hits.isEmpty() ? Optional.empty() : Optional.of(hits.getFirst());
     }
 
