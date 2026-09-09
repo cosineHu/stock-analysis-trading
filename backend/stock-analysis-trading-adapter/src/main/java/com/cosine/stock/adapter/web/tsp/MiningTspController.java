@@ -1,6 +1,9 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.mining.MiningAutoScreenExe;
+import com.cosine.stock.app.mining.MiningAvailabilityExe;
+import com.cosine.stock.app.mining.MiningCandidatePromotionExe;
 import com.cosine.stock.app.mining.MiningResultProjector;
 import com.cosine.stock.app.mining.MiningRunExe;
 import com.cosine.stock.app.mining.MiningRunRegistry;
@@ -34,6 +37,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -82,6 +86,9 @@ public class MiningTspController {
     private final MiningRunRegistry registry;
     private final MiningRunIndexRepository indexRepository;
     private final MiningResultProjector projector;
+    private final MiningAutoScreenExe autoScreen;
+    private final MiningAvailabilityExe availabilityExe;
+    private final MiningCandidatePromotionExe promotion;
     private final UserContextResolver users;
 
     /** SSE 泵线程（每连接一虚拟线程：游标回放 + 心跳 + 终态收流）。 */
@@ -89,11 +96,18 @@ public class MiningTspController {
 
     public MiningTspController(MiningRunExe exe, MiningRunRegistry registry,
                                MiningRunIndexRepository indexRepository,
-                               MiningResultProjector projector, UserContextResolver users) {
+                               MiningResultProjector projector,
+                               MiningAutoScreenExe autoScreen,
+                               MiningAvailabilityExe availabilityExe,
+                               MiningCandidatePromotionExe promotion,
+                               UserContextResolver users) {
         this.exe = exe;
         this.registry = registry;
         this.indexRepository = indexRepository;
         this.projector = projector;
+        this.autoScreen = autoScreen;
+        this.availabilityExe = availabilityExe;
+        this.promotion = promotion;
         this.users = users;
         ThreadFactory factory = Thread.ofVirtual().name("mining-sse-pump-", 0).factory();
         this.pumpExecutor = Executors.newThreadPerTaskExecutor(factory);
@@ -430,6 +444,28 @@ public class MiningTspController {
                 .format(Instant.ofEpochMilli(epochMillis));
     }
 
+    /** ISO 日期解析（空 → null；非法 → 400 fail-closed，MiningRunExe 同款）。 */
+    private static LocalDate parseDate(String value, String key) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (DateTimeParseException e) {
+            throw new BizException(MiningErrors.PARAM_INVALID,
+                    key + " 必须为 ISO YYYY-MM-DD 格式: " + value);
+        }
+    }
+
+    /** auto 请求费率/区间键透传（缺省值由 submit 的 fail-closed 校验面填充）。 */
+    private static void copyIfPresent(Map<String, Object> from, Map<String, Object> to,
+                                      String key) {
+        Object value = from.get(key);
+        if (value != null) {
+            to.put(key, value);
+        }
+    }
+
     private static String iso(Instant instant) {
         return instant == null ? null
                 : java.time.format.DateTimeFormatter.ISO_INSTANT.format(instant);
@@ -454,50 +490,105 @@ public class MiningTspController {
 
     // ─────────────────────────────────────────────── 未启用态占位（票05）
 
-    /** 调度配置形（默认 schedule 关闭——前端配置面板显示未启用）。 */
+    /**
+     * 调度配置形（票 M4.5-05③ 静态面：三档门槛 + 池截断常量如实声明；
+     * weekday 字段固定 4 形状对齐 TSP 前端类型键）。PATCH 归后续票。
+     */
     @GetMapping("/config")
     public Map<String, Object> config() {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("mining_schedule_enabled", false);
         body.put("mining_schedule_weekday", 4);
         body.put("mining_budget_profile", "balanced");
+        Map<String, Object> gates = new LinkedHashMap<>();
+        MiningAutoScreenExe.SCREEN_GATES.forEach((name, gate) -> {
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("min_abs_ic", gate.minAbsIc());
+            view.put("min_abs_ir", gate.minAbsIr());
+            view.put("min_abs_t", gate.minAbsT());
+            view.put("max_q", gate.maxQ());
+            gates.put(name, view);
+        });
+        body.put("gates", gates);
+        body.put("max_auto_pool", MiningAutoScreenExe.MAX_AUTO_POOL);
+        body.put("screen_window_days", MiningAutoScreenExe.SCREEN_WINDOW_DAYS);
         return body;
     }
 
-    /** 可用性空形（TSP 前端 MiningAvailability 类型键——eligible=false 全零值）。 */
+    /** 可用性盘点（票 M4.5-05②：enriched 分区如实 + 档位折需求，eligible 判定）。 */
     @GetMapping("/availability")
-    public Map<String, Object> availability() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("asset_type", "stock");
-        body.put("budget_profile", "balanced");
-        body.put("trading_bars", 0);
-        body.put("required_bars", 0);
-        body.put("outer_folds", 0);
-        body.put("required_outer_folds", 0);
-        body.put("eligible", false);
-        body.put("available_start", null);
-        body.put("available_end", null);
-        body.put("effective_start", null);
-        body.put("effective_end", null);
-        body.put("suggested_start", null);
-        return body;
+    public Map<String, Object> availability(
+            @RequestParam(defaultValue = "stock") String asset_type,
+            @RequestParam(defaultValue = "balanced") String budget_profile,
+            @RequestParam(required = false) String start,
+            @RequestParam(required = false) String end) {
+        return availabilityExe.availability(asset_type, budget_profile,
+                parseDate(start, "start"), parseDate(end, "end"));
     }
 
+    /**
+     * 自动挖掘（票 M4.5-05①：L1 初筛全量因子 → 达标池 → 复用同一条 submit 链，
+     * source=auto；无达标因子返回 started=false 不报错——TSP start_auto_run 同语义）。
+     */
     @PostMapping("/auto")
-    public ResponseEntity<Map<String, Object>> auto() {
-        return notEnabled();
+    public Map<String, Object> auto(@RequestBody Map<String, Object> body) {
+        long userId = users.currentUserId();
+        String profile = body.get("budget_profile") == null
+                || String.valueOf(body.get("budget_profile")).isBlank()
+                ? "balanced" : String.valueOf(body.get("budget_profile"));
+        LocalDate end = parseDate(body.get("end") == null ? null
+                : String.valueOf(body.get("end")), "end");
+        LocalDate today = LocalDate.now();
+        LocalDate effectiveEnd = end == null ? today : end;
+        boolean force = Boolean.TRUE.equals(body.get("force"));
+        String assetType = body.get("asset_type") == null
+                || String.valueOf(body.get("asset_type")).isBlank()
+                ? "stock" : String.valueOf(body.get("asset_type"));
+        LocalDate start = parseDate(body.get("start") == null ? null
+                : String.valueOf(body.get("start")), "start");
+        Map<String, Object> screening = autoScreen.screen(assetType, start, effectiveEnd, profile);
+        @SuppressWarnings("unchecked")
+        List<String> pool = (List<String>) screening.get("pool");
+        if (pool == null || pool.isEmpty()) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("started", false);
+            out.put("reason", "no_qualified_factors");
+            out.put("screening", screening);
+            return out;
+        }
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("factor_names", pool);
+        request.put("strategy_ids", List.of());
+        request.put("asset_type", assetType);
+        copyIfPresent(body, request, "start");
+        copyIfPresent(body, request, "end");
+        copyIfPresent(body, request, "commission_pct");
+        copyIfPresent(body, request, "stamp_tax_pct");
+        copyIfPresent(body, request, "slippage_bps");
+        copyIfPresent(body, request, "correlation_threshold");
+        String runId = exe.submit(userId, request, "auto", force);
+        MiningRun run = requireRun(userId, runId);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("started", true);
+        Map<String, Object> runView = projectRun(run);
+        runView.put("reused", false);
+        out.put("run", runView);
+        out.put("screening", screening);
+        return out;
     }
 
+    /** 候选升格（票 M4.5-05④：provenance 幂等——同 signature 重复 promote 不重复入库）。 */
     @PostMapping("/runs/{runId}/candidates/{signature}/promote")
-    public ResponseEntity<Map<String, Object>> promote(@PathVariable String runId,
-                                                       @PathVariable String signature) {
-        return notEnabled();
+    public Map<String, Object> promote(@PathVariable String runId,
+                                       @PathVariable String signature) {
+        return promotion.promote(users.currentUserId(), runId, signature);
     }
 
+    /** 候选发布（票 M4.5-05⑤：达标门 409 → 渲染 → py_compile → PG 元数据回写）。 */
     @PostMapping("/runs/{runId}/candidates/{signature}/publish")
-    public ResponseEntity<Map<String, Object>> publish(@PathVariable String runId,
-                                                       @PathVariable String signature) {
-        return notEnabled();
+    public Map<String, Object> publish(@PathVariable String runId,
+                                       @PathVariable String signature) {
+        return promotion.publish(users.currentUserId(), runId, signature);
     }
 
     @PatchMapping("/config")

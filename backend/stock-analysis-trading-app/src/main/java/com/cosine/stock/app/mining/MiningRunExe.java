@@ -170,26 +170,25 @@ public class MiningRunExe {
             throw new BizException(MiningErrors.PARAM_INVALID, "factor_names 必须唯一");
         }
         // strategy_ids ⊂ 策略注册表（存在性；research_only/matrix-native 等深校验
-        // 归 worker run_mining_runtime——Java 无策略 meta 数据面）
+        // 归 worker run_mining_runtime——Java 无策略 meta 数据面）。空/缺失合法
+        //（TSP default_factory=list——auto 初筛链传空清单）
         Object rawStrategies = clean.get("strategy_ids");
-        if (!(rawStrategies instanceof List<?> ids) || ids.isEmpty()) {
-            throw new BizException(MiningErrors.PARAM_INVALID,
-                    "strategy_ids 必须为非空清单");
-        }
-        for (Object id : ids) {
-            String strategyId = String.valueOf(id);
-            if (strategyId.length() > 120) {
-                throw new BizException(MiningErrors.PARAM_INVALID,
-                        "strategy_ids 项必须为 1..120 字符: " + safe(strategyId));
+        if (rawStrategies instanceof List<?> ids && !ids.isEmpty()) {
+            for (Object id : ids) {
+                String strategyId = String.valueOf(id);
+                if (strategyId.length() > 120) {
+                    throw new BizException(MiningErrors.PARAM_INVALID,
+                            "strategy_ids 项必须为 1..120 字符: " + safe(strategyId));
+                }
+                if (strategies.find(strategyId).isEmpty()) {
+                    throw new BizException(MiningErrors.PARAM_INVALID,
+                            "未知策略: " + safe(strategyId) + "（策略注册表不存在）");
+                }
             }
-            if (strategies.find(strategyId).isEmpty()) {
+            if (ids.size() > 8) {
                 throw new BizException(MiningErrors.PARAM_INVALID,
-                        "未知策略: " + safe(strategyId) + "（策略注册表不存在）");
+                        "strategy_ids 最多 8 个: " + ids.size());
             }
-        }
-        if (ids.size() > 8) {
-            throw new BizException(MiningErrors.PARAM_INVALID,
-                    "strategy_ids 最多 8 个: " + ids.size());
         }
         // symbols（可选：缺省 None = 全市场）：去重 ≤ 10000（TSP _symbols 同款）
         Object symbols = clean.get("symbols");

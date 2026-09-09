@@ -18,8 +18,10 @@ public final class MiningErrors {
     public static final String QUOTA_EXCEEDED = "MINING-QUOTA";
     /** 数据面未就绪：enriched generation marker 缺失/损坏，无法固化 data_fingerprint。 */
     public static final String DATA_UNAVAILABLE = "MINING-DATA";
-    /** run 状态非法：对终态 run 取消等状态机违规操作。 */
+    /** run 状态非法：对终态 run 取消等状态机违规操作（400）。 */
     public static final String RUN_STATE_INVALID = "MINING-STATE";
+    /** 发布达标门不过（票 M4.5-05：TSP mining_candidates.py 409 同语义，reasons 随消息）。 */
+    public static final String GATE_NOT_QUALIFIED = "MINING-GATE";
     /** run 不存在或非当前用户（隔离谓词——跨用户同 404，不泄露存在性）。 */
     public static final String RUN_NOT_FOUND = "MINING-NF";
 

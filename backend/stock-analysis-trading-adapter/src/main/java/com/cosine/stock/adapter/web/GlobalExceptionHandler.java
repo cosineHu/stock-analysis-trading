@@ -37,9 +37,10 @@ public class GlobalExceptionHandler {
                     AlertErrors.ALERT_NOT_FOUND, MiningErrors.RUN_NOT_FOUND);
 
     /** 冲突（票 M3-08：批次托管规则改删——TSP monitor_rules.py HTTPException 409
-     *  「该规则由持仓提醒页托管」同语义映射，与既有 401/404 集合同风格）。 */
+     *  「该规则由持仓提醒页托管」同语义映射，与既有 401/404 集合同风格；
+     *  票 M4.5-05：挖掘候选发布达标门不过 409（reasons 随 detail））。 */
     private static final Set<String> CONFLICT_ERROR_CODES =
-            Set.of(MonitorErrors.LOT_CUSTODY);
+            Set.of(MonitorErrors.LOT_CUSTODY, MiningErrors.GATE_NOT_QUALIFIED);
 
     /** 配额触达（票 M4-03：回测 per-user 日配额/并发上限；票 M4.5-03：挖掘日配额/
      *  单用户并发 1——HTTP 429 Too Many Requests，detail 同 message 供前端 toast；
