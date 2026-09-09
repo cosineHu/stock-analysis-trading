@@ -30,8 +30,10 @@ import java.util.UUID;
  *       互校，SHA-256 64 hex 同宽同域）；</li>
  *   <li>签名去重归口：{@code findActiveBySignature} 命中未终态 run → 400
  *       {@link MiningErrors#SIGNATURE_ACTIVE}（force=true 绕行重跑）；</li>
- *   <li>配额闸（日配额/单用户并发 1，429）→ PG 索引 insert queued（双写）→
- *       launcher 异步编排（全局 Semaphore(1) 在 launcher 内排队）。</li>
+ *   <li>配额闸（日配额/单用户并发 1，429）→ <b>自定义因子导出（票06①）</b>：
+ *       active uf_/cf_ 含引用链导出 sidecar store + factor_names 运行期 id 归一
+ *       （失败 fail-closed——先于 PG register，无半配置 run）→ PG 索引 insert
+ *       queued（双写）→ launcher 异步编排（全局 Semaphore(1) 在 launcher 内排队）。</li>
  * </ol>
  */
 @Component
@@ -66,16 +68,19 @@ public class MiningRunExe {
     private final MiningDataPlane dataPlane;
     private final FactorRegistry factors;
     private final StrategyRegistry strategies;
+    private final MiningCustomFactorExporter customFactors;
 
     public MiningRunExe(MiningRunRegistry registry, MiningSidecarLauncher launcher,
                         MiningQuotaService quota, MiningDataPlane dataPlane,
-                        FactorRegistry factors, StrategyRegistry strategies) {
+                        FactorRegistry factors, StrategyRegistry strategies,
+                        MiningCustomFactorExporter customFactors) {
         this.registry = registry;
         this.launcher = launcher;
         this.quota = quota;
         this.dataPlane = dataPlane;
         this.factors = factors;
         this.strategies = strategies;
+        this.customFactors = customFactors;
     }
 
     /**
@@ -98,6 +103,7 @@ public class MiningRunExe {
         MiningQuotaService.ReleaseHandle handle = quota.acquire(userId);
         String runId = UUID.randomUUID().toString().replace("-", "");
         try {
+            customFactors.exportActive(userId, clean);   // 票06①：active 自定义/复合因子导出 + factor_names 归一（fail-closed）
             Path cancelFile = dataPlane.dataDir().resolve(runId + ".cancel");
             MiningRunRegistry.MiningRun run = registry.register(userId, runId, source,
                     signature, writeJson(clean), cancelFile);
