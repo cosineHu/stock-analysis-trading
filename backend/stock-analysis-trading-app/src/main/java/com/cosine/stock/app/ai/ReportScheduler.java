@@ -5,6 +5,7 @@ import com.cosine.stock.app.ai.expert.ExpertOpinion;
 import com.cosine.stock.app.pipeline.PipelineCompletionListener;
 import com.cosine.stock.app.pipeline.PostMarketPipeline;
 import com.cosine.stock.client.exception.MiningErrors;
+import com.cosine.stock.client.exception.ReportErrors;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.TradingDayProbe;
@@ -120,6 +121,13 @@ public class ReportScheduler implements PipelineCompletionListener {
     private final MiningSubmitter miningSubmitter;
     private final boolean enabled;
     private final String modelName;
+
+    /**
+     * 订阅推送挂载（票 M5-05；字段注入保持票04 构造签名不变——单测可直设或留 null
+     * 关闭推送面）。{@link ReportNotifyExe#notify} 契约不抛出，推送失败不影响生成。
+     */
+    @Autowired(required = false)
+    volatile ReportNotifyExe reportNotifier;
 
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean ticking = new AtomicBoolean();
@@ -270,14 +278,41 @@ public class ReportScheduler implements PipelineCompletionListener {
                 Instant.now(clock),
                 modelName,
                 RISK_NOTICE);
+        assertCompleteProvenance(provenance);   // 票05：五元组缺一 fail-closed，不落库
         String html = renderer.render(wire, provenance);
         String title = "AI 日报 · " + periodLabel + " · " + tradeDate
                 + (focus.code() == null ? "" : " · " + focus.code());
         Report report = new Report(UUID.randomUUID().toString().replace("-", ""),
                 periodCode, tradeDate, title, html, provenance, null, null);
         reports.insert(report);
+        notifyStored(report, wire);   // 票05：落库成功后尽力而为推送（复用分支不经过此处）
         log.info("ai report stored: period={} tradeDate={} stock={} coverage={} confidence={}",
                 periodCode, tradeDate, focus.code(), provenance.dataCoverage(), provenance.confidence());
+    }
+
+    /**
+     * 披露五元组横切校验（票 M5-05，§10.7/§10.8）：任一缺失 fail-closed 不落库——
+     * {@code BizException(REPORT-001)} 消息如实列出 {@link Provenance#missingFields()}。
+     * missing 词表为域内固定常量（数据覆盖率/置信度/生成时间/模型标识/风险提示），
+     * 非外部输入回显，故不经 {@code safe()}（safe 白名单会剥除中文使消息失义）；
+     * 除此之外本消息零动态内容，安全红线（无密钥/无堆栈）成立。调度链捕获为
+     * FAILED 留痕下轮重试，绝不落半披露报告。
+     */
+    static void assertCompleteProvenance(Provenance provenance) {
+        List<String> missing = provenance == null ? List.of("披露五元组") : provenance.missingFields();
+        if (!missing.isEmpty()) {
+            throw new BizException(ReportErrors.PARAM_INVALID,
+                    "披露五元组不完整，fail-closed 不落库: 缺失 " + String.join("、", missing));
+        }
+    }
+
+    /** 票05 推送挂载：落库成功后的尽力而为面（notifier 未装配 = 单测关闭推送）。 */
+    private void notifyStored(Report report, AnalysisReport wire) {
+        ReportNotifyExe notifier = reportNotifier;
+        if (notifier == null) {
+            return;
+        }
+        notifier.notify(report, wire);
     }
 
     // ---------------------------------------------------------------- 周度挖掘消费

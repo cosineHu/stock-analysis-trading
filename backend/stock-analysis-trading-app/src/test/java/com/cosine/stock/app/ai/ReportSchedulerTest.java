@@ -1,8 +1,10 @@
 package com.cosine.stock.app.ai;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.AnalysisOrchestrateExe.AnalysisRun;
 import com.cosine.stock.app.ai.expert.ExpertInputPack;
 import com.cosine.stock.app.ai.expert.ExpertOpinion;
+import com.cosine.stock.client.exception.ReportErrors;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.TradingCalendar;
@@ -34,6 +36,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * 票 M5-04 调度单测（Clock 注入、零真实 LLM——编排面经 {@code ExpertCall}/
@@ -467,5 +471,83 @@ class ReportSchedulerTest {
         assertThat(decisions.get()).isEqualTo(1);
         assertThat(reports.insertCalls).isZero();
         assertThat(reports.byKey).isEmpty();
+    }
+
+    // ---------------------------------------------------------------- ⑥ 票05：五元组 fail-closed
+
+    @Test
+    void provenanceIncompleteFailsClosedBeforeInsert() {
+        // 全缺：逐一列出缺失字段（域内固定词表如实列出，safe() 白名单剥中文故不套用）
+        BizException thrown = assertThrows(BizException.class,
+                () -> ReportScheduler.assertCompleteProvenance(
+                        new Provenance(null, null, null, null, null)));
+        assertThat(thrown.getErrCode()).isEqualTo(ReportErrors.PARAM_INVALID);
+        assertThat(thrown.getMessage())
+                .contains("数据覆盖率").contains("置信度").contains("生成时间")
+                .contains("模型标识").contains("风险提示");
+
+        // 部分缺：coverage/confidence 缺（专家全缺场景）同样拒绝
+        assertThatThrownBy(() -> ReportScheduler.assertCompleteProvenance(
+                new Provenance(null, null, Instant.now(), "m", ReportScheduler.RISK_NOTICE)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("数据覆盖率")
+                .hasMessageContaining("置信度");
+
+        // 完整五元组：放行
+        assertThatNoException().isThrownBy(() -> ReportScheduler.assertCompleteProvenance(
+                new Provenance(0.5, "LOW", Instant.now(), "m", ReportScheduler.RISK_NOTICE)));
+    }
+
+    // ---------------------------------------------------------------- ⑦ 票05：推送挂载（幂等不重推）
+
+    @Test
+    void notifyHookFiresOncePerStoredReportAndNotOnReuse() {
+        MutableClock clock = new MutableClock(MORNING_0905);
+        StubReports reports = new StubReports();
+        StubSchedule schedule = new StubSchedule();
+        AtomicInteger decisions = new AtomicInteger();
+        ReportScheduler scheduler = scheduler(clock, () -> Optional.of(Set.of(WEDNESDAY)),
+                reports, schedule, new StubUsers(List.of(adminWithId(1L))),
+                stubOrchestrator(decisions, new AtomicReference<>()), new ArrayList<>());
+
+        // 挂上记录型推送执行器（订阅命中：7 号用户偏好 email）
+        ReportNotifyExeTest.RecordingDispatcher dispatcher = new ReportNotifyExeTest.RecordingDispatcher();
+        ReportNotifyExeTest.StubUserValues userValues = new ReportNotifyExeTest.StubUserValues();
+        userValues.subscribed = List.of(7L);
+        ReportNotifyExeTest.StubSettings settings = new ReportNotifyExeTest.StubSettings();
+        settings.values = Map.of(ReportNotifyExe.KEY_CHANNELS, "email");
+        scheduler.reportNotifier = new ReportNotifyExe(userValues, settings, dispatcher, "");
+
+        scheduler.runOnce();   // 盘前生成 → 推送一次
+        scheduler.runOnce();   // 同日重触发：复用分支不重推
+        assertThat(dispatcher.calls).hasSize(1);
+        assertThat(dispatcher.calls.getFirst().title()).startsWith("盘前 AI 日报 · ");
+        assertThat(dispatcher.calls.getFirst().message())
+                .contains("详情：/ai/daily?report=")
+                .contains("风险提示：");
+        assertThat(decisions.get()).isEqualTo(1);   // 复用分支：不编排、不重推
+    }
+
+    @Test
+    void notifyHookAbsentOrFailingNeverBreaksGeneration() {
+        MutableClock clock = new MutableClock(MORNING_0905);
+        StubReports reports = new StubReports();
+        AtomicInteger decisions = new AtomicInteger();
+        ReportScheduler scheduler = scheduler(clock, () -> Optional.of(Set.of(WEDNESDAY)),
+                reports, new StubSchedule(), new StubUsers(List.of(adminWithId(1L))),
+                stubOrchestrator(decisions, new AtomicReference<>()), new ArrayList<>());
+        // notifier 未装配（单测默认 null）：生成照常落库
+        scheduler.runOnce();
+        assertThat(reports.byKey).hasSize(1);
+
+        // notifier 抛错（防御面）：通知被吞、报告已落库不受影响
+        ReportNotifyExeTest.RecordingDispatcher dispatcher = new ReportNotifyExeTest.RecordingDispatcher();
+        dispatcher.throwOnDispatch = new IllegalStateException("push down");
+        ReportNotifyExe boom = new ReportNotifyExe(new ReportNotifyExeTest.StubUserValues(),
+                new ReportNotifyExeTest.StubSettings(), dispatcher, "");
+        scheduler.reportNotifier = boom;
+        assertThatNoException().isThrownBy(
+                () -> scheduler.generateIfAbsent(Report.PERIOD_MIDDAY, WEDNESDAY));
+        assertThat(reports.findByPeriodAndTradeDate(Report.PERIOD_MIDDAY, WEDNESDAY)).isPresent();
     }
 }

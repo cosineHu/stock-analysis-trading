@@ -3,6 +3,7 @@ package com.cosine.stock.infrastructure.storage.setting;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -70,5 +71,20 @@ public class UserConfigValueRepository {
     public void delete(long userId, String configKey) {
         jdbc.update("DELETE FROM user_config_values WHERE user_id = ? AND config_key = ?",
                 userId, configKey);
+    }
+
+    /**
+     * 票 M5-05 订阅面查询：某 config_key 下显式覆盖值为 rawValue 的用户 id 集合
+     * （排除 SYSTEM 层 0 号用户）。值列 jsonb 以 to_jsonb(?::text) 同构比较——
+     * BOOL 键经 SettingResolveQryExe 写入侧归一化（'true'/'false'）后落库为 jsonb
+     * 字符串标量，等值匹配即订阅命中（报表推送订阅集合；不做 SYSTEM 层放量，
+     * V26 迁移头）。读路径无 stripJsonQuotes 需要：比较在库内完成。
+     */
+    public List<Long> findUserIdsByValue(String configKey, String rawValue) {
+        return jdbc.query("""
+                SELECT user_id FROM user_config_values
+                WHERE config_key = ? AND user_id <> ? AND value = to_jsonb(?::text)
+                ORDER BY user_id
+                """, (rs, i) -> rs.getLong(1), configKey, SYSTEM_USER_ID, rawValue);
     }
 }

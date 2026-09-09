@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -79,6 +80,17 @@ public class NotifyDispatchExe implements SystemEventRouter {
 
     /** 分发一条事件；无路由/路由停用 → sent=false 且不计入任何策略。 */
     public Outcome dispatch(long userId, EventType eventType, String title, String message) {
+        return dispatch(userId, eventType, title, message, null);
+    }
+
+    /**
+     * 分发一条事件（票 M5-05 渠道类型过滤变体）：channelFilter = null 与无参重载完全
+     * 同语义；非空时仅投递路由渠道中「类型命中」的实例（订阅偏好外的渠道静默跳过，
+     * 不计失败）。路由查找/免打扰/节流/secret 合并链路不变（M3 语义原样）。
+     * 报告订阅（report.subscribe.channels）以此收敛外推面。
+     */
+    public Outcome dispatch(long userId, EventType eventType, String title, String message,
+                            Set<ChannelType> channelFilter) {
         NotificationRouteStore.NotifyRoute route =
                 routeStore.find(userId, eventType.name()).orElse(null);
         if (route == null || !route.enabled()) {
@@ -107,7 +119,7 @@ public class NotifyDispatchExe implements SystemEventRouter {
             }
         }
 
-        List<ChannelResult> results = deliver(userId, route, eventType, title, message);
+        List<ChannelResult> results = deliver(userId, route, eventType, title, message, channelFilter);
         lastSentAt.put(key, now);   // 按尝试节流：无论单渠道成败，窗口即起算
         boolean anyOk = results.stream().anyMatch(ChannelResult::ok);
         log.debug("notify dispatched: user={} event={} channels={} anyOk={}",
@@ -132,7 +144,8 @@ public class NotifyDispatchExe implements SystemEventRouter {
     }
 
     private List<ChannelResult> deliver(long userId, NotificationRouteStore.NotifyRoute route,
-                                        EventType eventType, String title, String message) {
+                                        EventType eventType, String title, String message,
+                                        Set<ChannelType> channelFilter) {
         List<ChannelResult> results = new ArrayList<>();
         for (long channelId : route.channelIds()) {
             NotificationChannelEntity channel = channelRepository.findById(channelId)
@@ -148,6 +161,9 @@ public class NotifyDispatchExe implements SystemEventRouter {
             } catch (RuntimeException e) {
                 results.add(new ChannelResult(channelId, false, "未知渠道类型"));
                 continue;
+            }
+            if (channelFilter != null && !channelFilter.contains(type)) {
+                continue;   // 订阅偏好外渠道类型：静默跳过（不计失败，票 M5-05）
             }
             NotifyGateway gateway = gateways.get(type);
             if (gateway == null) {
