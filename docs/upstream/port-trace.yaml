@@ -1554,3 +1554,35 @@ traces:
       composite 引用链递归物化，M4-07 扩展）。tradingDatesUpTo 提供全局
       交易日轴（TSP _global_trading_dates 对应物）。FACTOR_WARMUP_DAYS=120
       自然日预热常量留作语义登记（全历史窗下不再是截断源）。
+
+  - java_class: scripts/sidecar/mining_worker.py   # Python 组装层（非 Java 类——ADR-0007 sidecar 面，trace 锚点沿用本字段）
+    upstream:
+      repo: tick-stock-panel
+      path: backend/app/backtest/worker.py   # _worker_entry mining 分支（178-282 行）组装模板
+      files: [backend/app/backtest/worker.py, backend/app/backtest/mining_runtime.py]
+    baseline_commit: e9359c4fa77e
+    status: adapted
+    milestone: M4.5                 # 票 01（环境锁定 + sidecar worker 骨架 + 进程边界接缝）
+    notes: >
+      受管 sidecar worker 组装层（ADR-0007 首个落地）：worker.py <b>_worker_entry
+      去 mp 化</b>——不 spawn 子进程、不 import fastapi/pydantic，stdin 一行 payload
+      信封 {run_id, data_dir, payload(MiningStartRequest 字段), cancel_file,
+      data_fingerprint} 直入 run_mining_runtime（mining_runtime.py:437 边界函数
+      原码零改动，sys.path 注入 vendored backend 后 import）。四回调组装：
+      progress_cb→stdout JSONL（{"type":"progress"|"result"|"error",...} 逐行
+      flush）；cancel_check→取消信号文件轮询哨兵（<b>同时暴露 callable 与
+      is_set()</b>——mining runtime _raise_if_cancelled 与矩阵加载 cancel_event
+      两种消费协议）；rss_sampler→worker.py:31-82 _PeakRssSampler 缩版
+      （reset_phase/phase_peak_rss_bytes/stop 相位语义保真）；service/
+      strategy_engine→worker.py:184-204 最小构造面（DataStore/KlineRepository/
+      load_into_registry/StrategyEngine(builtin+DATA_DIR 三自定义族)）。
+      <b>职责并入</b>：TSP 中 MiningManager（进程内）承担的 RunStore 生命周期
+      （create manifest/transition running→终态/append_event/write_summary）由
+      worker 承担——run_mining_runtime 的 register_artifact 依赖 manifest 预存在；
+      RunStore 文件形态（manifest/summary/events.jsonl/四 parquet 扁平落盘）
+      与上游逐字节同构。退出码 0=succeeded/预算耗尽/协作取消，非 0=failed
+      （末行 error 线含 traceback）；终态后 os._exit 跳过解释器 teardown
+      （worker.py:271-282 同款 rationale，Windows DLL 卸载可达数十秒）。
+      进程边界接缝证据：MiningSidecarProcessBoundaryTest（合成 225 交易日
+      enriched 面直跑真 python——事件 JSONL 全可解析/succeeded 终态/四产物
+      落盘/取消文件协作退出/assumeTrue python 守卫）。

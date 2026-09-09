@@ -95,3 +95,8 @@ app:
     check-interval-sec: 60         # 窗口检查间隔（fixedDelay 语义）
     pre-market-start: "09:00"      # 盘前窗口起点（北京时区）：交易日历探针预热（引号防 YAML 六十进制误解析）
     post-market-start: "15:30"     # 盘后窗口起点（北京时区）：日K/复权同步+质量校验
+  # 受管 mining sidecar（M4.5 票01 占位键，Java 门房票03 消费；ADR-0007）
+  mining:
+    python: python                 # sidecar 解释器（PATH 解析；可用 app.mining.python 覆盖）
+    data-dir:                      # sidecar DATA_DIR；空 = 沿用 app.data.dir（TSP 兼容同源零拷贝）
+    run-timeout-minutes: 30        # 门房超时上限：到期 destroy 进程（worker 协作取消不依赖此值）

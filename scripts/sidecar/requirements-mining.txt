@@ -1,0 +1,19 @@
+# 受管 mining sidecar 运行时版本锁（M4.5 票01 / ADR-0007 首个落地）。
+# 口径对齐 vendored TSP backend/pyproject.toml（polars/duckdb/pyarrow/psutil/numba
+# 上下界一致）——上游 checkpoint 掐进时随 upstream-sync 同步复核本文件。
+# 安装：python -m pip install -r scripts/sidecar/requirements-mining.txt
+polars>=1.44,<1.45
+numpy
+pyarrow>=16
+duckdb>=1.0
+psutil>=5.9
+# numba 为可选数值内核加速（vendored app/backtest/matrix.py 对 ImportError
+# 有 njit→恒等装饰器 fallback，缺失时纯 Python 慢速路径，功能不缺）。
+# 缺省不强制安装；需要加速时取消下一行注释。
+# numba>=0.65.1
+
+# 非 protocol 依赖但 vendored import 链必需（app.config 的
+# pydantic_settings.BaseSettings 被 tickflow.repository / strategy.engine
+# 在 import 期引用——工件声明与 issue 六包清单的偏差，见票01 汇报）。
+pydantic>=2.7
+pydantic-settings>=2.4
