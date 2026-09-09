@@ -96,9 +96,12 @@ class MiningSidecarProcessBoundaryTest {
 
     // ---------------- python 守卫 ----------------
 
+    /** python 可执行 + sidecar 关键依赖（numpy/polars/duckdb/psutil/pydantic 链）可用才跑。 */
     static boolean pythonAvailable() {
         try {
-            Process p = new ProcessBuilder(PYTHON, "--version").redirectErrorStream(true).start();
+            Process p = new ProcessBuilder(PYTHON, "-c",
+                    "import numpy, polars, duckdb, psutil, pydantic, pydantic_settings")
+                    .redirectErrorStream(true).start();
             if (!p.waitFor(30, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
                 return false;

@@ -26,6 +26,16 @@ jobs:
           java-version: '25'
           cache: maven
 
+      - name: Set up Python for mining sidecar
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/sidecar/requirements-mining.txt
+
+      - name: Install mining sidecar deps
+        run: python -m pip install -r scripts/sidecar/requirements-mining.txt
+
       - name: Build & test (six modules)
         working-directory: backend
         timeout-minutes: 40
