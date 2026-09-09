@@ -104,6 +104,12 @@ runner，Testcontainers 全量）+ 本机真实数据面 API/E2E 留证（PG/Red
   artifacts（call_07f6be52…png）。
 - **e2e-mining.mjs 12/12 × 2 轮 PASS**（run 发起→SSE→详情→result→promote
   幂等→publish 409→cancel 链→隔离）。
+- **uf_ 因子端到端补证**：建目（POST /api/factors/custom）→ 激活（draft→active，
+  /status 端点）→ run 引用 `u1_uf_mining_probe` → 导出器写
+  `user_data/custom_factors/uf_mining_probe.json`（store 逐键）+ factor_names
+  原位归一（PG request 无 u1_ 残留）→ sidecar 注册表加载并参与搜索（run
+  succeeded，factor_count=1）。draft 不导（active 语义）+ worker known_ids 门
+  fail-closed（draft 探针 run failed `unknown mining factors`）同轮实证。
 - **deviation（待查项）**：页内「开始挖掘」按钮 JS/locator 点击均未产生
   POST /runs 网络请求（按钮 enabled、无 toast、无对话框；JS evaluate click
   与 Playwright 管线点击同现）——API 链与任务面板渲染均翻正，前端原生发起
