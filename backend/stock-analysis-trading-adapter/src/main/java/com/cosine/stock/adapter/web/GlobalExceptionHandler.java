@@ -4,6 +4,7 @@ import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.AlertErrors;
 import com.cosine.stock.client.exception.AuthErrors;
 import com.cosine.stock.client.exception.BacktestErrors;
+import com.cosine.stock.client.exception.MiningErrors;
 import com.cosine.stock.client.exception.MonitorErrors;
 import com.cosine.stock.client.exception.WatchlistErrors;
 import org.springframework.http.HttpStatus;
@@ -39,10 +40,11 @@ public class GlobalExceptionHandler {
     private static final Set<String> CONFLICT_ERROR_CODES =
             Set.of(MonitorErrors.LOT_CUSTODY);
 
-    /** 配额触达（票 M4-03：回测 per-user 日配额/并发上限——HTTP 429 Too Many Requests，
-     *  detail 同 message 供前端 toast；/api/backtest/status 同步可见）。 */
+    /** 配额触达（票 M4-03：回测 per-user 日配额/并发上限；票 M4.5-03：挖掘日配额/
+     *  单用户并发 1——HTTP 429 Too Many Requests，detail 同 message 供前端 toast；
+     *  /api/backtest/status 同步可见）。 */
     private static final Set<String> TOO_MANY_REQUESTS_ERROR_CODES =
-            Set.of(BacktestErrors.QUOTA_EXCEEDED);
+            Set.of(BacktestErrors.QUOTA_EXCEEDED, MiningErrors.QUOTA_EXCEEDED);
 
     @ExceptionHandler(BizException.class)
     public ResponseEntity<String> onBizException(BizException e) {

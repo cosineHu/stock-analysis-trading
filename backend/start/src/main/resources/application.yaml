@@ -100,3 +100,4 @@ app:
     python: python                 # sidecar 解释器（PATH 解析；可用 app.mining.python 覆盖）
     data-dir:                      # sidecar DATA_DIR；空 = 沿用 app.data.dir（TSP 兼容同源零拷贝）
     run-timeout-minutes: 30        # 门房超时上限：到期 destroy 进程（worker 协作取消不依赖此值）
+    worker-script:                 # worker 脚本覆盖；空 = 仓库 scripts/sidecar/mining_worker.py（测试注入桩用）
