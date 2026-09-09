@@ -88,3 +88,14 @@
   - ③ **策略观察扩展页三视图点亮**（/track/observe 直达）：注册列表（ACTIVE 徽标 accent 着色=票10 审查修复生效、起始日/标的/操作列）+ 净值视图（空态语义「注册后首个交易日盘后管道回调时生成」）+ 持仓视图 + 信号流水视图，全接真实 /api/track/*；探针注册用后即删（registrations=[] 复核）。
   - ④ **已知噪音/偏差（报告后即修）**：截图时右下角曾周期性弹「No static resource api/pipeline/jobs」toast——TSP 前端 Layout 数据同步指示器轮询面，后端原无该端点；**已按未启用态空形占位惯例修复**（GET /api/pipeline/jobs → {active_id:null, jobs:[]} 空形 + /run、/jobs/{id}、/jobs/{id}/cancel 501 {detail}；PipelineTspController + PipelineJobsPlaceholderFlowTest），Layout 轮询零报错。侧边栏「策略观察」导航项未出现（路由直达可用，导航合并排查归 M4.5 前小修）；mining/optimizer/walk-forward 未启用态 tab 未单独截图（API 级 E2E 步骤 15 已锁 501/空形无 5xx）。
 - **port-trace**：本票无移植面、无新条目（头部范围声明）；M4 全部移植面条目已在票01/02/03/05/07/08 各自登记。
+
+## I. TSP checkpoint 更新（M4.5 前置，2026-09-09）
+
+`git subtree pull --prefix=external/tick-stock-panel tsp main --squash`：e9359c4fa → 9a4bdcd07（120 文件 +8301/-1603，零冲突，custom/stock-observe 完好）；前端 tsc+vite 契约探测通过。
+
+**port-trace 漂移三分档（baselines 保持 e9359c4fa 不动，漂移即待办信号）**：
+- **P0：无**——api/backtest.py、api/mining.py、api/factors.py 零漂移（契约层稳定，我们的 TSP 兼容端点仍对齐）；engine.py 撮合/T+1/统计语义零变化。
+- **P1（M4.5 输入）**：factors/ext_factors.py +347 新增（上游外部因子族，与我们热度因子对表）、registry.py +19（注册 ext_factors）、engine.py data_generation_await（enriched 发布等待，worker 稳健性——sidecar 直接受益）。
+- **P2**：pipeline.py +11、前端体验面（StrategyBacktest 叠加创建/Screener/Review）；api.ts 为纯客户端加固（30s 超时/计算面 300s），零端点变化。
+
+**小尾巴1（侧边栏导航项）结案**：非缺陷——vite 重启后模块图瞬态；当前实测「策略观察」导航项正常出现于侧边栏末尾（order 500），路由+导航+页面三面均可用。
