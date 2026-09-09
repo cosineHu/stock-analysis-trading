@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * ——jsonb 字符串标量等值匹配、排除 SYSTEM 层 0 号用户、跨键隔离）。
  */
 @DataJdbcTest
-@Import(PersistenceConfig.class)
+@Import({PersistenceConfig.class, UserConfigValueRepository.class})
 class ReportSubscriptionConfigPersistenceTest extends AbstractPersistenceTest {
 
     @Autowired
