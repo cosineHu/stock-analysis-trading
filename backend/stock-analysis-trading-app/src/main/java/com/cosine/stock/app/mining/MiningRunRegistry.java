@@ -70,10 +70,20 @@ public class MiningRunRegistry {
         return run;
     }
 
-    /** launch 即 running（内存 + PG；PG CAS 0 行 = 竞态悬挂，WARN 留痕）。 */
+    /**
+     * launch 即 running（内存 + PG；PG CAS 0 行 = 竞态悬挂，WARN 留痕）。
+     * <b>取消竞态防回退</b>（CI run#62 教训）：cancel 先于异步 markRunning 到达时
+     * （spawn 慢/调度延迟），status 不得从 cancelling 覆写回 running——cancel 文件
+     * 已写，worker 首个检查点将协作退出，状态机停在 cancelling。
+     */
     public void markRunning(MiningRun run) {
-        run.status = MiningRunEvents.RUNNING;
-        run.startedAt = System.currentTimeMillis();
+        synchronized (run) {
+            if (run.done || MiningRunEvents.CANCELLING.equals(run.status)) {
+                return;
+            }
+            run.status = MiningRunEvents.RUNNING;
+            run.startedAt = System.currentTimeMillis();
+        }
         appendEvent(run, MiningRunEvents.RUNNING, Map.of("status", MiningRunEvents.RUNNING));
         writePgStatus(run, MiningRunIndexRepository.STATUS_RUNNING);
     }

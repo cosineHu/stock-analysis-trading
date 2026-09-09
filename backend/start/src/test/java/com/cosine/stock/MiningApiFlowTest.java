@@ -210,34 +210,40 @@ class MiningApiFlowTest {
         loginAdmin(client, base);
 
         String runId = createRun(client, base);
+        try {
+            // 非终态 → result 409（终态失败族之外的门槛）
+            HttpResponse<String> pending = client.send(get(base
+                    + "/api/backtest/mining/runs/" + runId + "/result"),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(pending.statusCode()).as("非终态 result 409").isEqualTo(409);
 
-        // 非终态 → result 409（终态失败族之外的门槛）
-        HttpResponse<String> pending = client.send(get(base
-                + "/api/backtest/mining/runs/" + runId + "/result"),
-                HttpResponse.BodyHandlers.ofString());
-        assertThat(pending.statusCode()).as("非终态 result 409").isEqualTo(409);
+            // 协作取消链：cancel → cancelling/cancelled 投影 → 终态 cancelled
+            HttpResponse<String> cancelled = client.send(post(base
+                    + "/api/backtest/mining/runs/" + runId + "/cancel", "{}"),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(cancelled.statusCode()).as("取消 200").isEqualTo(200);
+            assertThat(JSON.readTree(cancelled.body()).get("status").asText())
+                    .isEqualTo("cancelling");
 
-        // 协作取消链：cancel → cancelling/cancelled 投影 → 终态 cancelled
-        HttpResponse<String> cancelled = client.send(post(base
-                + "/api/backtest/mining/runs/" + runId + "/cancel", "{}"),
-                HttpResponse.BodyHandlers.ofString());
-        assertThat(cancelled.statusCode()).as("取消 200").isEqualTo(200);
-        assertThat(JSON.readTree(cancelled.body()).get("status").asText())
-                .isEqualTo("cancelling");
+            awaitTerminal(client, base, runId, "cancelled", 120);
 
-        awaitTerminal(client, base, runId, "cancelled", 120);
+            // 已终态再取消 → 400 RUN_STATE_INVALID
+            HttpResponse<String> again = client.send(post(base
+                    + "/api/backtest/mining/runs/" + runId + "/cancel", "{}"),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(again.statusCode()).as("终态再取消 400").isEqualTo(400);
 
-        // 已终态再取消 → 400 RUN_STATE_INVALID
-        HttpResponse<String> again = client.send(post(base
-                + "/api/backtest/mining/runs/" + runId + "/cancel", "{}"),
-                HttpResponse.BodyHandlers.ofString());
-        assertThat(again.statusCode()).as("终态再取消 400").isEqualTo(400);
-
-        // 失败终态族 → result 422
-        HttpResponse<String> result = client.send(get(base
-                + "/api/backtest/mining/runs/" + runId + "/result"),
-                HttpResponse.BodyHandlers.ofString());
-        assertThat(result.statusCode()).as("cancelled 终态 result 422").isEqualTo(422);
+            // 失败终态族 → result 422
+            HttpResponse<String> result = client.send(get(base
+                    + "/api/backtest/mining/runs/" + runId + "/result"),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(result.statusCode()).as("cancelled 终态 result 422").isEqualTo(422);
+        } finally {
+            // 失败兜底：不留活跃 run 毒化 Order3 的同参创建（CI run#62 教训）
+            client.send(post(base + "/api/backtest/mining/runs/" + runId + "/cancel", "{}"),
+                    HttpResponse.BodyHandlers.ofString());
+            awaitTerminal(client, base, runId, "cancelled", 60);
+        }
     }
 
     @Test
@@ -250,7 +256,7 @@ class MiningApiFlowTest {
         loginAdmin(admin, base);
         loginOther(other, base);
 
-        String runId = createRun(admin, base);
+        String runId = createRun(admin, base, singleSymbolRequestJson());
 
         // 跨用户：详情/取消/SSE/result 全 404（不泄露存在性）
         assertThat(other.send(get(base + "/api/backtest/mining/runs/" + runId),
@@ -279,7 +285,7 @@ class MiningApiFlowTest {
         // 配额 429：running run 占住单用户并发 1 → force 绕过签名去重落到并发闸
         //（MINING-QUOTA；不依赖 userId 猜测——submitPath 编排测试已证两闸次序）
         HttpResponse<String> quotaHit = admin.send(post(base + "/api/backtest/mining/runs",
-                miningRequestJson().replace("}", ",\"force\":true}")),
+                singleSymbolRequestJson().replace("}", ",\"force\":true}")),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(quotaHit.statusCode()).as("并发上限触达 429").isEqualTo(429);
         assertThat(JSON.readTree(quotaHit.body()).get("errCode").asText())
@@ -358,9 +364,21 @@ class MiningApiFlowTest {
                 + "\"max_combination_factors\":1,\"beam_width\":2,\"max_finalists\":2}";
     }
 
+    /** Order3 专用变体（单标的——signature 与 Order1/2 不同域，防活跃 run 撞 DUP）。 */
+    private static String singleSymbolRequestJson() {
+        return "{\"factor_names\":[\"momentum_20d\"],\"strategy_ids\":[\"ma_golden_cross\"],"
+                + "\"symbols\":[\"600001.SH\"],\"asset_type\":\"stock\","
+                + "\"budget_profile\":\"exploratory\",\"forward_horizon\":5,"
+                + "\"max_combination_factors\":1,\"beam_width\":2,\"max_finalists\":2}";
+    }
+
     private String createRun(HttpClient client, String base) throws Exception {
+        return createRun(client, base, miningRequestJson());
+    }
+
+    private String createRun(HttpClient client, String base, String body) throws Exception {
         HttpResponse<String> created = client.send(post(base + "/api/backtest/mining/runs",
-                miningRequestJson()), HttpResponse.BodyHandlers.ofString());
+                body), HttpResponse.BodyHandlers.ofString());
         assertThat(created.statusCode()).as("创建 200").isEqualTo(200);
         return JSON.readTree(created.body()).get("run_id").asText();
     }
