@@ -139,6 +139,14 @@ class MiningApiFlowTest {
         assertThat(createdBody.get("reused").asBoolean()).isFalse();
         assertThat(createdBody.get("signature").asText()).hasSize(64);
 
+        // ── 签名去重（run active 时）：同参同用户再提交 → 400 MINING-DUP
+        //（终态不占用签名面——断言必须落在终态等待之前）
+        HttpResponse<String> dupActive = client.send(post(base + "/api/backtest/mining/runs",
+                miningRequestJson()), HttpResponse.BodyHandlers.ofString());
+        assertThat(dupActive.statusCode()).as("活跃同参去重 400").isEqualTo(400);
+        assertThat(JSON.readTree(dupActive.body()).get("errCode").asText())
+                .isEqualTo("MINING-DUP");
+
         // ── SSE：progress 事件 + 终态事件（Last-Event-ID 0 从头回放）
         SseRun sse = readSseUntilTerminal(client, base + "/api/backtest/mining/runs/"
                 + runId + "/events", null);
@@ -191,13 +199,6 @@ class MiningApiFlowTest {
             assertThat(candidate.get("gate").has("qualified")).isTrue();
             assertThat(candidate.get("gate").has("reasons")).isTrue();
         });
-
-        // ── 签名去重：同参同用户再提交 → 400 MINING-DUP
-        HttpResponse<String> dup = client.send(post(base + "/api/backtest/mining/runs",
-                miningRequestJson()), HttpResponse.BodyHandlers.ofString());
-        assertThat(dup.statusCode()).as("同参去重 400").isEqualTo(400);
-        assertThat(JSON.readTree(dup.body()).get("errCode").asText())
-                .isEqualTo("MINING-DUP");
     }
 
     @Test
