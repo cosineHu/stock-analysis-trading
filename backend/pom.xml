@@ -22,6 +22,21 @@
         <lombok.version>1.18.48</lombok.version>
     </properties>
 
+    <!-- COLA 6.x-SNAPSHOT 组件为本地 spring-boot-4 分支制品（ADR-0001/0007），
+         vendor 进仓供 CI/异机 hermetic 解析；日常本机 ~/.m2 的 install 照旧优先 -->
+    <repositories>
+        <repository>
+            <id>cola-vendored</id>
+            <url>file:///${maven.multiModuleProjectDirectory}/local-mvn-repo</url>
+            <releases>
+                <enabled>true</enabled>
+            </releases>
+            <snapshots>
+                <enabled>true</enabled>
+            </snapshots>
+        </repository>
+    </repositories>
+
     <modules>
         <module>stock-analysis-trading-client</module>
         <module>stock-analysis-trading-adapter</module>
