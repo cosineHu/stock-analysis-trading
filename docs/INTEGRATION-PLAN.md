@@ -337,7 +337,7 @@ git subtree pull --prefix=external/tick-stock-panel tsp main --squash   # 每个
 | **M2 指标+选股** | domain/indicator（enriched 落盘 15 列 + 计算态指标列约 20 的增量流水线 + 市场级派生指标组 §10.1）+ strategy（26 builtin）；app/screener 两阶段编排；估值域接入（fuyao valuations：选股/监控估值条件） | Screener 页点亮；与 TSP 对拍一致 |
 | **M3 监控+推送** | domain/monitor 规则树/异动 + 异动原因解释层（§10.10）+ 竞价类规则（fuyao auction）；infrastructure/notify 四渠道 | 盘中触发→SSE 弹窗+带原因外推送 |
 | **M4 回测+因子** | domain/backtest T+1 引擎；因子一期（含热度因子 §10.1）；SSE 进度；策略持续观察·注册跟踪模式（§10.3） | Backtest/Factors 页点亮；口径对拍 |
-| **M4.5（拆分注记，2026-09-09）** | 挖掘（mining）面按 ADR-0007 改受管 Python sidecar 直跑 TSP 原码（放弃移植、上游自动跟随），optimizer/walk-forward 随之顺延；本里程碑交付其未启用态 | mining/optimizer/walk-forward 相关 tab「未启用」干净降级（后端空形/501 占位，无全局报错） |
+| **M4.5（2026-09-09 完成注记）** | 挖掘（mining）面按 ADR-0007 以受管 Python sidecar 直跑 TSP 原码**全量交付**（门房/端点/SSE/result/auto/availability/promote/publish/自定义因子导出，7 票全 done）；optimizer/walk-forward **顺延为独立小票（M5 后评估，ADR-0007 sidecar 判据适用）** | mining 面前端零改动点亮（e2e-mining 12/12×2 + 浏览器截图）；CI 全绿 |
 | **M5 AI 多专家分析** | AgentScope fan-out/fan-in 四专家 + 结构化输出；三时段日报（盘前/午盘/盘后 §10.2）；DSA prompt/模板移植 + 可信度披露规范（§10.7）；报告页+推送；RedisAgentStateStore | 每日报告可用；DSA sidecar 退役评估 |
 | **M6 ReAct 研究 Agent** | ResearchAgentFactory + 自研聚合域 @Tool + streamEvents SSE + HITL；MCP 挂载 fuyao 官方×4 + vibe-trading-mcp（§4.3-B） | 工作台内自然语言研究→回测 run card；fuyao/VT 工具经 MCP 可调 |
 | **M7 上游同步中心** | upstream 域 REST 化 + 前端页面 | 6 上游 checkpoint 可视化 |

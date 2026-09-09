@@ -304,7 +304,7 @@ public class MiningRunExe {
     }
 
     /** 错误回显受限字符 + 截断（票03 口径：防注入/防泄露/防超长放大）。 */
-    static String safe(String raw) {
+    public static String safe(String raw) {
         if (raw == null) {
             return "null";
         }

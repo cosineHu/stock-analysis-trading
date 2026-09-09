@@ -72,7 +72,9 @@ public class MiningResultProjector {
         Path runDir = dataPlane.dataDir().resolve("research").resolve("mining")
                 .resolve("runs").resolve(runId);
         List<Map<String, Object>> factors = readArtifact(runDir, "factors");
-        Map<String, Object> correlation = projectCorrelation(readArtifact(runDir, "correlation"));
+        Double corrThreshold = finite(parse(run.requestJson()).path("correlation_threshold").asDouble(0.75));
+        Map<String, Object> correlation = projectCorrelation(readArtifact(runDir, "correlation"),
+                corrThreshold == null ? 0.75 : corrThreshold);
         List<Map<String, Object>> foldRecords = readArtifact(runDir, "folds");
         List<Map<String, Object>> candidates = projectCandidates(
                 readArtifact(runDir, "candidates"), foldRecords);
@@ -153,8 +155,9 @@ public class MiningResultProjector {
         return out;
     }
 
-    /** TSP _project_correlation（labels/matrix/pair_counts）。 */
-    Map<String, Object> projectCorrelation(List<Map<String, Object>> rows) {
+    /** TSP _project_correlation（labels/matrix/pair_counts/threshold——threshold 由
+     *  调用方从 request 回填，缺省 0.75；vendored 前端阈值渲染依赖此键）。 */
+    Map<String, Object> projectCorrelation(List<Map<String, Object>> rows, Double threshold) {
         Map<String, Object> out = new LinkedHashMap<>();
         List<String> labels = new ArrayList<>();
         for (Map<String, Object> row : rows) {
@@ -184,6 +187,7 @@ public class MiningResultProjector {
         out.put("labels", labels);
         out.put("matrix", matrix);
         out.put("pair_counts", counts);
+        out.put("threshold", threshold != null ? threshold : 0.75);
         return out;
     }
 

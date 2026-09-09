@@ -13,6 +13,7 @@ import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.MiningErrors;
 import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository;
 import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository.MiningRunRow;
+import com.cosine.stock.infrastructure.storage.mining.MiningScheduleRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -89,6 +90,7 @@ public class MiningTspController {
     private final MiningAutoScreenExe autoScreen;
     private final MiningAvailabilityExe availabilityExe;
     private final MiningCandidatePromotionExe promotion;
+    private final MiningScheduleRepository scheduleRepository;
     private final UserContextResolver users;
 
     /** SSE 泵线程（每连接一虚拟线程：游标回放 + 心跳 + 终态收流）。 */
@@ -100,6 +102,7 @@ public class MiningTspController {
                                MiningAutoScreenExe autoScreen,
                                MiningAvailabilityExe availabilityExe,
                                MiningCandidatePromotionExe promotion,
+                               MiningScheduleRepository scheduleRepository,
                                UserContextResolver users) {
         this.exe = exe;
         this.registry = registry;
@@ -108,6 +111,7 @@ public class MiningTspController {
         this.autoScreen = autoScreen;
         this.availabilityExe = availabilityExe;
         this.promotion = promotion;
+        this.scheduleRepository = scheduleRepository;
         this.users = users;
         ThreadFactory factory = Thread.ofVirtual().name("mining-sse-pump-", 0).factory();
         this.pumpExecutor = Executors.newThreadPerTaskExecutor(factory);
@@ -428,6 +432,36 @@ public class MiningTspController {
         return value.asText();
     }
 
+    private static boolean booleanOf(Object value) {
+        return value instanceof Boolean b && b;
+    }
+
+    private static int intOf(Object value, int fallback) {
+        if (value instanceof Number n) {
+            return n.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static Integer intOrNull(Object value) {
+        if (value instanceof Number n) {
+            return n.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String strOf(Object value, String fallback) {
+        return value == null || String.valueOf(value).isBlank() ? fallback : String.valueOf(value);
+    }
+
     private static JsonNode parse(String json) {
         if (json == null || json.isBlank()) {
             return JSON.createObjectNode();
@@ -491,15 +525,13 @@ public class MiningTspController {
     // ─────────────────────────────────────────────── 未启用态占位（票05）
 
     /**
-     * 调度配置形（票 M4.5-05③ 静态面：三档门槛 + 池截断常量如实声明；
-     * weekday 字段固定 4 形状对齐 TSP 前端类型键）。PATCH 归后续票。
+     * 调度配置（票 M4.5 遗留顺路：V23 单行表持久面 + 静态门槛面）——三键来自
+     * mining_schedule（PATCH /config 保存，周度调度器消费面未实现见 V23 头注），
+     * gates/max_auto_pool/screen_window_days 为静态门槛如实声明。
      */
     @GetMapping("/config")
     public Map<String, Object> config() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("mining_schedule_enabled", false);
-        body.put("mining_schedule_weekday", 4);
-        body.put("mining_budget_profile", "balanced");
+        Map<String, Object> body = new LinkedHashMap<>(scheduleRepository.load());
         Map<String, Object> gates = new LinkedHashMap<>();
         MiningAutoScreenExe.SCREEN_GATES.forEach((name, gate) -> {
             Map<String, Object> view = new LinkedHashMap<>();
@@ -513,6 +545,54 @@ public class MiningTspController {
         body.put("max_auto_pool", MiningAutoScreenExe.MAX_AUTO_POOL);
         body.put("screen_window_days", MiningAutoScreenExe.SCREEN_WINDOW_DAYS);
         return body;
+    }
+
+    /**
+     * 调度配置保存（TSP update_mining_schedule 同语义：部分键可选、至少一键；
+     * weekday 0..4、预算档 balanced/strict——exploratory 不入调度）。fail-closed
+     * 400（TSP ValueError 同语义）。
+     */
+    @PatchMapping("/config")
+    public Map<String, Object> patchConfig(@RequestBody Map<String, Object> body) {
+        if (body == null || body.isEmpty()) {
+            throw new BizException(MiningErrors.PARAM_INVALID,
+                    "至少需要一项调度配置字段");
+        }
+        Map<String, Object> current = scheduleRepository.load();
+        boolean enabled = booleanOf(current.get("mining_schedule_enabled"));
+        int weekday = intOf(current.get("mining_schedule_weekday"),
+                MiningScheduleRepository.DEFAULT_WEEKDAY);
+        String profile = strOf(current.get("mining_schedule_budget_profile"),
+                MiningScheduleRepository.DEFAULT_BUDGET_PROFILE);
+        if (body.containsKey("mining_schedule_enabled")) {
+            Object value = body.get("mining_schedule_enabled");
+            if (!(value instanceof Boolean b)) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "mining_schedule_enabled 必须为布尔: "
+                                + MiningRunExe.safe(String.valueOf(value)));
+            }
+            enabled = b;
+        }
+        if (body.containsKey("mining_schedule_weekday")) {
+            Integer parsed = intOrNull(body.get("mining_schedule_weekday"));
+            if (parsed == null || parsed < 0 || parsed > 4) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "mining_schedule_weekday 必须在 0..4 内: "
+                                + MiningRunExe.safe(String.valueOf(body.get("mining_schedule_weekday"))));
+            }
+            weekday = parsed;
+        }
+        if (body.containsKey("mining_schedule_budget_profile")) {
+            String value = String.valueOf(body.get("mining_schedule_budget_profile"));
+            if (!"balanced".equals(value) && !"strict".equals(value)) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "mining_schedule_budget_profile 必须为 balanced 或 strict: "
+                                + MiningRunExe.safe(value));
+            }
+            profile = value;
+        }
+        scheduleRepository.save(enabled, weekday, profile);
+        return config();
     }
 
     /** 可用性盘点（票 M4.5-05②：enriched 分区如实 + 档位折需求，eligible 判定）。 */
@@ -591,15 +671,8 @@ public class MiningTspController {
         return promotion.publish(users.currentUserId(), runId, signature);
     }
 
-    @PatchMapping("/config")
-    public ResponseEntity<Map<String, Object>> patchConfig() {
-        return notEnabled();
-    }
-
-    @DeleteMapping("/runs/{runId}")
-    public ResponseEntity<Map<String, Object>> deleteRun(@PathVariable String runId) {
-        return notEnabled();
-    }
+    // （DELETE /runs/{runId} 占位移除：TSP api/mining.py 无此端点、vendored 前端
+    //   亦不调用——M4 防御性占位对齐契约后不再需要。）
 
     private static ResponseEntity<Map<String, Object>> notEnabled() {
         Map<String, Object> body = new LinkedHashMap<>();

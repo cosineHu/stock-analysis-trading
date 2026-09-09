@@ -110,10 +110,21 @@ runner，Testcontainers 全量）+ 本机真实数据面 API/E2E 留证（PG/Red
   原位归一（PG request 无 u1_ 残留）→ sidecar 注册表加载并参与搜索（run
   succeeded，factor_count=1）。draft 不导（active 语义）+ worker known_ids 门
   fail-closed（draft 探针 run failed `unknown mining factors`）同轮实证。
-- **deviation（待查项）**：页内「开始挖掘」按钮 JS/locator 点击均未产生
-  POST /runs 网络请求（按钮 enabled、无 toast、无对话框；JS evaluate click
-  与 Playwright 管线点击同现）——API 链与任务面板渲染均翻正，前端原生发起
-  的静默拦截点待后续排查（不阻塞里程碑：API 面与 Workbench 渲染面已证）。
+- **「开始挖掘」点击之谜已解**（同日二次排查）：三处叠加——① 前端
+  `runMining` 硬性前置 regime 核验（`/api/regime/latest` 本仓 404 → isError
+  拦截）：后端补如实空形端点（`{"row": null}`，RegimeTspController）+ 移除
+  vendored 前端的 regime 三段硬门（本仓 require_regime=false，环境分组合法
+  为空——上游差异登记本节）；② 前端「实时行情开启」时点击走**二次确认块**
+  （仍要开始/关闭实时并开始）——非无响应，是设计流程；③ 发起后结果视图崩
+  `correlation.threshold.toFixed`——本仓投影漏 TSP 的 `correlation.threshold`
+  键（request 阈值回填缺省 0.75），已补。修复后：前端原生点击→确认→发起→
+  任务面板「挖掘中」→完成自动选中候选→结果视图完整渲染（48 因子全市场
+  succeeded_with_budget_exhausted，58.3s/1.35GB 遥测）。
+- **PATCH /config 真实现**（V23 mining_schedule 单行表 + PATCH 校验
+  weekday 0..4/profile balanced|strict/至少一键）：周度调度器消费面仍未实现
+  （V23 头注）——enabled=true 保存后不自动发起。
+- **DELETE /runs/{runId} 占位移除**：TSP api/mining.py 无此端点、vendored
+  前端不调用——M4 防御性占位对齐契约后移除。
 
 ## H. 验证面声明
 
