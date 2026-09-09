@@ -347,10 +347,12 @@ class MiningSidecarOrchestrationTest {
         assertThat(quota.dailyLimit(USER_DUP_OTHER)).as("quota.mining.daily 默认 5").isEqualTo(5);
 
         // 连续 acquire→release ×5 成功，第 6 次 → 429 码 MINING-QUOTA
+        // （独立用户 9112：release 只回吐并发槽不回吐日配额——不复用
+        // USER_DUP_OTHER，防 submitPath 的跨用户域撞残余 5/5）
         for (int i = 0; i < 5; i++) {
-            quota.acquire(USER_DUP_OTHER).release();
+            quota.acquire(9112).release();
         }
-        assertThatThrownBy(() -> quota.acquire(USER_DUP_OTHER))
+        assertThatThrownBy(() -> quota.acquire(9112))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("挖掘日配额已用尽")
                 .extracting("errCode")
@@ -373,33 +375,38 @@ class MiningSidecarOrchestrationTest {
     @Test
     @Timeout(180)
     void submitPathEnforcesQuotaAndSignatureDedup() throws Exception {
-        // 活跃 run 占住并发槽（cancel 分支驻留至收到取消信号）
+        // 活跃 run 占住并发槽（cancel 分支驻留至收到取消信号）；finally 兜底取消——
+        // 任一断言失败也必须释放全局 Semaphore 槽，否则毒化同类后续测试（CI run#58 教训）
         String active = runs.submit(USER_DUP, request("cancel"), "manual", false);
+        try {
+            // 同参同用户重复提交 → 400 MINING-DUP（签名去重先于配额闸）
+            assertThatThrownBy(() -> runs.submit(USER_DUP, request("cancel"), "manual", false))
+                    .isInstanceOf(BizException.class)
+                    .hasMessageContaining("同参数挖掘任务进行中")
+                    .extracting("errCode")
+                    .isEqualTo(MiningErrors.SIGNATURE_ACTIVE);
 
-        // 同参同用户重复提交 → 400 MINING-DUP（签名去重先于配额闸）
-        assertThatThrownBy(() -> runs.submit(USER_DUP, request("cancel"), "manual", false))
-                .isInstanceOf(BizException.class)
-                .hasMessageContaining("同参数挖掘任务进行中")
-                .extracting("errCode")
-                .isEqualTo(MiningErrors.SIGNATURE_ACTIVE);
+            // force 绕过签名去重 → 落到配额并发闸（MINING-QUOTA）——两闸次序证据
+            assertThatThrownBy(() -> runs.submit(USER_DUP, request("cancel"), "manual", true))
+                    .isInstanceOf(BizException.class)
+                    .extracting("errCode")
+                    .isEqualTo(MiningErrors.QUOTA_EXCEEDED);
 
-        // force 绕过签名去重 → 落到配额并发闸（MINING-QUOTA）——两闸次序证据
-        assertThatThrownBy(() -> runs.submit(USER_DUP, request("cancel"), "manual", true))
-                .isInstanceOf(BizException.class)
-                .extracting("errCode")
-                .isEqualTo(MiningErrors.QUOTA_EXCEEDED);
+            // 跨用户同参不占用（per-user 去重域）
+            String other = runs.submit(USER_DUP_OTHER, request("cancel"), "manual", false);
+            runs.cancel(USER_DUP_OTHER, other);
+            awaitDone(other, USER_DUP_OTHER, 60);
 
-        // 跨用户同参不占用（per-user 去重域）
-        String other = runs.submit(USER_DUP_OTHER, request("cancel"), "manual", false);
-        runs.cancel(USER_DUP_OTHER, other);
-        awaitDone(other, USER_DUP_OTHER, 60);
-
-        // 活跃 run 收尾后同参再提交放行（终态不占用签名面）
-        runs.cancel(USER_DUP, active);
-        awaitDone(active, USER_DUP, 60);
-        String resubmit = runs.submit(USER_DUP, request("cancel"), "manual", false);
-        runs.cancel(USER_DUP, resubmit);
-        awaitDone(resubmit, USER_DUP, 60);
+            // 活跃 run 收尾后同参再提交放行（终态不占用签名面）
+            runs.cancel(USER_DUP, active);
+            awaitDone(active, USER_DUP, 60);
+            String resubmit = runs.submit(USER_DUP, request("cancel"), "manual", false);
+            runs.cancel(USER_DUP, resubmit);
+            awaitDone(resubmit, USER_DUP, 60);
+        } finally {
+            runs.cancel(USER_DUP, active);
+            awaitDone(active, USER_DUP, 60);
+        }
     }
 
     // ─────────────────────────────────────────────── helpers

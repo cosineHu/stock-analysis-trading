@@ -30,10 +30,11 @@ public class GlobalExceptionHandler {
             Set.of(AuthErrors.CREDENTIALS_INVALID, AuthErrors.ACCOUNT_LOCKED);
 
     /** 路径定位资源不存在（票 M3-01：TSP watchlist KeyError → HTTPException 404；
-     *  票 M3-04：alerts 按 ts 删除未命中（TSP HTTPException 404「记录不存在」）。 */
+     *  票 M3-04：alerts 按 ts 删除未命中（TSP HTTPException 404「记录不存在」）；
+     *  票 M4.5-04：挖掘 run 不存在/非当前用户——隔离谓词同 404 不泄露存在性）。 */
     private static final Set<String> NOT_FOUND_ERROR_CODES =
             Set.of(WatchlistErrors.SYMBOL_NOT_FOUND, WatchlistErrors.GROUP_NOT_FOUND,
-                    AlertErrors.ALERT_NOT_FOUND);
+                    AlertErrors.ALERT_NOT_FOUND, MiningErrors.RUN_NOT_FOUND);
 
     /** 冲突（票 M3-08：批次托管规则改删——TSP monitor_rules.py HTTPException 409
      *  「该规则由持仓提醒页托管」同语义映射，与既有 401/404 集合同风格）。 */

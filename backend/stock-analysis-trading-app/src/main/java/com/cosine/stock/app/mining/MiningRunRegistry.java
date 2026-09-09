@@ -73,6 +73,7 @@ public class MiningRunRegistry {
     /** launch 即 running（内存 + PG；PG CAS 0 行 = 竞态悬挂，WARN 留痕）。 */
     public void markRunning(MiningRun run) {
         run.status = MiningRunEvents.RUNNING;
+        run.startedAt = System.currentTimeMillis();
         appendEvent(run, MiningRunEvents.RUNNING, Map.of("status", MiningRunEvents.RUNNING));
         writePgStatus(run, MiningRunIndexRepository.STATUS_RUNNING);
     }
@@ -240,6 +241,7 @@ public class MiningRunRegistry {
         private final long createdAt = System.currentTimeMillis();
         private final List<RunEvent> events = new ArrayList<>();
         private volatile String status = MiningRunEvents.QUEUED;
+        private volatile long startedAt;
         private volatile Process process;
         private volatile boolean done;
         private volatile String terminalStatus;
@@ -281,6 +283,15 @@ public class MiningRunRegistry {
             return cancelFile;
         }
 
+        public long createdAt() {
+            return createdAt;
+        }
+
+        /** 首次 running 纪元毫秒（0 = 未 launch——queued 态）。 */
+        public long startedAt() {
+            return startedAt;
+        }
+
         public String status() {
             return done ? terminalStatus : status;
         }
@@ -313,7 +324,8 @@ public class MiningRunRegistry {
             }
         }
 
-        long finishTimestamp() {
+        /** 终态纪元毫秒（0 = 未终态；投影 finished_at 面）。 */
+        public long finishTimestamp() {
             return finishTs;
         }
     }

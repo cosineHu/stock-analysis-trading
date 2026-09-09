@@ -1,52 +1,459 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.mining.MiningResultProjector;
+import com.cosine.stock.app.mining.MiningRunExe;
+import com.cosine.stock.app.mining.MiningRunRegistry;
+import com.cosine.stock.app.mining.MiningRunRegistry.MiningRun;
+import com.cosine.stock.app.mining.MiningRunRegistry.RunEvent;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.client.exception.MiningErrors;
+import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository;
+import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository.MiningRunRow;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 /**
- * mining 未启用态占位（票 M4-07；挖掘全家族归 M4.5 顺延——spec Out of Scope/
- * ADR-0007 sidecar 双轨裁定，M4 交付「未启用」前端态，前端零改动无全局报错）。
+ * mining 端点翻正（票 M4.5-04；api-contract §2.8 mining 段 + TSP api/mining.py
+ * 形状对齐）。POST /runs 创建（校验 fail-closed → 签名去重 400 → 配额 429 →
+ * launch）；GET /runs 列表（PG 分页本人）；GET /runs/{id} 详情；GET
+ * /runs/{id}/events SSE（progress + 六终态 + Last-Event-ID 游标续传 + 15s 心跳，
+ * M4 events 泵同款）；POST /runs/{id}/cancel 协作取消；GET /runs/{id}/result
+ * 候选投影 + 达标门。
  *
- * <p>形状（前端探测面 miningTask.ts/api.ts）：
- * <ul>
- *   <li>GET /api/backtest/mining/runs → {items: []}（空列表——任务面板空态）；</li>
- *   <li>GET /api/backtest/mining/config → 默认配置（schedule disabled）；</li>
- *   <li>GET /api/backtest/mining/availability → MiningAvailability 全键空形
- *       （eligible=false + 全零值——前端类型键渲染不报错）；</li>
- *   <li>POST runs/auto/cancel + promote/publish + runs/{id} 族 → 501 {detail}
- *       （任务创建端点未启用，前端预检探测后走降级，与 optimize/walkforward 同式）。</li>
- * </ul>
+ * <p>隔离与噪音：跨用户/不存在 run 一律 404（{@link MiningErrors#RUN_NOT_FOUND}，
+ * 不泄露存在性）；队列状态语义（6 终态）与 worker/索引面一致；auto 初筛、
+ * promote/publish、config、availability 归票05（本类保留 501 占位）。
  */
 @RestController
 @RequestMapping("/api/backtest/mining")
 public class MiningTspController {
 
-    private static final String NOT_ENABLED_DETAIL =
-            "因子挖掘（mining）未启用（M4.5 顺延），当前版本无此功能";
+    private static final Logger log = LoggerFactory.getLogger(MiningTspController.class);
 
-    /** 任务列表空形（前端任务面板空态）。 */
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** SSE 泵参数（TSP _SSE_POLL_SECONDS=0.5 / _SSE_HEARTBEAT_SECONDS=15 镜像）。 */
+    private static final long SSE_HEARTBEAT_MILLIS = 15_000;
+    private static final long SSE_POLL_MILLIS = 500;
+
+    private static final String NOT_ENABLED_DETAIL =
+            "因子挖掘（mining）功能未启用（该端点归 M4.5 后续票），当前版本无此功能";
+
+    /** 成功终态族（result 可投影 / summary compact 可回显）。 */
+    private static final Set<String> SUCCESS_STATUSES = Set.of(
+            MiningRunIndexRepository.STATUS_SUCCEEDED,
+            MiningRunIndexRepository.STATUS_SUCCEEDED_BUDGET_EXHAUSTED);
+
+    private final MiningRunExe exe;
+    private final MiningRunRegistry registry;
+    private final MiningRunIndexRepository indexRepository;
+    private final MiningResultProjector projector;
+    private final UserContextResolver users;
+
+    /** SSE 泵线程（每连接一虚拟线程：游标回放 + 心跳 + 终态收流）。 */
+    private final ExecutorService pumpExecutor;
+
+    public MiningTspController(MiningRunExe exe, MiningRunRegistry registry,
+                               MiningRunIndexRepository indexRepository,
+                               MiningResultProjector projector, UserContextResolver users) {
+        this.exe = exe;
+        this.registry = registry;
+        this.indexRepository = indexRepository;
+        this.projector = projector;
+        this.users = users;
+        ThreadFactory factory = Thread.ofVirtual().name("mining-sse-pump-", 0).factory();
+        this.pumpExecutor = Executors.newThreadPerTaskExecutor(factory);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        pumpExecutor.shutdownNow();
+    }
+
+    // ─────────────────────────────────────────────── 列表 / 创建
+
+    /** 任务列表（本人，PG 分页 created_at DESC；TSP list_runs 同限）。 */
     @GetMapping("/runs")
-    public Map<String, Object> runs() {
+    public Map<String, Object> runs(@RequestParam(defaultValue = "50") int limit) {
+        if (limit < 1 || limit > 200) {
+            throw new BizException(MiningErrors.PARAM_INVALID, "limit 必须在 1..200 内: " + limit);
+        }
+        List<Map<String, Object>> items = indexRepository
+                .findByUser(users.currentUserId(), 0, limit).stream()
+                .map(this::projectRow).toList();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("items", List.of());
+        body.put("items", items);
         return body;
     }
 
+    /** 发起挖掘（TSP start_run：校验 fail-closed → 签名去重 → 配额 → launch）。 */
+    @PostMapping("/runs")
+    public Map<String, Object> createRun(@RequestBody Map<String, Object> body) {
+        long userId = users.currentUserId();
+        boolean force = Boolean.TRUE.equals(body.get("force"));
+        String runId = exe.submit(userId, body, "manual", force);
+        MiningRun run = requireRun(userId, runId);
+        Map<String, Object> out = projectRun(run);
+        out.put("reused", false);   // 本仓未做成功复用（TSP reused 键形状对齐）
+        return out;
+    }
+
+    // ─────────────────────────────────────────────── 详情 / 取消 / 结果 / SSE
+
+    @GetMapping("/runs/{runId}")
+    public Map<String, Object> run(@PathVariable String runId) {
+        return projectRunOrRow(users.currentUserId(), runId);
+    }
+
+    /** 协作取消（TSP cancel_run：未终态同用户 → 写取消信号文件返回投影）。 */
+    @PostMapping("/runs/{runId}/cancel")
+    public Map<String, Object> cancel(@PathVariable String runId) {
+        long userId = users.currentUserId();
+        MiningRun run = requireRun(userId, runId);
+        if (run.done()) {
+            throw new BizException(MiningErrors.RUN_STATE_INVALID,
+                    "run 已终态不可取消（status=" + run.status() + "）");
+        }
+        if (!exe.cancel(userId, runId)) {
+            throw new BizException(MiningErrors.RUN_STATE_INVALID,
+                    "run 取消失败（状态机白名单外）");
+        }
+        return projectRun(run);
+    }
+
     /**
-     * 调度配置默认形（schedule 关闭——前端配置面板显示未启用；weekday 合法域
-     * 0..4，TSP api/mining.py ge=0 le=4，缺省 4）。
+     * result 投影（TSP get_result：非终态 409 / 失败终态 422 / 成功 → 候选 + 达标门
+     * + correlation/regimes/folds/telemetry）。artifact 由 worker 产物 parquet
+     * 读回（{@link MiningResultProjector}——Java 真实消费上游产物）。
      */
+    @GetMapping("/runs/{runId}/result")
+    public Object result(@PathVariable String runId) {
+        MiningRun run = requireRun(users.currentUserId(), runId);
+        String status = run.status();
+        if (!SUCCESS_STATUSES.contains(status)) {
+            int code = isTerminal(status) ? 422 : 409;
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("detail", "mining result is unavailable for status " + status);
+            return ResponseEntity.status(code).body(body);
+        }
+        return projector.project(run);
+    }
+
+    /**
+     * 事件流 SSE（TSP stream_events 镜像）：Last-Event-ID 游标续传（新连接 0 从头
+     * 回放）；queued/running/cancelling/progress + 六终态；15s 心跳；终态补发后收流。
+     */
+    @GetMapping(value = "/runs/{runId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter events(@PathVariable String runId,
+                             @RequestHeader(value = "Last-Event-ID", required = false)
+                             String lastEventId) {
+        long userId = users.currentUserId();
+        MiningRun run = requireRun(userId, runId);
+        long cursor = parseCursor(lastEventId);
+        SseEmitter emitter = new SseEmitter(0L);
+        pumpExecutor.execute(() -> pumpEvents(emitter, run, cursor));
+        emitter.onCompletion(() -> { });
+        emitter.onTimeout(() -> emitter.complete());
+        emitter.onError(error -> emitter.completeWithError(error));
+        return emitter;
+    }
+
+    // ─────────────────────────────────────────────── SSE 泵
+
+    private void pumpEvents(SseEmitter emitter, MiningRun run, long cursor) {
+        long lastSend = System.currentTimeMillis();
+        boolean terminalSent = false;
+        try {
+            synchronized (emitter) {
+                emitter.send(SseEmitter.event().comment("connected").reconnectTime(3000));
+            }
+            while (true) {
+                List<RunEvent> events = registry.eventsFrom(run, cursor);
+                for (RunEvent event : events) {
+                    cursor = event.id();
+                    String eventName = event.name();
+                    JsonNode payload = event.payload();
+                    Map<String, Object> data = new LinkedHashMap<>();
+                    if (payload != null && payload.isObject()) {
+                        payload.fields().forEachRemaining(entry -> data.put(entry.getKey(),
+                                jsonValue(entry.getValue())));
+                    } else if (payload != null) {
+                        data.put("value", payload.asText());
+                    }
+                    if (isTerminal(eventName)) {
+                        data.putIfAbsent("status", eventName);
+                        terminalSent = true;
+                    }
+                    sendEvent(emitter, eventName, data);
+                    lastSend = System.currentTimeMillis();
+                }
+                if (run.done()) {
+                    if (!terminalSent) {
+                        // 游标已越过终态事件的补发（TSP 同款：终态收流必达客户端）
+                        sendEvent(emitter, run.terminalStatus(), terminalPayload(run));
+                    }
+                    synchronized (emitter) {
+                        emitter.complete();
+                    }
+                    return;
+                }
+                if (System.currentTimeMillis() - lastSend >= SSE_HEARTBEAT_MILLIS) {
+                    synchronized (emitter) {
+                        emitter.send(SseEmitter.event().comment("heartbeat"));
+                    }
+                    lastSend = System.currentTimeMillis();
+                }
+                TimeUnit.MILLISECONDS.sleep(SSE_POLL_MILLIS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();     // 连接方断开：pump 取消（任务继续）
+        } catch (IOException | IllegalStateException e) {
+            emitter.completeWithError(e);           // 客户端断开：注释 emitter
+        } catch (Exception e) {
+            log.error("mining SSE pump failed: run={}", run.runId(), e);
+            emitter.completeWithError(e);
+        }
+    }
+
+    private static void sendEvent(SseEmitter emitter, String event, Map<String, Object> data)
+            throws IOException {
+        String json;
+        try {
+            json = JSON.writeValueAsString(data);
+        } catch (JsonProcessingException e) {
+            json = "{}";
+        }
+        synchronized (emitter) {
+            emitter.send(SseEmitter.event().name(event)
+                    .data(json, MediaType.APPLICATION_JSON));
+        }
+    }
+
+    /** 终态补发载荷（TSP：{status, message: error}；worker result 含 status/error）。 */
+    private static Map<String, Object> terminalPayload(MiningRun run) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", run.terminalStatus());
+        if (run.summary() != null && run.summary().hasNonNull("error")) {
+            payload.put("message", run.summary().get("error").asText());
+        }
+        return payload;
+    }
+
+    private static long parseCursor(String lastEventId) {
+        if (lastEventId == null || lastEventId.isEmpty()) {
+            return 0;
+        }
+        try {
+            long cursor = Long.parseLong(lastEventId.trim());
+            if (cursor < 0) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "Last-Event-ID must be non-negative");
+            }
+            return cursor;
+        } catch (NumberFormatException e) {
+            throw new BizException(MiningErrors.PARAM_INVALID,
+                    "Last-Event-ID must be an integer");
+        }
+    }
+
+    // ─────────────────────────────────────────────── 投影（TSP _project_run 镜像）
+
+    /** 内存 run 投影（实时面：内存概貌覆盖 PG 兜底）。 */
+    private Map<String, Object> projectRun(MiningRun run) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("run_id", run.runId());
+        out.put("signature", run.signature());
+        out.put("status", run.status());
+        out.put("request", parse(run.requestJson()));
+        out.put("source", run.source());
+        out.put("created_at", iso(run.createdAt()));
+        out.put("updated_at", iso(run.done() ? run.finishTimestamp() : run.createdAt()));
+        out.put("started_at", run.startedAt() == 0 ? null : iso(run.startedAt()));
+        out.put("finished_at", run.done() ? iso(run.finishTimestamp()) : null);
+        out.put("data_as_of", stringAt(run.summary(), "data_as_of"));
+        out.put("progress", lastProgress(run));
+        out.put("error", stringAt(run.summary(), "error"));
+        out.put("summary", SUCCESS_STATUSES.contains(run.status())
+                ? projector.summaryCompact(run.summary()) : null);
+        return out;
+    }
+
+    /** PG 索引行投影（列表/重启兜底面：started_at/finished_at 无列 → null）。 */
+    private Map<String, Object> projectRow(MiningRunRow row) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        JsonNode summary = parse(row.summaryJson());
+        out.put("run_id", row.runId());
+        out.put("signature", row.signature());
+        out.put("status", row.status());
+        out.put("request", parse(row.requestJson()));
+        out.put("source", row.source());
+        out.put("created_at", iso(row.createdAt()));
+        out.put("updated_at", iso(row.updatedAt()));
+        out.put("started_at", null);
+        out.put("finished_at", null);
+        out.put("data_as_of", stringAt(summary, "data_as_of"));
+        out.put("progress", lastProgressFrom(summary));
+        out.put("error", stringAt(summary, "error"));
+        out.put("summary", SUCCESS_STATUSES.contains(row.status())
+                ? projector.summaryCompact(summary) : null);
+        return out;
+    }
+
+    /** 内存 run 或 PG 行（内存优先实时面；两者皆缺 → 404 不泄露存在性）。 */
+    private Map<String, Object> projectRunOrRow(long userId, String runId) {
+        Optional<MiningRun> run = registry.find(userId, runId);
+        if (run.isPresent()) {
+            return projectRun(run.get());
+        }
+        Optional<MiningRunRow> row = indexRepository.findByUserAndRun(userId, runId);
+        return row.map(this::projectRow).orElseThrow(() -> notFound());
+    }
+
+    /** 内存 run（隔离谓词：跨用户/不存在 → 404）。 */
+    private MiningRun requireRun(long userId, String runId) {
+        return registry.find(userId, runId).orElseThrow(MiningTspController::notFound);
+    }
+
+    private static BizException notFound() {
+        return new BizException(MiningErrors.RUN_NOT_FOUND, "mining run not found");
+    }
+
+    // ─────────────────────────────────────────────── 投影小工具
+
+    /** 最后一个 progress 事件载荷（TSP progress 面；无 → null）。 */
+    private static Map<String, Object> lastProgress(MiningRun run) {
+        Map<String, Object> out = null;
+        for (RunEvent event : run.eventHistory()) {
+            if ("progress".equals(event.name())) {
+                out = objectValue(event.payload());
+            }
+        }
+        return out;
+    }
+
+    /** PG 兜底：summary 内嵌 progress（worker 实时写 summary 镜像）。 */
+    private static Map<String, Object> lastProgressFrom(JsonNode summary) {
+        JsonNode progress = summary == null ? null : summary.get("progress");
+        return progress != null && progress.isObject()
+                ? objectValue(progress) : null;
+    }
+
+    private static Map<String, Object> objectValue(JsonNode node) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (node != null && node.isObject()) {
+            node.fields().forEachRemaining(entry -> out.put(entry.getKey(),
+                    jsonValue(entry.getValue())));
+        }
+        return out;
+    }
+
+    private static String stringAt(JsonNode node, String key) {
+        JsonNode value = node == null ? null : node.get(key);
+        if (value == null || value.isNull() || value.isMissingNode()) {
+            return null;
+        }
+        return value.asText();
+    }
+
+    private static Object jsonValue(JsonNode value) {
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (value.isTextual()) {
+            return value.asText();
+        }
+        if (value.isBoolean()) {
+            return value.asBoolean();
+        }
+        if (value.isNumber()) {
+            return value.isIntegralNumber() ? value.asLong() : value.asDouble();
+        }
+        if (value.isArray()) {
+            List<Object> out = new ArrayList<>();
+            value.forEach(item -> out.add(jsonValue(item)));
+            return out;
+        }
+        if (value.isObject()) {
+            return objectValue(value);
+        }
+        return value.asText();
+    }
+
+    private static JsonNode parse(String json) {
+        if (json == null || json.isBlank()) {
+            return JSON.createObjectNode();
+        }
+        try {
+            return JSON.readTree(json);
+        } catch (IOException e) {
+            return JSON.createObjectNode();
+        }
+    }
+
+    private static String iso(long epochMillis) {
+        return java.time.format.DateTimeFormatter.ISO_INSTANT
+                .format(Instant.ofEpochMilli(epochMillis));
+    }
+
+    private static String iso(Instant instant) {
+        return instant == null ? null
+                : java.time.format.DateTimeFormatter.ISO_INSTANT.format(instant);
+    }
+
+    private static boolean isTerminal(String status) {
+        return status != null && (status.startsWith("succeeded")
+                || status.startsWith("cancelled")
+                || status.startsWith("failed")
+                || status.startsWith("interrupted")
+                || status.startsWith("skipped_")
+                || SET_TERMINAL.contains(status));
+    }
+
+    private static final Set<String> SET_TERMINAL = Set.of(
+            MiningRunIndexRepository.STATUS_SUCCEEDED,
+            MiningRunIndexRepository.STATUS_SUCCEEDED_BUDGET_EXHAUSTED,
+            MiningRunIndexRepository.STATUS_FAILED,
+            MiningRunIndexRepository.STATUS_CANCELLED,
+            MiningRunIndexRepository.STATUS_INTERRUPTED,
+            MiningRunIndexRepository.STATUS_SKIPPED_PREREQUISITE);
+
+    // ─────────────────────────────────────────────── 未启用态占位（票05）
+
+    /** 调度配置形（默认 schedule 关闭——前端配置面板显示未启用）。 */
     @GetMapping("/config")
     public Map<String, Object> config() {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -56,10 +463,7 @@ public class MiningTspController {
         return body;
     }
 
-    /**
-     * 可用性空形（TSP 前端 MiningAvailability 类型键——eligible=false 全零值
-     * 「不可用」语义，无 available/detail 键；前端按类型键渲染不报错）。
-     */
+    /** 可用性空形（TSP 前端 MiningAvailability 类型键——eligible=false 全零值）。 */
     @GetMapping("/availability")
     public Map<String, Object> availability() {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -76,26 +480,6 @@ public class MiningTspController {
         body.put("effective_end", null);
         body.put("suggested_start", null);
         return body;
-    }
-
-    @PostMapping("/runs")
-    public ResponseEntity<Map<String, Object>> createRun() {
-        return notEnabled();
-    }
-
-    @GetMapping("/runs/{runId}")
-    public ResponseEntity<Map<String, Object>> run(@PathVariable String runId) {
-        return notEnabled();
-    }
-
-    @GetMapping("/runs/{runId}/result")
-    public ResponseEntity<Map<String, Object>> result(@PathVariable String runId) {
-        return notEnabled();
-    }
-
-    @PostMapping("/runs/{runId}/cancel")
-    public ResponseEntity<Map<String, Object>> cancel(@PathVariable String runId) {
-        return notEnabled();
     }
 
     @PostMapping("/auto")

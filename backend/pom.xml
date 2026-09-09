@@ -132,6 +132,15 @@
                 <artifactId>parquet-avro</artifactId>
                 <version>1.15.2</version>
             </dependency>
+            <!--polars 产物读取（票 M4.5-04：candidates/correlation/factors/folds
+                parquet 为 worker 侧 polars 写出、无 avro schema——duckdb_jdbc
+                read_parquet 直读任意 schema（Python 侧同生态），避开 Hadoop FS
+                （JDK25 UGI 不兼容）与 parquet-arrow（其无 NIO 读取面）-->
+            <dependency>
+                <groupId>org.duckdb</groupId>
+                <artifactId>duckdb_jdbc</artifactId>
+                <version>1.5.5.1</version>
+            </dependency>
             <!--仅取 builder API 签名（Path/Configuration）；本地读写走 parquet NIO LocalInputFile/LocalOutputFile-->
             <dependency>
                 <groupId>org.apache.hadoop</groupId>

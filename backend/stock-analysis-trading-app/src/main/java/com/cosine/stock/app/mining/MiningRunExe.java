@@ -2,10 +2,14 @@ package com.cosine.stock.app.mining;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.MiningErrors;
+import com.cosine.stock.domain.factor.FactorRegistry;
+import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,18 +47,35 @@ public class MiningRunExe {
     private static final Set<String> SOURCES = Set.of("manual", "auto", "scheduled");
     /** 因子清单上限（TSP：mining supports at most 48 factors）。 */
     private static final int MAX_FACTORS = 48;
+    /** TSP MAX_COMBINATION_SIZE / MAX_BEAM_WIDTH / MAX_FINALISTS（上限对齐）。 */
+    private static final int MAX_COMBINATION_SIZE = 4;
+    private static final int MAX_BEAM_WIDTH = 32;
+    private static final int MAX_FINALISTS = 8;
+    /** TSP MiningStartRequest 数值键默认（无默认值键的引用面——worker 侧同源兜底）。 */
+    private static final double DEFAULT_COMMISSION_PCT = 0.0002;
+    private static final double DEFAULT_STAMP_TAX_PCT = 0.0005;
+    private static final double DEFAULT_SLIPPAGE_BPS = 5.0;
+    private static final double DEFAULT_CORRELATION_THRESHOLD = 0.75;
+    private static final int DEFAULT_MAX_COMBINATION_FACTORS = 4;
+    private static final int DEFAULT_BEAM_WIDTH = 12;
+    private static final int DEFAULT_MAX_FINALISTS = 8;
 
     private final MiningRunRegistry registry;
     private final MiningSidecarLauncher launcher;
     private final MiningQuotaService quota;
     private final MiningDataPlane dataPlane;
+    private final FactorRegistry factors;
+    private final StrategyRegistry strategies;
 
     public MiningRunExe(MiningRunRegistry registry, MiningSidecarLauncher launcher,
-                        MiningQuotaService quota, MiningDataPlane dataPlane) {
+                        MiningQuotaService quota, MiningDataPlane dataPlane,
+                        FactorRegistry factors, StrategyRegistry strategies) {
         this.registry = registry;
         this.launcher = launcher;
         this.quota = quota;
         this.dataPlane = dataPlane;
+        this.factors = factors;
+        this.strategies = strategies;
     }
 
     /**
@@ -116,17 +137,30 @@ public class MiningRunExe {
         clean.putIfAbsent("budget_profile", "balanced");
         if (!ASSET_TYPES.contains(String.valueOf(clean.get("asset_type")))) {
             throw new BizException(MiningErrors.PARAM_INVALID,
-                    "asset_type 必须为 stock 或 etf: " + clean.get("asset_type"));
+                    "asset_type 必须为 stock 或 etf: " + safe(String.valueOf(clean.get("asset_type"))));
         }
         if (!BUDGET_PROFILES.contains(String.valueOf(clean.get("budget_profile")))) {
             throw new BizException(MiningErrors.PARAM_INVALID,
-                    "未知预算档位: " + clean.get("budget_profile"));
+                    "未知预算档位: " + safe(String.valueOf(clean.get("budget_profile"))));
         }
-        Object factors = clean.get("factor_names");
-        if (!(factors instanceof List<?> names) || names.isEmpty()
+        // factor_names ⊂ 注册表（TSP MiningStartRequest._known_factors 同款；未知
+        // 因子 → 400 立即反馈，不在 Java 重抄 TSP 校验面其余部分）
+        Object rawFactors = clean.get("factor_names");
+        if (!(rawFactors instanceof List<?> names) || names.isEmpty()
                 || names.stream().anyMatch(name -> String.valueOf(name).isBlank())) {
             throw new BizException(MiningErrors.PARAM_INVALID,
                     "factor_names 必须为非空字符串清单");
+        }
+        for (Object name : names) {
+            String id = String.valueOf(name);
+            if (id.length() > 120) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "factor_names 项必须为 1..120 字符: " + safe(id));
+            }
+            if (factors.get(id) == null) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "未知因子: " + safe(id) + "（因子注册表不存在或尚未物化）");
+            }
         }
         if (names.size() > MAX_FACTORS) {
             throw new BizException(MiningErrors.PARAM_INVALID,
@@ -135,23 +169,142 @@ public class MiningRunExe {
         if (names.stream().distinct().count() != names.size()) {
             throw new BizException(MiningErrors.PARAM_INVALID, "factor_names 必须唯一");
         }
-        Object strategies = clean.get("strategy_ids");
-        if (!(strategies instanceof List<?> ids) || ids.isEmpty()) {
+        // strategy_ids ⊂ 策略注册表（存在性；research_only/matrix-native 等深校验
+        // 归 worker run_mining_runtime——Java 无策略 meta 数据面）
+        Object rawStrategies = clean.get("strategy_ids");
+        if (!(rawStrategies instanceof List<?> ids) || ids.isEmpty()) {
             throw new BizException(MiningErrors.PARAM_INVALID,
                     "strategy_ids 必须为非空清单");
+        }
+        for (Object id : ids) {
+            String strategyId = String.valueOf(id);
+            if (strategyId.length() > 120) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "strategy_ids 项必须为 1..120 字符: " + safe(strategyId));
+            }
+            if (strategies.find(strategyId).isEmpty()) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "未知策略: " + safe(strategyId) + "（策略注册表不存在）");
+            }
         }
         if (ids.size() > 8) {
             throw new BizException(MiningErrors.PARAM_INVALID,
                     "strategy_ids 最多 8 个: " + ids.size());
         }
+        // symbols（可选：缺省 None = 全市场）：去重 ≤ 10000（TSP _symbols 同款）
+        Object symbols = clean.get("symbols");
+        if (symbols instanceof List<?> symbolList) {
+            List<String> cleaned = symbolList.stream()
+                    .filter(value -> !String.valueOf(value).isBlank())
+                    .map(String::valueOf).toList();
+            if (cleaned.size() > 10_000) {
+                throw new BizException(MiningErrors.PARAM_INVALID,
+                        "symbols 超过 10000 个: " + cleaned.size());
+            }
+            if (cleaned.stream().distinct().count() != cleaned.size()) {
+                throw new BizException(MiningErrors.PARAM_INVALID, "symbols 必须唯一");
+            }
+            clean.put("symbols", cleaned);
+        }
+        // 日期（可选；ISO YYYY-MM-DD + start≤end）
+        LocalDate start = optDate(clean.get("start"), "start");
+        LocalDate end = optDate(clean.get("end"), "end");
+        if (start != null && end != null && start.isAfter(end)) {
+            throw new BizException(MiningErrors.PARAM_INVALID, "start 必须不晚于 end");
+        }
+        // 数值键（TSP 范围，缺省填充后校验；worker 侧同源兜底）
+        double commission = optDouble(clean, "commission_pct", DEFAULT_COMMISSION_PCT);
+        checkRange("commission_pct", commission, 0.0, 0.05);
+        clean.put("commission_pct", commission);
+        double stampTax = optDouble(clean, "stamp_tax_pct", DEFAULT_STAMP_TAX_PCT);
+        checkRange("stamp_tax_pct", stampTax, 0.0, 0.05);
+        clean.put("stamp_tax_pct", stampTax);
+        double slippage = optDouble(clean, "slippage_bps", DEFAULT_SLIPPAGE_BPS);
+        checkRange("slippage_bps", slippage, 0.0, 1000.0);
+        clean.put("slippage_bps", slippage);
+        double correlation = optDouble(clean, "correlation_threshold", DEFAULT_CORRELATION_THRESHOLD);
+        checkRange("correlation_threshold", correlation, 0.0, 1.0);
+        clean.put("correlation_threshold", correlation);
+        int maxCombination = optInt(clean, "max_combination_factors", DEFAULT_MAX_COMBINATION_FACTORS);
+        checkRange("max_combination_factors", maxCombination, 1, MAX_COMBINATION_SIZE);
+        clean.put("max_combination_factors", maxCombination);
+        int beam = optInt(clean, "beam_width", DEFAULT_BEAM_WIDTH);
+        checkRange("beam_width", beam, 1, MAX_BEAM_WIDTH);
+        clean.put("beam_width", beam);
+        int finalists = optInt(clean, "max_finalists", DEFAULT_MAX_FINALISTS);
+        checkRange("max_finalists", finalists, 1, MAX_FINALISTS);
+        clean.put("max_finalists", finalists);
+        // 本仓扩展键（测试桩/对拍面）：forward_horizon 1/3/5
         Object horizon = clean.get("forward_horizon");
-        if (horizon != null && JSON.valueToTree(horizon).asInt(-1) != 1
+        if (horizon != null
+                && JSON.valueToTree(horizon).asInt(-1) != 1
                 && JSON.valueToTree(horizon).asInt(-1) != 3
                 && JSON.valueToTree(horizon).asInt(-1) != 5) {
             throw new BizException(MiningErrors.PARAM_INVALID,
-                    "forward_horizon 必须为 1/3/5: " + horizon);
+                    "forward_horizon 必须为 1/3/5: " + safe(String.valueOf(horizon)));
         }
         return clean;
+    }
+
+    private static LocalDate optDate(Object value, String key) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(String.valueOf(value));
+        } catch (DateTimeParseException e) {
+            throw new BizException(MiningErrors.PARAM_INVALID,
+                    key + " 必须为 ISO YYYY-MM-DD 格式: " + value);
+        }
+    }
+
+    private static double optDouble(Map<String, Object> request, String key, double fallback) {
+        Object value = request.get(key);
+        if (value == null || String.valueOf(value).isBlank()) {
+            return fallback;
+        }
+        try {
+            return Double.parseDouble(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            throw new BizException(MiningErrors.PARAM_INVALID,
+                    key + " 必须为数字: " + safe(String.valueOf(value)));
+        }
+    }
+
+    private static int optInt(Map<String, Object> request, String key, int fallback) {
+        Object value = request.get(key);
+        if (value == null || String.valueOf(value).isBlank()) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            throw new BizException(MiningErrors.PARAM_INVALID,
+                    key + " 必须为整数: " + safe(String.valueOf(value)));
+        }
+    }
+
+    private static void checkRange(String key, double value, double min, double max) {
+        if (value < min || value > max) {
+            throw new BizException(MiningErrors.PARAM_INVALID,
+                    key + " 必须在 " + min + ".." + max + " 内: " + safe(String.valueOf(value)));
+        }
+    }
+
+    private static void checkRange(String key, int value, int min, int max) {
+        if (value < min || value > max) {
+            throw new BizException(MiningErrors.PARAM_INVALID,
+                    key + " 必须在 " + min + ".." + max + " 内: " + safe(String.valueOf(value)));
+        }
+    }
+
+    /** 错误回显受限字符 + 截断（票03 口径：防注入/防泄露/防超长放大）。 */
+    static String safe(String raw) {
+        if (raw == null) {
+            return "null";
+        }
+        String filtered = raw.replaceAll("[^a-zA-Z0-9._\\-]", "");
+        return filtered.length() <= 64 ? filtered : filtered.substring(0, 64);
     }
 
     /** 请求指纹：键序归一 JSON 的 SHA-256 hex（不与 TSP 互校，Java 侧去重域）。 */

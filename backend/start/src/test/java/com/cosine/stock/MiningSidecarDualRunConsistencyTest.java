@@ -221,7 +221,11 @@ class MiningSidecarDualRunConsistencyTest {
                 "asset_type", "stock",
                 "generation", generation,
                 "latest_enriched_date", ""));
-        envelope.put("payload", miningRequest());
+        // require_regime 恒定 false 与编排 launcher 同值（mining_runtime.py 缺省
+        // True 会尝试 regime 数据面——本仓无，直跑即崩，CI run#58 教训）
+        Map<String, Object> payload = new LinkedHashMap<>(miningRequest());
+        payload.put("require_regime", false);
+        envelope.put("payload", payload);
         ProcessBuilder pb = new ProcessBuilder(PYTHON, workerScript().toAbsolutePath().toString());
         Map<String, String> env = pb.environment();
         env.clear();

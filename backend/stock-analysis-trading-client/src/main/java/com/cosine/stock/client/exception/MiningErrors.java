@@ -5,8 +5,8 @@ package com.cosine.stock.client.exception;
  *
  * <p>HTTP 映射（GlobalExceptionHandler）：PARAM/DATA/SIGNATURE/STATE 类 → 400
  * （缺省分支）；QUOTA_EXCEEDED → <b>429</b>（per-user 日配额/并发上限触达，
- * detail 约定——TSP FastAPI HTTPException 形状 {detail}）。跨用户/不存在 run
- * 不设专用码：查询归口 0 行/empty 的 404 面（授权谓词，票04 控制器承载）。
+ * detail 约定——TSP FastAPI HTTPException 形状 {detail}）；RUN_NOT_FOUND →
+ * <b>404</b>（授权谓词：跨用户/不存在 run 同 404，不泄露存在性，票04 承载）。
  */
 public final class MiningErrors {
 
@@ -20,6 +20,8 @@ public final class MiningErrors {
     public static final String DATA_UNAVAILABLE = "MINING-DATA";
     /** run 状态非法：对终态 run 取消等状态机违规操作。 */
     public static final String RUN_STATE_INVALID = "MINING-STATE";
+    /** run 不存在或非当前用户（隔离谓词——跨用户同 404，不泄露存在性）。 */
+    public static final String RUN_NOT_FOUND = "MINING-NF";
 
     private MiningErrors() {
     }
