@@ -224,8 +224,15 @@ public class FactorBacktestExe {
         double[] rounded = r.roundedIcs();
         Double tNaive = rounded.length == 0 ? null : FactorStatsV2.naiveT(rounded);
         FactorStatsV2.NewyWest nw = FactorStatsV2.neweyWestT(rounded, 1);
-        Double pValue = nw != null ? FactorStatsV2.normalTwoSidedP(nw.tStat())
-                : tNaive != null ? FactorStatsV2.normalTwoSidedP(tNaive) : null;
+        // 显式 if：嵌套三元 `nw != null ? double : (… : null)` 的外层按 JLS 15.25
+        // 推断为 primitive double——null 分支遭拆箱，样本不足因子（nw/tNaive 均
+        // null）在 auto 全量批量首跑即 NPE（CI run#65 实证）
+        Double pValue = null;
+        if (nw != null) {
+            pValue = FactorStatsV2.normalTwoSidedP(nw.tStat());
+        } else if (tNaive != null) {
+            pValue = FactorStatsV2.normalTwoSidedP(tNaive);
+        }
 
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("factor_name", factorName);
