@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<!--
+  AI 日报渲染模板（票 M5-03；DSA templates/report_markdown.j2 资产移植——ADR-0008）。
+  信息结构对齐 DSA j2：标题行（交易日 + 时段）→ 信号分布汇总（买/观/卖计数）→
+  dashboard 四段（情报面/核心结论/作战计划/数据视角，本仓四段为字符串段）→
+  逐段明细（DSA 逐标的段在本仓对应逐专家段，若有）→ 数据来源披露尾注。
+  增补 §10.7 强制的披露五元组横幅（数据覆盖率/置信度/生成时间/模型标识/风险提示，
+  fail-closed 占位与披露警示均由渲染器归一后传入，模板零判空逻辑）。
+  全文 th:text 转义输出（模板面无 th:utext——正文均为纯文本段，无 XSS 面）；
+  内联样式：前端 extensions 页以 iframe sandbox 受控渲染（无外部资源、无脚本）。
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <title th:text="${title}">AI 日报</title>
+    <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; padding: 20px 24px;
+            font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+            font-size: 13px; line-height: 1.75; color: #d7dce4;
+            background: #12151c;
+        }
+        h1 { margin: 0 0 4px; font-size: 20px; color: #f2f5f9; }
+        .subtitle { color: #8b93a3; font-size: 12px; margin-bottom: 14px; }
+        .provenance-banner {
+            display: flex; flex-wrap: wrap; gap: 8px 18px;
+            border: 1px solid #2c3340; background: #191e28; border-radius: 8px;
+            padding: 10px 14px; margin: 14px 0; font-size: 12px;
+        }
+        .provenance-banner .item { white-space: nowrap; }
+        .provenance-banner .label { color: #8b93a3; margin-right: 4px; }
+        .disclosure-warning {
+            display: inline-block; border: 1px solid #7a5b16; background: #2a2210;
+            color: #e8b73a; border-radius: 6px; padding: 2px 10px;
+            font-size: 12px; font-weight: 600; margin-bottom: 10px;
+        }
+        h2 { font-size: 15px; color: #eef1f6; margin: 22px 0 8px; padding-bottom: 4px;
+             border-bottom: 1px solid #262c38; }
+        h3 { font-size: 13px; color: #d7dce4; margin: 16px 0 6px; }
+        .prose { white-space: pre-wrap; word-break: break-word; margin: 4px 0; }
+        .signal-row { display: flex; gap: 16px; margin: 12px 0; font-size: 13px; }
+        .signal-row .chip { border-radius: 6px; padding: 2px 12px; border: 1px solid; }
+        .chip.buy  { color: #4ade80; border-color: #234d36; background: #12241a; }
+        .chip.watch{ color: #e8b73a; border-color: #5c4a17; background: #241d0e; }
+        .chip.sell { color: #f87171; border-color: #5c2323; background: #261313; }
+        .expert {
+            border: 1px solid #262c38; border-radius: 8px; padding: 10px 14px; margin: 10px 0;
+        }
+        .expert .head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+        .expert .id { font-family: ui-monospace, monospace; color: #93a4d0; font-size: 12px; }
+        .expert .title { font-weight: 600; color: #eef1f6; }
+        .expert .badge { font-size: 11px; border-radius: 999px; padding: 0 8px; border: 1px solid; }
+        .badge.degraded { color: #f87171; border-color: #5c2323; background: #261313; }
+        .badge.ok { color: #8b93a3; border-color: #2c3340; }
+        .risk-item { margin: 2px 0 2px 14px; color: #d8b4b4; }
+        .missing { color: #e8b73a; }
+        .footer {
+            margin-top: 26px; padding-top: 10px; border-top: 1px solid #262c38;
+            color: #78808f; font-size: 11px;
+        }
+    </style>
+</head>
+<body>
+<!-- 标题行（DSA 标题行移植：交易日 + 时段） -->
+<h1 th:text="${title}">🎯 AI 多专家日报</h1>
+<div class="subtitle">
+    <span th:text="${tradeDate}">2026-09-09</span>
+    <span> · </span>
+    <span th:text="${periodLabel}">盘后</span>
+</div>
+
+<!-- 披露警示（五元组缺一 fail-closed，不静默补零） -->
+<div class="disclosure-warning" th:if="${disclosureIncomplete}">⚠ 披露不完整</div>
+
+<!-- 披露五元组横幅（§10.7 强制） -->
+<div class="provenance-banner">
+    <span class="item"><span class="label">数据覆盖率</span><span th:text="${coverageText}">—</span></span>
+    <span class="item"><span class="label">置信度</span><span th:text="${confidenceText}">—</span></span>
+    <span class="item"><span class="label">生成时间</span><span th:text="${generatedAtText}">—</span></span>
+    <span class="item"><span class="label">模型标识</span><span th:text="${modelText}">—</span></span>
+    <span class="item"><span class="label">风险提示</span><span th:text="${riskNoticeText}">—</span></span>
+</div>
+
+<!-- 综合总结 -->
+<h2>📊 综合总结</h2>
+<p class="prose" th:text="${summary}">—</p>
+
+<!-- 信号分布汇总（DSA 信号行移植：买/观/卖计数） -->
+<h2>🎯 信号分布</h2>
+<div class="signal-row">
+    <span class="chip buy">🟢 买入：<span th:text="${signalBuy}">0</span></span>
+    <span class="chip watch">🟡 观望：<span th:text="${signalWatch}">0</span></span>
+    <span class="chip sell">🔴 卖出：<span th:text="${signalSell}">0</span></span>
+</div>
+
+<!-- dashboard 四段（DSA Dashboard 移植：intelligence/core_conclusion/battle_plan/data_perspective） -->
+<h2>📰 情报面</h2>
+<p class="prose" th:text="${intelligence}">—</p>
+
+<h2>📌 核心结论</h2>
+<p class="prose" th:text="${coreConclusion}">—</p>
+
+<h2>🗺️ 作战计划</h2>
+<p class="prose" th:text="${battlePlan}">—</p>
+
+<h2>📈 数据视角</h2>
+<p class="prose" th:text="${dataPerspective}">—</p>
+
+<!-- 逐专家段（DSA 逐标的段的信息结构移植；编排挂载缺失时整段不出现） -->
+<th:block th:if="${experts != null && !experts.isEmpty()}">
+    <h2>🧑‍💼 专家意见</h2>
+    <div class="expert" th:each="e : ${experts}">
+        <div class="head">
+            <span class="id" th:text="${e['id']}">expert</span>
+            <span class="title" th:text="${e['title']}">标题</span>
+            <span class="badge degraded" th:if="${e['degraded']}">视角降级</span>
+            <span class="badge ok"
+                  th:text="|置信度 ${e['confidence']} · 覆盖率 ${e['coverage']}|">置信度 — · 覆盖率 —</span>
+        </div>
+        <p class="prose" th:text="${e['viewpoint']}">—</p>
+        <th:block th:if="${e['risks'] != null && !e['risks'].isEmpty()}">
+            <div class="label" style="color:#8b93a3;font-size:12px;">风险提示：</div>
+            <div class="risk-item" th:each="r : ${e['risks']}" th:text="${r}">—</div>
+        </th:block>
+    </div>
+</th:block>
+
+<!-- 数据来源披露尾注（DSA 尾注移植 + §10.7 如实披露） -->
+<div class="footer">
+    <div>数据来源披露：本报告由四专家多模型编排生成，仅引用给定数据面（行情/新闻/策略信号），缺失处如实标注。</div>
+    <div>
+        <span>分析模型：</span><span th:text="${modelText}">—</span>
+        <span> · 生成时间：</span><span th:text="${generatedAtText}">—</span>
+    </div>
+    <div>本报告由 AI 生成，仅供参考，不构成投资建议。</div>
+</div>
+</body>
+</html>

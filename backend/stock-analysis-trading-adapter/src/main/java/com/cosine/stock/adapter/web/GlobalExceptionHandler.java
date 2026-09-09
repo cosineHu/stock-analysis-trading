@@ -6,6 +6,7 @@ import com.cosine.stock.client.exception.AuthErrors;
 import com.cosine.stock.client.exception.BacktestErrors;
 import com.cosine.stock.client.exception.MiningErrors;
 import com.cosine.stock.client.exception.MonitorErrors;
+import com.cosine.stock.client.exception.ReportErrors;
 import com.cosine.stock.client.exception.WatchlistErrors;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -31,10 +32,12 @@ public class GlobalExceptionHandler {
 
     /** 路径定位资源不存在（票 M3-01：TSP watchlist KeyError → HTTPException 404；
      *  票 M3-04：alerts 按 ts 删除未命中（TSP HTTPException 404「记录不存在」）；
-     *  票 M4.5-04：挖掘 run 不存在/非当前用户——隔离谓词同 404 不泄露存在性）。 */
+     *  票 M4.5-04：挖掘 run 不存在/非当前用户——隔离谓词同 404 不泄露存在性；
+     *  票 M5-03：AI 日报报告不存在——系统级产物 id 定位无行 404）。 */
     private static final Set<String> NOT_FOUND_ERROR_CODES =
             Set.of(WatchlistErrors.SYMBOL_NOT_FOUND, WatchlistErrors.GROUP_NOT_FOUND,
-                    AlertErrors.ALERT_NOT_FOUND, MiningErrors.RUN_NOT_FOUND);
+                    AlertErrors.ALERT_NOT_FOUND, MiningErrors.RUN_NOT_FOUND,
+                    ReportErrors.REPORT_NOT_FOUND);
 
     /** 冲突（票 M3-08：批次托管规则改删——TSP monitor_rules.py HTTPException 409
      *  「该规则由持仓提醒页托管」同语义映射，与既有 401/404 集合同风格；

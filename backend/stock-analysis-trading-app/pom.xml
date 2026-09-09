@@ -39,6 +39,13 @@
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-openai-spring-boot-starter</artifactId>
         </dependency>
+        <!--AI 日报 Thymeleaf 渲染（票 M5-03）：版本 spring-boot-dependencies BOM 托管
+            （thymeleaf 3.1.5）；ReportRenderExe 自持 TemplateEngine（标准方言纯函数面），
+            starter 于 start 运行时的 ThymeleafAutoConfiguration 装配无消费冲突-->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-thymeleaf</artifactId>
+        </dependency>
         <!--test（版本由 spring-boot-dependencies 管理；不向下游泄漏）-->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
