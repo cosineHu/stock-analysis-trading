@@ -69,12 +69,14 @@ public class MiningSidecarLauncher {
     /**
      * 环境白名单（票01 边界测试同款清单；审查 S2 红线：宿主其余变量含密钥类
      * 一律不进 sidecar）。PYTHONUNBUFFERED 强制置 1（stdout JSONL 逐行 flush）。
+     * LC_CTYPE：JDK Linux ProcessBuilder 在 env.clear() 后仍会注入（JDK 默认
+     * locale 面，CI run#60 实证）——白名单明示而非宿主泄漏。
      */
     private static final String[] ENV_WHITELIST = {
             "PATH", "PYTHONUNBUFFERED", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC",
             "TEMP", "TMP", "APPDATA", "PYTHONPATH",
             "PROCESSOR_IDENTIFIER", "PROCESSOR_ARCHITECTURE",
-            "NUMBER_OF_PROCESSORS", "OS",
+            "NUMBER_OF_PROCESSORS", "OS", "LC_CTYPE",
     };
 
     /** worker result.status 可归一终态（六终态白名单；V20 CHECK 同集）。 */

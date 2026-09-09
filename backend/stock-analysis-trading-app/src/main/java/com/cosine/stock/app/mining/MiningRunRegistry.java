@@ -79,19 +79,16 @@ public class MiningRunRegistry {
     }
 
     /**
-     * 终态发布（幂等，首写胜）：内存态 + PG 状态迁移 + summary/artifact_paths
-     * 回写 + 终态事件（SSE 关闭面）。terminalStatus 必为六终态之一（调用方归一）。
+     * 终态发布（幂等，首写胜）：PG 状态迁移 + summary/artifact_paths 回写先于
+     * 内存发布——{@code done=true}（volatile）是可见性栅栏，读面（awaitDone 轮询/
+     * SSE 泵）见到终态时 PG 双写已同步（CI run#60 教训：先 done 后 PG 会让轮询方
+     * 读到 summaryJson=null）。terminalStatus 必为六终态之一（调用方归一）。
      */
     public synchronized void complete(MiningRun run, String terminalStatus, JsonNode summary,
                                       List<String> artifactPaths) {
         if (run.done) {
             return;
         }
-        run.terminalStatus = terminalStatus;
-        run.summary = summary;
-        run.done = true;
-        run.finishTs = System.currentTimeMillis();
-        appendEvent(run, terminalStatus, summary);
         int updated = 0;
         try {
             updated = repository.updateStatus(run.userId, run.runId, terminalStatus);
@@ -112,6 +109,11 @@ public class MiningRunRegistry {
         } catch (RuntimeException e) {
             log.error("mining run {} PG summary/artifact write failed", run.runId, e);
         }
+        run.finishTs = System.currentTimeMillis();
+        appendEvent(run, terminalStatus, summary);
+        run.terminalStatus = terminalStatus;
+        run.summary = summary;
+        run.done = true;
     }
 
     /**

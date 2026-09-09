@@ -601,8 +601,10 @@ class FactorPlatformApiFlowTest {
         assertThat(availability.at("/body/asset_type").asText()).isEqualTo("stock");
         assertThat(availability.at("/body").has("available")).isFalse();
         assertThat(availability.at("/body").has("detail")).isFalse();
+        // 票 M4.5-04 翻正：POST /runs 走 fail-closed 校验（空 body → 400 非占位 501）
         assertThat(call("POST", "/api/backtest/mining/runs", "{}")
-                .get("status").asInt()).isEqualTo(501);
+                .get("status").asInt()).isEqualTo(400);
+        // auto 初筛归票 M4.5-05，仍为未启用态
         assertThat(call("POST", "/api/backtest/mining/auto", "{}")
                 .get("status").asInt()).isEqualTo(501);
     }

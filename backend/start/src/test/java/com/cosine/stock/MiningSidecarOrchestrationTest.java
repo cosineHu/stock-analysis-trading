@@ -88,12 +88,13 @@ class MiningSidecarOrchestrationTest {
     static final String PYTHON = System.getProperty("mining.python",
             System.getenv().getOrDefault("MINING_PYTHON", "python"));
 
-    /** 票01 边界测试同款环境白名单（红线断言的参照集）。 */
+    /** 票01 边界测试同款环境白名单（红线断言的参照集；LC_CTYPE 为 JDK Linux
+     *  ProcessBuilder 注入面——env.clear() 后仍出现，CI run#60 实证）。 */
     static final Set<String> ENV_WHITELIST = Set.of(
             "PATH", "PYTHONUNBUFFERED", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC",
             "TEMP", "TMP", "APPDATA", "PYTHONPATH",
             "PROCESSOR_IDENTIFIER", "PROCESSOR_ARCHITECTURE",
-            "NUMBER_OF_PROCESSORS", "OS");
+            "NUMBER_OF_PROCESSORS", "OS", "LC_CTYPE");
 
     static final String LATEST_DATE = "2026-09-01";
 
@@ -392,14 +393,17 @@ class MiningSidecarOrchestrationTest {
                     .extracting("errCode")
                     .isEqualTo(MiningErrors.QUOTA_EXCEEDED);
 
+            // 活跃 run 先收尾（释放全局 Semaphore 槽——后续 submit 才能拿到槽执行；
+            // CI run#60 教训：active 占槽期间跨用户 run 永远 queued）
+            runs.cancel(USER_DUP, active);
+            awaitDone(active, USER_DUP, 60);
+
             // 跨用户同参不占用（per-user 去重域）
             String other = runs.submit(USER_DUP_OTHER, request("cancel"), "manual", false);
             runs.cancel(USER_DUP_OTHER, other);
             awaitDone(other, USER_DUP_OTHER, 60);
 
-            // 活跃 run 收尾后同参再提交放行（终态不占用签名面）
-            runs.cancel(USER_DUP, active);
-            awaitDone(active, USER_DUP, 60);
+            // 终态不占用签名面：同参再提交放行
             String resubmit = runs.submit(USER_DUP, request("cancel"), "manual", false);
             runs.cancel(USER_DUP, resubmit);
             awaitDone(resubmit, USER_DUP, 60);

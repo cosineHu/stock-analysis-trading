@@ -298,7 +298,8 @@ public class MiningTspController {
         out.put("run_id", run.runId());
         out.put("signature", run.signature());
         out.put("status", run.status());
-        out.put("request", parse(run.requestJson()));
+        // Jackson3（SB4 默认）序列化 Jackson2 JsonNode 会产出空对象——统一转 Map
+        out.put("request", objectValue(parse(run.requestJson())));
         out.put("source", run.source());
         out.put("created_at", iso(run.createdAt()));
         out.put("updated_at", iso(run.done() ? run.finishTimestamp() : run.createdAt()));
@@ -319,7 +320,7 @@ public class MiningTspController {
         out.put("run_id", row.runId());
         out.put("signature", row.signature());
         out.put("status", row.status());
-        out.put("request", parse(row.requestJson()));
+        out.put("request", objectValue(parse(row.requestJson())));
         out.put("source", row.source());
         out.put("created_at", iso(row.createdAt()));
         out.put("updated_at", iso(row.updatedAt()));
