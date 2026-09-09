@@ -24,3 +24,17 @@ Date: 2026-09-08
 - sidecar 边界处存在面板/矩阵序列化成本；跨边界的组件选择需把该成本计入（主干组件不为此改道）。
 - port-trace 税只在 Java 主干轨支付；sidecar 轨的上游跟随成本 = checkpoint 升级时重跑冒烟。
 - 若 M4.5 mining sidecar 验证成功，后续 Python 原生面（VT/DSA 相关能力）优先评估 sidecar 而非移植。
+
+## 传输形态演进判据（2026-09-09 增补）
+
+「每任务 spawn」是低频长任务（分钟级，如 mining）的正确形态；高频短调用按以下判据演进，均不改变 JSONL 协议与安全边界：
+
+- **高频短调用的 Python 需求**（同一函数单日调用 >1k 次，或响应要求 <100ms）→ 升级**常驻 warm worker 池**变体（常驻进程 import 一次 + JIT 预热，单次调用 ≈ IPC 往返 0.1–5ms，vs spawn 的 ~3s import 税 + 300–600MB 冷内存）；Launcher 协议层（JSONL 编解码/取消/超时）与进程层解耦，池化只换进程层。
+- **进入盘中热路径的数值算子**（tick/轮询级求值）→ 不走 Python，**下沉 Java 主干轨**移植（golden 对拍纪律照旧）。
+- 大数据量交换 → Arrow IPC/Flight（polars 原生 Arrow）配合池化。
+
+## 附录：传输库调研——JPyxie 不采用（2026-09-09）
+
+评估 [maksymuimanov/jpyxie](https://github.com/maksymuimanov/jpyxie)（= w4t3rcs/spring-boot-python-executor fork；8 stars / v1.0.0 / MIT / 要求 Spring Boot 3.5.3+）：Java 执行 Python **代码字符串片段**的门面（SpEL 变量注入 → local 子进程 / REST 容器 / gRPC 容器三通道 → `o4java{result}` 标量提取），附 AOP 注解、四级 SHA-256 结果缓存、RestrictedPython 沙箱包装。
+
+**不采用的裁决**（非显而易见，记录防重提）：① 执行模型是「源码字符串→标量」，无流式进度/取消/RSS 遥测/大产物通道——mining 长任务与本仓 ADR-0007 的原码直跑（DATA_DIR 文件面 + 模块级函数）均不适配；② 高频场景下每次传源码重编译，无已预热模块的函数调用优势；③ 锁定 Spring Boot 3.5.x，本项目 SB 4.1 兼容风险由 8-star 社区项目承担不合理。**可借鉴两项**（记入未来「用户自定义 Python 执行面」ADR 候选清单）：RestrictedPython 受限执行包装（沙箱双保险候选）、结果缓存四级 SHA-256 键设计。
