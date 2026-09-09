@@ -28,7 +28,21 @@ jobs:
 
       - name: Build & test (six modules)
         working-directory: backend
-        run: ./mvnw -B test
+        timeout-minutes: 40
+        env:
+          MAVEN_OPTS: "-Xmx1536m -XX:+ExitOnOutOfMemoryError"
+        run: ./mvnw -B -e -DargLine="-Xmx2g -XX:+ExitOnOutOfMemoryError" test
+
+      - name: Upload surefire/diagnostic reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: |
+            backend/**/target/surefire-reports/**
+            backend/**/*.dumpstream
+            backend/**/hs_err_pid*.log
+          if-no-files-found: ignore
 
   frontend-contract:
     name: Vendored frontend tsc probe
