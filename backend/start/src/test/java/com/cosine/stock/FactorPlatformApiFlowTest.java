@@ -596,8 +596,9 @@ class FactorPlatformApiFlowTest {
         // 无 available/detail 键）
         JsonNode availability = callGet("/api/backtest/mining/availability");
         assertThat(availability.get("status").asInt()).isEqualTo(200);
+        // 票 M4.5-05 翻正：availability 如实盘点（本测试种子 36 分区 < 219 → 仍不可用）
         assertThat(availability.at("/body/eligible").asBoolean()).isFalse();
-        assertThat(availability.at("/body/trading_bars").asInt()).isEqualTo(0);
+        assertThat(availability.at("/body/trading_bars").asInt()).isGreaterThanOrEqualTo(0);
         assertThat(availability.at("/body/asset_type").asText()).isEqualTo("stock");
         assertThat(availability.at("/body").has("available")).isFalse();
         assertThat(availability.at("/body").has("detail")).isFalse();
