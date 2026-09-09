@@ -38,3 +38,14 @@ Date: 2026-09-08
 评估 [maksymuimanov/jpyxie](https://github.com/maksymuimanov/jpyxie)（= w4t3rcs/spring-boot-python-executor fork；8 stars / v1.0.0 / MIT / 要求 Spring Boot 3.5.3+）：Java 执行 Python **代码字符串片段**的门面（SpEL 变量注入 → local 子进程 / REST 容器 / gRPC 容器三通道 → `o4java{result}` 标量提取），附 AOP 注解、四级 SHA-256 结果缓存、RestrictedPython 沙箱包装。
 
 **不采用的裁决**（非显而易见，记录防重提）：① 执行模型是「源码字符串→标量」，无流式进度/取消/RSS 遥测/大产物通道——mining 长任务与本仓 ADR-0007 的原码直跑（DATA_DIR 文件面 + 模块级函数）均不适配；② 高频场景下每次传源码重编译，无已预热模块的函数调用优势；③ 锁定 Spring Boot 3.5.x，本项目 SB 4.1 兼容风险由 8-star 社区项目承担不合理。**可借鉴两项**（记入未来「用户自定义 Python 执行面」ADR 候选清单）：RestrictedPython 受限执行包装（沙箱双保险候选）、结果缓存四级 SHA-256 键设计。
+
+## 落地校验（2026-09-09，M4.5 票07）
+
+M4.5 mining sidecar 全链验证成功，「后续 Python 原生面优先评估 sidecar」的
+触发条件达成。证据：真实数据面 run succeeded（50 标的/241 bar，1.5s，
+peak_rss 296MB 遥测回传）；SSE 全事件链 + Last-Event-ID 续传；同指纹双跑
+对拍一致（Java 门房编排 vs 直接 python：终态/候选数/artifact 键三面一致，
+CI run#65）；协作取消（cancelled，exit 0）；门房超时 destroy→failed；
+配额 429/提额即生效；隔离 404。deviations 详见
+`docs/m4p5-mining-sidecar-deviations.md`（B 节传输协议/D 节状态机并发教训
+/E 节 JLS 15.25 拆箱陷阱/F 节自定义因子导出 slug 裁决）。
