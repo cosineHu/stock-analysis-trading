@@ -85,3 +85,28 @@ jobs:
         if: steps.changed.outputs.changed == 'true'
         working-directory: external/tick-stock-panel/frontend
         run: npx tsc --noEmit
+
+  mobile-tsc:
+    name: Mobile tsc probe
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: frontend/mobile/pnpm-lock.yaml
+
+      - name: Install deps
+        working-directory: frontend/mobile
+        run: pnpm install --frozen-lockfile
+
+      - name: tsc probe
+        working-directory: frontend/mobile
+        run: node node_modules/typescript/bin/tsc -b --force
