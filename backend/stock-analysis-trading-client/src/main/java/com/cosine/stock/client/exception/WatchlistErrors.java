@@ -8,7 +8,7 @@ import com.alibaba.cola.exception.BizException;
  *
  * <p>TSP KeyError（标的/分组不存在于<b>路径定位</b>操作）→ 404 语义由
  * {@link #SYMBOL_NOT_FOUND}/{@link #GROUP_NOT_FOUND} 承载
- * （GlobalExceptionHandler 按码映射）；其余校验类一律 400（TSP ValueError）。
+ * （状态归属见 {@link ErrorHttpStatus} 注册表）；其余校验类一律 400（TSP ValueError）。
  */
 public final class WatchlistErrors {
 

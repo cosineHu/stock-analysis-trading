@@ -3,7 +3,7 @@ package com.cosine.stock.client.exception;
 /**
  * mining 挖掘域错误码（票 M4.5-03；与 {@link BacktestErrors} 同风格）。
  *
- * <p>HTTP 映射（GlobalExceptionHandler）：PARAM/DATA/SIGNATURE/STATE 类 → 400
+ * <p>HTTP 映射（状态归属见 {@link ErrorHttpStatus} 注册表）：PARAM/DATA/SIGNATURE/STATE 类 → 400
  * （缺省分支）；QUOTA_EXCEEDED → <b>429</b>（per-user 日配额/并发上限触达，
  * detail 约定——TSP FastAPI HTTPException 形状 {detail}）；RUN_NOT_FOUND →
  * <b>404</b>（授权谓词：跨用户/不存在 run 同 404，不泄露存在性，票04 承载）。

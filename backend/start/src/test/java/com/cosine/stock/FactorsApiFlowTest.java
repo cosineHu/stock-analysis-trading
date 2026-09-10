@@ -4,6 +4,7 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
@@ -23,14 +24,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -94,7 +90,7 @@ class FactorsApiFlowTest {
     @BeforeAll
     void seedAndLogin() throws Exception {
         seedEnriched();
-        bob = loginClient("fctrbob");
+        bob = Api.loginClient(port, "fctrbob");
     }
 
     static List<LocalDate> tradingDays() {
@@ -135,41 +131,13 @@ class FactorsApiFlowTest {
         }
     }
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = client();
-        JsonNode reg = call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed: reg=" + reg.get("status").asInt()
-                    + ", login=" + login.get("status").asInt());
-        }
-        return client;
-    }
-
-    HttpClient client() {
-        return HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-    }
-
+    /** HTTP 面收拢 testsupport.Api（票 M6-01）；bob 绑定糖衣保留本域可读性。 */
     JsonNode callGet(HttpClient client, String path) throws Exception {
-        HttpResponse<String> raw = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + path)).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
-        return wrap(raw);
+        return Api.call(port, client, "GET", path);
     }
 
     JsonNode callPost(HttpClient client, String path, String jsonBody) throws Exception {
-        HttpResponse<String> raw = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + path))
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "" : jsonBody))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-        return wrap(raw);
+        return Api.call(port, client, "POST", path, jsonBody);
     }
 
     JsonNode callGet(String path) throws Exception {
@@ -178,15 +146,6 @@ class FactorsApiFlowTest {
 
     JsonNode callPost(String path, String jsonBody) throws Exception {
         return callPost(bob, path, jsonBody);
-    }
-
-    private static JsonNode wrap(HttpResponse<String> raw) throws java.io.IOException {
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        return "POST".equals(method) ? callPost(client, path, jsonBody) : callGet(client, path);
     }
 
     JsonNode item(JsonNode factorsBody, String id) {
@@ -203,10 +162,10 @@ class FactorsApiFlowTest {
     @Test
     @Order(1)
     void unauthenticatedRejected() throws Exception {
-        assertThat(callGet(client(), "/api/factors").get("status").asInt()).isEqualTo(401);
-        assertThat(callPost(client(), "/api/factors/validate", "{\"formula\":\"close\"}")
+        assertThat(callGet(Api.newClient(), "/api/factors").get("status").asInt()).isEqualTo(401);
+        assertThat(callPost(Api.newClient(), "/api/factors/validate", "{\"formula\":\"close\"}")
                 .get("status").asInt()).isEqualTo(401);
-        assertThat(callPost(client(), "/api/factors/trial", "{\"formula\":\"close\"}")
+        assertThat(callPost(Api.newClient(), "/api/factors/trial", "{\"formula\":\"close\"}")
                 .get("status").asInt()).isEqualTo(401);
     }
 

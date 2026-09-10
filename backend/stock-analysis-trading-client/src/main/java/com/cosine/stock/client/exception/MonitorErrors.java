@@ -7,7 +7,7 @@ import com.alibaba.cola.exception.BizException;
  * monitor 监控规则域错误码（票 M3-03；与 {@link WatchlistErrors} 同风格）。
  *
  * <p>TSP monitor_rules.validate() 的 ValueError 与 API 层 HTTPException(400)
- * 一律映射 400（GlobalExceptionHandler 缺省分支，无需按码登记）；
+ * 一律映射 400（{@link ErrorHttpStatus} 缺省分支，无需按码登记）；
  * 「路径定位规则不存在」本票契约定为 <b>400</b>（api-contract §2.7
  * DELETE 未知 id → 400，偏离 TSP 404，工单明示）。
  */

@@ -4,6 +4,7 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
@@ -23,14 +24,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -102,8 +98,8 @@ class FactorPlatformApiFlowTest {
     @BeforeAll
     void seedAndLogin() throws Exception {
         seedEnriched();
-        bob = loginClient("fplatbob");
-        alice = loginClient("fplatalice");
+        bob = Api.loginClient(port, "fplatbob");
+        alice = Api.loginClient(port, "fplatalice");
     }
 
     static List<LocalDate> tradingDays(LocalDate first, int count) {
@@ -144,44 +140,6 @@ class FactorPlatformApiFlowTest {
         }
     }
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = client();
-        call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed: " + login);
-        }
-        return client;
-    }
-
-    HttpClient client() {
-        return HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json");
-        b = switch (method) {
-            case "POST" -> b.POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "" : jsonBody));
-            case "DELETE" -> b.DELETE();
-            case "PATCH" -> b.method("PATCH", HttpRequest.BodyPublishers
-                    .ofString(jsonBody == null ? "" : jsonBody));
-            default -> b.GET();
-        };
-        HttpResponse<String> raw = client.send(b.build(), HttpResponse.BodyHandlers.ofString());
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    JsonNode call(String method, String path, String jsonBody) throws Exception {
-        return call(bob, method, path, jsonBody);
-    }
-
     /** 目录中按用户面 id 后缀定位自定义因子条目（运行期 id = u{userId}_ 前缀）。 */
     JsonNode customCatalogItem(String factorId) throws Exception {
         JsonNode resp = callGet("/api/factors");
@@ -195,7 +153,7 @@ class FactorPlatformApiFlowTest {
     }
 
     JsonNode callGet(String path) throws Exception {
-        return call("GET", path, null);
+        return Api.call(port, bob, "GET", path);
     }
 
     // ------------------------------------------------------------------ 票06
@@ -203,12 +161,12 @@ class FactorPlatformApiFlowTest {
     @Test
     @Order(1)
     void unauthenticatedRejected() throws Exception {
-        assertThat(call(client(), "GET", "/api/factors", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(client(), "POST", "/api/backtest/factor/run",
+        assertThat(Api.call(port, Api.newClient(), "GET", "/api/factors", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, Api.newClient(), "POST", "/api/backtest/factor/run",
                 "{\"factor_name\":\"momentum_20d\"}").get("status").asInt()).isEqualTo(401);
-        assertThat(call(client(), "GET", "/api/backtest/candidates", null)
+        assertThat(Api.call(port, Api.newClient(), "GET", "/api/backtest/candidates", null)
                 .get("status").asInt()).isEqualTo(401);
-        assertThat(call(client(), "GET", "/api/backtest/mining/runs", null)
+        assertThat(Api.call(port, Api.newClient(), "GET", "/api/backtest/mining/runs", null)
                 .get("status").asInt()).isEqualTo(401);
     }
 
@@ -216,7 +174,7 @@ class FactorPlatformApiFlowTest {
     @Order(2)
     void customFactorCreateAndCatalogMerge() throws Exception {
         // 创建（显式 id + 合法公式）
-        JsonNode resp = call("POST", "/api/factors/custom", """
+        JsonNode resp = Api.call(port, bob, "POST", "/api/factors/custom", """
                 {"id":"uf_momx","label":"我的动量","group":"自定义",
                  "formula":"close / ts_delay(close, 5) - 1","direction":"high"}
                 """);
@@ -233,18 +191,18 @@ class FactorPlatformApiFlowTest {
         assertThat(item.path("formula").asText()).isEqualTo("close / ts_delay(close, 5) - 1");
 
         // 坏公式 400（结构化错误）
-        JsonNode bad = call("POST", "/api/factors/custom",
+        JsonNode bad = Api.call(port, bob, "POST", "/api/factors/custom",
                 "{\"id\":\"uf_bad1\",\"label\":\"坏\",\"formula\":\"clos + 1\"}");
         assertThat(bad.get("status").asInt()).isEqualTo(400);
         assertThat(bad.at("/body/detail").asText()).contains("E001");
 
         // id 模式 fail-closed
-        JsonNode badId = call("POST", "/api/factors/custom",
+        JsonNode badId = Api.call(port, bob, "POST", "/api/factors/custom",
                 "{\"id\":\"wrong_prefix\",\"label\":\"坏\",\"formula\":\"close\"}");
         assertThat(badId.get("status").asInt()).isEqualTo(400);
 
         // 重复保存 = 版本提升覆盖
-        JsonNode again = call("POST", "/api/factors/custom", """
+        JsonNode again = Api.call(port, bob, "POST", "/api/factors/custom", """
                 {"id":"uf_momx","label":"我的动量","formula":"rank(close)"}
                 """);
         assertThat(again.at("/body/version").asInt()).isEqualTo(2);
@@ -253,17 +211,17 @@ class FactorPlatformApiFlowTest {
     @Test
     @Order(3)
     void compositeCreateAndValidation() throws Exception {
-        JsonNode ok = call("POST", "/api/factors/composite", """
+        JsonNode ok = Api.call(port, bob, "POST", "/api/factors/composite", """
                 {"id":"cf_mix","label":"混合","members":{"momentum_5d":1.5,"uf_momx":-1}}
                 """);
         assertThat(ok.get("status").asInt()).isEqualTo(200);
         assertThat(ok.at("/body/id").asText()).isEqualTo("cf_mix");
 
-        JsonNode oneMember = call("POST", "/api/factors/composite",
+        JsonNode oneMember = Api.call(port, bob, "POST", "/api/factors/composite",
                 "{\"id\":\"cf_one\",\"label\":\"单\",\"members\":{\"momentum_5d\":1.0}}");
         assertThat(oneMember.get("status").asInt()).isEqualTo(400);
 
-        JsonNode zeroWeight = call("POST", "/api/factors/composite", """
+        JsonNode zeroWeight = Api.call(port, bob, "POST", "/api/factors/composite", """
                 {"id":"cf_zero","label":"零","members":{"momentum_5d":0.0,"rsi_14":1.0}}
                 """);
         assertThat(zeroWeight.get("status").asInt()).isEqualTo(400);
@@ -278,35 +236,35 @@ class FactorPlatformApiFlowTest {
     @Order(4)
     void lifecycleTransitionsAndEdit() throws Exception {
         // 合法：draft→active
-        assertThat(call("POST", "/api/factors/custom/uf_momx/status",
+        assertThat(Api.call(port, bob, "POST", "/api/factors/custom/uf_momx/status",
                 "{\"status\":\"active\"}").get("status").asInt()).isEqualTo(200);
         // 非法：draft 直达 watch 拒止；矩阵外回迁拒止
-        assertThat(call("POST", "/api/factors/custom/cf_mix/status", "{\"status\":\"active\"}")
+        assertThat(Api.call(port, bob, "POST", "/api/factors/custom/cf_mix/status", "{\"status\":\"active\"}")
                 .get("status").asInt()).isEqualTo(200);
-        assertThat(call("POST", "/api/factors/custom/cf_mix/status", "{\"status\":\"draft\"}")
+        assertThat(Api.call(port, bob, "POST", "/api/factors/custom/cf_mix/status", "{\"status\":\"draft\"}")
                 .get("status").asInt()).isEqualTo(400);
-        assertThat(call("POST", "/api/factors/custom/uf_momx/status", "{\"status\":\"retired\"}")
+        assertThat(Api.call(port, bob, "POST", "/api/factors/custom/uf_momx/status", "{\"status\":\"retired\"}")
                 .get("status").asInt()).isEqualTo(200);
-        assertThat(call("POST", "/api/factors/custom/uf_momx/status", "{\"status\":\"active\"}")
+        assertThat(Api.call(port, bob, "POST", "/api/factors/custom/uf_momx/status", "{\"status\":\"active\"}")
                 .get("status").asInt()).isEqualTo(400);
         // 未知 id 404
-        assertThat(call("POST", "/api/factors/custom/uf_ghost/status", "{\"status\":\"active\"}")
+        assertThat(Api.call(port, bob, "POST", "/api/factors/custom/uf_ghost/status", "{\"status\":\"active\"}")
                 .get("status").asInt()).isEqualTo(404);
 
         // active 状态联动 stability=stable
-        JsonNode again = call("POST", "/api/factors/custom", """
+        JsonNode again = Api.call(port, bob, "POST", "/api/factors/custom", """
                 {"id":"uf_momx","label":"我的动量2","formula":"rank(close)"}
                 """);
         assertThat(again.at("/body/version").asInt()).isEqualTo(3);
         // 编辑：公式变更 → 版本提升 + 状态回 draft
-        JsonNode updated = call("POST", "/api/factors/custom/uf_momx/update",
+        JsonNode updated = Api.call(port, bob, "POST", "/api/factors/custom/uf_momx/update",
                 "{\"label\":\"我的动量3\",\"formula\":\"rank(-close)\"}");
         assertThat(updated.get("status").asInt()).isEqualTo(200);
         assertThat(updated.at("/body/version").asInt()).isEqualTo(4);
         assertThat(updated.at("/body/status").asText()).isEqualTo("draft");
 
         // 分组变更
-        JsonNode group = call("POST", "/api/factors/custom/uf_momx/group",
+        JsonNode group = Api.call(port, bob, "POST", "/api/factors/custom/uf_momx/group",
                 "{\"group\":\"我的组\"}");
         assertThat(group.get("status").asInt()).isEqualTo(200);
         assertThat(group.at("/body/group").asText()).isEqualTo("我的组");
@@ -318,19 +276,19 @@ class FactorPlatformApiFlowTest {
     @Order(5)
     void deleteReferenceCheckAndForce() throws Exception {
         // cf_mix 引用 uf_momx → 拒删 409 + 引用清单
-        JsonNode refused = call("DELETE", "/api/factors/custom/uf_momx", null);
+        JsonNode refused = Api.call(port, bob, "DELETE", "/api/factors/custom/uf_momx", null);
         assertThat(refused.get("status").asInt()).isEqualTo(409);
         assertThat(refused.at("/body/detail/message").asText()).contains("引用");
         // force 可越
-        JsonNode forced = call("DELETE", "/api/factors/custom/uf_momx?force=true", null);
+        JsonNode forced = Api.call(port, bob, "DELETE", "/api/factors/custom/uf_momx?force=true", null);
         assertThat(forced.get("status").asInt()).isEqualTo(200);
         assertThat(forced.at("/body/removed_references").size()).isGreaterThanOrEqualTo(1);
         assertThat(customCatalogItem("uf_momx")).isNull();
         // 再删 404
-        assertThat(call("DELETE", "/api/factors/custom/uf_momx", null)
+        assertThat(Api.call(port, bob, "DELETE", "/api/factors/custom/uf_momx", null)
                 .get("status").asInt()).isEqualTo(404);
         // 重建供后续用例（版本延续）
-        JsonNode reborn = call("POST", "/api/factors/custom", """
+        JsonNode reborn = Api.call(port, bob, "POST", "/api/factors/custom", """
                 {"id":"uf_momx","label":"我的动量","formula":"close / ts_delay(close, 5) - 1"}
                 """);
         assertThat(reborn.get("status").asInt()).isEqualTo(200);
@@ -341,21 +299,21 @@ class FactorPlatformApiFlowTest {
     void userIdIsolation() throws Exception {
         // alice 目录不含 bob 的因子；alice 删除 bob 的因子 404
         assertThat(customCatalogItem("uf_momx")).isNotNull();
-        JsonNode resp = call(alice, "GET", "/api/factors", null);
+        JsonNode resp = Api.call(port, alice, "GET", "/api/factors", null);
         for (JsonNode f : resp.at("/body/factors")) {
             assertThat(f.path("id").asText().endsWith("_uf_momx"))
                     .as("他用户自定义因子不可见").isFalse();
         }
-        assertThat(call(alice, "DELETE", "/api/factors/custom/uf_momx", null)
+        assertThat(Api.call(port, alice, "DELETE", "/api/factors/custom/uf_momx", null)
                 .get("status").asInt()).isEqualTo(404);
-        assertThat(call(alice, "POST", "/api/factors/custom/uf_momx/status",
+        assertThat(Api.call(port, alice, "POST", "/api/factors/custom/uf_momx/status",
                 "{\"status\":\"active\"}").get("status").asInt()).isEqualTo(404);
 
         // ── 跨用户求值拒止（属主校验）：alice 建因子，bob run/batch/validate/trial 引用 → 400
-        assertThat(call(alice, "POST", "/api/factors/custom", """
+        assertThat(Api.call(port, alice, "POST", "/api/factors/custom", """
                 {"id":"uf_alices","label":"Alice 动量","formula":"close / ts_delay(close, 5) - 1"}
                 """).get("status").asInt()).isEqualTo(200);
-        JsonNode aliceColumns = call(alice, "GET", "/api/backtest/factor/columns", null);
+        JsonNode aliceColumns = Api.call(port, alice, "GET", "/api/backtest/factor/columns", null);
         String alicesId = null;
         for (JsonNode c : aliceColumns.at("/body/columns")) {
             if (c.path("id").asText().endsWith("_uf_alices")) {
@@ -368,23 +326,23 @@ class FactorPlatformApiFlowTest {
                     .as("bob 列目录不含 alice 因子").isFalse();
         }
         // run：未知与越权同话术「不支持的因子」（不泄露存在性）
-        JsonNode runRejected = call("POST", "/api/backtest/factor/run",
+        JsonNode runRejected = Api.call(port, bob, "POST", "/api/backtest/factor/run",
                 "{\"factor_name\":\"" + alicesId + "\"}");
         assertThat(runRejected.get("status").asInt()).isEqualTo(400);
         assertThat(runRejected.at("/body/detail").asText()).contains("不支持的因子");
         // batch：detail 只拼非法清单
-        JsonNode batchRejected = call("POST", "/api/backtest/factor/batch",
+        JsonNode batchRejected = Api.call(port, bob, "POST", "/api/backtest/factor/batch",
                 "{\"factor_names\":[\"momentum_20d\",\"" + alicesId + "\"]}");
         assertThat(batchRejected.get("status").asInt()).isEqualTo(400);
         assertThat(batchRejected.at("/body/detail").asText())
                 .contains("不支持的因子").contains(alicesId);
         // validate：他用户前缀引用编译可过但属主校验拒止
-        JsonNode validateRejected = call("POST", "/api/factors/validate",
+        JsonNode validateRejected = Api.call(port, bob, "POST", "/api/factors/validate",
                 "{\"formula\":\"rank(" + alicesId + ")\"}");
         assertThat(validateRejected.get("status").asInt()).isEqualTo(400);
         assertThat(validateRejected.at("/body/detail").asText()).contains("不支持的因子");
         // trial：同面 400
-        JsonNode trialRejected = call("POST", "/api/factors/trial",
+        JsonNode trialRejected = Api.call(port, bob, "POST", "/api/factors/trial",
                 "{\"formula\":\"rank(" + alicesId + ")\"}");
         assertThat(trialRejected.get("status").asInt()).isEqualTo(400);
         assertThat(trialRejected.at("/body/detail").asText()).contains("不支持的因子");
@@ -413,7 +371,7 @@ class FactorPlatformApiFlowTest {
         assertThat(hasBuiltin).isTrue();
         assertThat(hasCustom).as("本用户自定义列出目录").isTrue();
         // alice 不见 bob 的自定义列
-        JsonNode aliceResp = call(alice, "GET", "/api/backtest/factor/columns", null);
+        JsonNode aliceResp = Api.call(port, alice, "GET", "/api/backtest/factor/columns", null);
         for (JsonNode c : aliceResp.at("/body/columns")) {
             assertThat(c.path("id").asText().endsWith("_uf_momx")).isFalse();
         }
@@ -422,7 +380,7 @@ class FactorPlatformApiFlowTest {
     @Test
     @Order(8)
     void factorRunComputesIcAndLayering() throws Exception {
-        JsonNode resp = call("POST", "/api/backtest/factor/run", """
+        JsonNode resp = Api.call(port, bob, "POST", "/api/backtest/factor/run", """
                 {"factor_name":"momentum_20d","rebalance":"daily","start":"%s","end":"%s"}
                 """.formatted(DAYS.get(20), LAST));
         assertThat(resp.get("status").asInt()).isEqualTo(200);
@@ -453,7 +411,7 @@ class FactorPlatformApiFlowTest {
                 customId = c.path("id").asText();
             }
         }
-        JsonNode customRun = call("POST", "/api/backtest/factor/run",
+        JsonNode customRun = Api.call(port, bob, "POST", "/api/backtest/factor/run",
                 "{\"factor_name\":\"" + customId + "\",\"rebalance\":\"daily\",\"start\":\""
                         + DAYS.get(6) + "\",\"end\":\"" + LAST + "\"}");
         assertThat(customRun.get("status").asInt()).isEqualTo(200);
@@ -465,17 +423,17 @@ class FactorPlatformApiFlowTest {
     @Order(9)
     void factorRunWarmupAndParamGuards() throws Exception {
         // 预热不足（36 日 < momentum_120d 窗口）：前 N 日不出值不补零 → error 面（200 + error）
-        JsonNode warmup = call("POST", "/api/backtest/factor/run",
+        JsonNode warmup = Api.call(port, bob, "POST", "/api/backtest/factor/run",
                 "{\"factor_name\":\"momentum_120d\"}");
         assertThat(warmup.get("status").asInt()).isEqualTo(200);
         assertThat(warmup.at("/body/error").asText()).contains("过滤后无有效数据");
 
-        assertThat(call("POST", "/api/backtest/factor/run", "{\"factor_name\":\"nope\"}")
+        assertThat(Api.call(port, bob, "POST", "/api/backtest/factor/run", "{\"factor_name\":\"nope\"}")
                 .get("status").asInt()).isEqualTo(400);
-        assertThat(call("POST", "/api/backtest/factor/run",
+        assertThat(Api.call(port, bob, "POST", "/api/backtest/factor/run",
                 "{\"factor_name\":\"momentum_20d\",\"n_groups\":11}")
                 .get("status").asInt()).isEqualTo(400);
-        assertThat(call("POST", "/api/backtest/factor/run",
+        assertThat(Api.call(port, bob, "POST", "/api/backtest/factor/run",
                 "{\"factor_name\":\"momentum_20d\",\"rebalance\":\"yearly\"}")
                 .get("status").asInt()).isEqualTo(400);
     }
@@ -483,7 +441,7 @@ class FactorPlatformApiFlowTest {
     @Test
     @Order(10)
     void factorBatchMetricsV2() throws Exception {
-        JsonNode resp = call("POST", "/api/backtest/factor/batch", """
+        JsonNode resp = Api.call(port, bob, "POST", "/api/backtest/factor/batch", """
                 {"factor_names":["momentum_20d","rsi_14","momentum_20d"],"rebalance":"daily","start":"%s","end":"%s"}
                 """.formatted(DAYS.get(20), LAST));
         assertThat(resp.get("status").asInt()).isEqualTo(200);
@@ -514,7 +472,7 @@ class FactorPlatformApiFlowTest {
     @Test
     @Order(11)
     void candidatesCrud() throws Exception {
-        JsonNode created = call("POST", "/api/backtest/candidates", """
+        JsonNode created = Api.call(port, bob, "POST", "/api/backtest/candidates", """
                 {"kind":"factor","name":"候选一","source_id":"momentum_20d",
                  "config":{"factor_name":"momentum_20d","start":"2026-06-01"},
                  "metrics":{"ic_mean":0.03},"data_as_of":"2026-07-20"}
@@ -529,27 +487,27 @@ class FactorPlatformApiFlowTest {
         String id = item.path("id").asText();
 
         // 写面拒止（TSP candidates.py _validate_* 同语义）：未知键 400 不再静默剔除
-        JsonNode junkConfig = call("POST", "/api/backtest/candidates", """
+        JsonNode junkConfig = Api.call(port, bob, "POST", "/api/backtest/candidates", """
                 {"kind":"factor","name":"候选二","source_id":"rsi_14",
                  "config":{"factor_name":"rsi_14","junk":1}}
                 """);
         assertThat(junkConfig.get("status").asInt()).isEqualTo(400);
         assertThat(junkConfig.at("/body/detail").asText()).contains("候选配置包含不允许的字段");
-        JsonNode junkMetrics = call("POST", "/api/backtest/candidates", """
+        JsonNode junkMetrics = Api.call(port, bob, "POST", "/api/backtest/candidates", """
                 {"kind":"factor","name":"候选二","source_id":"rsi_14",
                  "metrics":{"ic_mean":0.03,"junk2":"x"}}
                 """);
         assertThat(junkMetrics.get("status").asInt()).isEqualTo(400);
         assertThat(junkMetrics.at("/body/detail").asText()).contains("候选指标包含不允许的字段");
         // metrics 非 dict/list 标量契约：嵌套结构 400
-        JsonNode nestedMetrics = call("POST", "/api/backtest/candidates", """
+        JsonNode nestedMetrics = Api.call(port, bob, "POST", "/api/backtest/candidates", """
                 {"kind":"factor","name":"候选二","source_id":"rsi_14",
                  "metrics":{"ic_mean":{"v":0.03}}}
                 """);
         assertThat(nestedMetrics.get("status").asInt()).isEqualTo(400);
         assertThat(nestedMetrics.at("/body/detail").asText()).contains("候选指标只允许保存标量摘要");
         // NaN/Infinity 非有限数值 → 400（jsonb 写入 500 教训；1e999 反序列化为 Infinity）
-        JsonNode nanMetrics = call("POST", "/api/backtest/candidates",
+        JsonNode nanMetrics = Api.call(port, bob, "POST", "/api/backtest/candidates",
                 "{\"kind\":\"factor\",\"name\":\"候选二\",\"source_id\":\"rsi_14\","
                         + "\"metrics\":{\"ic_mean\":1e999}}");
         assertThat(nanMetrics.get("status").asInt()).isEqualTo(400);
@@ -557,28 +515,28 @@ class FactorPlatformApiFlowTest {
 
         assertThat(callGet("/api/backtest/candidates").at("/body/items").size()).isEqualTo(1);
         // 非法 kind / 超长 name 400
-        assertThat(call("POST", "/api/backtest/candidates",
+        assertThat(Api.call(port, bob, "POST", "/api/backtest/candidates",
                 "{\"kind\":\"alpha\",\"name\":\"x\",\"source_id\":\"s\"}")
                 .get("status").asInt()).isEqualTo(400);
         // PATCH 状态
-        JsonNode patched = call("PATCH", "/api/backtest/candidates/" + id,
+        JsonNode patched = Api.call(port, bob, "PATCH", "/api/backtest/candidates/" + id,
                 "{\"status\":\"validated\"}");
         assertThat(patched.get("status").asInt()).isEqualTo(200);
         assertThat(patched.at("/body/status").asText()).isEqualTo("validated");
         assertThat(patched.at("/body/name").asText()).isEqualTo("候选一");
         // PATCH 双缺省 → 400（TSP「至少提供一个需要更新的字段」）
-        assertThat(call("PATCH", "/api/backtest/candidates/" + id, "{}")
+        assertThat(Api.call(port, bob, "PATCH", "/api/backtest/candidates/" + id, "{}")
                 .get("status").asInt()).isEqualTo(400);
         // alice 看不到 bob 的候选；删 bob 的候选 404
-        assertThat(call(alice, "GET", "/api/backtest/candidates", null)
+        assertThat(Api.call(port, alice, "GET", "/api/backtest/candidates", null)
                 .at("/body/items").size()).isEqualTo(0);
-        assertThat(call(alice, "DELETE", "/api/backtest/candidates/" + id, null)
+        assertThat(Api.call(port, alice, "DELETE", "/api/backtest/candidates/" + id, null)
                 .get("status").asInt()).isEqualTo(404);
         // 未知 PATCH/DELETE 404
-        assertThat(call("PATCH", "/api/backtest/candidates/deadbeef",
+        assertThat(Api.call(port, bob, "PATCH", "/api/backtest/candidates/deadbeef",
                 "{\"status\":\"rejected\"}").get("status").asInt()).isEqualTo(404);
         // 删除
-        assertThat(call("DELETE", "/api/backtest/candidates/" + id, null)
+        assertThat(Api.call(port, bob, "DELETE", "/api/backtest/candidates/" + id, null)
                 .at("/body/ok").asBoolean()).isTrue();
         assertThat(callGet("/api/backtest/candidates").at("/body/items").size()).isEqualTo(0);
     }
@@ -603,11 +561,11 @@ class FactorPlatformApiFlowTest {
         assertThat(availability.at("/body").has("available")).isFalse();
         assertThat(availability.at("/body").has("detail")).isFalse();
         // 票 M4.5-04 翻正：POST /runs 走 fail-closed 校验（空 body → 400 非占位 501）
-        assertThat(call("POST", "/api/backtest/mining/runs", "{}")
+        assertThat(Api.call(port, bob, "POST", "/api/backtest/mining/runs", "{}")
                 .get("status").asInt()).isEqualTo(400);
         // 票 M4.5-05 翻正：auto 走 L1 初筛链（数据面缺 → 400 fail-closed；
         // 数据面就绪 → 200 started=false）——占位 501 不再出现
-        assertThat(call("POST", "/api/backtest/mining/auto", "{}")
+        assertThat(Api.call(port, bob, "POST", "/api/backtest/mining/auto", "{}")
                 .get("status").asInt()).isIn(200, 400);
     }
 }

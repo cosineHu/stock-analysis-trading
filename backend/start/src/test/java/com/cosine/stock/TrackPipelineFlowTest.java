@@ -4,6 +4,7 @@ import com.cosine.stock.app.track.TrackPipelineListener;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -27,11 +28,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -152,8 +149,8 @@ class TrackPipelineFlowTest {
     @BeforeAll
     void seedAndLogin() throws Exception {
         seedEnriched();
-        alice = loginClient("trackalice");
-        bob = loginClient("trackbob");
+        alice = Api.loginClient(port, "trackalice");
+        bob = Api.loginClient(port, "trackbob");
         aliceId = userId("trackalice");
         bobId = userId("trackbob");
     }
@@ -314,7 +311,7 @@ class TrackPipelineFlowTest {
         long runsBefore = count("SELECT COUNT(*) FROM track_daily_runs WHERE registration_id = ?", aliceReg);
 
         // pause 走 HTTP（启停面）→ 引擎扫描面（activeForAllUsers）不再包含
-        JsonNode paused = call(alice, "POST", "/api/track/registrations/" + aliceReg + "/pause", "");
+        JsonNode paused = Api.call(port, alice, "POST", "/api/track/registrations/" + aliceReg + "/pause", "");
         assertThat(paused.at("/body/data/status").asText()).isEqualTo("PAUSED");
         assertThat(jdbc.queryForObject(
                 "SELECT status FROM track_registrations WHERE id = ?", String.class, aliceReg))
@@ -324,7 +321,7 @@ class TrackPipelineFlowTest {
         assertThat(count("SELECT COUNT(*) FROM track_daily_runs WHERE registration_id = ?", aliceReg))
                 .isEqualTo(runsBefore);   // 暂停即停跑：零新增记账
 
-        JsonNode resumed = call(alice, "POST", "/api/track/registrations/" + aliceReg + "/resume", "");
+        JsonNode resumed = Api.call(port, alice, "POST", "/api/track/registrations/" + aliceReg + "/resume", "");
         assertThat(resumed.at("/body/data/status").asText()).isEqualTo("ACTIVE");
     }
 
@@ -343,7 +340,7 @@ class TrackPipelineFlowTest {
         JsonNode bobList = get(bob, "/api/track/registrations");
         assertThat(bobList.at("/body/data").size()).isEqualTo(1);
         // 注销（DELETE）走 HTTP 且级联：bob 注销后三表无残行
-        assertThat(call(bob, "DELETE", "/api/track/registrations/" + bobReg, "").get("status").asInt())
+        assertThat(Api.call(port, bob, "DELETE", "/api/track/registrations/" + bobReg, "").get("status").asInt())
                 .isEqualTo(200);
         assertThat(count("SELECT COUNT(*) FROM track_daily_runs WHERE registration_id = ?", bobReg))
                 .isZero();
@@ -354,13 +351,13 @@ class TrackPipelineFlowTest {
     // ---------------- helpers ----------------
 
     long register(HttpClient client, String body) throws Exception {
-        JsonNode created = call(client, "POST", "/api/track/registrations", body);
+        JsonNode created = Api.call(port, client, "POST", "/api/track/registrations", body);
         assertThat(created.get("status").asInt()).isEqualTo(200);
         return created.at("/body/data/id").asLong();
     }
 
     JsonNode get(HttpClient client, String path) throws Exception {
-        return call(client, "GET", path, "");
+        return Api.call(port, client, "GET", path, "");
     }
 
     long count(String sql, Object... args) {
@@ -368,35 +365,7 @@ class TrackPipelineFlowTest {
         return result == null ? 0L : result;
     }
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(java.time.Duration.ofSeconds(10))
-                .build();
-        call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed for " + username);
-        }
-        return client;
-    }
-
     long userId(String username) {
         return userRepository.findByUsername(username).orElseThrow().getId();
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String body) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json")
-                .method(method, body == null || body.isEmpty()
-                        ? HttpRequest.BodyPublishers.noBody()
-                        : HttpRequest.BodyPublishers.ofString(body))
-                .build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        return JSON.readTree("{\"status\":" + response.statusCode() + ",\"body\":"
-                + (response.body() == null || response.body().isEmpty() ? "null" : response.body()) + "}");
     }
 }

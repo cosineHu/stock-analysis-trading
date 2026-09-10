@@ -7,10 +7,10 @@ import com.alibaba.cola.exception.BizException;
  * lots 持仓提醒域错误码（票 M3-08；与 {@link MonitorErrors} 同风格）。
  *
  * <p>TSP app/api/lots.py 的 HTTPException(400, ValueError) 一律映射 400
- * （GlobalExceptionHandler 缺省分支）；「路径定位批次不存在」本票契约定为
+ * （{@link ErrorHttpStatus} 缺省分支）；「路径定位批次不存在」本票契约定为
  * <b>400</b>（api-contract §2.7 DELETE 未知 id → 400，与票03 monitor-rules
  * 同偏离口径）；TSP monitor_rules.py 的批次托管 409 由 MONITOR-014 承担
- * （见 GlobalExceptionHandler CONFLICT 映射）。
+ * （见 {@link ErrorHttpStatus} CONFLICT 登记）。
  */
 public final class LotErrors {
 

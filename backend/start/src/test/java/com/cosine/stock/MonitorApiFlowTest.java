@@ -1,5 +1,6 @@
 package com.cosine.stock;
 
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
@@ -18,14 +19,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -100,43 +96,9 @@ class MonitorApiFlowTest {
 
     @BeforeAll
     void login() throws Exception {
-        alice = loginClient("malice");
-        bob = loginClient("mbob");
-        carol = loginClient("mcarol");
-    }
-
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-        call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed for " + username);
-        }
-        return client;
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json");
-        builder = switch (method) {
-            case "GET" -> builder.GET();
-            case "DELETE" -> builder.DELETE();
-            case "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            case "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            default -> throw new IllegalArgumentException(method);
-        };
-        HttpResponse<String> raw = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    private static String bodyOrEmpty(String jsonBody) {
-        return jsonBody == null ? "" : jsonBody;
+        alice = Api.loginClient(port, "malice");
+        bob = Api.loginClient(port, "mbob");
+        carol = Api.loginClient(port, "mcarol");
     }
 
     JsonNode ruleOf(JsonNode resp, String id) {
@@ -160,18 +122,18 @@ class MonitorApiFlowTest {
     @Order(1)
     void unauthenticatedRejected() throws Exception {
         HttpClient anon = HttpClient.newBuilder().build();
-        assertThat(call(anon, "GET", "/api/monitor-rules", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "GET", "/api/monitor-rules/options", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "POST", "/api/monitor-rules", "{\"name\":\"x\"}")
+        assertThat(Api.call(port, anon, "GET", "/api/monitor-rules", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "GET", "/api/monitor-rules/options", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "POST", "/api/monitor-rules", "{\"name\":\"x\"}")
                 .get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "DELETE", "/api/monitor-rules/some_id", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "POST", "/api/monitor-rules/seed", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "DELETE", "/api/monitor-rules/some_id", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "POST", "/api/monitor-rules/seed", null).get("status").asInt()).isEqualTo(401);
     }
 
     @Test
     @Order(2)
     void optionsShapeMinimalRealSet() throws Exception {
-        JsonNode resp = call(alice, "GET", "/api/monitor-rules/options", null);
+        JsonNode resp = Api.call(port, alice, "GET", "/api/monitor-rules/options", null);
         assertThat(resp.get("status").asInt()).isEqualTo(200);
         JsonNode body = resp.get("body");
 
@@ -232,7 +194,7 @@ class MonitorApiFlowTest {
     @Test
     @Order(3)
     void emptyListForNewUser() throws Exception {
-        JsonNode list = call(alice, "GET", "/api/monitor-rules", null);
+        JsonNode list = Api.call(port, alice, "GET", "/api/monitor-rules", null);
         assertThat(list.get("status").asInt()).isEqualTo(200);
         assertThat(list.at("/body/rules").size()).isZero();
     }
@@ -287,7 +249,7 @@ class MonitorApiFlowTest {
     @Order(4)
     void createRoundTripUpsertAndDelete() throws Exception {
         // 建带显式 id 的全字段规则：响应形状 {ok, rule}，回带 id/created_at，无 runtime_warning
-        JsonNode created = call(alice, "POST", "/api/monitor-rules", fatSignalRule("rule_rt_full"));
+        JsonNode created = Api.call(port, alice, "POST", "/api/monitor-rules", fatSignalRule("rule_rt_full"));
         assertThat(created.get("status").asInt()).isEqualTo(200);
         assertThat(created.at("/body/ok").asBoolean()).isTrue();
         JsonNode rule = created.at("/body/rule");
@@ -303,7 +265,7 @@ class MonitorApiFlowTest {
         assertThat(rule.has("notify_events")).isFalse();
 
         // GET 列表：jsonb 完整保真逐键回读（§2.7 形状）
-        JsonNode list = call(alice, "GET", "/api/monitor-rules", null);
+        JsonNode list = Api.call(port, alice, "GET", "/api/monitor-rules", null);
         JsonNode loaded = ruleOf(list, "rule_rt_full");
         assertThat(loaded).isNotNull();
         assertThat(loaded.get("name").asText()).isEqualTo("全字段往返");
@@ -334,7 +296,7 @@ class MonitorApiFlowTest {
         String createdAt = loaded.get("created_at").asText();
 
         // upsert（同 id 覆盖：vendored 编辑弹窗语义）：改名/停用/改冷却，created_at 不变
-        JsonNode updated = call(alice, "POST", "/api/monitor-rules",
+        JsonNode updated = Api.call(port, alice, "POST", "/api/monitor-rules",
                 fatSignalRule("rule_rt_full")
                         .replace("全字段往返", "改名保真消息")
                         .replace("全字段保真消息", "改名保真消息")
@@ -345,28 +307,28 @@ class MonitorApiFlowTest {
         assertThat(updated.at("/body/rule/enabled").asBoolean()).isFalse();
         assertThat(updated.at("/body/rule/created_at").asText()).isEqualTo(createdAt);
 
-        JsonNode afterUpsert = call(alice, "GET", "/api/monitor-rules", null);
+        JsonNode afterUpsert = Api.call(port, alice, "GET", "/api/monitor-rules", null);
         assertThat(idsOf(afterUpsert)).containsExactly("rule_rt_full");
 
         // 缺省 id → 服务端 uuid hex 生成（TSP ID_RE 形态）
-        JsonNode anonId = call(alice, "POST", "/api/monitor-rules", """
+        JsonNode anonId = Api.call(port, alice, "POST", "/api/monitor-rules", """
                 {"name":"服务端生成id","type":"price","scope":"symbols",
                  "symbols":["600519.SH"],"conditions":[{"field":"close","op":">","value":10}]}
                 """);
         assertThat(anonId.get("status").asInt()).isEqualTo(200);
         String generatedId = anonId.at("/body/rule/id").asText();
         assertThat(generatedId).matches("^[a-z0-9_]{1,40}$");
-        assertThat(idsOf(call(alice, "GET", "/api/monitor-rules", null)))
+        assertThat(idsOf(Api.call(port, alice, "GET", "/api/monitor-rules", null)))
                 .containsExactly(generatedId, "rule_rt_full");   // created_at 倒序
 
         // DELETE：{ok:true}；再次 DELETE 未知 id → 400 MONITOR-010
-        JsonNode deleted = call(alice, "DELETE", "/api/monitor-rules/" + generatedId, null);
+        JsonNode deleted = Api.call(port, alice, "DELETE", "/api/monitor-rules/" + generatedId, null);
         assertThat(deleted.get("status").asInt()).isEqualTo(200);
         assertThat(deleted.at("/body/ok").asBoolean()).isTrue();
-        JsonNode ghost = call(alice, "DELETE", "/api/monitor-rules/" + generatedId, null);
+        JsonNode ghost = Api.call(port, alice, "DELETE", "/api/monitor-rules/" + generatedId, null);
         assertThat(ghost.get("status").asInt()).isEqualTo(400);
         assertThat(ghost.at("/body/errCode").asText()).isEqualTo("MONITOR-010");
-        assertThat(call(alice, "DELETE", "/api/monitor-rules/BADID", null)
+        assertThat(Api.call(port, alice, "DELETE", "/api/monitor-rules/BADID", null)
                 .at("/body/errCode").asText()).isEqualTo("MONITOR-001");
     }
 
@@ -375,7 +337,7 @@ class MonitorApiFlowTest {
     @Test
     @Order(5)
     void validationFailClosedMatrix() throws Exception {
-        long before = idsOf(call(alice, "GET", "/api/monitor-rules", null)).size();
+        long before = idsOf(Api.call(port, alice, "GET", "/api/monitor-rules", null)).size();
 
         // id 非法（ID_RE）
         assertThat(post(fatSignalRule("BAD ID!")).at("/body/errCode").asText()).isEqualTo("MONITOR-001");
@@ -508,7 +470,7 @@ class MonitorApiFlowTest {
         assertThat(vdCoerced.at("/body/rule/metric").asText()).isEqualTo("volume");
         // 该用例真实落库（normalize 矫正后合法）→ 删除还原计数
         String vdCoercedId = vdCoerced.at("/body/rule/id").asText();
-        assertThat(call(alice, "DELETE", "/api/monitor-rules/" + vdCoercedId, null)
+        assertThat(Api.call(port, alice, "DELETE", "/api/monitor-rules/" + vdCoercedId, null)
                 .get("status").asInt()).isEqualTo(200);
         // volume_delta：threshold/basic_filter 非法
         assertThat(post("""
@@ -545,11 +507,11 @@ class MonitorApiFlowTest {
                 """).at("/body/errCode").asText()).isEqualTo("MONITOR-008");
 
         // 全部 400 均未落库
-        assertThat(idsOf(call(alice, "GET", "/api/monitor-rules", null)).size()).isEqualTo((int) before);
+        assertThat(idsOf(Api.call(port, alice, "GET", "/api/monitor-rules", null)).size()).isEqualTo((int) before);
     }
 
     JsonNode post(String ruleJson) throws Exception {
-        return call(alice, "POST", "/api/monitor-rules", ruleJson);
+        return Api.call(port, alice, "POST", "/api/monitor-rules", ruleJson);
     }
 
     // ------------------------------------------------------------- runtime_warning
@@ -619,7 +581,7 @@ class MonitorApiFlowTest {
                 """).get("status").asInt()).isEqualTo(400);
 
         // 读取面同文案（稳定可断言）
-        JsonNode list = call(alice, "GET", "/api/monitor-rules", null);
+        JsonNode list = Api.call(port, alice, "GET", "/api/monitor-rules", null);
         assertThat(ruleOf(list, "rule_warn_sector_scope").at("/runtime_warning").asText()).isEqualTo(SECTOR_WARNING);
         assertThat(ruleOf(list, "rule_warn_vd").has("runtime_warning")).isFalse();
         assertThat(ruleOf(list, "rule_warn_truth").at("/runtime_warning").asText()).isEqualTo(TRUTH_WARNING);
@@ -633,7 +595,7 @@ class MonitorApiFlowTest {
     @Test
     @Order(7)
     void watchlistGroupBindingLifecycleWarning() throws Exception {
-        JsonNode group = call(alice, "POST", "/api/watchlist/groups",
+        JsonNode group = Api.call(port, alice, "POST", "/api/watchlist/groups",
                 "{\"name\":\"监控分组\",\"color\":\"teal\"}");
         String groupId = group.at("/body/group/id").asText();
 
@@ -646,9 +608,9 @@ class MonitorApiFlowTest {
         assertThat(created.at("/body/rule").has("runtime_warning")).isFalse();   // 绑定有效 → 无告警
 
         // 分组删除后读取 → 动态告警（TSP 同语义文案）
-        assertThat(call(alice, "DELETE", "/api/watchlist/groups/" + groupId, null)
+        assertThat(Api.call(port, alice, "DELETE", "/api/watchlist/groups/" + groupId, null)
                 .get("status").asInt()).isEqualTo(200);
-        JsonNode list = call(alice, "GET", "/api/monitor-rules", null);
+        JsonNode list = Api.call(port, alice, "GET", "/api/monitor-rules", null);
         assertThat(ruleOf(list, "rule_group_bound").at("/runtime_warning").asText())
                 .isEqualTo(GROUP_DELETED_WARNING);
         // 保存/读取后symbols 被清空（watchlist_group 成员动态来自分组）
@@ -660,14 +622,14 @@ class MonitorApiFlowTest {
     @Test
     @Order(8)
     void seedCoversTypesAndIsIdempotent() throws Exception {
-        long before = idsOf(call(alice, "GET", "/api/monitor-rules", null)).size();
+        long before = idsOf(Api.call(port, alice, "GET", "/api/monitor-rules", null)).size();
 
-        JsonNode seed = call(alice, "POST", "/api/monitor-rules/seed", null);
+        JsonNode seed = Api.call(port, alice, "POST", "/api/monitor-rules/seed", null);
         assertThat(seed.get("status").asInt()).isEqualTo(200);
         assertThat(seed.at("/body/ok").asBoolean()).isTrue();
         assertThat(seed.at("/body/generated").asInt()).isEqualTo(SEED_COUNT);
 
-        JsonNode list = call(alice, "GET", "/api/monitor-rules", null);
+        JsonNode list = Api.call(port, alice, "GET", "/api/monitor-rules", null);
         assertThat(idsOf(list).size()).isEqualTo(before + SEED_COUNT);
         List<String> ids = idsOf(list);
         for (String id : ids) {
@@ -700,9 +662,9 @@ class MonitorApiFlowTest {
         assertThat(ruleOf(list, "demo_monitor_market_limit_up").at("/runtime_warning").asText()).isEqualTo(TRUTH_WARNING);
 
         // 幂等：重复 seed 不产生重复行（固定 demo id upsert），generated 恒为模板数
-        JsonNode again = call(alice, "POST", "/api/monitor-rules/seed", null);
+        JsonNode again = Api.call(port, alice, "POST", "/api/monitor-rules/seed", null);
         assertThat(again.at("/body/generated").asInt()).isEqualTo(SEED_COUNT);
-        assertThat(idsOf(call(alice, "GET", "/api/monitor-rules", null)).size()).isEqualTo(before + SEED_COUNT);
+        assertThat(idsOf(Api.call(port, alice, "GET", "/api/monitor-rules", null)).size()).isEqualTo(before + SEED_COUNT);
     }
 
     // ------------------------------------------------------------- 用户隔离
@@ -711,30 +673,30 @@ class MonitorApiFlowTest {
     @Order(9)
     void perUserDataIsolation() throws Exception {
         // B 看不到 A 的规则
-        assertThat(call(bob, "GET", "/api/monitor-rules", null).at("/body/rules").size()).isZero();
+        assertThat(Api.call(port, bob, "GET", "/api/monitor-rules", null).at("/body/rules").size()).isZero();
 
         // B 删 A 的规则 → 400 MONITOR-010，A 的规则原封不动
-        assertThat(call(bob, "DELETE", "/api/monitor-rules/rule_rt_full", null)
+        assertThat(Api.call(port, bob, "DELETE", "/api/monitor-rules/rule_rt_full", null)
                 .at("/body/errCode").asText()).isEqualTo("MONITOR-010");
-        assertThat(ruleOf(call(alice, "GET", "/api/monitor-rules", null), "rule_rt_full")).isNotNull();
+        assertThat(ruleOf(Api.call(port, alice, "GET", "/api/monitor-rules", null), "rule_rt_full")).isNotNull();
 
         // 同 id 跨用户互不冲突（(user_id, id) 主键）：B 建同 id 规则得自己的行
         JsonNode bobSame = post(bob, fatSignalRule("rule_rt_full"));
         assertThat(bobSame.get("status").asInt()).isEqualTo(200);
         assertThat(bobSame.at("/body/rule/name").asText()).isEqualTo("全字段往返");
-        assertThat(idsOf(call(bob, "GET", "/api/monitor-rules", null))).containsExactly("rule_rt_full");
-        assertThat(idsOf(call(alice, "GET", "/api/monitor-rules", null)).contains("rule_rt_full")).isTrue();
+        assertThat(idsOf(Api.call(port, bob, "GET", "/api/monitor-rules", null))).containsExactly("rule_rt_full");
+        assertThat(idsOf(Api.call(port, alice, "GET", "/api/monitor-rules", null)).contains("rule_rt_full")).isTrue();
 
         // B seed → 自己的 9 条演示规则；A 计数不变
-        int aliceCount = idsOf(call(alice, "GET", "/api/monitor-rules", null)).size();
-        assertThat(call(bob, "POST", "/api/monitor-rules/seed", null).at("/body/generated").asInt())
+        int aliceCount = idsOf(Api.call(port, alice, "GET", "/api/monitor-rules", null)).size();
+        assertThat(Api.call(port, bob, "POST", "/api/monitor-rules/seed", null).at("/body/generated").asInt())
                 .isEqualTo(SEED_COUNT);
-        assertThat(idsOf(call(bob, "GET", "/api/monitor-rules", null)).size()).isEqualTo(1 + SEED_COUNT);
-        assertThat(idsOf(call(alice, "GET", "/api/monitor-rules", null)).size()).isEqualTo(aliceCount);
+        assertThat(idsOf(Api.call(port, bob, "GET", "/api/monitor-rules", null)).size()).isEqualTo(1 + SEED_COUNT);
+        assertThat(idsOf(Api.call(port, alice, "GET", "/api/monitor-rules", null)).size()).isEqualTo(aliceCount);
     }
 
     JsonNode post(HttpClient client, String ruleJson) throws Exception {
-        return call(client, "POST", "/api/monitor-rules", ruleJson);
+        return Api.call(port, client, "POST", "/api/monitor-rules", ruleJson);
     }
 
     // ------------------------------------------------------------- per-user 上限
@@ -766,13 +728,13 @@ class MonitorApiFlowTest {
                 """).get("status").asInt()).isEqualTo(200);
 
         // seed 一次要新建 9 条 → 超出剩余容量整批拒绝（不产生部分写入）
-        JsonNode seed = call(carol, "POST", "/api/monitor-rules/seed", null);
+        JsonNode seed = Api.call(port, carol, "POST", "/api/monitor-rules/seed", null);
         assertThat(seed.get("status").asInt()).isEqualTo(400);
         assertThat(seed.at("/body/errCode").asText()).isEqualTo("MONITOR-009");
-        assertThat(idsOf(call(carol, "GET", "/api/monitor-rules", null)).size()).isEqualTo(MAX_RULES);
+        assertThat(idsOf(Api.call(port, carol, "GET", "/api/monitor-rules", null)).size()).isEqualTo(MAX_RULES);
 
         // 删一条腾出额度 → 建新规则恢复可用（但一次 seed 需 9 条，仍拒）
-        assertThat(call(carol, "DELETE", "/api/monitor-rules/rule_limit_05", null)
+        assertThat(Api.call(port, carol, "DELETE", "/api/monitor-rules/rule_limit_05", null)
                 .get("status").asInt()).isEqualTo(200);
         assertThat(post(carol, """
                 {"name":"腾位后新规则","type":"price","scope":"symbols","symbols":["600519.SH"],

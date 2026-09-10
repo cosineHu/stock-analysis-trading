@@ -4,6 +4,7 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.avro.Schema;
@@ -29,10 +30,6 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -40,12 +37,12 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -124,9 +121,8 @@ class MiningApiFlowTest {
     @Order(1)
     @Timeout(900)
     void createRunThenSseEventsThenDetailThenResultProjection() throws Exception {
-        HttpClient client = newClient();
+        HttpClient client = Api.loginClient(port, "admin");
         String base = base();
-        loginAdmin(client, base);
 
         // ── 创建（fail-closed 校验通过；真 worker 生产同源）
         HttpResponse<String> created = client.send(post(base + "/api/backtest/mining/runs",
@@ -148,8 +144,8 @@ class MiningApiFlowTest {
                 .isEqualTo("MINING-DUP");
 
         // ── SSE：progress 事件 + 终态事件（Last-Event-ID 0 从头回放）
-        SseRun sse = readSseUntilTerminal(client, base + "/api/backtest/mining/runs/"
-                + runId + "/events", null);
+        var sse = Api.readSseUntilTerminal(client, base + "/api/backtest/mining/runs/"
+                + runId + "/events", null, MINING_TERMINAL_EVENTS);
         assertThat(sse.eventNames()).as("SSE 含 running/progress 事件")
                 .contains("running");
         assertThat(sse.eventNames()).as("SSE 终态收流")
@@ -175,8 +171,8 @@ class MiningApiFlowTest {
         assertThat(run.get("summary").get("candidate_count").asInt()).isGreaterThanOrEqualTo(0);
 
         // ── Last-Event-ID 续传：终态游标后无新事件（服务端立即收流）
-        SseRun replay = readSseUntilTerminal(client, base
-                + "/api/backtest/mining/runs/" + runId + "/events", lastId);
+        var replay = Api.readSseUntilTerminal(client, base
+                + "/api/backtest/mining/runs/" + runId + "/events", lastId, MINING_TERMINAL_EVENTS);
         assertThat(replay.eventNames()).as("终态游标后仅终态补发（幂等收流）")
                 .containsAnyOf("succeeded", "succeeded_with_budget_exhausted");
 
@@ -205,9 +201,8 @@ class MiningApiFlowTest {
     @Order(2)
     @Timeout(300)
     void cancelChainProducesTerminalCancelledAndResultGate422() throws Exception {
-        HttpClient client = newClient();
+        HttpClient client = Api.loginClient(port, "admin");
         String base = base();
-        loginAdmin(client, base);
 
         String runId = createRun(client, base);
         try {
@@ -250,11 +245,9 @@ class MiningApiFlowTest {
     @Order(3)
     @Timeout(300)
     void crossUserIsolationAndQuota429AndValidationFailClosed() throws Exception {
-        HttpClient admin = newClient();
-        HttpClient other = newClient();
+        HttpClient admin = Api.loginClient(port, "admin");
+        HttpClient other = Api.loginClient(port, "miner");
         String base = base();
-        loginAdmin(admin, base);
-        loginOther(other, base);
 
         String runId = createRun(admin, base, singleSymbolRequestJson());
 
@@ -313,39 +306,10 @@ class MiningApiFlowTest {
         return "http://127.0.0.1:" + port;
     }
 
-    private static HttpClient newClient() {
-        return HttpClient.newBuilder().cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10)).build();
-    }
-
-    /** 首个注册用户自动 ADMIN（auth 面惯例）；已存在则 400 忽略。 */
-    private static void loginAdmin(HttpClient client, String base) throws Exception {
-        login(client, base, "admin", "secret123");
-    }
-
-    private static void loginOther(HttpClient client, String base) throws Exception {
-        client.send(HttpRequest.newBuilder(URI.create(base + "/api/auth/register"))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(
-                        "{\"username\":\"miner\",\"password\":\"secret123\"}")).build(),
-                HttpResponse.BodyHandlers.ofString());
-        login(client, base, "miner", "secret123");
-    }
-
-    private static void login(HttpClient client, String base, String username, String password)
-            throws Exception {
-        client.send(HttpRequest.newBuilder(URI.create(base + "/api/auth/register"))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(
-                        "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
-                .build(), HttpResponse.BodyHandlers.ofString());
-        HttpResponse<String> resp = client.send(HttpRequest.newBuilder(URI.create(base + "/api/auth/login"))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(
-                        "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
-                .build(), HttpResponse.BodyHandlers.ofString());
-        assertThat(resp.statusCode()).as("登录 " + username).isEqualTo(200);
-    }
+    /** SSE 终态事件集（worker 状态机终族；Api.readSseUntilTerminal 断流谓词）。 */
+    private static final Set<String> MINING_TERMINAL_EVENTS =
+            Set.of("succeeded", "succeeded_with_budget_exhausted", "failed",
+                    "cancelled", "interrupted", "skipped_prerequisite");
 
     private static HttpRequest get(String url) {
         return HttpRequest.newBuilder(URI.create(url)).GET().build();
@@ -397,56 +361,6 @@ class MiningApiFlowTest {
             Thread.sleep(200);
         }
         throw new AssertionError("run " + runId + " 未在 " + seconds + "s 内进入 " + expected);
-    }
-
-    /** SSE 读取：event:/data: 行解析到终态事件即断流返回（含 Last-Event-ID 游标）。 */
-    private record SseRun(List<String> eventNames, List<String> payloads, String lastEventId) {
-    }
-
-    private SseRun readSseUntilTerminal(HttpClient client, String url, Long lastEventId)
-            throws Exception {
-        List<String> names = new ArrayList<>();
-        List<String> payloads = new ArrayList<>();
-        String lastId = null;
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
-                .header("Accept", "text/event-stream").GET();
-        if (lastEventId != null) {
-            builder.header("Last-Event-ID", String.valueOf(lastEventId));
-        }
-        HttpResponse<InputStream> resp = client.send(builder.build(),
-                HttpResponse.BodyHandlers.ofInputStream());
-        assertThat(resp.statusCode()).as("SSE 200").isEqualTo(200);
-        try (InputStream in = resp.body();
-             BufferedReader reader = new BufferedReader(
-                     new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            String line;
-            String eventName = null;
-            long deadline = System.currentTimeMillis() + 600_000;
-            while ((line = reader.readLine()) != null) {
-                if (System.currentTimeMillis() > deadline) {
-                    throw new AssertionError("SSE 600s 未收流: " + names);
-                }
-                if (line.startsWith("event:")) {
-                    eventName = line.substring("event:".length()).trim();
-                } else if (line.startsWith("data:")) {
-                    payloads.add(line.substring("data:".length()).trim());
-                } else if (line.startsWith("id:")) {
-                    lastId = line.substring("id:".length()).trim();
-                } else if (line.isEmpty() && eventName != null) {
-                    names.add(eventName);
-                    if (isTerminal(eventName)) {
-                        break;
-                    }
-                    eventName = null;
-                }
-            }
-        }
-        return new SseRun(names, payloads, lastId == null ? "0" : lastId);
-    }
-
-    private static boolean isTerminal(String eventName) {
-        return List.of("succeeded", "succeeded_with_budget_exhausted", "failed",
-                "cancelled", "interrupted", "skipped_prerequisite").contains(eventName);
     }
 
     // ─────────────────────────────────────────────── python 守卫 + 合成 DATA_DIR

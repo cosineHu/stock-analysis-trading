@@ -6,6 +6,7 @@ import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.security.SecretCrypto;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.monitor.AlertRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -29,7 +30,6 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -176,8 +176,8 @@ class AlertApiFlowTest {
                         + "auth_tag, key_version, enabled) VALUES ('fuyao','s1-alert',?,?,?,?,true)",
                 enc.ciphertext(), enc.iv(), enc.authTag(), enc.keyVersion());
         stubOfficialPools();
-        alice = loginClient("aalert");
-        bob = loginClient("balert");
+        alice = Api.loginClient(port, "aalert");
+        bob = Api.loginClient(port, "balert");
     }
 
     static List<LocalDate> days() {
@@ -247,51 +247,6 @@ class AlertApiFlowTest {
 
     // ---------------- HTTP helpers ----------------
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-        call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed for " + username);
-        }
-        return client;
-    }
-
-    HttpClient client() {
-        return HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-    }
-
-    JsonNode call(HttpClient client, String method, String path) throws Exception {
-        return call(client, method, path, null);
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json");
-        builder = switch (method) {
-            case "GET" -> builder.GET();
-            case "DELETE" -> builder.DELETE();
-            case "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            case "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            default -> throw new IllegalArgumentException(method);
-        };
-        HttpResponse<String> raw = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    private static String bodyOrEmpty(String jsonBody) {
-        return jsonBody == null ? "" : jsonBody;
-    }
-
     /** ladder 规则请求体（官方池标的集；metric/threshold/ids 可覆写）。 */
     static String ladderRule(String metric, double threshold, String id) {
         return ladderRule(metric, threshold, id, "up");
@@ -314,13 +269,13 @@ class AlertApiFlowTest {
     @Order(1)
     void unauthenticatedRejected() throws Exception {
         HttpClient anon = HttpClient.newBuilder().build();
-        assertThat(call(anon, "GET", "/api/alerts", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "DELETE", "/api/alerts", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "DELETE", "/api/alerts/123", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "POST", "/api/alerts/seed?count=3", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "POST", "/api/monitor-rules/test-ladder", ladderRule("sealed_vol", 1000, "dev_x"))
+        assertThat(Api.call(port, anon, "GET", "/api/alerts", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "DELETE", "/api/alerts", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "DELETE", "/api/alerts/123", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "POST", "/api/alerts/seed?count=3", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "POST", "/api/monitor-rules/test-ladder", ladderRule("sealed_vol", 1000, "dev_x"))
                 .get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "POST", "/api/monitor-rules/trigger-ladder", ladderRule("sealed_vol", 1000, "dev_x"))
+        assertThat(Api.call(port, anon, "POST", "/api/monitor-rules/trigger-ladder", ladderRule("sealed_vol", 1000, "dev_x"))
                 .get("status").asInt()).isEqualTo(401);
     }
 
@@ -330,18 +285,18 @@ class AlertApiFlowTest {
     @Order(2)
     void emptyListThenSeedShapeAndGuardrails() throws Exception {
         // 空态
-        JsonNode empty = call(alice, "GET", "/api/alerts", null);
+        JsonNode empty = Api.call(port, alice, "GET", "/api/alerts", null);
         assertThat(empty.get("status").asInt()).isEqualTo(200);
         assertThat(empty.at("/body/alerts").size()).isZero();
         assertThat(empty.at("/body/total").asLong()).isZero();
 
         // seed：count=5 recent=true → {ok, generated:5}
-        JsonNode seed = call(alice, "POST", "/api/alerts/seed?count=5&recent=true", null);
+        JsonNode seed = Api.call(port, alice, "POST", "/api/alerts/seed?count=5&recent=true", null);
         assertThat(seed.get("status").asInt()).isEqualTo(200);
         assertThat(seed.at("/body/ok").asBoolean()).isTrue();
         assertThat(seed.at("/body/generated").asInt()).isEqualTo(5);
 
-        JsonNode list = call(alice, "GET", "/api/alerts", null);
+        JsonNode list = Api.call(port, alice, "GET", "/api/alerts", null);
         assertThat(list.at("/body/alerts").size()).isEqualTo(5);
         assertThat(list.at("/body/total").asLong()).isEqualTo(5);   // total = 本人全部记录数
 
@@ -382,9 +337,9 @@ class AlertApiFlowTest {
 
         // count=16 覆盖全部模板：strategy 类型的 type 按消息推导（进入 new_entry / 移出 dropped），
         // 批量变更事件无单标的口径（symbol 空串、price/change_pct null）
-        assertThat(call(alice, "POST", "/api/alerts/seed?count=16&recent=true", null)
+        assertThat(Api.call(port, alice, "POST", "/api/alerts/seed?count=16&recent=true", null)
                 .at("/body/generated").asInt()).isEqualTo(16);
-        JsonNode mixed = call(alice, "GET", "/api/alerts?limit=5000", null);
+        JsonNode mixed = Api.call(port, alice, "GET", "/api/alerts?limit=5000", null);
         assertThat(mixed.at("/body/alerts").size()).isEqualTo(21);
         List<String> strategyTypes = new ArrayList<>();
         mixed.at("/body/alerts").forEach(a -> {
@@ -404,16 +359,16 @@ class AlertApiFlowTest {
         assertThat(strategyTypes).contains("new_entry", "dropped");
 
         // 护栏收敛：count=0 → 1、count=999 → 50（TSP max(1,min(50,count))）
-        assertThat(call(alice, "POST", "/api/alerts/seed?count=0", null)
+        assertThat(Api.call(port, alice, "POST", "/api/alerts/seed?count=0", null)
                 .at("/body/generated").asInt()).isEqualTo(1);
-        assertThat(call(alice, "POST", "/api/alerts/seed?count=999&recent=true", null)
+        assertThat(Api.call(port, alice, "POST", "/api/alerts/seed?count=999&recent=true", null)
                 .at("/body/generated").asInt()).isEqualTo(50);
-        assertThat(call(alice, "GET", "/api/alerts", null).at("/body/total").asLong()).isEqualTo(72);
+        assertThat(Api.call(port, alice, "GET", "/api/alerts", null).at("/body/total").asLong()).isEqualTo(72);
 
         // recent=false：分散近 3 天（时间倒序保持、ts 单调不跨 3 天窗）
-        assertThat(call(bob, "POST", "/api/alerts/seed?count=3&recent=false", null)
+        assertThat(Api.call(port, bob, "POST", "/api/alerts/seed?count=3&recent=false", null)
                 .at("/body/generated").asInt()).isEqualTo(3);
-        JsonNode scattered = call(bob, "GET", "/api/alerts", null);
+        JsonNode scattered = Api.call(port, bob, "GET", "/api/alerts", null);
         assertThat(scattered.at("/body/alerts").size()).isEqualTo(3);
     }
 
@@ -423,58 +378,58 @@ class AlertApiFlowTest {
     @Order(3)
     void filtersDaysLimitSourceAndLazyRetention() throws Exception {
         // 基线：alice 现有 72 条新鲜 seed；直插两条历史行（10 天前 / 40 天前）
-        long fresh = call(alice, "GET", "/api/alerts?days=365").at("/body/total").asLong();
+        long fresh = Api.call(port, alice, "GET", "/api/alerts?days=365").at("/body/total").asLong();
         long now = System.currentTimeMillis();
         alertRepository.insert(aliceUserId(), now - 10L * 86_400_000L, "rule_old10",
                 "ladder", "炸板预警", "{\"ts\":" + (now - 10L * 86_400_000L) + "}");
         alertRepository.insert(aliceUserId(), now - 40L * 86_400_000L, "rule_old40",
                 "ladder", "炸板预警", "{\"ts\":" + (now - 40L * 86_400_000L) + "}");
-        long total365 = call(alice, "GET", "/api/alerts?days=365", null).at("/body/total").asLong();
+        long total365 = Api.call(port, alice, "GET", "/api/alerts?days=365", null).at("/body/total").asLong();
         assertThat(total365).isEqualTo(fresh + 2);
 
         // days 过滤（缺省 7）：10 天前行不进列表但计入 total（total 非过滤计数）
-        JsonNode week = call(alice, "GET", "/api/alerts", null);
+        JsonNode week = Api.call(port, alice, "GET", "/api/alerts", null);
         assertThat(week.at("/body/alerts").size()).isEqualTo((int) fresh);
         assertThat(week.at("/body/total").asLong()).isEqualTo(total365);
         assertThat(week.at("/body/alerts").toString()).doesNotContain("rule_old10");
 
-        JsonNode month = call(alice, "GET", "/api/alerts?days=30&limit=5000", null);
+        JsonNode month = Api.call(port, alice, "GET", "/api/alerts?days=30&limit=5000", null);
         assertThat(month.at("/body/alerts").size()).isEqualTo((int) (fresh + 1));
         assertThat(month.at("/body/alerts").toString()).contains("rule_old10");
         assertThat(month.at("/body/alerts").toString()).doesNotContain("rule_old40");
 
         // limit 截断（取最新）
-        assertThat(call(alice, "GET", "/api/alerts?limit=3").at("/body/alerts").size()).isEqualTo(3);
+        assertThat(Api.call(port, alice, "GET", "/api/alerts?limit=3").at("/body/alerts").size()).isEqualTo(3);
 
         // source / type 精确过滤
-        JsonNode signals = call(alice, "GET", "/api/alerts?source=signal&limit=5000", null);
+        JsonNode signals = Api.call(port, alice, "GET", "/api/alerts?source=signal&limit=5000", null);
         assertThat(signals.at("/body/alerts").size()).isGreaterThan(0);
         signals.at("/body/alerts").forEach(a ->
                 assertThat(a.get("source").asText()).isEqualTo("signal"));
-        JsonNode entries = call(alice, "GET", "/api/alerts?type=new_entry&limit=5000", null);
+        JsonNode entries = Api.call(port, alice, "GET", "/api/alerts?type=new_entry&limit=5000", null);
         assertThat(entries.at("/body/alerts").size()).isGreaterThan(0);
         entries.at("/body/alerts").forEach(a ->
                 assertThat(a.get("type").asText()).isEqualTo("new_entry"));
-        JsonNode ladderOnly = call(alice, "GET", "/api/alerts?days=30&source=ladder&limit=5000", null);
+        JsonNode ladderOnly = Api.call(port, alice, "GET", "/api/alerts?days=30&source=ladder&limit=5000", null);
         assertThat(ladderOnly.at("/body/alerts").size()).isEqualTo(1);   // 仅 10 天前直插行在 30 天窗内
         assertThat(ladderOnly.at("/body/alerts/0/rule_id").asText()).isEqualTo("rule_old10");
 
         // ext_columns：alerts 无扩展数据面 → 参数忽略不报错（形状不变）
-        JsonNode withExt = call(alice, "GET", "/api/alerts?ext_columns=cfg1.industry,cfg1.concept", null);
+        JsonNode withExt = Api.call(port, alice, "GET", "/api/alerts?ext_columns=cfg1.industry,cfg1.concept", null);
         assertThat(withExt.get("status").asInt()).isEqualTo(200);
         assertThat(withExt.at("/body/alerts/0").has("cfg1__industry")).isFalse();
 
         // 写时惰性保留清理（app.monitor.alert-retention-days 默认 30）：
         // 任意写入触发同用户超期行清理 → 40 天前行删除、10 天前行存活
-        assertThat(call(alice, "POST", "/api/alerts/seed?count=1", null).get("status").asInt()).isEqualTo(200);
-        JsonNode after = call(alice, "GET", "/api/alerts?days=365", null);
+        assertThat(Api.call(port, alice, "POST", "/api/alerts/seed?count=1", null).get("status").asInt()).isEqualTo(200);
+        JsonNode after = Api.call(port, alice, "GET", "/api/alerts?days=365", null);
         assertThat(after.at("/body/total").asLong()).isEqualTo(total365);   // +1(新 seed) -1(40d 清理)
         assertThat(after.at("/body/alerts").toString()).doesNotContain("rule_old40");
         assertThat(after.at("/body/alerts").toString()).contains("rule_old10");
 
         // days 越界护栏收敛（0 → 1、9999 → 365；limit 同款）不报错
-        assertThat(call(alice, "GET", "/api/alerts?days=0&limit=0").get("status").asInt()).isEqualTo(200);
-        assertThat(call(alice, "GET", "/api/alerts?days=9999&limit=99999").get("status").asInt()).isEqualTo(200);
+        assertThat(Api.call(port, alice, "GET", "/api/alerts?days=0&limit=0").get("status").asInt()).isEqualTo(200);
+        assertThat(Api.call(port, alice, "GET", "/api/alerts?days=9999&limit=99999").get("status").asInt()).isEqualTo(200);
     }
 
     private long aliceUserId() {
@@ -488,38 +443,38 @@ class AlertApiFlowTest {
     @Order(4)
     void deleteOneClearAndUserIsolation() throws Exception {
         // 前置：alice 清空后种 3 条；bob 种 1 条
-        call(alice, "DELETE", "/api/alerts", null);
-        call(bob, "DELETE", "/api/alerts", null);
-        assertThat(call(alice, "POST", "/api/alerts/seed?count=3", null).get("status").asInt()).isEqualTo(200);
-        assertThat(call(bob, "POST", "/api/alerts/seed?count=1", null).get("status").asInt()).isEqualTo(200);
+        Api.call(port, alice, "DELETE", "/api/alerts", null);
+        Api.call(port, bob, "DELETE", "/api/alerts", null);
+        assertThat(Api.call(port, alice, "POST", "/api/alerts/seed?count=3", null).get("status").asInt()).isEqualTo(200);
+        assertThat(Api.call(port, bob, "POST", "/api/alerts/seed?count=1", null).get("status").asInt()).isEqualTo(200);
 
-        long aliceTotal = call(alice, "GET", "/api/alerts").at("/body/total").asLong();
+        long aliceTotal = Api.call(port, alice, "GET", "/api/alerts").at("/body/total").asLong();
         assertThat(aliceTotal).isEqualTo(3);
-        long victimTs = call(alice, "GET", "/api/alerts").at("/body/alerts/0/ts").asLong();
+        long victimTs = Api.call(port, alice, "GET", "/api/alerts").at("/body/alerts/0/ts").asLong();
 
         // 单删 {ok:true}
-        JsonNode deleted = call(alice, "DELETE", "/api/alerts/" + victimTs, null);
+        JsonNode deleted = Api.call(port, alice, "DELETE", "/api/alerts/" + victimTs, null);
         assertThat(deleted.get("status").asInt()).isEqualTo(200);
         assertThat(deleted.at("/body/ok").asBoolean()).isTrue();
-        assertThat(call(alice, "GET", "/api/alerts").at("/body/total").asLong()).isEqualTo(2);
+        assertThat(Api.call(port, alice, "GET", "/api/alerts").at("/body/total").asLong()).isEqualTo(2);
 
         // 再删同 ts → 404 ALERT-001（TSP 404「记录不存在」同语义）
-        JsonNode ghost = call(alice, "DELETE", "/api/alerts/" + victimTs, null);
+        JsonNode ghost = Api.call(port, alice, "DELETE", "/api/alerts/" + victimTs, null);
         assertThat(ghost.get("status").asInt()).isEqualTo(404);
         assertThat(ghost.at("/body/errCode").asText()).isEqualTo("ALERT-001");
 
         // 隔离：bob 删 alice 的 ts → 404 且 alice 记录数不变
-        long otherTs = call(alice, "GET", "/api/alerts").at("/body/alerts/0/ts").asLong();
-        JsonNode foreign = call(bob, "DELETE", "/api/alerts/" + otherTs, null);
+        long otherTs = Api.call(port, alice, "GET", "/api/alerts").at("/body/alerts/0/ts").asLong();
+        JsonNode foreign = Api.call(port, bob, "DELETE", "/api/alerts/" + otherTs, null);
         assertThat(foreign.get("status").asInt()).isEqualTo(404);
-        assertThat(call(alice, "GET", "/api/alerts").at("/body/total").asLong()).isEqualTo(2);
+        assertThat(Api.call(port, alice, "GET", "/api/alerts").at("/body/total").asLong()).isEqualTo(2);
 
         // 清空 {ok, cleared}：只清本人（bob 记录不受伤）
-        JsonNode cleared = call(alice, "DELETE", "/api/alerts", null);
+        JsonNode cleared = Api.call(port, alice, "DELETE", "/api/alerts", null);
         assertThat(cleared.at("/body/ok").asBoolean()).isTrue();
         assertThat(cleared.at("/body/cleared").asInt()).isEqualTo(2);
-        assertThat(call(alice, "GET", "/api/alerts").at("/body/total").asLong()).isZero();
-        assertThat(call(bob, "GET", "/api/alerts").at("/body/total").asLong()).isEqualTo(1);
+        assertThat(Api.call(port, alice, "GET", "/api/alerts").at("/body/total").asLong()).isZero();
+        assertThat(Api.call(port, bob, "GET", "/api/alerts").at("/body/total").asLong()).isEqualTo(1);
     }
 
     // ------------------------------------------------------------- test-ladder（官方口径 + 零副作用）
@@ -527,13 +482,13 @@ class AlertApiFlowTest {
     @Test
     @Order(5)
     void testLadderEvaluatesBodyRuleWithoutSideEffects() throws Exception {
-        long totalBefore = call(alice, "GET", "/api/alerts?days=365").at("/body/total").asLong();
+        long totalBefore = Api.call(port, alice, "GET", "/api/alerts?days=365").at("/body/total").asLong();
 
         // SSE 订阅先行：零 SSE 断言面
         SseConnect stream = openStream(alice);
         try {
             assertThat(stream.status()).isEqualTo(200);
-            JsonNode resp = call(alice, "POST", "/api/monitor-rules/test-ladder",
+            JsonNode resp = Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder",
                     ladderRule("sealed_amount", 10_000_000, "dev_test_ladder"));
             assertThat(resp.get("status").asInt()).isEqualTo(200);
             assertThat(resp.at("/body/ok").asBoolean()).isTrue();
@@ -570,7 +525,7 @@ class AlertApiFlowTest {
             assertThat(missing.get("reason").asText()).isEqualTo("封单数据缺失");
 
             // 零副作用：不落库
-            assertThat(call(alice, "GET", "/api/alerts?days=365").at("/body/total").asLong())
+            assertThat(Api.call(port, alice, "GET", "/api/alerts?days=365").at("/body/total").asLong())
                     .isEqualTo(totalBefore);
             // 零 SSE：3s 内（有心跳参照流活着）无 strategy_alert
             stream.body().assertNoLine(l -> l.contains("strategy_alert"), Duration.ofSeconds(3));
@@ -582,7 +537,7 @@ class AlertApiFlowTest {
 
         // sealed_vol 口径（手）：8.8e6/(22.0×100) = 4,000 手 ≤ 10,000 手命中；
         // 52e6/(13.31×100) ≈ 39,068 手 > 阈值不中（消息/理由手口径逐字）
-        JsonNode vol = call(alice, "POST", "/api/monitor-rules/test-ladder",
+        JsonNode vol = Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder",
                 ladderRule("sealed_vol", 10_000, "dev_test_vol"));
         assertThat(vol.get("status").asInt()).isEqualTo(200);
         assertThat(vol.at("/body/triggered").size()).isEqualTo(1);
@@ -602,7 +557,7 @@ class AlertApiFlowTest {
     @Order(6)
     void testLadderValidationFailClosed() throws Exception {
         // 非 ladder 类型（validate 通过但类型不符）→ 400 MONITOR-008（规则字段面，与保存面同族）
-        JsonNode notLadder = call(alice, "POST", "/api/monitor-rules/test-ladder", """
+        JsonNode notLadder = Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder", """
                 {"id":"dev_not_ladder","name":"价格规则","type":"price","scope":"symbols",
                  "symbols":["600519.SH"],
                  "conditions":[{"field":"close","op":">","value":1}]}
@@ -611,7 +566,7 @@ class AlertApiFlowTest {
         assertThat(notLadder.at("/body/errCode").asText()).isEqualTo("MONITOR-008");
 
         // scope=sector（无求值面）→ 400 MONITOR-012
-        JsonNode badScope = call(alice, "POST", "/api/monitor-rules/test-ladder", """
+        JsonNode badScope = Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder", """
                 {"id":"dev_bad_scope","name":"板块梯队","type":"ladder","scope":"sector",
                  "metric":"sealed_vol","threshold":100,"direction":"up"}
                 """);
@@ -619,26 +574,26 @@ class AlertApiFlowTest {
         assertThat(badScope.at("/body/errCode").asText()).isEqualTo("MONITOR-012");
 
         // 校验失败（与保存面同一 fail-closed）：metric 非法 MONITOR-008 / threshold 负 MONITOR-008
-        assertThat(call(alice, "POST", "/api/monitor-rules/test-ladder", """
+        assertThat(Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder", """
                 {"id":"dev_bad_metric","name":"x","type":"ladder","scope":"symbols",
                  "symbols":["600519.SH"],"metric":"sealed_price","threshold":1,"direction":"up"}
                 """).at("/body/errCode").asText()).isEqualTo("MONITOR-008");
-        assertThat(call(alice, "POST", "/api/monitor-rules/test-ladder", """
+        assertThat(Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder", """
                 {"id":"dev_bad_thr","name":"x","type":"ladder","scope":"symbols",
                  "symbols":["600519.SH"],"metric":"sealed_vol","threshold":-1,"direction":"up"}
                 """).at("/body/errCode").asText()).isEqualTo("MONITOR-008");
         // id 形态（ID_RE）→ MONITOR-001
-        assertThat(call(alice, "POST", "/api/monitor-rules/test-ladder",
+        assertThat(Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder",
                 ladderRule("sealed_vol", 1000, "BAD ID!")).at("/body/errCode").asText())
                 .isEqualTo("MONITOR-001");
         // symbols 空（scope=symbols）→ MONITOR-004
-        assertThat(call(alice, "POST", "/api/monitor-rules/test-ladder", """
+        assertThat(Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder", """
                 {"id":"dev_no_sym","name":"x","type":"ladder","scope":"symbols",
                  "symbols":[],"metric":"sealed_vol","threshold":1,"direction":"up"}
                 """).at("/body/errCode").asText()).isEqualTo("MONITOR-004");
 
         // 校验失败零副作用（演练不持久化规则）
-        assertThat(call(alice, "GET", "/api/monitor-rules").at("/body/rules").toString())
+        assertThat(Api.call(port, alice, "GET", "/api/monitor-rules").at("/body/rules").toString())
                 .doesNotContain("dev_bad_metric");
     }
 
@@ -647,17 +602,17 @@ class AlertApiFlowTest {
     @Test
     @Order(7)
     void triggerLadderFullChainSseAndNotify() throws Exception {
-        call(alice, "DELETE", "/api/alerts", null);
-        long totalBefore = call(alice, "GET", "/api/alerts?days=365").at("/body/total").asLong();
+        Api.call(port, alice, "DELETE", "/api/alerts", null);
+        long totalBefore = Api.call(port, alice, "GET", "/api/alerts?days=365").at("/body/total").asLong();
 
         // MONITOR_HIT 路由 → generic webhook（本地 WireMock，含 secret——真实网关投递）
-        JsonNode channel = call(alice, "POST", "/api/settings/notify/channels", """
+        JsonNode channel = Api.call(port, alice, "POST", "/api/settings/notify/channels", """
                 {"name":"hook-alert-s1","channelType":"generic_webhook",
                  "config":{"url":"%s/hook/trigger","secret":"%s"},"enabled":true}
                 """.formatted(WEBHOOK.baseUrl(), SECRET));
         assertThat(channel.get("status").asInt()).isEqualTo(200);
         long channelId = channel.at("/body/data/id").asLong();
-        JsonNode route = call(alice, "PUT", "/api/settings/notify/routes", """
+        JsonNode route = Api.call(port, alice, "PUT", "/api/settings/notify/routes", """
                 {"eventType":"MONITOR_HIT","channelIds":[%d],"throttleSec":0,"enabled":true}
                 """.formatted(channelId));
         assertThat(route.get("status").asInt()).isEqualTo(200);
@@ -668,7 +623,7 @@ class AlertApiFlowTest {
         try {
             assertThat(stream.status()).isEqualTo(200);
             assertThat(bobStream.status()).isEqualTo(200);
-            JsonNode resp = call(alice, "POST", "/api/monitor-rules/trigger-ladder",
+            JsonNode resp = Api.call(port, alice, "POST", "/api/monitor-rules/trigger-ladder",
                     ladderRule("sealed_amount", 60_000_000, "dev_trigger_ladder"));
             assertThat(resp.get("status").asInt()).isEqualTo(200);
             assertThat(resp.at("/body/ok").asBoolean()).isTrue();
@@ -712,7 +667,7 @@ class AlertApiFlowTest {
             assertThat(frames.toString()).doesNotContain(SECRET);
 
             // 密钥不回显：alerts HTTP 响应同样不含
-            String alertsJson = call(alice, "GET", "/api/alerts?days=365").toString();
+            String alertsJson = Api.call(port, alice, "GET", "/api/alerts?days=365").toString();
             assertThat(alertsJson).doesNotContain(SECRET);
 
             // 跨用户隔离（SSE 定向推送）：bob 的流中不出现 alice 的告警帧
@@ -724,7 +679,7 @@ class AlertApiFlowTest {
         }
 
         // 落库面：2 行 ladder 告警（payload 完整往返）
-        JsonNode list = call(alice, "GET", "/api/alerts?days=365&limit=5000", null);
+        JsonNode list = Api.call(port, alice, "GET", "/api/alerts?days=365&limit=5000", null);
         assertThat(list.at("/body/total").asLong()).isEqualTo(totalBefore + 2);
         List<String> sources = new ArrayList<>();
         list.at("/body/alerts").forEach(a -> {
@@ -753,39 +708,39 @@ class AlertApiFlowTest {
     @Order(8)
     void triggerLadderNoHitAndFailedNotifyStillPersists() throws Exception {
         // 无命中 → 400 MONITOR-012（TSP「当前无 ladder 规则满足触发条件」同语义）
-        JsonNode noHit = call(alice, "POST", "/api/monitor-rules/trigger-ladder",
+        JsonNode noHit = Api.call(port, alice, "POST", "/api/monitor-rules/trigger-ladder",
                 ladderRule("sealed_amount", 1, "dev_trigger_none"));
         assertThat(noHit.get("status").asInt()).isEqualTo(400);
         assertThat(noHit.at("/body/errCode").asText()).isEqualTo("MONITOR-012");
         // 400 零落库
-        long aliceTotal = call(alice, "GET", "/api/alerts?days=365").at("/body/total").asLong();
+        long aliceTotal = Api.call(port, alice, "GET", "/api/alerts?days=365").at("/body/total").asLong();
         assertThat(aliceTotal).isEqualTo(2);
 
         // direction=down 门禁：涨停池封单不得产出「翘板预警」→ 200 全 not_triggered
         // （跌停封单数据面未接入，如实声明；test 端点零落库零推送）
-        JsonNode down = call(alice, "POST", "/api/monitor-rules/test-ladder",
+        JsonNode down = Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder",
                 ladderRule("sealed_amount", 60_000_000, "dev_down_gate", "down"));
         assertThat(down.get("status").asInt()).isEqualTo(200);
         assertThat(down.at("/body/triggered").size()).isZero();
         assertThat(down.at("/body/not_triggered").size()).isEqualTo(3);
         assertThat(down.at("/body/not_triggered/0/reason").asText()).contains("跌停封单数据面");
-        assertThat(call(alice, "GET", "/api/alerts?days=365").at("/body/total").asLong())
+        assertThat(Api.call(port, alice, "GET", "/api/alerts?days=365").at("/body/total").asLong())
                 .isEqualTo(2);   // test 端点零落库
 
         // bob：路由指向不可达地址（快速失败）——外推失败不阻断落库 + SSE
-        JsonNode badChannel = call(bob, "POST", "/api/settings/notify/channels", """
+        JsonNode badChannel = Api.call(port, bob, "POST", "/api/settings/notify/channels", """
                 {"name":"hook-unreachable","channelType":"generic_webhook",
                  "config":{"url":"http://127.0.0.1:1/hook/nowhere"},"enabled":true}
                 """);
         long badChannelId = badChannel.at("/body/data/id").asLong();
-        assertThat(call(bob, "PUT", "/api/settings/notify/routes", """
+        assertThat(Api.call(port, bob, "PUT", "/api/settings/notify/routes", """
                 {"eventType":"MONITOR_HIT","channelIds":[%d],"throttleSec":0,"enabled":true}
                 """.formatted(badChannelId)).get("status").asInt()).isEqualTo(200);
 
         SseConnect stream = openStream(bob);
         try {
-            long bobBefore = call(bob, "GET", "/api/alerts?days=365").at("/body/total").asLong();
-            JsonNode resp = call(bob, "POST", "/api/monitor-rules/trigger-ladder",
+            long bobBefore = Api.call(port, bob, "GET", "/api/alerts?days=365").at("/body/total").asLong();
+            JsonNode resp = Api.call(port, bob, "POST", "/api/monitor-rules/trigger-ladder",
                     ladderRule("sealed_amount", 60_000_000, "dev_trigger_bob"));
             assertThat(resp.get("status").asInt()).isEqualTo(200);
             assertThat(resp.at("/body/triggered").asInt()).isEqualTo(2);
@@ -793,9 +748,9 @@ class AlertApiFlowTest {
             // SSE 照常广播（外推失败不阻断其余通道）
             stream.body().awaitLine(l -> l.contains("event:strategy_alert"), Duration.ofSeconds(15));
             // bob 的告警按本人隔离落库；alice 计数不变
-            assertThat(call(bob, "GET", "/api/alerts?days=365").at("/body/total").asLong())
+            assertThat(Api.call(port, bob, "GET", "/api/alerts?days=365").at("/body/total").asLong())
                     .isEqualTo(bobBefore + 2);
-            assertThat(call(alice, "GET", "/api/alerts?days=365").at("/body/total").asLong())
+            assertThat(Api.call(port, alice, "GET", "/api/alerts?days=365").at("/body/total").asLong())
                     .isEqualTo(aliceTotal);
         } finally {
             stream.body().cancel();
@@ -821,7 +776,7 @@ class AlertApiFlowTest {
             // 官方池正/负缓存 TTL=1s：等过期后走 3002 路径
             Thread.sleep(1100);
 
-            JsonNode resp = call(alice, "POST", "/api/monitor-rules/test-ladder",
+            JsonNode resp = Api.call(port, alice, "POST", "/api/monitor-rules/test-ladder",
                     ladderRule("sealed_amount", 60_000_000, "dev_test_local"));
             assertThat(resp.get("status").asInt()).isEqualTo(200);
             assertThat(resp.at("/body/ok").asBoolean()).isTrue();
@@ -836,7 +791,7 @@ class AlertApiFlowTest {
                         .isEqualTo("封单数据缺失 (本地连板回退无封单口径)");
             });
             // 演练依旧零落库
-            assertThat(call(alice, "GET", "/api/monitor-rules").at("/body/rules").toString())
+            assertThat(Api.call(port, alice, "GET", "/api/monitor-rules").at("/body/rules").toString())
                     .doesNotContain("dev_test_local");
         } finally {
             FUYAO.resetAll();

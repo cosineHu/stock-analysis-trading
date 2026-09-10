@@ -6,6 +6,7 @@ import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,14 +26,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -109,8 +105,8 @@ class WatchlistApiFlowTest {
     @BeforeAll
     void seedAndLogin() throws Exception {
         seedEnriched();
-        alice = loginClient("walice");
-        bob = loginClient("wbob");
+        alice = Api.loginClient(port, "walice");
+        bob = Api.loginClient(port, "wbob");
     }
 
     static List<LocalDate> tradingDays() {
@@ -149,40 +145,6 @@ class WatchlistApiFlowTest {
                 .build();
     }
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-        call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed for " + username);
-        }
-        return client;
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json");
-        builder = switch (method) {
-            case "GET" -> builder.GET();
-            case "DELETE" -> builder.DELETE();
-            case "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            case "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            default -> throw new IllegalArgumentException(method);
-        };
-        HttpResponse<String> raw = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    private static String bodyOrEmpty(String jsonBody) {
-        return jsonBody == null ? "" : jsonBody;
-    }
-
     List<String> symbolOrder(JsonNode resp) {
         List<String> out = new ArrayList<>();
         resp.at("/body/symbols").forEach(s -> out.add(s.get("symbol").asText()));
@@ -204,29 +166,29 @@ class WatchlistApiFlowTest {
     @Order(1)
     void unauthenticatedRejected() throws Exception {
         HttpClient anon = HttpClient.newBuilder().build();
-        assertThat(call(anon, "GET", "/api/watchlist", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "POST", "/api/watchlist", "{\"symbol\":\"600001\"}")
+        assertThat(Api.call(port, anon, "GET", "/api/watchlist", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "POST", "/api/watchlist", "{\"symbol\":\"600001\"}")
                 .get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "DELETE", "/api/watchlist", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "GET", "/api/watchlist/groups", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "GET", "/api/watchlist/quotes", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "GET", "/api/watchlist/enriched", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "DELETE", "/api/watchlist", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "GET", "/api/watchlist/groups", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "GET", "/api/watchlist/quotes", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "GET", "/api/watchlist/enriched", null).get("status").asInt()).isEqualTo(401);
     }
 
     @Test
     @Order(2)
     void emptyShapes() throws Exception {
-        JsonNode list = call(alice, "GET", "/api/watchlist", null);
+        JsonNode list = Api.call(port, alice, "GET", "/api/watchlist", null);
         assertThat(list.get("status").asInt()).isEqualTo(200);
         assertThat(list.at("/body/symbols").size()).isZero();
 
-        JsonNode groups = call(alice, "GET", "/api/watchlist/groups", null);
+        JsonNode groups = Api.call(port, alice, "GET", "/api/watchlist/groups", null);
         assertThat(groups.get("status").asInt()).isEqualTo(200);
         assertThat(groups.at("/body/groups").size()).isZero();
 
         // 空自选 → quotes/enriched 空集不报错（enriched as_of 不被空自选翻转）
-        assertThat(call(alice, "GET", "/api/watchlist/quotes", null).at("/body/quotes").size()).isZero();
-        JsonNode enriched = call(alice, "GET", "/api/watchlist/enriched", null);
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist/quotes", null).at("/body/quotes").size()).isZero();
+        JsonNode enriched = Api.call(port, alice, "GET", "/api/watchlist/enriched", null);
         assertThat(enriched.get("status").asInt()).isEqualTo(200);
         assertThat(enriched.at("/body/rows").size()).isZero();
         assertThat(enriched.at("/body/as_of").isNull()).isTrue();
@@ -239,7 +201,7 @@ class WatchlistApiFlowTest {
     @Order(3)
     void addBareCodeNormalizationAndIdempotentReAdd() throws Exception {
         // 裸 6 位代码 → thscode canonical 入库/出参
-        JsonNode add = call(alice, "POST", "/api/watchlist",
+        JsonNode add = Api.call(port, alice, "POST", "/api/watchlist",
                 "{\"symbol\":\"600001\",\"note\":\"核心\",\"group_id\":null}");
         assertThat(add.get("status").asInt()).isEqualTo(200);
         assertThat(add.at("/body/symbols").size()).isEqualTo(1);
@@ -251,12 +213,12 @@ class WatchlistApiFlowTest {
         assertThat(entry.at("/group_ids").size()).isZero();       // 空数组 = 未分组
 
         // 不合法代码 fail-closed 400
-        JsonNode bad = call(alice, "POST", "/api/watchlist", "{\"symbol\":\"ABC\",\"note\":\"\"}");
+        JsonNode bad = Api.call(port, alice, "POST", "/api/watchlist", "{\"symbol\":\"ABC\",\"note\":\"\"}");
         assertThat(bad.get("status").asInt()).isEqualTo(400);
         assertThat(bad.at("/body/errCode").asText()).isEqualTo("WATCHLIST-001");
 
         // 重复添加幂等：不新增行、note 重写、位置提前、added 不计
-        JsonNode reAdd = call(alice, "POST", "/api/watchlist",
+        JsonNode reAdd = Api.call(port, alice, "POST", "/api/watchlist",
                 "{\"symbol\":\"600001.SH\",\"note\":\"改注\",\"group_id\":null}");
         assertThat(reAdd.get("status").asInt()).isEqualTo(200);
         assertThat(reAdd.at("/body/symbols").size()).isEqualTo(1);
@@ -265,13 +227,13 @@ class WatchlistApiFlowTest {
         assertThat(symbolOrder(reAdd)).containsExactly(STREAK);
 
         // 批内去重：同标的重复出现只算一份（第二个视作既有）
-        JsonNode dup = call(alice, "POST", "/api/watchlist/batch",
+        JsonNode dup = Api.call(port, alice, "POST", "/api/watchlist/batch",
                 "{\"symbols\":[\"600001\",\"600001\"],\"note\":\"\",\"group_id\":null,\"group_ids\":null}");
         assertThat(dup.at("/body/added").asInt()).isZero();
         assertThat(dup.at("/body/symbols").size()).isEqualTo(1);
 
         // DELETE 单条：不存在静默 200（TSP filter 语义）
-        JsonNode ghost = call(alice, "DELETE", "/api/watchlist/999999.SH", null);
+        JsonNode ghost = Api.call(port, alice, "DELETE", "/api/watchlist/999999.SH", null);
         assertThat(ghost.get("status").asInt()).isEqualTo(200);
         assertThat(symbolOrder(ghost)).containsExactly(STREAK);
     }
@@ -279,7 +241,7 @@ class WatchlistApiFlowTest {
     @Test
     @Order(4)
     void batchAddWithGroupsOrderingAndAddedCount() throws Exception {
-        JsonNode g1 = call(alice, "POST", "/api/watchlist/groups",
+        JsonNode g1 = Api.call(port, alice, "POST", "/api/watchlist/groups",
                 "{\"name\":\"科创板\",\"color\":\"violet\"}");
         assertThat(g1.get("status").asInt()).isEqualTo(200);
         assertThat(g1.at("/body/groups").size()).isEqualTo(1);
@@ -287,20 +249,20 @@ class WatchlistApiFlowTest {
         assertThat(g1.at("/body/group/color").asText()).isEqualTo("violet");
         String sciId = g1.at("/body/group/id").asText();
 
-        JsonNode g2 = call(alice, "POST", "/api/watchlist/groups", "{\"name\":\"情绪周期\"}");
+        JsonNode g2 = Api.call(port, alice, "POST", "/api/watchlist/groups", "{\"name\":\"情绪周期\"}");
         assertThat(g2.at("/body/group/color").asText()).isEqualTo("sky");   // 缺省色
         String emoId = g2.at("/body/group/id").asText();
 
         // 分组名重复（精确）→ 400；坏颜色 → 400；空名 → 400
-        assertThat(call(alice, "POST", "/api/watchlist/groups", "{\"name\":\"科创板\"}")
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups", "{\"name\":\"科创板\"}")
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-004");
-        assertThat(call(alice, "POST", "/api/watchlist/groups", "{\"name\":\"X\",\"color\":\"pink\"}")
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups", "{\"name\":\"X\",\"color\":\"pink\"}")
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-003");
-        assertThat(call(alice, "POST", "/api/watchlist/groups", "{\"name\":\"  \"}")
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups", "{\"name\":\"  \"}")
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-002");
 
         // 批量加：group_ids 多组通道；TSP 净效果 = 批内末位输入者居首
-        JsonNode batch = call(alice, "POST", "/api/watchlist/batch",
+        JsonNode batch = Api.call(port, alice, "POST", "/api/watchlist/batch",
                 "{\"symbols\":[\"000001\", \"" + PLAIN_B + "\"],\"note\":\"批\",\"group_id\":null,"
                         + "\"group_ids\":[\"" + sciId + "\"]}");
         assertThat(batch.get("status").asInt()).isEqualTo(200);
@@ -310,32 +272,32 @@ class WatchlistApiFlowTest {
         assertThat(entryOf(batch, PLAIN_A).at("/group_ids/0").asText()).isEqualTo(sciId);
 
         // 无分组加北交所裸代码（首位 8 → .BJ）
-        JsonNode bj = call(alice, "POST", "/api/watchlist/batch",
+        JsonNode bj = Api.call(port, alice, "POST", "/api/watchlist/batch",
                 "{\"symbols\":[\"830001\"],\"note\":\"\",\"group_id\":null,\"group_ids\":null}");
         assertThat(bj.at("/body/added").asInt()).isEqualTo(1);
         assertThat(symbolOrder(bj)).containsExactly(MISSING, PLAIN_B, PLAIN_A, STREAK);
         assertThat(entryOf(bj, MISSING).at("/group_ids").size()).isZero();
 
         // 重复批加：added 只数净新增（0），既有分组保留
-        JsonNode again = call(alice, "POST", "/api/watchlist/batch",
+        JsonNode again = Api.call(port, alice, "POST", "/api/watchlist/batch",
                 "{\"symbols\":[\"" + PLAIN_B + "\",\"830001\"],\"note\":\"\",\"group_id\":null,\"group_ids\":null}");
         assertThat(again.at("/body/added").asInt()).isZero();
         assertThat(again.at("/body/symbols").size()).isEqualTo(4);
         assertThat(entryOf(again, PLAIN_B).at("/group_ids/0").asText()).isEqualTo(sciId);
 
         // 引用不存在的分组（请求体）→ 400
-        assertThat(call(alice, "POST", "/api/watchlist/batch",
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/batch",
                 "{\"symbols\":[\"600002\"],\"note\":\"\",\"group_id\":\"999999\",\"group_ids\":null}")
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-006");
 
         // batch 缺 symbols 字段 → fail-closed 400（非 500）
-        JsonNode noSymbols = call(alice, "POST", "/api/watchlist/batch",
+        JsonNode noSymbols = Api.call(port, alice, "POST", "/api/watchlist/batch",
                 "{\"note\":\"\",\"group_id\":null,\"group_ids\":null}");
         assertThat(noSymbols.get("status").asInt()).isEqualTo(400);
         assertThat(noSymbols.at("/body/errCode").asText()).isEqualTo("WATCHLIST-001");
 
         // note 超上限 / batch 超数量 → 400（廉价护栏，未触库即拒）
-        assertThat(call(alice, "POST", "/api/watchlist/batch",
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/batch",
                 "{\"symbols\":[\"600002\"],\"note\":\"" + "长".repeat(201)
                         + "\",\"group_id\":null,\"group_ids\":null}")
                 .get("status").asInt()).isEqualTo(400);
@@ -347,22 +309,22 @@ class WatchlistApiFlowTest {
             tooMany.append('"').append(String.format("6%05d", i)).append('"');
         }
         tooMany.append("],\"note\":\"\",\"group_id\":null,\"group_ids\":null}");
-        JsonNode tooManyResp = call(alice, "POST", "/api/watchlist/batch", tooMany.toString());
+        JsonNode tooManyResp = Api.call(port, alice, "POST", "/api/watchlist/batch", tooMany.toString());
         assertThat(tooManyResp.get("status").asInt()).isEqualTo(400);
         assertThat(tooManyResp.at("/body/errCode").asText()).isEqualTo("WATCHLIST-001");
-        assertThat(call(alice, "GET", "/api/watchlist", null).at("/body/symbols").size())
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist", null).at("/body/symbols").size())
                 .isEqualTo(4);   // 两个护栏请求均未落库
     }
 
     @Test
     @Order(5)
     void topMovesSymbolToFront() throws Exception {
-        JsonNode top = call(alice, "POST", "/api/watchlist/" + STREAK + "/top", null);
+        JsonNode top = Api.call(port, alice, "POST", "/api/watchlist/" + STREAK + "/top", null);
         assertThat(top.get("status").asInt()).isEqualTo(200);
         assertThat(symbolOrder(top)).containsExactly(STREAK, MISSING, PLAIN_B, PLAIN_A);
 
         // 置顶不存在的标的 → 原样返回（TSP 静默）
-        JsonNode ghost = call(alice, "POST", "/api/watchlist/999999.SH/top", null);
+        JsonNode ghost = Api.call(port, alice, "POST", "/api/watchlist/999999.SH/top", null);
         assertThat(ghost.get("status").asInt()).isEqualTo(200);
         assertThat(symbolOrder(ghost)).containsExactly(STREAK, MISSING, PLAIN_B, PLAIN_A);
     }
@@ -370,126 +332,126 @@ class WatchlistApiFlowTest {
     @Test
     @Order(6)
     void groupMembershipMultiValueSemantics() throws Exception {
-        JsonNode groups = call(alice, "GET", "/api/watchlist/groups", null);
+        JsonNode groups = Api.call(port, alice, "GET", "/api/watchlist/groups", null);
         String sciId = groups.at("/body/groups/0/id").asText();
         String emoId = groups.at("/body/groups/1/id").asText();
 
         // 并入单组：多值成员关系，不影响其他分组（PLAIN_B 已属 sci）
-        JsonNode joined = call(alice, "POST", "/api/watchlist/groups/" + emoId + "/members/" + PLAIN_B, null);
+        JsonNode joined = Api.call(port, alice, "POST", "/api/watchlist/groups/" + emoId + "/members/" + PLAIN_B, null);
         assertThat(entryOf(joined, PLAIN_B).at("/group_ids").size()).isEqualTo(2);
         assertThat(entryOf(joined, PLAIN_B).at("/group_ids/0").asText()).isEqualTo(sciId);
         assertThat(entryOf(joined, PLAIN_B).at("/group_ids/1").asText()).isEqualTo(emoId);
 
         // 摘单组标签：标的仍在自选，回落 [sci]
-        JsonNode left = call(alice, "DELETE",
+        JsonNode left = Api.call(port, alice, "DELETE",
                 "/api/watchlist/groups/" + emoId + "/members/" + PLAIN_B, null);
         assertThat(entryOf(left, PLAIN_B).at("/group_ids").size()).isEqualTo(1);
         assertThat(symbolOrder(left).contains(PLAIN_B)).isTrue();
 
         // 互斥设定：仅保留此组
-        JsonNode exclusive = call(alice, "PUT", "/api/watchlist/" + PLAIN_B + "/group",
+        JsonNode exclusive = Api.call(port, alice, "PUT", "/api/watchlist/" + PLAIN_B + "/group",
                 "{\"group_id\":\"" + emoId + "\"}");
         assertThat(entryOf(exclusive, PLAIN_B).at("/group_ids").size()).isEqualTo(1);
         assertThat(entryOf(exclusive, PLAIN_B).at("/group_ids/0").asText()).isEqualTo(emoId);
 
         // 互斥 null = 移出全部分组（空数组 = 未分组）
-        JsonNode ungrouped = call(alice, "PUT", "/api/watchlist/" + PLAIN_B + "/group",
+        JsonNode ungrouped = Api.call(port, alice, "PUT", "/api/watchlist/" + PLAIN_B + "/group",
                 "{\"group_id\":null}");
         assertThat(entryOf(ungrouped, PLAIN_B).at("/group_ids").size()).isZero();
 
         // 成员操作：分组不存在 → 400（TSP _validate_group_id ValueError 先于标的 KeyError）；
         // 标的不存在 → 404；请求体引用不存在分组 → 400
-        assertThat(call(alice, "POST", "/api/watchlist/groups/999999/members/" + PLAIN_B, null)
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups/999999/members/" + PLAIN_B, null)
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-006");
-        assertThat(call(alice, "DELETE", "/api/watchlist/groups/999999/members/" + PLAIN_B, null)
+        assertThat(Api.call(port, alice, "DELETE", "/api/watchlist/groups/999999/members/" + PLAIN_B, null)
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-006");
-        assertThat(call(alice, "PUT", "/api/watchlist/999999.SH/group", "{\"group_id\":null}")
+        assertThat(Api.call(port, alice, "PUT", "/api/watchlist/999999.SH/group", "{\"group_id\":null}")
                 .get("status").asInt()).isEqualTo(404);
-        assertThat(call(alice, "PUT", "/api/watchlist/" + PLAIN_B + "/group", "{\"group_id\":\"999999\"}")
+        assertThat(Api.call(port, alice, "PUT", "/api/watchlist/" + PLAIN_B + "/group", "{\"group_id\":\"999999\"}")
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-006");
     }
 
     @Test
     @Order(7)
     void groupRenameReorderAndValidation() throws Exception {
-        JsonNode groups = call(alice, "GET", "/api/watchlist/groups", null);
+        JsonNode groups = Api.call(port, alice, "GET", "/api/watchlist/groups", null);
         String sciId = groups.at("/body/groups/0/id").asText();
         String emoId = groups.at("/body/groups/1/id").asText();
 
         // 改名 + 改色
-        JsonNode renamed = call(alice, "PUT", "/api/watchlist/groups/" + sciId,
+        JsonNode renamed = Api.call(port, alice, "PUT", "/api/watchlist/groups/" + sciId,
                 "{\"name\":\"科创\",\"color\":\"blue\"}");
         assertThat(renamed.get("status").asInt()).isEqualTo(200);
         assertThat(renamed.at("/body/groups/0/name").asText()).isEqualTo("科创");
         assertThat(renamed.at("/body/groups/0/color").asText()).isEqualTo("blue");
 
         // 改名不带 color → 保留现值（TSP color or 原值）
-        JsonNode keepColor = call(alice, "PUT", "/api/watchlist/groups/" + sciId,
+        JsonNode keepColor = Api.call(port, alice, "PUT", "/api/watchlist/groups/" + sciId,
                 "{\"name\":\"科创版\"}");
         assertThat(keepColor.at("/body/groups/0/color").asText()).isEqualTo("blue");
 
         // casefold 唯一名
-        assertThat(call(alice, "PUT", "/api/watchlist/groups/" + emoId, "{\"name\":\"科创版\"}")
+        assertThat(Api.call(port, alice, "PUT", "/api/watchlist/groups/" + emoId, "{\"name\":\"科创版\"}")
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-004");
 
         // 超长名（>24）→ 400
-        assertThat(call(alice, "PUT", "/api/watchlist/groups/" + emoId,
+        assertThat(Api.call(port, alice, "PUT", "/api/watchlist/groups/" + emoId,
                         "{\"name\":\"" + "长".repeat(25) + "\"}")
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-002");
 
         // reorder：数组顺序即定义顺序
-        JsonNode reordered = call(alice, "PUT", "/api/watchlist/groups/reorder",
+        JsonNode reordered = Api.call(port, alice, "PUT", "/api/watchlist/groups/reorder",
                 "{\"ordered_ids\":[\"" + emoId + "\",\"" + sciId + "\"]}");
         assertThat(reordered.get("status").asInt()).isEqualTo(200);
         assertThat(reordered.at("/body/groups/0/id").asText()).isEqualTo(emoId);
         assertThat(reordered.at("/body/groups/1/id").asText()).isEqualTo(sciId);
 
         // reorder 集合不一致 → 400（缺一个 / 未知 id / 重复）
-        assertThat(call(alice, "PUT", "/api/watchlist/groups/reorder",
+        assertThat(Api.call(port, alice, "PUT", "/api/watchlist/groups/reorder",
                         "{\"ordered_ids\":[\"" + emoId + "\"]}")
                 .at("/body/errCode").asText()).isEqualTo("WATCHLIST-005");
-        assertThat(call(alice, "PUT", "/api/watchlist/groups/reorder",
+        assertThat(Api.call(port, alice, "PUT", "/api/watchlist/groups/reorder",
                         "{\"ordered_ids\":[\"" + emoId + "\",\"999999\"]}")
                 .get("status").asInt()).isEqualTo(400);
         // 重复 id（集合相等性检查的第三分支）
-        assertThat(call(alice, "PUT", "/api/watchlist/groups/reorder",
+        assertThat(Api.call(port, alice, "PUT", "/api/watchlist/groups/reorder",
                         "{\"ordered_ids\":[\"" + emoId + "\",\"" + emoId + "\"]}")
                 .get("status").asInt()).isEqualTo(400);
         // 改名路径定位不存在分组 → 404
-        assertThat(call(alice, "PUT", "/api/watchlist/groups/999999", "{\"name\":\"幽灵\"}")
+        assertThat(Api.call(port, alice, "PUT", "/api/watchlist/groups/999999", "{\"name\":\"幽灵\"}")
                 .get("status").asInt()).isEqualTo(404);
     }
 
     @Test
     @Order(8)
     void deleteGroupCascadesMembershipAndClearGroupKeepsDefinition() throws Exception {
-        JsonNode groups = call(alice, "GET", "/api/watchlist/groups", null);
+        JsonNode groups = Api.call(port, alice, "GET", "/api/watchlist/groups", null);
         String sciId = groups.at("/body/groups/1/id").asText();   // reorder 后 [emo, sci]
 
         // sci 组当前无成员（Order6 已互斥摘净）→ 先归入 600001.SH + 830001.BJ
-        assertThat(entryOf(call(alice, "PUT", "/api/watchlist/" + STREAK + "/group",
+        assertThat(entryOf(Api.call(port, alice, "PUT", "/api/watchlist/" + STREAK + "/group",
                 "{\"group_id\":\"" + sciId + "\"}"), STREAK).at("/group_ids/0").asText()).isEqualTo(sciId);
-        call(alice, "POST", "/api/watchlist/groups/" + sciId + "/members/" + MISSING, null);
+        Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/members/" + MISSING, null);
 
         // 删组级联：定义移除 + 全员摘标签，标的实体保留
-        JsonNode deleted = call(alice, "DELETE", "/api/watchlist/groups/" + sciId, null);
+        JsonNode deleted = Api.call(port, alice, "DELETE", "/api/watchlist/groups/" + sciId, null);
         assertThat(deleted.get("status").asInt()).isEqualTo(200);
         assertThat(deleted.at("/body/groups").size()).isEqualTo(1);   // 只剩 emo
         assertThat(symbolOrder(deleted)).containsExactly(STREAK, MISSING, PLAIN_B, PLAIN_A);
         assertThat(entryOf(deleted, STREAK).at("/group_ids").size()).isZero();
         assertThat(entryOf(deleted, MISSING).at("/group_ids").size()).isZero();
-        assertThat(call(alice, "DELETE", "/api/watchlist/groups/999999", null)
+        assertThat(Api.call(port, alice, "DELETE", "/api/watchlist/groups/999999", null)
                 .get("status").asInt()).isEqualTo(404);
 
         // 清组：成员转未分组，分组定义保留
-        JsonNode fresh = call(alice, "POST", "/api/watchlist/groups",
+        JsonNode fresh = Api.call(port, alice, "POST", "/api/watchlist/groups",
                 "{\"name\":\"观察\",\"color\":\"teal\"}");
         String watchId = fresh.at("/body/group/id").asText();
-        call(alice, "POST", "/api/watchlist/groups/" + watchId + "/members/" + MISSING, null);
-        JsonNode cleared = call(alice, "POST", "/api/watchlist/groups/" + watchId + "/clear", null);
+        Api.call(port, alice, "POST", "/api/watchlist/groups/" + watchId + "/members/" + MISSING, null);
+        JsonNode cleared = Api.call(port, alice, "POST", "/api/watchlist/groups/" + watchId + "/clear", null);
         assertThat(cleared.get("status").asInt()).isEqualTo(200);
         assertThat(entryOf(cleared, MISSING).at("/group_ids").size()).isZero();
-        assertThat(call(alice, "GET", "/api/watchlist/groups", null).at("/body/groups").size())
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist/groups", null).at("/body/groups").size())
                 .isEqualTo(2);   // emo + 观察（定义保留）
     }
 
@@ -497,33 +459,33 @@ class WatchlistApiFlowTest {
     @Order(9)
     void perUserDataIsolation() throws Exception {
         // B 看不到 A 的任何数据
-        JsonNode bobList = call(bob, "GET", "/api/watchlist", null);
+        JsonNode bobList = Api.call(port, bob, "GET", "/api/watchlist", null);
         assertThat(bobList.at("/body/symbols").size()).isZero();
-        assertThat(call(bob, "GET", "/api/watchlist/groups", null).at("/body/groups").size()).isZero();
-        assertThat(call(bob, "GET", "/api/watchlist/quotes", null).at("/body/quotes").size()).isZero();
-        assertThat(call(bob, "GET", "/api/watchlist/enriched", null).at("/body/rows").size()).isZero();
+        assertThat(Api.call(port, bob, "GET", "/api/watchlist/groups", null).at("/body/groups").size()).isZero();
+        assertThat(Api.call(port, bob, "GET", "/api/watchlist/quotes", null).at("/body/quotes").size()).isZero();
+        assertThat(Api.call(port, bob, "GET", "/api/watchlist/enriched", null).at("/body/rows").size()).isZero();
 
         // B 操作 A 的资源：跨用户路径定位一律 404 / 静默不触碰
-        JsonNode groups = call(alice, "GET", "/api/watchlist/groups", null);
+        JsonNode groups = Api.call(port, alice, "GET", "/api/watchlist/groups", null);
         String aliceGroupId = groups.at("/body/groups/0/id").asText();
-        assertThat(call(bob, "PUT", "/api/watchlist/groups/" + aliceGroupId, "{\"name\":\"劫持\"}")
+        assertThat(Api.call(port, bob, "PUT", "/api/watchlist/groups/" + aliceGroupId, "{\"name\":\"劫持\"}")
                 .get("status").asInt()).isEqualTo(404);
-        assertThat(call(bob, "DELETE", "/api/watchlist/groups/" + aliceGroupId, null)
+        assertThat(Api.call(port, bob, "DELETE", "/api/watchlist/groups/" + aliceGroupId, null)
                 .get("status").asInt()).isEqualTo(404);
-        assertThat(call(bob, "DELETE", "/api/watchlist/" + STREAK, null)
+        assertThat(Api.call(port, bob, "DELETE", "/api/watchlist/" + STREAK, null)
                 .at("/body/symbols").size()).isZero();
-        assertThat(call(bob, "POST", "/api/watchlist/" + STREAK + "/top", null)
+        assertThat(Api.call(port, bob, "POST", "/api/watchlist/" + STREAK + "/top", null)
                 .at("/body/symbols").size()).isZero();
 
         // A 的数据原封不动
-        assertThat(call(alice, "GET", "/api/watchlist", null).at("/body/symbols").size()).isEqualTo(4);
-        assertThat(call(alice, "GET", "/api/watchlist/groups", null).at("/body/groups").size()).isEqualTo(2);
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist", null).at("/body/symbols").size()).isEqualTo(4);
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist/groups", null).at("/body/groups").size()).isEqualTo(2);
 
         // 同一 symbol 各自持有互不干扰（per-user 行）
-        assertThat(call(bob, "POST", "/api/watchlist", "{\"symbol\":\"600001\",\"note\":\"b\"}")
+        assertThat(Api.call(port, bob, "POST", "/api/watchlist", "{\"symbol\":\"600001\",\"note\":\"b\"}")
                 .at("/body/symbols").size()).isEqualTo(1);
-        assertThat(call(alice, "GET", "/api/watchlist", null).at("/body/symbols").size()).isEqualTo(4);
-        assertThat(call(bob, "DELETE", "/api/watchlist", null).at("/body/removed").asInt()).isEqualTo(1);
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist", null).at("/body/symbols").size()).isEqualTo(4);
+        assertThat(Api.call(port, bob, "DELETE", "/api/watchlist", null).at("/body/removed").asInt()).isEqualTo(1);
     }
 
     @Test
@@ -531,7 +493,7 @@ class WatchlistApiFlowTest {
     void quotesFromSnapshotCacheWithNullPreservation() throws Exception {
         // 缓存空 → 空集不报错
         snapshotCache.replaceAll(List.of());
-        JsonNode empty = call(alice, "GET", "/api/watchlist/quotes", null);
+        JsonNode empty = Api.call(port, alice, "GET", "/api/watchlist/quotes", null);
         assertThat(empty.get("status").asInt()).isEqualTo(200);
         assertThat(empty.at("/body/quotes").size()).isZero();
 
@@ -544,7 +506,7 @@ class WatchlistApiFlowTest {
                 new SnapshotQuote("999999.SH", "非自选", 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
                         0.0, 1767576660000L)));
 
-        JsonNode resp = call(alice, "GET", "/api/watchlist/quotes", null);
+        JsonNode resp = Api.call(port, alice, "GET", "/api/watchlist/quotes", null);
         assertThat(resp.get("status").asInt()).isEqualTo(200);
         JsonNode quotes = resp.at("/body/quotes");
         // 只含自选 ∩ 缓存，按自选序（600001.SH 居首，000001.SZ 末位；非自选被滤）
@@ -568,7 +530,7 @@ class WatchlistApiFlowTest {
     @Order(11)
     void enrichedRowsExtGuardAndMissingSymbolNullRow() throws Exception {
         // 默认：自选序 = [600001.SH, 830001.BJ, 300001.SZ, 000001.SZ]（置顶后不变）
-        JsonNode resp = call(alice, "GET", "/api/watchlist/enriched", null);
+        JsonNode resp = Api.call(port, alice, "GET", "/api/watchlist/enriched", null);
         assertThat(resp.get("status").asInt()).isEqualTo(200);
         assertThat(resp.at("/body/as_of").asText()).isEqualTo(LAST.toString());
         assertThat(resp.at("/body/elapsed_ms").asLong()).isGreaterThanOrEqualTo(0);
@@ -592,10 +554,10 @@ class WatchlistApiFlowTest {
         assertThat(missingRow.get("ma5").isNull()).isTrue();
 
         // ext_columns 白名单：估值列放行（无观测 null）；未知列 fail-closed 400
-        JsonNode valuation = call(alice, "GET", "/api/watchlist/enriched?ext_columns=pe_ttm", null);
+        JsonNode valuation = Api.call(port, alice, "GET", "/api/watchlist/enriched?ext_columns=pe_ttm", null);
         assertThat(valuation.get("status").asInt()).isEqualTo(200);
         assertThat(valuation.at("/body/rows/0/pe_ttm").isNull()).isTrue();
-        JsonNode unknown = call(alice, "GET",
+        JsonNode unknown = Api.call(port, alice, "GET",
                 "/api/watchlist/enriched?ext_columns=ma5,not_a_column", null);
         assertThat(unknown.get("status").asInt()).isEqualTo(400);
         assertThat(unknown.at("/body/errCode").asText()).isEqualTo("WATCHLIST-007");
@@ -604,14 +566,14 @@ class WatchlistApiFlowTest {
     @Test
     @Order(12)
     void clearAllReturnsRemovedCount() throws Exception {
-        JsonNode cleared = call(alice, "DELETE", "/api/watchlist", null);
+        JsonNode cleared = Api.call(port, alice, "DELETE", "/api/watchlist", null);
         assertThat(cleared.get("status").asInt()).isEqualTo(200);
         assertThat(cleared.at("/body/removed").asInt()).isEqualTo(4);
-        assertThat(call(alice, "GET", "/api/watchlist", null).at("/body/symbols").size()).isZero();
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist", null).at("/body/symbols").size()).isZero();
         // 再清一次 → 0（幂等）
-        assertThat(call(alice, "DELETE", "/api/watchlist", null).at("/body/removed").asInt()).isZero();
+        assertThat(Api.call(port, alice, "DELETE", "/api/watchlist", null).at("/body/removed").asInt()).isZero();
         // 分组定义不受清空自选影响
-        assertThat(call(alice, "GET", "/api/watchlist/groups", null).at("/body/groups").size())
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist/groups", null).at("/body/groups").size())
                 .isEqualTo(2);
     }
 }

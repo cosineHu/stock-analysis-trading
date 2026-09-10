@@ -5,6 +5,7 @@ import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.security.SecretCrypto;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -27,14 +28,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -148,8 +144,8 @@ class ScreenerApiFlowTest {
         jdbc.update("INSERT INTO sys_data_source_pool (provider, label, ciphertext, iv, "
                         + "auth_tag, key_version, enabled) VALUES ('fuyao','s1-test',?,?,?,?,true)",
                 enc.ciphertext(), enc.iv(), enc.authTag(), enc.keyVersion());
-        bob = loginClient("scrbob");
-        carl = loginClient("scrcarl");
+        bob = Api.loginClient(port, "scrbob");
+        carl = Api.loginClient(port, "scrcarl");
     }
 
     static List<LocalDate> tradingDays() {
@@ -208,41 +204,13 @@ class ScreenerApiFlowTest {
         enrichedRepository.upsert(rows);
     }
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = client();
-        JsonNode reg = call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed: reg=" + reg.get("status").asInt()
-                    + ", login=" + login.get("status").asInt());
-        }
-        return client;
-    }
-
-    HttpClient client() {
-        return HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-    }
-
+    /** HTTP 面收拢 testsupport.Api（票 M6-01）；bob 绑定糖衣保留本域可读性。 */
     JsonNode callGet(HttpClient client, String path) throws Exception {
-        HttpResponse<String> raw = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + path)).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
-        return wrap(raw);
+        return Api.call(port, client, "GET", path);
     }
 
     JsonNode callPost(HttpClient client, String path, String jsonBody) throws Exception {
-        HttpResponse<String> raw = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + path))
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "" : jsonBody))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-        return wrap(raw);
+        return Api.call(port, client, "POST", path, jsonBody);
     }
 
     JsonNode callPost(String path, String jsonBody) throws Exception {
@@ -251,15 +219,6 @@ class ScreenerApiFlowTest {
 
     JsonNode callGet(String path) throws Exception {
         return callGet(bob, path);
-    }
-
-    private static JsonNode wrap(HttpResponse<String> raw) throws java.io.IOException {
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        return "POST".equals(method) ? callPost(client, path, jsonBody) : callGet(client, path);
     }
 
     /** 在策略目录中取条目。 */
@@ -277,8 +236,8 @@ class ScreenerApiFlowTest {
     @Test
     @Order(1)
     void unauthenticatedRejected() throws Exception {
-        assertThat(callGet(client(), "/api/screener/strategies").get("status").asInt()).isEqualTo(401);
-        assertThat(callGet(client(), "/api/screener/cached").get("status").asInt()).isEqualTo(401);
+        assertThat(callGet(Api.newClient(), "/api/screener/strategies").get("status").asInt()).isEqualTo(401);
+        assertThat(callGet(Api.newClient(), "/api/screener/cached").get("status").asInt()).isEqualTo(401);
     }
 
     @Test
@@ -840,7 +799,7 @@ class ScreenerApiFlowTest {
 
         // 9. 管理端点鉴权：未登录 401、普通用户 403、ADMIN（bob = 首注册用户）放行
         //   （fuyao 不可达 → 刷新中止，仍 200 返回汇总）
-        assertThat(callPost(client(), "/api/data/valuations/refresh", "{}").get("status").asInt()).isEqualTo(401);
+        assertThat(callPost(Api.newClient(), "/api/data/valuations/refresh", "{}").get("status").asInt()).isEqualTo(401);
         assertThat(callPost(carl, "/api/data/valuations/refresh", "{}").get("status").asInt()).isEqualTo(403);
         JsonNode admin = callPost(bob, "/api/data/valuations/refresh", "{}");
         assertThat(admin.get("status").asInt()).isEqualTo(200);

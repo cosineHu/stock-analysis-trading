@@ -8,6 +8,7 @@ import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -34,7 +35,6 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -257,8 +257,8 @@ class MonitorEngineFlowTest {
                         + "auth_tag, key_version, enabled) VALUES ('fuyao','s1-engine',?,?,?,?,true)",
                 enc.ciphertext(), enc.iv(), enc.authTag(), enc.keyVersion());
 
-        alice = loginClient("engalice");
-        bob = loginClient("engbob");
+        alice = Api.loginClient(port, "engalice");
+        bob = Api.loginClient(port, "engbob");
         aliceId = userId("engalice");
         bobId = userId("engbob");
 
@@ -270,12 +270,12 @@ class MonitorEngineFlowTest {
                 List.of(filledGroupId));
 
         // webhook 路由（alice）：MONITOR_HIT → 本地 mock（外推收口）
-        JsonNode channel = call(alice, "POST", "/api/settings/notify/channels", """
+        JsonNode channel = Api.call(port, alice, "POST", "/api/settings/notify/channels", """
                 {"name":"hook-engine","channelType":"generic_webhook",
                  "config":{"url":"%s/hook/engine","secret":"%s"},"enabled":true}
                 """.formatted(WEBHOOK.baseUrl(), SECRET));
         long channelId = channel.at("/body/data/id").asLong();
-        assertThat(call(alice, "PUT", "/api/settings/notify/routes", """
+        assertThat(Api.call(port, alice, "PUT", "/api/settings/notify/routes", """
                 {"eventType":"MONITOR_HIT","channelIds":[%d],"throttleSec":0,"enabled":true}
                 """.formatted(channelId)).get("status").asInt()).isEqualTo(200);
 
@@ -397,52 +397,18 @@ class MonitorEngineFlowTest {
 
     // ---------------- HTTP helpers ----------------
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-        call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed for " + username);
-        }
-        return client;
-    }
-
     long userId(String username) {
         UserEntity user = userRepository.findByUsername(username).orElseThrow();
         return user.getId();
     }
 
     void createRule(HttpClient client, String body) throws Exception {
-        JsonNode resp = call(client, "POST", "/api/monitor-rules", body);
+        JsonNode resp = Api.call(port, client, "POST", "/api/monitor-rules", body);
         assertThat(resp.get("status").asInt()).isEqualTo(200);
     }
 
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json");
-        builder = switch (method) {
-            case "GET" -> builder.GET();
-            case "DELETE" -> builder.DELETE();
-            case "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            case "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            default -> throw new IllegalArgumentException(method);
-        };
-        HttpResponse<String> raw = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    private static String bodyOrEmpty(String jsonBody) {
-        return jsonBody == null ? "" : jsonBody;
-    }
-
     JsonNode alertsOf(HttpClient client) throws Exception {
-        return call(client, "GET", "/api/alerts?days=365&limit=5000", null);
+        return Api.call(port, client, "GET", "/api/alerts?days=365&limit=5000", null);
     }
 
     List<JsonNode> alertsByRule(JsonNode list, String ruleId) {
@@ -1150,7 +1116,7 @@ class MonitorEngineFlowTest {
     }
 
     String createLot(String body) throws Exception {
-        JsonNode resp = call(alice, "POST", "/api/lots", body);
+        JsonNode resp = Api.call(port, alice, "POST", "/api/lots", body);
         assertThat(resp.get("status").asInt()).isEqualTo(200);
         return resp.at("/body/lot/id").asText();
     }
@@ -1296,8 +1262,8 @@ class MonitorEngineFlowTest {
         assertThat(alertsByRuleId(lotAlerts(), "lot_" + lotE + "_p")).hasSize(1);
 
         // 删除全部批次（E/A/B/C），拨钟 +2 天（>86400s 冷却过期）
-        for (JsonNode l : call(alice, "GET", "/api/lots", null).at("/body/lots")) {
-            assertThat(call(alice, "DELETE", "/api/lots/" + l.get("id").asText(), null)
+        for (JsonNode l : Api.call(port, alice, "GET", "/api/lots", null).at("/body/lots")) {
+            assertThat(Api.call(port, alice, "DELETE", "/api/lots/" + l.get("id").asText(), null)
                     .get("status").asInt()).isEqualTo(200);
         }
         NOW.set(Instant.parse("2026-07-12T02:30:00Z"));   // 10:30，非竞价窗口

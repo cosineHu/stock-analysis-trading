@@ -5,6 +5,7 @@ import com.cosine.stock.app.ai.ReportRenderExe;
 import com.cosine.stock.infrastructure.storage.report.ReportRepository;
 import com.cosine.stock.domain.report.Provenance;
 import com.cosine.stock.domain.report.Report;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
@@ -26,14 +27,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -119,7 +115,7 @@ class ReportApiFlowTest {
 
     @BeforeAll
     void seedAndLogin() throws Exception {
-        alice = loginClient("rptview");
+        alice = Api.loginClient(port, "rptview");
         probeComplete = seedReport(Report.PERIOD_CLOSE, D1, true);
         probeIncomplete = seedReport(Report.PERIOD_MORNING, D2, false);
         probeMidday = seedReport(Report.PERIOD_MIDDAY, D1, true);
@@ -160,50 +156,14 @@ class ReportApiFlowTest {
 
     // ---------------- HTTP helpers（AbnormalApiFlowTest 同款） ----------------
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-        call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed for " + username);
-        }
-        return client;
-    }
-
-    JsonNode call(HttpClient client, String method, String path) throws Exception {
-        return call(client, method, path, null);
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json");
-        builder = switch (method) {
-            case "GET" -> builder.GET();
-            case "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            default -> throw new IllegalArgumentException(method);
-        };
-        HttpResponse<String> raw = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    private static String bodyOrEmpty(String jsonBody) {
-        return jsonBody == null ? "" : jsonBody;
-    }
-
     // ---------------- 用例 ----------------
 
     @Test
     @Order(1)
     void unauthenticatedRejected() throws Exception {
         HttpClient anon = HttpClient.newBuilder().build();
-        assertThat(call(anon, "GET", "/api/ai/reports", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "GET", "/api/ai/reports/" + probeComplete, null)
+        assertThat(Api.call(port, anon, "GET", "/api/ai/reports", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "GET", "/api/ai/reports/" + probeComplete, null)
                 .get("status").asInt()).isEqualTo(401);
     }
 
@@ -218,7 +178,7 @@ class ReportApiFlowTest {
     @Test
     @Order(3)
     void listPaginatesByTradeDateDescWithoutContentHtml() throws Exception {
-        JsonNode res = call(alice, "GET", "/api/ai/reports?page=0&size=2", null);
+        JsonNode res = Api.call(port, alice, "GET", "/api/ai/reports?page=0&size=2", null);
         assertThat(res.get("status").asInt()).isEqualTo(200);
         JsonNode payload = res.get("body");
         assertThat(payload.get("total").asLong()).isEqualTo(3);
@@ -238,22 +198,22 @@ class ReportApiFlowTest {
         assertThat(first.at("/provenance/model").asText()).isEqualTo(MODEL);
 
         // 第二页：D1 两份（id ASC：complete < midday 无保证——按 id 集合断言）
-        JsonNode page2 = call(alice, "GET", "/api/ai/reports?page=1&size=2", null);
+        JsonNode page2 = Api.call(port, alice, "GET", "/api/ai/reports?page=1&size=2", null);
         assertThat(page2.at("/body/items").size()).isEqualTo(1);
         assertThat(page2.at("/body/total").asLong()).isEqualTo(3);
         String onlyId = page2.at("/body/items/0/id").asText();
         assertThat(onlyId).isIn(probeComplete, probeMidday);
 
         // 参数越界 fail-closed 400（safe() 面沿袭）
-        assertThat(call(alice, "GET", "/api/ai/reports?page=-1", null).get("status").asInt()).isEqualTo(400);
-        assertThat(call(alice, "GET", "/api/ai/reports?size=0", null).get("status").asInt()).isEqualTo(400);
-        assertThat(call(alice, "GET", "/api/ai/reports?size=101", null).get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, alice, "GET", "/api/ai/reports?page=-1", null).get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, alice, "GET", "/api/ai/reports?size=0", null).get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, alice, "GET", "/api/ai/reports?size=101", null).get("status").asInt()).isEqualTo(400);
     }
 
     @Test
     @Order(4)
     void detailReturnsContentHtmlAndProvenance() throws Exception {
-        JsonNode res = call(alice, "GET", "/api/ai/reports/" + probeComplete, null);
+        JsonNode res = Api.call(port, alice, "GET", "/api/ai/reports/" + probeComplete, null);
         assertThat(res.get("status").asInt()).isEqualTo(200);
         JsonNode payload = res.get("body");
         assertThat(payload.get("id").asText()).isEqualTo(probeComplete);
@@ -287,7 +247,7 @@ class ReportApiFlowTest {
     @Order(5)
     void incompleteProvenanceStaysUnfilled() throws Exception {
         // 残缺五元组如实残缺（null 透传），渲染面占位「（缺失）」+ 披露不完整——不静默补零
-        JsonNode res = call(alice, "GET", "/api/ai/reports/" + probeIncomplete, null);
+        JsonNode res = Api.call(port, alice, "GET", "/api/ai/reports/" + probeIncomplete, null);
         assertThat(res.get("status").asInt()).isEqualTo(200);
         JsonNode payload = res.get("body");
         assertThat(payload.at("/provenance/data_coverage").isNull()).isTrue();
@@ -303,7 +263,7 @@ class ReportApiFlowTest {
     @Order(6)
     void unknownReportIdIsNotFoundWithSafeEcho() throws Exception {
         String bogus = "no-such-report!@#";
-        JsonNode res = call(alice, "GET", "/api/ai/reports/" + java.net.URLEncoder
+        JsonNode res = Api.call(port, alice, "GET", "/api/ai/reports/" + java.net.URLEncoder
                 .encode(bogus, java.nio.charset.StandardCharsets.UTF_8), null);
         assertThat(res.get("status").asInt()).isEqualTo(404);
         assertThat(res.at("/body/errCode").asText()).isEqualTo("REPORT-NF");

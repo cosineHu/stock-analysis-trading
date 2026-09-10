@@ -1,0 +1,82 @@
+package com.cosine.stock.client.exception;
+
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 错误码 → HTTP 状态注册表（票 M6-01，架构评审候选 2）：client 侧单点知识，
+ * {@code GlobalExceptionHandler} 查表分发——新域错误码在此登记后 adapter 不再
+ * 感知具体码表（此前每个新域都要在 handler 的四个 Set.of 之一加码）。
+ *
+ * <p><b>为何集中登记表而非各 Errors 类 static 块自注册</b>：String 常量按
+ * JLS §4.12.4 属 constant variable，引用处在编译期内联、<b>不触发</b>所在类
+ * 初始化（JLS §12.4.1）——而生产路径恰恰大量以常量引用形态抛码
+ * （如 {@code MiningTspController} 的 {@code new BizException(MiningErrors.RUN_NOT_FOUND, ...)}），
+ * Errors 类的注册块可能永不执行，404 会静默退化 400。集中表在
+ * {@code ErrorHttpStatus} 首次查表时一次性装配（常量值内联到本类，语义不变），
+ * 无加载顺序脆弱性。
+ *
+ * <p><b>新域在此登记</b>：static 块加 {@code register(DomainErrors.XXX, Status.YYY)}
+ * 一行（同一码多处登记取后写值——只在登记冲突时才会发生，视为配置错误人工排查）；
+ * 未登记码缺省 400（TSP ValueError 语义，票 M3-01 起的全局缺省分支）。
+ * 状态语义票号沿用各 Errors 类 javadoc（本表只登记归属，不复述领域语义）。
+ */
+public final class ErrorHttpStatus {
+
+    /** client 不依赖 spring-web：自持状态枚举（覆盖既有映射全集），adapter 侧映射 {@code HttpStatus}。 */
+    public enum Status {
+        BAD_REQUEST(400),
+        UNAUTHORIZED(401),
+        NOT_FOUND(404),
+        CONFLICT(409),
+        TOO_MANY_REQUESTS(429);
+
+        public final int code;
+
+        Status(int code) {
+            this.code = code;
+        }
+    }
+
+    private static final Map<String, Status> REGISTRY = new ConcurrentHashMap<>();
+
+    static {
+        // ── 凭证类 → 401（票 M2 auth）──
+        register(AuthErrors.CREDENTIALS_INVALID, Status.UNAUTHORIZED);
+        register(AuthErrors.ACCOUNT_LOCKED, Status.UNAUTHORIZED);
+        // ── 路径定位不存在 → 404（票 M3-01 watchlist KeyError；票 M3-04 alerts 按 ts 删未命中；
+        //    票 M4.5-04 挖掘 run 不存在/非当前用户——隔离谓词同 404 不泄露存在性；
+        //    票 M5-03 AI 日报报告不存在——系统级产物 id 定位无行 404）──
+        register(WatchlistErrors.SYMBOL_NOT_FOUND, Status.NOT_FOUND);
+        register(WatchlistErrors.GROUP_NOT_FOUND, Status.NOT_FOUND);
+        register(AlertErrors.ALERT_NOT_FOUND, Status.NOT_FOUND);
+        register(MiningErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
+        register(ReportErrors.REPORT_NOT_FOUND, Status.NOT_FOUND);
+        // ── 冲突 → 409（票 M3-08 批次托管规则改删——TSP monitor_rules.py 409 同语义；
+        //    票 M4.5-05 挖掘候选发布达标门不过 409）──
+        register(MonitorErrors.LOT_CUSTODY, Status.CONFLICT);
+        register(MiningErrors.GATE_NOT_QUALIFIED, Status.CONFLICT);
+        // ── 配额触达 → 429（票 M4-03 回测 per-user 日配额/并发上限；
+        //    票 M4.5-03 挖掘日配额/单用户并发 1）──
+        register(BacktestErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
+        register(MiningErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
+        // Llm/DataSource/Track/Notify/Lot 全家族码均为 400 缺省面，无需登记
+        //（各域 not-found 契约偏离 TSP 回 400，票 M3-08/M4-09 javadoc 已述）。
+    }
+
+    private ErrorHttpStatus() {
+    }
+
+    /** 登记错误码的状态归属（同码重复登记取后写值——配置错误人工排查口径）。 */
+    public static void register(String errorCode, Status status) {
+        Objects.requireNonNull(errorCode, "errorCode");
+        Objects.requireNonNull(status, "status");
+        REGISTRY.put(errorCode, status);
+    }
+
+    /** 查询状态归属；未登记码缺省 400（TSP ValueError 语义）。 */
+    public static Status of(String errorCode) {
+        return errorCode == null ? Status.BAD_REQUEST : REGISTRY.getOrDefault(errorCode, Status.BAD_REQUEST);
+    }
+}

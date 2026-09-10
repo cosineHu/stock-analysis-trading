@@ -7,7 +7,7 @@ import com.alibaba.cola.exception.BizException;
  * alerts 告警记录域错误码（票 M3-04；与 {@link MonitorErrors} 同风格）。
  *
  * <p>TSP app/api/alerts.py 的 HTTPException(404, "记录不存在") 映射 404
- * （GlobalExceptionHandler NOT_FOUND 集合，watchlist KeyError 同款）；
+ * （{@link ErrorHttpStatus} 注册表 NOT_FOUND 登记，watchlist KeyError 同款）；
  * 查询参数越界一律收口到护栏内（不报错），无独立错误码。
  */
 public final class AlertErrors {

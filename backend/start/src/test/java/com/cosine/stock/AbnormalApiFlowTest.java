@@ -4,6 +4,7 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -26,14 +27,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -128,7 +124,7 @@ class AbnormalApiFlowTest {
     @BeforeAll
     void seedAndLogin() throws Exception {
         seedEnriched();
-        alice = loginClient("abnview");
+        alice = Api.loginClient(port, "abnview");
     }
 
     // ---------------- 种子 ----------------
@@ -242,70 +238,34 @@ class AbnormalApiFlowTest {
 
     // ---------------- HTTP helpers ----------------
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-        call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed for " + username);
-        }
-        return client;
-    }
-
-    JsonNode call(HttpClient client, String method, String path) throws Exception {
-        return call(client, method, path, null);
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json");
-        builder = switch (method) {
-            case "GET" -> builder.GET();
-            case "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(bodyOrEmpty(jsonBody)));
-            default -> throw new IllegalArgumentException(method);
-        };
-        HttpResponse<String> raw = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    private static String bodyOrEmpty(String jsonBody) {
-        return jsonBody == null ? "" : jsonBody;
-    }
-
     // ---------------- 用例 ----------------
 
     @Test
     @Order(1)
     void unauthenticatedRejectedAndParamsValidated() throws Exception {
         HttpClient anon = HttpClient.newBuilder().build();
-        assertThat(call(anon, "GET", "/api/abnormal/overview", null).get("status").asInt()).isEqualTo(401);
-        assertThat(call(anon, "GET", "/api/abnormal/intraday", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "GET", "/api/abnormal/overview", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "GET", "/api/abnormal/intraday", null).get("status").asInt()).isEqualTo(401);
 
         // 参数越界（TSP FastAPI Query ge/le → 本仓 400 MONITOR-013）
-        assertThat(call(alice, "GET", "/api/abnormal/overview?min_closeness=1.5", null)
+        assertThat(Api.call(port, alice, "GET", "/api/abnormal/overview?min_closeness=1.5", null)
                 .get("status").asInt()).isEqualTo(400);
-        assertThat(call(alice, "GET", "/api/abnormal/overview?min_closeness=-0.1", null)
+        assertThat(Api.call(port, alice, "GET", "/api/abnormal/overview?min_closeness=-0.1", null)
                 .get("status").asInt()).isEqualTo(400);
-        assertThat(call(alice, "GET", "/api/abnormal/overview?limit=0", null)
+        assertThat(Api.call(port, alice, "GET", "/api/abnormal/overview?limit=0", null)
                 .get("status").asInt()).isEqualTo(400);
-        assertThat(call(alice, "GET", "/api/abnormal/overview?limit=1001", null)
+        assertThat(Api.call(port, alice, "GET", "/api/abnormal/overview?limit=1001", null)
                 .get("status").asInt()).isEqualTo(400);
-        assertThat(call(alice, "GET", "/api/abnormal/intraday?limit=0", null)
+        assertThat(Api.call(port, alice, "GET", "/api/abnormal/intraday?limit=0", null)
                 .get("status").asInt()).isEqualTo(400);
-        assertThat(call(alice, "GET", "/api/abnormal/intraday?limit=2001", null)
+        assertThat(Api.call(port, alice, "GET", "/api/abnormal/intraday?limit=2001", null)
                 .get("status").asInt()).isEqualTo(400);
     }
 
     @Test
     @Order(2)
     void overviewShapeFiltersSortsAndCounts() throws Exception {
-        JsonNode body = call(alice, "GET", "/api/abnormal/overview", null);
+        JsonNode body = Api.call(port, alice, "GET", "/api/abnormal/overview", null);
         assertThat(body.get("status").asInt()).isEqualTo(200);
         JsonNode payload = body.get("body");
 
@@ -368,14 +328,14 @@ class AbnormalApiFlowTest {
     @Order(3)
     void overviewMinClosenessAndLimitSemantics() throws Exception {
         // min_closeness=0.8 → 仅触发标的；counts 随过滤收窄（TSP counts 于过滤后统计）
-        JsonNode tight = call(alice, "GET", "/api/abnormal/overview?min_closeness=0.8", null);
+        JsonNode tight = Api.call(port, alice, "GET", "/api/abnormal/overview?min_closeness=0.8", null);
         assertThat(tight.at("/body/rows").size()).isEqualTo(1);
         assertThat(tight.at("/body/rows/0/symbol").asText()).isEqualTo(TRIG);
         assertThat(tight.at("/body/counts/triggered").asInt()).isEqualTo(1);
         assertThat(tight.at("/body/counts/edge").asInt()).isZero();
 
         // limit 截断行不截计数（TSP 同序）
-        JsonNode limited = call(alice, "GET", "/api/abnormal/overview?min_closeness=0.5&limit=2", null);
+        JsonNode limited = Api.call(port, alice, "GET", "/api/abnormal/overview?min_closeness=0.5&limit=2", null);
         assertThat(limited.at("/body/rows").size()).isEqualTo(2);
         assertThat(limited.at("/body/rows/0/symbol").asText()).isEqualTo(TRIG);
         assertThat(limited.at("/body/rows/1/symbol").asText()).isEqualTo(EDGE);
@@ -383,7 +343,7 @@ class AbnormalApiFlowTest {
 
         // min_closeness=1.0（合法上界）→ 仅触发态存活（edge/watch 被滤出；
         // 触发态 seed 的 closeness ≥1.0，合法 mc 区间内构造不出全空行——如实声明）
-        JsonNode atLimit = call(alice, "GET", "/api/abnormal/overview?min_closeness=1.0", null);
+        JsonNode atLimit = Api.call(port, alice, "GET", "/api/abnormal/overview?min_closeness=1.0", null);
         assertThat(atLimit.get("status").asInt()).isEqualTo(200);
         assertThat(atLimit.at("/body/rows").size()).isEqualTo(1);
         assertThat(atLimit.at("/body/rows/0/symbol").asText()).isEqualTo(TRIG);
@@ -401,7 +361,7 @@ class AbnormalApiFlowTest {
                 EDGE, "边缘股", 12.0, 11.32, null, null, null, null, null,
                 6.0, System.currentTimeMillis())));
         try {
-            JsonNode body = call(alice, "GET", "/api/abnormal/overview", null);
+            JsonNode body = Api.call(port, alice, "GET", "/api/abnormal/overview", null);
             JsonNode edge = null;
             for (JsonNode r : body.get("body").get("rows")) {
                 if (EDGE.equals(r.get("symbol").asText())) {
@@ -424,7 +384,7 @@ class AbnormalApiFlowTest {
     @Test
     @Order(5)
     void intradayShapeSignalsPriorityAndCounts() throws Exception {
-        JsonNode body = call(alice, "GET", "/api/abnormal/intraday", null);
+        JsonNode body = Api.call(port, alice, "GET", "/api/abnormal/intraday", null);
         assertThat(body.get("status").asInt()).isEqualTo(200);
         JsonNode payload = body.get("body");
 
@@ -479,7 +439,7 @@ class AbnormalApiFlowTest {
     @Test
     @Order(6)
     void intradayLimitTruncatesRowsNotCounts() throws Exception {
-        JsonNode body = call(alice, "GET", "/api/abnormal/intraday?limit=2", null);
+        JsonNode body = Api.call(port, alice, "GET", "/api/abnormal/intraday?limit=2", null);
         assertThat(body.at("/body/rows").size()).isEqualTo(2);
         assertThat(body.at("/body/rows/0/signals/0").asText()).isEqualTo("limit_up");
         assertThat(body.at("/body/rows/1/signals/0").asText()).isEqualTo("broken");

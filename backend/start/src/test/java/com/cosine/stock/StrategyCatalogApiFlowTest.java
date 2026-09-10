@@ -4,6 +4,7 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
@@ -23,14 +24,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.net.CookieManager;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -100,7 +96,7 @@ class StrategyCatalogApiFlowTest {
     @BeforeAll
     void seedAndLogin() throws Exception {
         seedEnriched();
-        client = loginClient("catbob");
+        client = Api.loginClient(port, "catbob");
     }
 
     static List<LocalDate> tradingDays() {
@@ -141,70 +137,21 @@ class StrategyCatalogApiFlowTest {
         enrichedRepository.upsert(rows);
     }
 
-    HttpClient loginClient(String username) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-        JsonNode reg = call(client, "POST", "/api/auth/register",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        JsonNode login = call(client, "POST", "/api/auth/login",
-                "{\"username\":\"" + username + "\",\"password\":\"secret123\"}");
-        if (login.get("status").asInt() != 200) {
-            throw new IllegalStateException("login failed: reg=" + reg.get("status").asInt()
-                    + ", login=" + login.get("status").asInt());
-        }
-        return client;
-    }
-
+    /** HTTP 面收拢 testsupport.Api（票 M6-01）。 */
     JsonNode callGet(HttpClient client, String path) throws Exception {
-        HttpResponse<String> raw = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + path)).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
-        return wrap(raw);
+        return Api.call(port, client, "GET", path);
     }
 
     JsonNode callPost(HttpClient client, String path, String jsonBody) throws Exception {
-        HttpResponse<String> raw = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + path))
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "" : jsonBody))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-        return wrap(raw);
+        return Api.call(port, client, "POST", path, jsonBody);
     }
 
     JsonNode callDelete(HttpClient client, String path) throws Exception {
-        HttpResponse<String> raw = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + path))
-                        .header("Content-Type", "application/json")
-                        .DELETE().build(),
-                HttpResponse.BodyHandlers.ofString());
-        return wrap(raw);
+        return Api.call(port, client, "DELETE", path);
     }
 
     JsonNode callPatch(HttpClient client, String path, String jsonBody) throws Exception {
-        HttpResponse<String> raw = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + path))
-                        .header("Content-Type", "application/json")
-                        .method("PATCH", HttpRequest.BodyPublishers.ofString(jsonBody))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-        return wrap(raw);
-    }
-
-    private static JsonNode wrap(HttpResponse<String> raw) throws java.io.IOException {
-        String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
-        return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
-    }
-
-    JsonNode call(HttpClient client, String method, String path, String jsonBody) throws Exception {
-        return switch (method) {
-            case "POST" -> callPost(client, path, jsonBody);
-            case "DELETE" -> callDelete(client, path);
-            case "PATCH" -> callPatch(client, path, jsonBody);
-            default -> callGet(client, path);
-        };
+        return Api.call(port, client, "PATCH", path, jsonBody);
     }
 
     // ------------------------------------------------------------- 目录/鉴权
