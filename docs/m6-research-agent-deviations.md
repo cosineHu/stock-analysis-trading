@@ -1,0 +1,43 @@
+# M6 研究 Agent — Deviations（偏差与决策记录）
+
+> 2026-09-10 · M6「ReAct 研究 Agent」六票收口。规格基线 `.scratch/m6-research-agent/spec.md`（grilling Q1–Q9 全按推荐锁定）。本文只记实现与 spec/上游契约的偏差、及关键落地方言。
+
+## A. API 形状为自定义工作台面（非 TSP 对齐）
+
+`/api/ai/research/*` 为自研形状：vendored TSP 无研究 Agent 对话页可对齐（ unlike mining/quote 族）。事件命名走小写惯例（`text_delta/tool_call/tool_result_delta/confirm_required/done/error`），错误码 AGENT-xxx（票 M6-01 注册表模式：AGENT-NF → 404 已登记）。会话归属谓词与 mining run 同款：跨用户/不存在同 404 不泄露存在性。
+
+## B. 研究模型为自建 stream(true) 实例（与 M5 expertModel 分离）
+
+M5 `expertModel` bean 是 `stream(false)`——结构化输出走非流式 JSON（ExpertAnalyst 依赖）。研究会话需要 `TEXT_BLOCK_DELTA` 逐字流式，故 `ResearchAgentFactory` 自建 `OpenAIChatModel(stream(true))`，进程内单例跨会话共享（agentscope「Model 无状态可共享」）。env 三变量同源（AI_API_KEY/AI_BASE_URL/AI_MODEL_NAME），`ModelFactory.isConfigured` 提为 public 复用。三变量缺失 → create 会话 fail-closed 400 AGENT-LLM（AiPingQryExe 引导口径）。
+
+**用户级 AI 配置未入 M6**：spec Q3 的「用户配置的 AI 配置优先」仅对 fuyao 密钥落地（user_secrets 优先 → SYSTEM 池回退 + key_source 标识）；LLM 侧沿 M5 系统池口径（DeepSeek env）。用户级 LLM 路由归 M8 角色库时一并评估。
+
+## C. 会话运行时生命周期（spec Q7 的落地方言）
+
+「AgentScope 侧 InMemory state」具体化为：**每会话一个 ReActAgent + Toolkit**（`ResearchSessionRegistry`，TTL 30min 惰性清扫，busy 不扫），**PG 是会话产物单一事实源**——每轮把 `agent_messages` 全量历史作为 `List<Msg>` 传入 `streamEvents`，进程重启后运行时重建、对话上下文无缝（无 Redis 状态依赖）。轮次在虚拟线程执行，同会话 CAS 互斥（AGENT-STATE）。属主 userId/username 在发起时固化进轮次上下文（虚拟线程无 SecurityContext——工具面内部自行桥接 SecurityContext，usage 落库用固化值）。
+
+## D. run card 深链数据面：tool_result_delta 增量透传
+
+SSE 除透传 `tool_call/tool_result` 外增发 `tool_result_delta`（工具结果文本增量）。前端按 toolCallId 累计：`run_backtest` 的结果 JSON（`{run_id, status, stats:{...}}`）解析后渲染卡片并深链 Backtest 页 `?run={run_id}`；解析失败回退原始文本折叠。服务端 tool_calls jsonb 另存 `args`（2KB 截断）供历史回看。
+
+## E. HITL 管道空载（spec Q4）
+
+`RequireUserConfirmEvent` → SSE `confirm_required` 透传 → 前端渲染确认/拒绝按钮（本地态标记，无服务端回传端点）。M6 工具全只读无触发场景；未来下单类工具标 require-approval 时接确认回传 API 即可（管道已通）。
+
+## F. fuyao MCP 真实调用留证状态
+
+官方托管 MCP 契约经线上 `docs/mcp/overview` + `llms-full.txt` 核对：`/mcp/{a-share,a-share-index,fund,meta}`，streamable HTTP，`X-api-key`，55 工具（21+4+28+2）。`FuyaoMcpGatewayTest.realMcpRegistrationAndMetaDisambiguation`（注册数 + meta 消歧「贵州茅台」→600519）为 `@EnabledIfEnvironmentVariable FUYAO_API_KEY` 守卫——**本机未配置该 key，留证待 key 就位后补跑**（单测自动启用，或 e2e 环节挂真实 key）。无 key 时 gateway 降级为空注册（registered=false），Agent 仅持自研工具继续可用。
+
+## G. 用户名格式护栏（e2e 踩坑记录）
+
+注册用户名限 `3-32 位字母数字下划线`（AUTH-006），e2e 脚本首版用连字符被拒。脚本用户名模板 `e2e_research_<epoch%100000>`。
+
+## H. usage 计量口径
+
+每轮 `ModelCallEndEvent.getUsage()` 逐模型调用累计（prompt/completion/total），轮次墙钟为 latency_ms；`ai_usage_logs.purpose='research'`。同时冗余落 `agent_messages.total_tokens`（页脚显示直读会话面，不必查流水表）。
+
+## I. 验证面
+
+- 全 reactor 8 模块 SUCCESS（14.5 min，含 Testcontainers 套件）；
+- app：ResearchToolsTest 9 + FuyaoMcpGatewayTest 7（1 守卫跳过）+ ResearchSessionRegistryTest 4；start：ResearchSessionFlowTest 5（无 LLM 面：401/AGENT-001/AGENT-LLM/404/列表形状）；
+- `node scripts/dev/e2e-research.mjs` 真实 LLM 分支 **PASS 12/12 ×2**（DeepSeek deepseek-flash；SSE 事件链 585/511 帧、工具真实调用取回 600519.SH 真实 enriched 行情、历史回放、usage 计量一致）；无 key 环境自动降级 SKIP-LLM 分支（非 LLM 断言 7 项）。
