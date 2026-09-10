@@ -1586,3 +1586,23 @@ traces:
       进程边界接缝证据：MiningSidecarProcessBoundaryTest（合成 225 交易日
       enriched 面直跑真 python——事件 JSONL 全可解析/succeeded 终态/四产物
       落盘/取消文件协作退出/assumeTrue python 守卫）。
+
+  - java_class: com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient   # THS 板块指数三族（M8 票03 扩展）
+    upstream:
+      repo: financial-api
+      path: src/api/index/       # 指数目录/成分/快照端点实现目录（契约快照 docs/api/endpoints-index.md）
+      files: [endpoints-index.md]   # §1 目录 / §2 成分 / §3 快照（docs@2026-08-27）
+    baseline_commit: 765513c26160   # docs@2026-08-27
+    status: adapted
+    milestone: M8                  # 票 M8-03（板块热度热力图全链）
+    notes: >
+      三族端点按契约手写扩展 FuyaoClient：GET /api/a-share-index/catalog/ths-index-list
+      （tag=cn_concept|region|tszs|industry 大小写不敏感，单 tag 全量无分页）、
+      /api/a-share-index/constituents/ths-stock-list（单 thscode 不接受逗号；
+      <b>docs 无分页参数</b>——limit/offset 与 page/size 均不适用，签名无 page 入参）、
+      /api/a-share-index/prices/snapshot（thscodes 逗号批量，必须显式传不支持全市场；
+      limit/offset 仅为签名兼容无实际效果不传；item 结构同 endpoints-prices.md §1
+      PriceSnapshotItem）。热力图 MVP（HeatmapQryExe）：目录 → 快照批量取
+      price_change_ratio_pct 为板块温度（快照缺失行剔除）；成分下钻
+      （member_count/top_gainer/top_loser）不发请求风暴留后续（fuyao 动态限流，
+      批量优先原则）。
