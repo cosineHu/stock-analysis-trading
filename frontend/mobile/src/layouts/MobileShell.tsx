@@ -1,0 +1,65 @@
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { TabBar } from 'antd-mobile'
+import type { LucideIcon } from 'lucide-react'
+import { BellRing, ChartCandlestick, Newspaper, Star, UserRound } from 'lucide-react'
+
+// 布局壳（票 01）：顶栏（页面标题）+ 内容区 + 底部 tab（核心 5，spec Q1/Q3）。
+// safe-area：header 顶 inset-top（刘海屏）、nav 底 inset-bottom（Home indicator）。
+
+interface TabItem {
+  key: string
+  title: string
+  icon: LucideIcon
+}
+
+const TABS: TabItem[] = [
+  { key: '/', title: '看盘', icon: ChartCandlestick },
+  { key: '/watchlist', title: '自选', icon: Star },
+  { key: '/alerts', title: '提醒', icon: BellRing },
+  { key: '/daily', title: '日报', icon: Newspaper },
+  { key: '/me', title: '我的', icon: UserRound },
+]
+
+/** 顶栏标题表：5 tab + 有壳非 tab 页（事件/热力/对话/观察/设置，票面路由） */
+const TITLES: Record<string, string> = {
+  '/': '看盘',
+  '/watchlist': '自选',
+  '/alerts': '监控提醒',
+  '/daily': 'AI 日报',
+  '/me': '我的',
+  '/events': '事件日历',
+  '/heatmap': '热力图',
+  '/research': 'Agent 对话',
+  '/track': '策略观察',
+  '/settings': '设置',
+}
+
+export default function MobileShell() {
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const title = TITLES[pathname] ?? '量化工作台'
+
+  return (
+    <div className="flex min-h-full flex-col bg-slate-950 text-slate-100">
+      <header className="sticky top-0 z-10 border-b border-slate-800 bg-slate-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
+        <h1 className="px-4 py-3 text-base font-semibold">{title}</h1>
+      </header>
+
+      <main className="flex-1 px-4 pb-8 pt-3">
+        <Outlet />
+      </main>
+
+      <nav className="sticky bottom-0 z-10 border-t border-slate-800 bg-slate-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+        <TabBar activeKey={pathname} onChange={key => navigate(key)}>
+          {TABS.map(tab => (
+            <TabBar.Item
+              key={tab.key}
+              title={tab.title}
+              icon={<tab.icon size={22} strokeWidth={1.8} />}
+            />
+          ))}
+        </TabBar>
+      </nav>
+    </div>
+  )
+}

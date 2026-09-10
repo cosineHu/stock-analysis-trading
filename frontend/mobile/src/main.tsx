@@ -1,0 +1,39 @@
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { BrowserRouter } from 'react-router-dom'
+import { registerSW } from 'virtual:pwa-register'
+import 'antd-mobile/es/global'
+import 'antd-mobile/es/global/theme-dark.css'
+import './index.css'
+import App from './App.tsx'
+
+// 深色为默认（spec Q4，常驻不随系统切换）：
+//  - html.dark → Tailwind dark variant（index.html 已静态声明，此处兜底）
+//  - html[data-prefers-color-scheme='dark'] → antd-mobile dark CSS vars
+document.documentElement.classList.add('dark')
+document.documentElement.setAttribute('data-prefers-color-scheme', 'dark')
+
+// PWA Service Worker（registerType autoUpdate，见 vite.config.ts）
+registerSW({ immediate: true })
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+      staleTime: 15_000,
+    },
+  },
+})
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <QueryClientProvider client={queryClient}>
+      {/* spec Q2：同域 /m/ 路径下托管，basename 与 vite base 保持一致 */}
+      <BrowserRouter basename="/m/">
+        <App />
+      </BrowserRouter>
+    </QueryClientProvider>
+  </StrictMode>,
+)

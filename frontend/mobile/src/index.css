@@ -1,0 +1,30 @@
+@import 'tailwindcss';
+
+/*
+ * 深色为默认（spec Q4）：html.dark 常驻（index.html + main.tsx 双保险），
+ * dark variant 固定绑定 class 而非 prefers-color-scheme。
+ */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #0b1220;
+  color: #e2e8f0;
+  font-family:
+    system-ui,
+    -apple-system,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}

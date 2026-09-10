@@ -1,0 +1,284 @@
+// AI 日报页（票 04）—— /m/daily（tab4）。桌面先例：external/.../ai-daily/AiDailyPage.tsx（逐功能对照）：
+//   ① 报告列表：GET /api/ai/reports 分页（trade_date DESC），行含时段徽标/日期/标题/披露完整性；
+//   ② 阅读视图：披露五元组页脚（§10.7：覆盖率/置信度/生成时间/模型标识/风险提示，
+//      缺一「（缺失）」如实占位 + complete=false 横幅警示——后端不静默补零，前端如实透传）+ 正文渲染。
+//
+// **content_html 渲染决定（票面二选一）：dangerouslySetInnerHTML 直注。**
+// 理由：正文为后端 Thymeleaf 模板渲染产物（自家模板输出，非不受信输入；票面明示可信）；
+// 桌面端走 <iframe sandbox="">（样式隔离 + 纵深防御），移动端不用 iframe 因其固定高度与
+// 移动端原生平滚/字体缩放冲突，且无 DOMPurify 依赖可引（依赖归主线，见票 04 汇报）；
+// 风险兜底：沙箱 SW 壳缓存不落 /api（vite.config navigateFallbackDenylist），正文仅文本/表格类标记。
+//
+// 布局：单列；列表行点击进入阅读视图（组件内两态切换，同桌面）；无桌面表格（移动单列卡片）。
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { ArrowLeft, FileText, RefreshCw } from 'lucide-react'
+import { aiApi, aiQK, type ReportItem, type ReportProvenance } from '../api/ai'
+
+const PAGE_SIZE = 20
+
+/** 统一错误文案：COLA errCode 附注 + 兜底（桌面 errText 同构，errCode 来自 client.ApiError） */
+function errText(err: unknown): string {
+  if (err instanceof Error) {
+    const code = (err as { code?: string }).code
+    return code ? `${err.message}（${code}）` : err.message
+  }
+  return String(err)
+}
+
+/** ISO 时刻 → 本地可读（YYYY-MM-DD HH:mm）；null 透传「（缺失）」（不补零） */
+function fmtIso(iso: string | null): string {
+  if (iso == null) return '（缺失）'
+  return iso.slice(0, 16).replace('T', ' ')
+}
+
+/** 时段徽标配色：morning=盘前 sky / midday=午盘 amber / close=盘后 emerald（未知回落 slate） */
+const PERIOD_BADGE: Record<string, string> = {
+  morning: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+  midday: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+  close: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+}
+
+function PeriodBadge({ period, label }: { period: string; label: string }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 whitespace-nowrap rounded-full border px-1.5 py-px text-[10px] font-medium ${
+        PERIOD_BADGE[period] ?? 'border-slate-700 bg-slate-800 text-slate-300'
+      }`}
+    >
+      {label || period}
+    </span>
+  )
+}
+
+/** 置信度徽标（HIGH/MEDIUM/LOW 色分，缺失灰占位） */
+const CONFIDENCE_CLASS: Record<string, string> = {
+  HIGH: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+  MEDIUM: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+  LOW: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+}
+
+function ConfidenceBadge({ confidence }: { confidence: string | null }) {
+  if (confidence == null || confidence === '') {
+    return <span className="text-[11px] text-slate-500">（缺失）</span>
+  }
+  return (
+    <span
+      className={`inline-flex whitespace-nowrap rounded-full border px-1.5 py-px text-[10px] font-medium ${
+        CONFIDENCE_CLASS[confidence] ?? 'border-slate-700 bg-slate-800 text-slate-300'
+      }`}
+    >
+      {confidence}
+    </span>
+  )
+}
+
+/** 五元组行（数值缺失不补零，如实占位——桌面 ProvenanceCell 同语义，移动纵向排布） */
+function ProvenanceFooter({ provenance }: { provenance: ReportProvenance }) {
+  const coverage = provenance.data_coverage != null
+    ? `${Math.round(provenance.data_coverage * 100)}%`
+    : '（缺失）'
+  const rows: Array<[string, string, boolean]> = [
+    // [标签, 值, 是否缺失]
+    ['数据覆盖率', coverage, provenance.data_coverage == null],
+    ['置信度', provenance.confidence ?? '（缺失）', provenance.confidence == null],
+    ['生成时间', fmtIso(provenance.generated_at), provenance.generated_at == null],
+    ['模型标识', provenance.model ?? '（缺失）', provenance.model == null],
+    ['风险提示', provenance.risk_notice ?? '（缺失）', provenance.risk_notice == null],
+  ]
+  return (
+    <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+        披露信息（数据覆盖率 / 置信度 / 生成时间 / 模型标识 / 风险提示）
+      </div>
+      {rows.map(([label, value, missing]) => (
+        <div key={label} className="mt-2 flex gap-2 text-[11px] leading-relaxed">
+          <span className="w-16 shrink-0 text-slate-500">{label}</span>
+          <span className={`min-w-0 flex-1 break-words ${missing ? 'font-medium text-amber-400' : 'text-slate-300'}`}>
+            {value}
+          </span>
+        </div>
+      ))}
+      <div className="mt-2 border-t border-slate-800 pt-2 text-[10px] text-slate-600">
+        本报告由 AI 自动生成，仅供研究参考，不构成投资建议。
+      </div>
+    </div>
+  )
+}
+
+function ReportRow({ report, onOpen }: { report: ReportItem; onOpen: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(report.id)}
+      className="w-full rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-left transition-colors active:bg-slate-800/60 cursor-pointer"
+    >
+      <div className="flex items-center gap-2">
+        <PeriodBadge period={report.period} label={report.period_label} />
+        <span className="font-mono text-[11px] text-slate-400">{report.trade_date}</span>
+        <span className="ml-auto flex items-center gap-2 text-[10px]">
+          <ConfidenceBadge confidence={report.provenance?.confidence ?? null} />
+          {report.provenance?.complete ? (
+            <span className="text-emerald-400">披露完整</span>
+          ) : (
+            <span className="font-medium text-amber-400">披露不完整</span>
+          )}
+        </span>
+      </div>
+      <div className="mt-1.5 line-clamp-2 text-sm font-medium text-slate-100">
+        {report.title ?? '（无标题）'}
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
+        <span className="truncate font-mono">{report.provenance?.model ?? '（缺失）'}</span>
+        <span className="ml-auto shrink-0">生成 {fmtIso(report.provenance?.generated_at ?? null)}</span>
+      </div>
+    </button>
+  )
+}
+
+// ===== 页面 =====
+
+export default function DailyPage() {
+  const [page, setPage] = useState(0)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  const listQ = useQuery({
+    queryKey: aiQK.reports(page, PAGE_SIZE),
+    queryFn: () => aiApi.reports(page, PAGE_SIZE),
+  })
+  const detailQ = useQuery({
+    queryKey: aiQK.report(selectedId),
+    queryFn: () => aiApi.report(selectedId!),
+    enabled: selectedId != null,
+  })
+
+  // ── 阅读视图：返回 + 元信息 + 五元组页脚 + 正文直注 ──────────
+  if (selectedId != null) {
+    const detail = detailQ.data
+    return (
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => setSelectedId(null)}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 text-xs text-slate-300 active:bg-slate-800 cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />返回列表
+        </button>
+
+        {detailQ.isError ? (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            加载失败：{errText(detailQ.error)}
+            <button
+              type="button"
+              onClick={() => void detailQ.refetch()}
+              className="ml-2 inline-flex items-center gap-1 rounded-md border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-300 cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" />重试
+            </button>
+          </div>
+        ) : detailQ.isLoading || detail == null ? (
+          <div className="rounded-xl border border-dashed border-slate-800 px-6 py-12 text-center text-xs text-slate-500">
+            加载中…
+          </div>
+        ) : (
+          <>
+            <div>
+              <div className="flex items-center gap-2">
+                <PeriodBadge period={detail.period} label={detail.period_label} />
+                <span className="font-mono text-xs text-slate-400">{detail.trade_date}</span>
+              </div>
+              <h2 className="mt-1.5 text-base font-semibold leading-snug text-slate-100">
+                {detail.title ?? '（无标题）'}
+              </h2>
+            </div>
+
+            {!detail.provenance?.complete && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-300">
+                披露不完整：五元组存在缺失项（页脚「（缺失）」为如实占位，后端不静默补零）
+              </div>
+            )}
+
+            {/* 正文：后端 Thymeleaf 渲染产物直注（决定与理由见文件头） */}
+            <article
+              className="break-words text-sm leading-relaxed text-slate-200 [&_table]:w-full [&_td]:border-b [&_td]:border-slate-800 [&_td]:px-1 [&_td]:py-1 [&_th]:border-b [&_th]:border-slate-800 [&_th]:px-1 [&_th]:py-1 [&_th]:text-left"
+              dangerouslySetInnerHTML={{ __html: detail.content_html }}
+            />
+
+            {/* 披露五元组页脚（§10.7 强制） */}
+            <ProvenanceFooter provenance={detail.provenance} />
+          </>
+        )}
+      </div>
+    )
+  }
+
+  // ── 列表态 ────────────────────────────────────────────────
+  const items = listQ.data?.items ?? []
+  const total = listQ.data?.total ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-[11px] text-slate-500">四专家编排每日报告 · 盘前/午盘/盘后 · 按交易日倒序</p>
+        <button
+          type="button"
+          onClick={() => void listQ.refetch()}
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-700 px-2 text-[11px] text-slate-300 active:bg-slate-800 cursor-pointer"
+        >
+          <RefreshCw className="h-3 w-3" />刷新
+        </button>
+      </div>
+
+      {listQ.isLoading ? (
+        <div className="rounded-xl border border-dashed border-slate-800 px-6 py-12 text-center text-xs text-slate-500">
+          加载中…
+        </div>
+      ) : listQ.isError ? (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+          加载失败：{errText(listQ.error)}
+          <button
+            type="button"
+            onClick={() => void listQ.refetch()}
+            className="ml-2 inline-flex items-center gap-1 rounded-md border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-300 cursor-pointer"
+          >
+            <RefreshCw className="h-3 w-3" />重试
+          </button>
+        </div>
+      ) : items.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-800 px-6 py-12 text-center">
+          <FileText className="mx-auto h-6 w-6 text-slate-600" />
+          <p className="mt-2 text-xs text-slate-500">暂无日报</p>
+          <p className="mt-1 text-[10px] text-slate-600">报告由调度编排链在交易日按时段生成落库</p>
+        </div>
+      ) : (
+        <>
+          {items.map(r => (
+            <ReportRow key={r.id} report={r} onOpen={setSelectedId} />
+          ))}
+          {/* 分页（后端护栏 page≥0 / 1..100） */}
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[10px] text-slate-500">第 {page + 1} / {totalPages} 页 · 共 {total} 份</span>
+            <span className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={page === 0}
+                onClick={() => setPage(p => Math.max(0, p - 1))}
+                className="inline-flex h-7 items-center rounded-lg border border-slate-700 px-2 text-[11px] text-slate-300 active:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                上一页
+              </button>
+              <button
+                type="button"
+                disabled={page + 1 >= totalPages}
+                onClick={() => setPage(p => p + 1)}
+                className="inline-flex h-7 items-center rounded-lg border border-slate-700 px-2 text-[11px] text-slate-300 active:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                下一页
+              </button>
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

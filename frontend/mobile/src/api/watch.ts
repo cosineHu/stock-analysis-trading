@@ -1,0 +1,212 @@
+// 看盘 / 自选 / K 线端点族（票 M9-02）——TSP 风格原生 JSON（ADR-0006，无 COLA 信封；
+// client.ts 对无 success 字段响应原样返回，故本模块类型即线上真实形状）。
+//
+// 契约来源（形状以后端 controller 实测为准）：
+//  - docs/api-contract.md §2.3（kline）/ §2.4（watchlist）
+//  - WatchlistTspController（票 M3-01）/ KlineTspController（票 19）
+//
+// 实测要点：
+//  - Quote（WatchlistQuoteQryExe#shape）：{ symbol, name, price, pct, close, change_pct }，
+//    pct ≡ change_pct = (last-prev)/prev*100（百分数，非小数）；缺源字段 null 不补零；
+//    仅含快照缓存命中的标的（盘外/未入轮询池的标的不出行）。
+//  - WatchlistEntry（WatchlistExe#entryShape）：{ symbol, added_at, note, name, group_ids }，
+//    name 恒 null（名称表未建，前端名称走 /api/kline/instruments/names 或 Quote.name）。
+//  - WatchlistGroup（WatchlistExe#groupShape）：{ id, name, color }，id 为字符串数字。
+//  - K 线：后端仅原生 日线（/api/kline/daily）与 1 分钟（/api/kline/minute-range），
+//    无 15m/60m 聚合端点 → 前端由 minute-range 客户端重采样（见 WatchPage）。
+import { ApiError, LOGIN_PATH, apiGet, apiPost } from './client'
+
+/** 行情快照轮询间隔（票面：15s，useQuery refetchInterval） */
+export const QUOTE_REFRESH_MS = 15_000
+
+// ------------------------------------------------------------ 类型（§2.4）
+
+export interface WatchlistEntry {
+  symbol: string
+  /** ISO-8601；后端截断到秒，新增行恒非 null，类型保留 null 兜底 */
+  added_at: string | null
+  note: string
+  /** 后端恒 null（不臆造名称），字段保留以对齐契约 */
+  name: string | null
+  /** 所属分组 id（字符串数字）；空数组 = 未分组 */
+  group_ids: string[]
+}
+
+export type WatchlistGroupColor =
+  | 'sky' | 'blue' | 'indigo' | 'violet' | 'fuchsia' | 'rose'
+  | 'orange' | 'amber' | 'lime' | 'emerald' | 'teal' | 'cyan'
+
+export interface WatchlistGroup {
+  /** 字符串数字（契约：id 为字符串） */
+  id: string
+  name: string
+  color: WatchlistGroupColor | string
+}
+
+/** GET /api/watchlist/quotes 行（缓存命中子集，按自选列表序） */
+export interface Quote {
+  symbol: string
+  name: string | null
+  price: number | null
+  /** 涨跌幅（百分数）；≡ change_pct，缺源 null */
+  pct: number | null
+  /** 昨收 */
+  close: number | null
+  change_pct: number | null
+}
+
+// ------------------------------------------------------------ 类型（§2.3）
+
+/** KlineRow（前复权 OHLCV + 指标列；后端 null 指标键整键省略，故均为可选 number） */
+export interface KlineDailyRow {
+  symbol?: string
+  date: string
+  open: number
+  high: number
+  low: number
+  close: number
+  volume?: number
+  amount?: number
+  change_pct?: number
+  ma5?: number
+  ma10?: number
+  ma20?: number
+  ma30?: number
+  ma60?: number
+  vol_ma5?: number
+  vol_ratio_5d?: number
+  macd_dif?: number
+  macd_dea?: number
+  macd_hist?: number
+  rsi_6?: number
+  rsi_14?: number
+  rsi_24?: number
+  boll_upper?: number
+  boll_lower?: number
+  kdj_k?: number
+  kdj_d?: number
+  kdj_j?: number
+  atr_14?: number
+}
+
+/** MinuteKlineRow：datetime 形如 "yyyy-MM-dd HH:mm"（Asia/Shanghai 墙钟）；
+ *  部分源无真实分钟 open / 未披露量额 → null（不补零） */
+export interface MinuteKlineRow {
+  datetime: string
+  open: number | null
+  high: number
+  low: number
+  close: number
+  volume: number | null
+  amount: number | null
+}
+
+export interface MinuteKlineSession {
+  date: string
+  prev_close: number | null
+  rows: MinuteKlineRow[]
+}
+
+export interface MinuteRangeResponse {
+  symbol: string
+  asset_type: string
+  requested_days: number
+  sessions: MinuteKlineSession[]
+  source: 'local' | 'none' | string
+}
+
+export interface InstrumentSearchResult {
+  symbol: string
+  name: string
+  code: string
+  asset_type?: string
+}
+
+// ------------------------------------------------------------ query key
+
+export const watchQK = {
+  /** 前缀键：invalidateQueries({ queryKey: watchQK.all }) 一并失效三族 */
+  all: ['watchlist'] as const,
+  entries: ['watchlist', 'entries'] as const,
+  quotes: ['watchlist', 'quotes'] as const,
+  groups: ['watchlist', 'groups'] as const,
+}
+
+// ------------------------------------------------------------ DELETE 补位
+
+/**
+ * client.ts（共享文件，本票只读）仅暴露强制 GET/POST 的 apiGet/apiPost；
+ * watchlist 族的 DELETE 端点在此按同款约定补齐：401 跳登录、COLA 信封兼容解包。
+ */
+async function apiDelete<T>(path: string): Promise<T> {
+  const url = path.startsWith('/api') ? path : `/api${path.startsWith('/') ? path : `/${path}`}`
+  const res = await fetch(url, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+  })
+  if (res.status === 401) {
+    if (typeof window !== 'undefined' && !window.location.pathname.endsWith('/login')) {
+      window.location.replace(LOGIN_PATH)
+    }
+    throw new ApiError('未登录或会话已过期', 'UNAUTHORIZED')
+  }
+  let body: Record<string, unknown> | null = null
+  try {
+    body = (await res.json()) as Record<string, unknown>
+  } catch {
+    /* 非 JSON 响应体：走 HTTP 状态分支 */
+  }
+  if (body && body.success === false) {
+    const candidates: unknown[] = [body.errMessage, body.message, body.detail]
+    const msg =
+      candidates.find((v): v is string => typeof v === 'string' && v.length > 0) ?? '业务处理失败'
+    throw new ApiError(msg, typeof body.errCode === 'string' ? body.errCode : '')
+  }
+  if (!res.ok) throw new ApiError(`${res.status} ${res.statusText}`)
+  if (body && body.success === true && 'data' in body) return body.data as T
+  return body as T
+}
+
+// ------------------------------------------------------------ API
+
+export const watchApi = {
+  /** GET /api/watchlist → { symbols: WatchlistEntry[] }（列表序 = sort 升序，新加在前） */
+  list: () => apiGet<{ symbols: WatchlistEntry[] }>('/watchlist'),
+  /** POST /api/watchlist（重复添加 = 幂等合并；note 缺省不改写为空由后端兜底） */
+  add: (symbol: string, groupId: string | null = null) =>
+    apiPost<{ symbols: WatchlistEntry[] }>('/watchlist', { symbol, group_id: groupId }),
+  /** DELETE /api/watchlist/{symbol}（不存在 → 静默 200 返回现状） */
+  remove: (symbol: string) =>
+    apiDelete<{ symbols: WatchlistEntry[] }>(`/watchlist/${encodeURIComponent(symbol)}`),
+  /** GET /api/watchlist/groups → { groups: WatchlistGroup[] }（分组栏序） */
+  groups: () => apiGet<{ groups: WatchlistGroup[] }>('/watchlist/groups'),
+  /** GET /api/watchlist/quotes → { quotes: Quote[] }（缓存命中子集；空集 200 不报错） */
+  quotes: () => apiGet<{ quotes: Quote[] }>('/watchlist/quotes'),
+}
+
+export const klineApi = {
+  /** GET /api/kline/daily?symbol=&days= → { symbol, rows: KlineDailyRow[] } */
+  daily: (symbol: string, days = 120) =>
+    apiGet<{ symbol: string; rows: KlineDailyRow[] }>(
+      `/kline/daily?symbol=${encodeURIComponent(symbol)}&days=${days}`,
+    ),
+  /** GET /api/kline/minute-range?symbol=&days= → 最近 N 个分时交易日（仅本地分区，1 分钟粒度） */
+  minuteRange: (symbol: string, days = 10) =>
+    apiGet<MinuteRangeResponse>(
+      `/kline/minute-range?symbol=${encodeURIComponent(symbol)}&days=${days}`,
+    ),
+  /** GET /api/kline/instruments/search?q=&limit= → 本地目录 contains 过滤（票19） */
+  searchInstruments: (q: string, limit = 20) =>
+    apiGet<{ results: InstrumentSearchResult[] }>(
+      `/kline/instruments/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    ),
+  /** POST /api/kline/instruments/names（体为裸 symbol 数组）→ { names: Record<symbol,name> } */
+  names: (symbols: string[]) =>
+    apiPost<{ names: Record<string, string> }>('/kline/instruments/names', symbols),
+}
+
+/** Quote.pct 与 change_pct 同源双键，任一缺失互为兜底 */
+export function quotePct(q: Pick<Quote, 'pct' | 'change_pct'> | undefined): number | null {
+  return q?.pct ?? q?.change_pct ?? null
+}

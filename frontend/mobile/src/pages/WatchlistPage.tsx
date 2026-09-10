@@ -1,0 +1,289 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react'
+import { Dialog, SpinLoading, Toast } from 'antd-mobile'
+import { ApiError } from '../api/client'
+import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/watch'
+import type { WatchlistEntry } from '../api/watch'
+import { fmtPct, fmtPrice, pctTone } from '../lib/format'
+
+// 自选页（/watchlist，tab2，票 M9-02）：
+//  - GET /api/watchlist（列表序）+ GET /api/watchlist/groups → 分组折叠分区
+//    （group_ids M:N：条目按归属在多个分组各出现一次；空 group_ids 归「未分组」）；
+//  - 行内快照：GET /api/watchlist/quotes 15s 轮询（与看盘页同 query key 共享缓存），
+//    缓存未命中的标的如实显示「—」（后端缺源字段 null 不补零）；
+//  - 增删：搜索添加走 GET /api/kline/instruments/search（票19 本地目录 contains 过滤，
+//    代码/名称均可命中）；删除走 DELETE /api/watchlist/{symbol}（二次确认）。
+
+/** 分组色枚举 → 圆点底色（12 色，WatchlistGroupColor） */
+const GROUP_DOT: Record<string, string> = {
+  sky: 'bg-sky-400',
+  blue: 'bg-blue-400',
+  indigo: 'bg-indigo-400',
+  violet: 'bg-violet-400',
+  fuchsia: 'bg-fuchsia-400',
+  rose: 'bg-rose-400',
+  orange: 'bg-orange-400',
+  amber: 'bg-amber-400',
+  lime: 'bg-lime-400',
+  emerald: 'bg-emerald-400',
+  teal: 'bg-teal-400',
+  cyan: 'bg-cyan-400',
+}
+
+interface Section {
+  key: string
+  name: string
+  color: string | null
+  entries: WatchlistEntry[]
+}
+
+const UNGROUPED_KEY = '__ungrouped'
+
+export default function WatchlistPage() {
+  const queryClient = useQueryClient()
+  const entriesQ = useQuery({ queryKey: watchQK.entries, queryFn: watchApi.list })
+  const groupsQ = useQuery({ queryKey: watchQK.groups, queryFn: watchApi.groups })
+  const quotesQ = useQuery({
+    queryKey: watchQK.quotes,
+    queryFn: watchApi.quotes,
+    refetchInterval: QUOTE_REFRESH_MS,
+  })
+
+  const entries = useMemo(() => entriesQ.data?.symbols ?? [], [entriesQ.data])
+  const quoteBy = useMemo(
+    () => new Map((quotesQ.data?.quotes ?? []).map(q => [q.symbol, q])),
+    [quotesQ.data],
+  )
+  const inList = useMemo(() => new Set(entries.map(e => e.symbol)), [entries])
+
+  // 分组分区：组序 = 分组栏序；未分组恒居末
+  const sections = useMemo<Section[]>(() => {
+    const groups = groupsQ.data?.groups ?? []
+    const members = new Map<string, WatchlistEntry[]>()
+    const ungrouped: WatchlistEntry[] = []
+    for (const e of entries) {
+      if ((e.group_ids ?? []).length === 0) {
+        ungrouped.push(e)
+        continue
+      }
+      for (const gid of e.group_ids ?? []) {
+        const arr = members.get(gid)
+        if (arr == null) members.set(gid, [e])
+        else arr.push(e)
+      }
+    }
+    return [
+      ...groups.map(g => ({
+        key: g.id,
+        name: g.name,
+        color: typeof g.color === 'string' ? g.color : null,
+        entries: members.get(g.id) ?? [],
+      })),
+      { key: UNGROUPED_KEY, name: '未分组', color: null, entries: ungrouped },
+    ]
+  }, [entries, groupsQ.data])
+
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const toggle = (key: string) =>
+    setCollapsed(prev => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+
+  const [removing, setRemoving] = useState(false)
+  const onRemove = async (symbol: string) => {
+    if (removing) return
+    const ok = await Dialog.confirm({ content: `将 ${symbol} 移出自选？` })
+    if (!ok) return
+    setRemoving(true)
+    try {
+      await watchApi.remove(symbol)
+      await queryClient.invalidateQueries({ queryKey: watchQK.all })
+      Toast.show({ content: '已移除' })
+    } catch (e) {
+      Toast.show({ content: e instanceof ApiError ? e.message : '移除失败，请稍后重试', position: 'top' })
+    } finally {
+      setRemoving(false)
+    }
+  }
+
+  // 搜索添加：输入防抖 300ms → instruments/search 本地目录
+  const [q, setQ] = useState('')
+  const [debounced, setDebounced] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(q.trim()), 300)
+    return () => clearTimeout(t)
+  }, [q])
+  const searchQ = useQuery({
+    queryKey: ['instruments', 'search', debounced],
+    queryFn: () => klineApi.searchInstruments(debounced, 10),
+    enabled: debounced.length > 0,
+  })
+  const [adding, setAdding] = useState<string | null>(null)
+  const onAdd = async (symbol: string) => {
+    if (adding != null) return
+    setAdding(symbol)
+    try {
+      await watchApi.add(symbol)
+      await queryClient.invalidateQueries({ queryKey: watchQK.all })
+      Toast.show({ content: `已加入自选：${symbol}` })
+    } catch (e) {
+      Toast.show({ content: e instanceof ApiError ? e.message : '添加失败，请稍后重试', position: 'top' })
+    } finally {
+      setAdding(null)
+    }
+  }
+
+  const loading = entriesQ.isPending && groupsQ.isPending
+  const listErr = entriesQ.isError || groupsQ.isError
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* 搜索添加 */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <div className="flex items-center gap-2 rounded-lg bg-slate-800/60 px-2.5">
+          <Search size={15} className="shrink-0 text-slate-500" />
+          <input
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            placeholder="代码 / 名称搜索后添加"
+            className="w-full bg-transparent py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600"
+          />
+          {q.length > 0 && (
+            <button type="button" aria-label="清空搜索" onClick={() => setQ('')} className="text-slate-500">
+              <X size={15} />
+            </button>
+          )}
+        </div>
+        {debounced.length > 0 && (
+          <div className="mt-2">
+            {searchQ.isPending && (
+              <div className="py-3 text-center">
+                <SpinLoading color="primary" />
+              </div>
+            )}
+            {searchQ.isError && (
+              <p className="py-2 text-center text-xs text-red-400">
+                {searchQ.error?.message ?? '搜索失败'}
+              </p>
+            )}
+            {!searchQ.isPending && (searchQ.data?.results ?? []).length === 0 && (
+              <p className="py-2 text-center text-xs text-slate-500">无匹配标的（本地目录）</p>
+            )}
+            {(searchQ.data?.results ?? []).map(r => {
+              const added = inList.has(r.symbol)
+              return (
+                <div key={r.symbol} className="flex items-center gap-2 rounded-lg px-1.5 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm text-slate-100">{r.name}</div>
+                    <div className="font-mono text-xs text-slate-500">
+                      {r.symbol}
+                      {r.code !== r.symbol ? ` · ${r.code}` : ''}
+                    </div>
+                  </div>
+                  {added ? (
+                    <span className="shrink-0 text-xs text-slate-600">已在自选</span>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`添加 ${r.symbol}`}
+                      disabled={adding != null}
+                      onClick={() => void onAdd(r.symbol)}
+                      className="shrink-0 rounded-lg border border-slate-700 p-1.5 text-sky-300 active:bg-slate-800 disabled:opacity-50"
+                    >
+                      {adding === r.symbol ? <SpinLoading color="primary" /> : <Plus size={15} />}
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 分组列表 */}
+      {loading ? (
+        <div className="flex justify-center py-16">
+          <SpinLoading color="primary" />
+        </div>
+      ) : listErr ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-red-400">
+          {(entriesQ.error ?? groupsQ.error)?.message ?? '自选加载失败'}
+        </div>
+      ) : entries.length === 0 ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-500">
+          自选为空，搜索代码 / 名称添加第一只标的
+        </div>
+      ) : (
+        sections.map(sec => {
+          const open = !collapsed.has(sec.key)
+          return (
+            <div key={sec.key} className="rounded-xl border border-slate-800 bg-slate-900/60">
+              <button
+                type="button"
+                onClick={() => toggle(sec.key)}
+                className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left"
+              >
+                <span
+                  className={`inline-block size-2 shrink-0 rounded-full ${
+                    sec.color != null ? (GROUP_DOT[sec.color] ?? 'bg-slate-600') : 'bg-slate-600'
+                  }`}
+                />
+                <span className="text-sm font-medium text-slate-100">{sec.name}</span>
+                <span className="font-mono text-xs text-slate-500">{sec.entries.length}</span>
+                <span className="ml-auto text-slate-500">
+                  {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                </span>
+              </button>
+              {open && (
+                <div className="flex flex-col gap-1 border-t border-slate-800/80 p-2">
+                  {sec.entries.length === 0 ? (
+                    <p className="py-2 text-center text-xs text-slate-600">该分组暂无标的</p>
+                  ) : (
+                    sec.entries.map(e => {
+                      const quote = quoteBy.get(e.symbol)
+                      const chg = quotePct(quote)
+                      return (
+                        <div
+                          key={e.symbol}
+                          className="flex items-center gap-2 rounded-lg px-2 py-2 active:bg-slate-800/50"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm text-slate-100">
+                              {quote?.name ?? '—'}
+                            </div>
+                            <div className="font-mono text-xs text-slate-500">{e.symbol}</div>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <div className={`font-mono text-sm tabular-nums ${pctTone(chg)}`}>
+                              {fmtPrice(quote?.price)}
+                            </div>
+                            <div className={`font-mono text-xs tabular-nums ${pctTone(chg)}`}>
+                              {fmtPct(chg)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`移除 ${e.symbol}`}
+                            disabled={removing}
+                            onClick={() => void onRemove(e.symbol)}
+                            className="shrink-0 rounded-lg p-1.5 text-slate-500 active:bg-slate-800 disabled:opacity-50"
+                          >
+                            <X size={15} />
+                          </button>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })
+      )}
+    </div>
+  )
+}
