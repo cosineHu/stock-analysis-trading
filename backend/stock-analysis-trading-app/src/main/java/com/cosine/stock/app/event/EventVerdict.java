@@ -1,5 +1,7 @@
 package com.cosine.stock.app.event;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.util.List;
 
 /**
@@ -12,9 +14,12 @@ public class EventVerdict {
     public String direction;
     /** 影响力度 1-5（5 最强）。 */
     public Integer intensity;
+    @JsonProperty("beneficiary_sectors")
     public List<String> beneficiarySectors = List.of();
+    @JsonProperty("adverse_sectors")
     public List<String> adverseSectors = List.of();
     /** 逻辑链（一段话：事件→传导路径→影响）。 */
+    @JsonProperty("logic_chain")
     public String logicChain;
     /** 置信度自评：LOW / MEDIUM / HIGH。 */
     public String confidence;
