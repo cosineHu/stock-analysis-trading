@@ -60,6 +60,7 @@ public class FuyaoMcpGateway {
     /** env 取键 Supplier（单测注入；生产 System.getenv）。 */
     private final Supplier<String> envKey;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public FuyaoMcpGateway(UserSecretProvider userSecrets, SystemDataSourceKeys systemKeys,
                            UserContextResolver users,
                            @Value("${app.ai.research.fuyao-mcp.base-url:https://fuyao.aicubes.cn}") String baseUrl,

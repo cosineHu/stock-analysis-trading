@@ -1,0 +1,140 @@
+package com.cosine.stock.app.ai.research;
+
+import com.cosine.stock.app.ai.ModelFactory;
+import com.cosine.stock.app.backtest.BacktestJobExe;
+import com.cosine.stock.app.factor.FactorBacktestExe;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.screener.ScreenerRunRepository;
+import com.cosine.stock.infrastructure.storage.user.UserRepository;
+import io.agentscope.core.ReActAgent;
+import io.agentscope.core.model.Model;
+import io.agentscope.core.tool.Toolkit;
+import io.agentscope.core.tool.mcp.McpClientWrapper;
+import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+
+import java.time.Duration;
+import java.util.List;
+
+/**
+ * 研究 Agent 工厂（票 M6-04，spec 架构落点）：每会话一个 ReActAgent（Toolkit 每会话
+ * 构建——自研 {@link ResearchTools} ×4 + fuyao MCP ×4 密钥归属），Model 进程内
+ * 单例跨会话共享（agentscope「Model 无状态可共享」语义）。
+ *
+ * <p><b>为何自建 stream(true) 模型而不用 M5 的 expertModel bean</b>：M5 结构化输出
+ * 需要 stream=false（非流式 JSON），研究会话要 TEXT_BLOCK_DELTA 逐字流式——同一
+ * OpenAIChatModel 两种流式诉求拆两个实例，env 三变量同源（AI_API_KEY/BASE_URL/
+ * MODEL_NAME）。三变量缺失 → {@link ModelFactory#isConfigured} 口径 fail-closed，
+ * create 会话时引导报错（AiPingQryExe 同款）。
+ */
+@Component
+public class ResearchAgentFactory {
+
+    private static final Logger log = LoggerFactory.getLogger(ResearchAgentFactory.class);
+
+    /** 研究助手系统提示词：工具面/约定/披露（§10.8 风险提示）内聚于此。 */
+    static final String SYS_PROMPT = """
+            你是量化交易工作台内的 A 股研究助手。工作台已注入以下工具：
+            - get_indicators(symbol, days)：单标的近 N 日盘后 enriched 指标行；
+            - run_screener(strategy_id, top)：选股策略当日运行快照（命中数与 Top 标的）；
+            - run_backtest(strategy_id, symbols, start, end)：同步执行策略回测，返回 run_id 与核心指标；
+            - get_factor_ic(factor_name, days)：单因子 IC 检验；
+            - 另有同花顺 fuyao 官方数据工具（行情/财务/估值/板块/热榜/龙虎榜/标的检索等，get_a_share_* / get_fund_* / get_meta_* 前缀）。
+            使用约定：
+            1. 涉及具体标的的数据问题，优先用工具取真实数据，不要编造数字；引用数据时注明日期区间。
+            2. 用户提到公司中文名时，先用 get_meta_tickers_search 消歧到证券代码（如 贵州茅台 → 600519.SH）。
+            3. run_backtest 完成后必须在回答中原文引用返回的 run_id（用户会在回测页深链查看）。
+            4. 回答用简体中文，结构化分点；数据表格保持简洁（列数 ≤ 8）。
+            5. 涉及投资判断时给出依据与风险，结尾提醒「以上不构成投资建议」。
+            """;
+
+    private final Environment env;
+    private final ParquetEnrichedRepository enriched;
+    private final ScreenerRunRepository screenerRuns;
+    private final UserRepository users;
+    private final BacktestJobExe backtestJobs;
+    private final FactorBacktestExe factorBacktest;
+    private final FuyaoMcpGateway fuyaoGateway;
+    private final Duration toolTimeout;
+    private final int maxIters;
+
+    private volatile Model sharedModel;
+
+    public ResearchAgentFactory(Environment env,
+                                ParquetEnrichedRepository enriched,
+                                ScreenerRunRepository screenerRuns,
+                                UserRepository users,
+                                BacktestJobExe backtestJobs,
+                                FactorBacktestExe factorBacktest,
+                                FuyaoMcpGateway fuyaoGateway,
+                                @Value("${app.ai.research.tool-timeout-seconds:120}") long toolTimeoutSeconds,
+                                @Value("${app.ai.research.max-iters:20}") int maxIters) {
+        this.env = env;
+        this.enriched = enriched;
+        this.screenerRuns = screenerRuns;
+        this.users = users;
+        this.backtestJobs = backtestJobs;
+        this.factorBacktest = factorBacktest;
+        this.fuyaoGateway = fuyaoGateway;
+        this.toolTimeout = Duration.ofSeconds(toolTimeoutSeconds);
+        this.maxIters = maxIters;
+    }
+
+    /** 构建产物：agent + 会话需 close 的 MCP 连接 + fuyao 密钥来源标识。 */
+    public record Built(ReActAgent agent, List<McpClientWrapper> wrappers, String keySource) {
+    }
+
+    /** AI 三变量是否齐备（ModelFactory.isConfigured 同口径，直读 env）。 */
+    public boolean llmConfigured() {
+        return ModelFactory.isConfigured(env.getProperty("AI_API_KEY"),
+                env.getProperty("AI_BASE_URL"), env.getProperty("AI_MODEL_NAME"));
+    }
+
+    /** 进程内共享模型（stream(true)：对话增量流式；双检锁惰性构建）。 */
+    private Model model() {
+        Model m = sharedModel;
+        if (m == null) {
+            synchronized (this) {
+                m = sharedModel;
+                if (m == null) {
+                    m = OpenAIChatModel.builder()
+                            .apiKey(blankToEmpty(env.getProperty("AI_API_KEY")).trim())
+                            .baseUrl(blankToEmpty(env.getProperty("AI_BASE_URL")).trim())
+                            .modelName(blankToEmpty(env.getProperty("AI_MODEL_NAME")).trim())
+                            .stream(true)
+                            .build();
+                    sharedModel = m;
+                }
+            }
+        }
+        return m;
+    }
+
+    /** 构建会话运行时：Toolkit（自研 ×4 + fuyao ×4）→ ReActAgent（maxIters 护栏）。 */
+    public Built build(String ownerUsername) {
+        Toolkit toolkit = new Toolkit();
+        toolkit.registerTool(new ResearchTools(ownerUsername, enriched, screenerRuns,
+                users, backtestJobs, factorBacktest, toolTimeout));
+        FuyaoMcpGateway.Registration reg = fuyaoGateway.registerInto(toolkit, ownerUsername);
+        if (!reg.registered()) {
+            log.info("research agent for {}: fuyao MCP not attached (key_source={})",
+                    ownerUsername, reg.keySource());
+        }
+        ReActAgent agent = ReActAgent.builder()
+                .name("research-agent")
+                .sysPrompt(SYS_PROMPT)
+                .model(model())
+                .toolkit(toolkit)
+                .maxIters(maxIters)
+                .build();
+        return new Built(agent, reg.wrappers(), reg.keySource());
+    }
+
+    private static String blankToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+}

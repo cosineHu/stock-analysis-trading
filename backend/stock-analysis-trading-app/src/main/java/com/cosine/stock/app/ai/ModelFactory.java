@@ -44,7 +44,7 @@ public class ModelFactory {
     }
 
     /** 三变量齐备判定（任一空白/缺失即视为未配置）。 */
-    static boolean isConfigured(String apiKey, String baseUrl, String modelName) {
+    public static boolean isConfigured(String apiKey, String baseUrl, String modelName) {
         return StringUtils.hasText(apiKey) && StringUtils.hasText(baseUrl) && StringUtils.hasText(modelName);
     }
 

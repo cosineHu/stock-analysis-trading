@@ -47,12 +47,14 @@ public final class ErrorHttpStatus {
         register(AuthErrors.ACCOUNT_LOCKED, Status.UNAUTHORIZED);
         // ── 路径定位不存在 → 404（票 M3-01 watchlist KeyError；票 M3-04 alerts 按 ts 删未命中；
         //    票 M4.5-04 挖掘 run 不存在/非当前用户——隔离谓词同 404 不泄露存在性；
-        //    票 M5-03 AI 日报报告不存在——系统级产物 id 定位无行 404）──
+        //    票 M5-03 AI 日报报告不存在——系统级产物 id 定位无行 404；
+        //    票 M6-04 研究会话不存在/非当前用户——同隔离谓词）──
         register(WatchlistErrors.SYMBOL_NOT_FOUND, Status.NOT_FOUND);
         register(WatchlistErrors.GROUP_NOT_FOUND, Status.NOT_FOUND);
         register(AlertErrors.ALERT_NOT_FOUND, Status.NOT_FOUND);
         register(MiningErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
         register(ReportErrors.REPORT_NOT_FOUND, Status.NOT_FOUND);
+        register(AgentErrors.SESSION_NOT_FOUND, Status.NOT_FOUND);
         // ── 冲突 → 409（票 M3-08 批次托管规则改删——TSP monitor_rules.py 409 同语义；
         //    票 M4.5-05 挖掘候选发布达标门不过 409）──
         register(MonitorErrors.LOT_CUSTODY, Status.CONFLICT);
