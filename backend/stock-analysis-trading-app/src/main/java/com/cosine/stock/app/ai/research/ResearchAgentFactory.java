@@ -7,6 +7,9 @@ import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.screener.ScreenerRunRepository;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import io.agentscope.core.ReActAgent;
+import io.agentscope.core.permission.PermissionBehavior;
+import io.agentscope.core.permission.PermissionContextState;
+import io.agentscope.core.permission.PermissionRule;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
@@ -139,11 +142,22 @@ public class ResearchAgentFactory {
             log.info("research agent for {}: fuyao MCP not attached (key_source={})",
                     ownerUsername, reg.keySource());
         }
+        // spec Q4：MCP 只读工具显式 ALLOW——不挂 permissionContext 时 MCP 工具默认
+        // require-approval（会话内挂起无最终文本，实测 2026-09-10）。逐工具 ALLOW 规则
+        // 名单来自各 wrapper listTools（55 工具全量）。
+        PermissionContextState.Builder permBuilder = PermissionContextState.builder();
+        for (var wrapper : reg.wrappers()) {
+            for (var tool : wrapper.listTools().block(Duration.ofSeconds(30))) {
+                permBuilder.addAllowRule(tool.name(),
+                        new PermissionRule(tool.name(), null, PermissionBehavior.ALLOW, "policy"));
+            }
+        }
         ReActAgent agent = ReActAgent.builder()
                 .name("research-agent")
                 .sysPrompt(sysPrompt)
                 .model(model())
                 .toolkit(toolkit)
+                .permissionContext(permBuilder.build())
                 .maxIters(maxIters)
                 .build();
         return new Built(agent, reg.wrappers(), reg.keySource());
