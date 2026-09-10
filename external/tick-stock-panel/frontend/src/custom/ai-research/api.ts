@@ -58,6 +58,8 @@ export interface SessionStarted {
   id: string
   /** fuyao 密钥来源：'system'=系统通道（页头徽标）；'user'/null 不显示徽标 */
   key_source: string | null
+  /** 投研角色（票 M8-04）：恒为归一后合法 id（neutral|value|momentum|risk|industry|macro） */
+  role_id: string | null
   turn: number
 }
 
@@ -65,6 +67,8 @@ export interface ResearchSessionItem {
   id: string
   title: string | null
   key_source: string | null
+  /** 投研角色（票 M8-04）：null = neutral（历史行） */
+  role_id: string | null
   created_at: string
   updated_at: string
 }
@@ -102,13 +106,20 @@ export interface ResearchSessionDetail {
 // ===== API surface（ResearchTspController 端点族） =====
 
 export const aiResearchApi = {
-  /** 创建会话并发起第一轮：{message, title?} → {id, key_source, turn} */
-  createSession: (message: string, title?: string) =>
-    aiResearchRequest<SessionStarted>('/api/ai/research/sessions', {
+  /**
+   * 创建会话并发起第一轮：{message, title?, role_id?} → {id, key_source, role_id, turn}
+   * （票 M8-04：roleId 随 create 发送，缺省 undefined 时后端落 neutral；未知 id 400 AGENT-001）
+   */
+  createSession: (message: string, title?: string, roleId?: string) => {
+    const payload: { message: string; title?: string; role_id?: string } = { message }
+    if (title) payload.title = title
+    if (roleId) payload.role_id = roleId
+    return aiResearchRequest<SessionStarted>('/api/ai/research/sessions', {
       method: 'POST',
-      body: JSON.stringify(title ? { message, title } : { message }),
-    }),
-  /** 续轮：{message} → {id, key_source, turn} */
+      body: JSON.stringify(payload),
+    })
+  },
+  /** 续轮：{message} → {id, key_source, role_id, turn}（角色随会话，续轮不重选） */
   continueSession: (id: string, message: string) =>
     aiResearchRequest<SessionStarted>(`/api/ai/research/sessions/${id}/messages`, {
       method: 'POST',

@@ -90,13 +90,18 @@ public class ResearchSessionExe {
                 Thread.ofVirtual().name("research-turn-", 0).factory());
     }
 
-    /** 发起产物：session_id + fuyao 密钥来源（前端「系统通道」徽标数据面）+ 轮次。 */
-    public record SessionStarted(String sessionId, String keySource, int turn) {
+    /**
+     * 发起产物：session_id + fuyao 密钥来源（前端「系统通道」徽标数据面）
+     * + 会话投研角色（票 M8-04，恒为归一后的合法 id）+ 轮次。
+     */
+    public record SessionStarted(String sessionId, String keySource, String roleId, int turn) {
     }
 
-    /** 创建会话并发起第一轮。 */
-    public SessionStarted create(String message, String title) {
+    /** 创建会话并发起第一轮（roleId 可选缺省 neutral；未知 id → AGENT-001）。 */
+    public SessionStarted create(String message, String title, String roleId) {
         String text = requireMessage(message);
+        // 角色校验先于 LLM 配置检查（AGENT-001 先于 AGENT-LLM，参数错不吞引导语义）
+        String role = requireRole(roleId);
         if (!factory.llmConfigured()) {
             throw new BizException(AgentErrors.ORCHESTRATION_FAILED,
                     "AI 未配置（AI_API_KEY/AI_BASE_URL/AI_MODEL_NAME），请在环境配置后重试");
@@ -104,27 +109,36 @@ public class ResearchSessionExe {
         long userId = users.currentUserId();
         String username = users.currentUsername();
         String sessionId = newSessionId();
-        ResearchAgentFactory.Built built = factory.build(username);
+        ResearchAgentFactory.Built built = factory.build(username, role);
         ResearchSessionRegistry.SessionRuntime runtime =
                 new ResearchSessionRegistry.SessionRuntime(built.agent(), built.wrappers(),
                         built.keySource());
         registry.putIfAbsent(sessionId, runtime);
-        sessions.insert(sessionId, userId, normalizeTitle(title, text), built.keySource());
+        sessions.insert(sessionId, userId, normalizeTitle(title, text), built.keySource(), role);
         messages.insert(sessionId, 1, "user", text, null, null, null, null);
         startTurn(new TurnSession(sessionId, username, userId, runtime, 1));
-        return new SessionStarted(sessionId, built.keySource(), 1);
+        return new SessionStarted(sessionId, built.keySource(), role, 1);
     }
 
-    /** 既有会话追加一轮（历史回放自 PG，重启后运行时按需重建）。 */
-    public SessionStarted continueTurn(String sessionId, String message) {
+    /**
+     * 既有会话追加一轮（历史回放自 PG，重启后运行时按需重建）。roleId 可选：
+     * 缺省沿用会话既有角色（历史 NULL 行归 neutral）；显式传入且与既有不同时
+     * 落库换角色——对已活跃运行时不热替换 agent，新 prompt 自下次运行时重建起生效。
+     */
+    public SessionStarted continueTurn(String sessionId, String message, String roleId) {
         String text = requireMessage(message);
         long userId = users.currentUserId();
         String username = users.currentUsername();
-        requireOwned(userId, sessionId);
+        AgentSessionRepository.AgentSessionRow row = requireOwned(userId, sessionId);
+        String storedRole = row.roleId() == null ? ResearchRoles.NEUTRAL : row.roleId();
+        String role = roleId == null || roleId.isBlank() ? storedRole : requireRole(roleId);
+        if (!role.equals(row.roleId())) {
+            sessions.updateRole(sessionId, role);
+        }
         registry.sweepExpired();
         ResearchSessionRegistry.SessionRuntime runtime = registry.get(sessionId);
         if (runtime == null) {
-            ResearchAgentFactory.Built built = factory.build(username);
+            ResearchAgentFactory.Built built = factory.build(username, role);
             runtime = new ResearchSessionRegistry.SessionRuntime(built.agent(), built.wrappers(),
                     built.keySource());
             runtime = registry.putIfAbsent(sessionId, runtime);
@@ -133,7 +147,7 @@ public class ResearchSessionExe {
         messages.insert(sessionId, turn, "user", text, null, null, null, null);
         sessions.touch(sessionId);
         startTurn(new TurnSession(sessionId, username, userId, runtime, turn));
-        return new SessionStarted(sessionId, runtime.keySource(), turn);
+        return new SessionStarted(sessionId, runtime.keySource(), role, turn);
     }
 
     /** 会话归属谓词：跨用户/不存在同 AGENT-NF 404（不泄露存在性，mining 同款）。 */
@@ -364,6 +378,21 @@ public class ResearchSessionExe {
                     "message 最长 " + MAX_MESSAGE_CHARS + " 字符");
         }
         return message.strip();
+    }
+
+    /**
+     * 角色归一（票 M8-04）：缺省/空白 → neutral；未知 id → AGENT-001
+     * （sysPromptOf 的 IllegalArgumentException 在此转为参数错误信封）。
+     */
+    private static String requireRole(String roleId) {
+        if (roleId == null || roleId.isBlank()) {
+            return ResearchRoles.NEUTRAL;
+        }
+        String id = roleId.strip();
+        if (!ResearchRoles.exists(id)) {
+            throw new BizException(AgentErrors.PARAM_INVALID, "未知角色: " + id);
+        }
+        return id;
     }
 
     private static String normalizeTitle(String title, String firstMessage) {

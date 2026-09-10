@@ -34,6 +34,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * 研究 Agent 会话族 HTTP 面（票 M6-04，无 LLM 依赖面）：未登录 401、
  * 参数护栏 400 AGENT-001、AI 未配置 fail-closed 400 AGENT-LLM（引导报错不抛堆栈）、
  * 会话/事件路径定位不存在 404 AGENT-NF（隔离谓词：跨用户同 404）、列表形状。
+ * 票 M8-04 增例：role_id 枚举校验（非法 → AGENT-001 先于 LLM 检查；合法角色
+ * 不绕过 fail-closed）。
  * 真实 LLM 轮次链（事件流/落库/usage）走 e2e-research.mjs LLM 守卫分支（票 M6-06）。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -147,6 +149,32 @@ class ResearchSessionFlowTest {
         assertThat(list.get("status").asInt()).isEqualTo(200);
         assertThat(list.at("/body/items").isArray()).isTrue();
         assertThat(list.at("/body/total").asInt()).isZero();
+    }
+
+    @Test
+    @Order(6)
+    void invalidRoleIdRejectedAsParamInvalid() throws Exception {
+        // 票 M8-04：role_id 六值枚举校验（AGENT-001），且先于 LLM 配置检查——
+        // 本例无 AI_API_KEY assumeTrue 守卫也恒成立（校验顺序：message → role → llm）
+        JsonNode resp = Api.call(port, alice, "POST", "/api/ai/research/sessions",
+                "{\"message\":\"研究一下白酒板块\",\"role_id\":\"trader\"}");
+        assertThat(resp.get("status").asInt()).isEqualTo(400);
+        assertThat(resp.at("/body/errCode").asText()).isEqualTo("AGENT-001");
+        assertThat(resp.at("/body/detail").asText()).contains("trader");
+    }
+
+    @Test
+    @Order(7)
+    void validRoleStillFailsClosedWhenLlmUnconfigured() throws Exception {
+        // 合法角色不绕过 AI fail-closed：role 校验（AGENT-001）通过后仍落在
+        // LLM 配置检查（AGENT-LLM）——按实现顺序断言（票 M8-04）
+        String key = System.getenv("AI_API_KEY");
+        assumeTrue(key == null || key.isBlank(), "AI_API_KEY 已配置，跳过未配置分支");
+        JsonNode resp = Api.call(port, alice, "POST", "/api/ai/research/sessions",
+                "{\"message\":\"用价值投资视角研究长江电力\",\"role_id\":\"value\"}");
+        assertThat(resp.get("status").asInt()).isEqualTo(400);
+        assertThat(resp.at("/body/errCode").asText()).isEqualTo("AGENT-LLM");
+        assertThat(resp.at("/body/detail").asText()).contains("AI_API_KEY");
     }
 
     /** McpClientWrapper 抽象桩（app 模块注册表测试共用形状的独立实现）。 */

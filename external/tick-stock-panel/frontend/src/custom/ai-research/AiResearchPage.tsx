@@ -22,6 +22,9 @@
 //   传输层错误共用通道：有 data 才是后端 error 事件，无 data 走有界重连（超限本地
 //   红字终态，backtestTask.ts 同款约定）。
 // 数据走 ./api.ts（解包 COLA 失败信封）；错误边界由 ExtensionBoundary 天然隔离。
+// 投研角色（票 M8-04）：输入区角色下拉（六项中文标签）随 create body.role_id 发送
+//  （缺省「默认」neutral；仅新会话生效——角色随会话固定，会话中下拉禁用）；页头
+//  显示当前会话角色徽标（历史会话读详情 role_id）。
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -35,6 +38,21 @@ import Markdown from './Markdown'
 const SESSION_LIMIT = 20
 /** SSE 传输层断开后最多自动重连次数，超过则本地终态（backtestTask.ts 同值） */
 const MAX_RECONNECT_ATTEMPTS = 5
+
+/** 投研角色（票 M8-04）：id = 后端 ResearchRoles 枚举六值，label 供下拉与页头徽标 */
+const RESEARCH_ROLES: Array<{ id: string; label: string; hint: string }> = [
+  { id: 'neutral', label: '默认', hint: '通用研究助手（现行默认行为）' },
+  { id: 'value', label: '价值投资', hint: '基本面 / 估值 / 安全边际 / 长周期视角' },
+  { id: 'momentum', label: '短线情绪', hint: '连板梯队 / 竞价风向 / 量价动能 / 纪律止损' },
+  { id: 'risk', label: '风控审查', hint: '仓位 / 回撤 / 流动性 / 事件风险清单' },
+  { id: 'industry', label: '产业研究', hint: '产业链上下游 / 景气度 / 竞争格局' },
+  { id: 'macro', label: '宏观', hint: '利率汇率流动性 / 政策面 / 跨市场联动' },
+]
+
+/** 角色 id → 中文标签（null/未知回落「默认」，历史 NULL 行同款） */
+function roleLabel(id: string | null | undefined): string {
+  return RESEARCH_ROLES.find(r => r.id === id)?.label ?? '默认'
+}
 
 const SSE_EVENT_NAMES = [
   'text_start',
@@ -328,6 +346,10 @@ export function AiResearchPage() {
 
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [keySource, setKeySource] = useState<string | null>(null)
+  /** 新会话待选投研角色（票 M8-04；仅 create 生效，角色随会话固定） */
+  const [roleId, setRoleId] = useState('neutral')
+  /** 当前打开会话的投研角色（页头徽标；null=历史未落列/未开会在话） */
+  const [activeRole, setActiveRole] = useState<string | null>(null)
   const [items, setItems] = useState<ChatItem[]>([])
   const [detailError, setDetailError] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -542,9 +564,10 @@ export function AiResearchPage() {
     try {
       const started = baseSid
         ? await aiResearchApi.continueSession(baseSid, text)
-        : await aiResearchApi.createSession(text)
+        : await aiResearchApi.createSession(text, undefined, roleId)
       if (genBefore !== streamGenRef.current) return // 等待期间切换会话/新建：放弃本地渲染（服务端继续跑，可回看）
       setKeySource(started.key_source)
+      setActiveRole(started.role_id)
       sessionIdRef.current = started.id
       setSessionId(started.id)
       turnRef.current = started.turn
@@ -571,12 +594,14 @@ export function AiResearchPage() {
     setSessionId(id)
     setItems([])
     setKeySource(null)
+    setActiveRole(null)
     setFooterTokens(null)
     setDetailError(null)
     try {
       const d = await aiResearchApi.detail(id)
       if (sessionIdRef.current !== id) return
       setKeySource(d.session.key_source)
+      setActiveRole(d.session.role_id)
       setItems(d.messages.map(m => m.role === 'user'
         ? { kind: 'user' as const, key: `h-${m.id}`, content: m.content ?? '' }
         : {
@@ -610,6 +635,7 @@ export function AiResearchPage() {
     setSessionId(null)
     setItems([])
     setKeySource(null)
+    setActiveRole(null)
     setFooterTokens(null)
     setDetailError(null)
   }
@@ -622,14 +648,26 @@ export function AiResearchPage() {
       <PageHeader
         title="研究 Agent"
         subtitle="自然语言研究 → 行情指标 / 选股 / 回测工具调用（会话产物落库，可回看）"
-        titleExtra={keySource === 'system' ? (
-          <span
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-accent/30 bg-accent/10 px-1.5 py-px text-[10px] font-medium text-accent"
-            title="本轮调用走系统密钥通道"
-          >
-            <ShieldCheck className="h-3 w-3" />系统通道
-          </span>
-        ) : undefined}
+        titleExtra={
+          <>
+            {sessionId != null && (
+              <span
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-border bg-elevated px-1.5 py-px text-[10px] font-medium text-secondary"
+                title="当前会话投研角色（随会话固定）"
+              >
+                <Bot className="h-3 w-3" />{roleLabel(activeRole)}
+              </span>
+            )}
+            {keySource === 'system' && (
+              <span
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-accent/30 bg-accent/10 px-1.5 py-px text-[10px] font-medium text-accent"
+                title="本轮调用走系统密钥通道"
+              >
+                <ShieldCheck className="h-3 w-3" />系统通道
+              </span>
+            )}
+          </>
+        }
         right={
           <button
             type="button"
@@ -756,6 +794,18 @@ export function AiResearchPage() {
           {/* ── 输入区 + tokens 页脚 ─────────────────────── */}
           <div className="shrink-0 border-t border-border bg-surface/60 px-4 py-3">
             <div className="mx-auto flex max-w-3xl items-end gap-2">
+              <select
+                value={roleId}
+                onChange={e => setRoleId(e.target.value)}
+                disabled={streaming || sessionId != null}
+                aria-label="投研角色"
+                title={sessionId != null ? '投研角色随会话固定（新建会话时可再选择）' : '投研角色（随新会话生效）'}
+                className="h-9 shrink-0 cursor-pointer rounded-btn border border-border bg-base px-1.5 text-xs text-secondary focus:border-accent/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {RESEARCH_ROLES.map(r => (
+                  <option key={r.id} value={r.id}>{r.label}</option>
+                ))}
+              </select>
               <textarea
                 value={draft}
                 onChange={e => setDraft(e.target.value)}

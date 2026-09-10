@@ -52,28 +52,35 @@ public class ResearchTspController {
         this.users = users;
     }
 
-    /** 创建会话并发起第一轮：{message, title?} → {id, key_source, turn}。 */
+    /**
+     * 创建会话并发起第一轮：{message, title?, role_id?} → {id, key_source, role_id, turn}
+     * （role_id 可选缺省 neutral，票 M8-04；未知 id 400 AGENT-001）。
+     */
     @PostMapping("/sessions")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
         String message = str(body.get("message"));
         String title = str(body.get("title"));
-        ResearchSessionExe.SessionStarted started = sessions.create(message, title);
+        String roleId = str(body.get("role_id"));
+        ResearchSessionExe.SessionStarted started = sessions.create(message, title, roleId);
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("id", started.sessionId());
         resp.put("key_source", started.keySource());
+        resp.put("role_id", started.roleId());
         resp.put("turn", started.turn());
         return resp;
     }
 
-    /** 续轮：{message} → {id, key_source, turn}。 */
+    /** 续轮：{message, role_id?} → {id, key_source, role_id, turn}（缺省沿用既有角色）。 */
     @PostMapping("/sessions/{id}/messages")
     public Map<String, Object> continueTurn(@PathVariable String id,
                                             @RequestBody Map<String, Object> body) {
         String message = str(body.get("message"));
-        ResearchSessionExe.SessionStarted started = sessions.continueTurn(id, message);
+        String roleId = str(body.get("role_id"));
+        ResearchSessionExe.SessionStarted started = sessions.continueTurn(id, message, roleId);
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("id", started.sessionId());
         resp.put("key_source", started.keySource());
+        resp.put("role_id", started.roleId());
         resp.put("turn", started.turn());
         return resp;
     }
@@ -151,6 +158,7 @@ public class ResearchTspController {
         m.put("id", row.id());
         m.put("title", row.title());
         m.put("key_source", row.keySource());
+        m.put("role_id", row.roleId());
         m.put("created_at", row.createdAt().toString());
         m.put("updated_at", row.updatedAt().toString());
         return m;
