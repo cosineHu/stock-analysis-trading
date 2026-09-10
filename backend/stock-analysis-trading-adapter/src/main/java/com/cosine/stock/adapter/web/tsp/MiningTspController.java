@@ -1,5 +1,6 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.mining.MiningAutoScreenExe;
 import com.cosine.stock.app.mining.MiningAvailabilityExe;
@@ -569,7 +570,7 @@ public class MiningTspController {
             if (!(value instanceof Boolean b)) {
                 throw new BizException(MiningErrors.PARAM_INVALID,
                         "mining_schedule_enabled 必须为布尔: "
-                                + MiningRunExe.safe(String.valueOf(value)));
+                                + SafeEcho.sanitize(String.valueOf(value)));
             }
             enabled = b;
         }
@@ -578,7 +579,7 @@ public class MiningTspController {
             if (parsed == null || parsed < 0 || parsed > 4) {
                 throw new BizException(MiningErrors.PARAM_INVALID,
                         "mining_schedule_weekday 必须在 0..4 内: "
-                                + MiningRunExe.safe(String.valueOf(body.get("mining_schedule_weekday"))));
+                                + SafeEcho.sanitize(String.valueOf(body.get("mining_schedule_weekday"))));
             }
             weekday = parsed;
         }
@@ -587,7 +588,7 @@ public class MiningTspController {
             if (!"balanced".equals(value) && !"strict".equals(value)) {
                 throw new BizException(MiningErrors.PARAM_INVALID,
                         "mining_schedule_budget_profile 必须为 balanced 或 strict: "
-                                + MiningRunExe.safe(value));
+                                + SafeEcho.sanitize(value));
             }
             profile = value;
         }

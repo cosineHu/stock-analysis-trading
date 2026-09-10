@@ -1,5 +1,6 @@
 package com.cosine.stock.app.mining;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.MiningErrors;
 import com.cosine.stock.domain.factor.FactorLifecycle;
@@ -395,12 +396,8 @@ public class MiningCustomFactorExporter {
                         .atZone(ZoneOffset.UTC));
     }
 
-    /** 错误回显受限字符 + 截断（MiningRunExe.safe 同口径：防注入/防泄露/防超长放大）。 */
+    /** 错误回显净化（票03 口径；架构评审候选 1 归一——单点 SafeEcho.sanitize）。 */
     static String safe(String raw) {
-        if (raw == null) {
-            return "null";
-        }
-        String filtered = raw.replaceAll("[^a-zA-Z0-9._\\-]", "");
-        return filtered.length() <= 64 ? filtered : filtered.substring(0, 64);
+        return SafeEcho.sanitize(raw);
     }
 }

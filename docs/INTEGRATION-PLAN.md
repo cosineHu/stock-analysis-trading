@@ -236,10 +236,10 @@ agentscope:
 ### 4.2 编程模型要点（来自源码/示例核实）
 
 - **两个入口**：`io.agentscope.core.ReActAgent`（裸推理-行动循环）与 `io.agentscope.harness.agent.HarnessAgent`（工程化封装：workspace/压缩/子Agent/沙箱/plan mode）。
-- **并发语义（javadoc 明确）**：单 Agent 实例同一时刻只允许一个 `call()`；Web 场景**每请求一个 Agent 实例**（Model/AgentStateStore/Toolkit 可共享）→ app/ai 层做 `AgentFactory`。
+- **并发语义（2026-09-10 勘察订正，docs/research/2026-09-10-agentscope-fanout-m5.md）**：上游 javadoc「单实例单 call」为陈旧描述——实际 `callGates` 按 `(userId, sessionId)` 槽位串行、跨槽天然并行。M5 四专家为**各自单例实例**（跨实例并行，无需 AgentFactory）；M6 Web 场景可评估「单例 + 按 sessionId 天然隔离」，不强制每请求建实例。
 - **工具**：`@Tool`/`@ToolParam` 注解方法 + `Toolkit.registerTool()`（反射生成 JSON schema）；支持 ToolGroup 分组、并行批执行、MCP 客户端注册。
 - **流式**：`Flux<AgentEvent> streamEvents(...)`，31 种类型化事件（TextBlockDelta/Thinking/ToolCall*/RequireUserConfirm...），Controller 直接以 `TEXT_EVENT_STREAM` 返回。
-- **结构化输出**：`call(msgs, AnalysisReport.class, ctx)`——多专家 fan-out 的汇合类型。
+- **结构化输出**：`call(msg, Class<T>)` + `msg.getStructuredData()`（失败无自动重试，`hasStructuredData()` 自行兜底）。⚠️ **2.0.2 实施注意**：`doStructuredCall(Class)` 每次 call 经共享 victools SchemaGenerator 重生成 schema（非线程安全，修复 #2796 仅上游 main）——M5 实际走**启动期 JsonNode schema 缓存 + `call(msgs, JsonNode, ctx)` 重载**绕开（`ExpertAnalyst`，升 BOM 前所有结构化调用照此模式）。
 - **多 Agent 编排（v2 无 Workflow 类）**：① HarnessAgent + `SubagentDeclaration`（`agent_spawn`/`agent_send`，同轮 spawn 默认并行，子事件带 `source` 路径）；② service 层 fan-out/fan-in 多个 ReActAgent；③ Gateway 多 Agent 路由。
 - **记忆/会话**：上下文存于 `AgentState`（按 userId+sessionId），持久化 `AgentStateStore`（InMemory/JsonFile/Redis 扩展）；长期记忆 LongTermMemory 接口。
 
@@ -338,7 +338,7 @@ git subtree pull --prefix=external/tick-stock-panel tsp main --squash   # 每个
 | **M3 监控+推送** | domain/monitor 规则树/异动 + 异动原因解释层（§10.10）+ 竞价类规则（fuyao auction）；infrastructure/notify 四渠道 | 盘中触发→SSE 弹窗+带原因外推送 |
 | **M4 回测+因子** | domain/backtest T+1 引擎；因子一期（含热度因子 §10.1）；SSE 进度；策略持续观察·注册跟踪模式（§10.3） | Backtest/Factors 页点亮；口径对拍 |
 | **M4.5（2026-09-09 完成注记）** | 挖掘（mining）面按 ADR-0007 以受管 Python sidecar 直跑 TSP 原码**全量交付**（门房/端点/SSE/result/auto/availability/promote/publish/自定义因子导出，7 票全 done）；optimizer/walk-forward **顺延为独立小票（M5 后评估，ADR-0007 sidecar 判据适用）** | mining 面前端零改动点亮（e2e-mining 12/12×2 + 浏览器截图）；CI 全绿 |
-| **M5 AI 多专家分析** | AgentScope fan-out/fan-in 四专家 + 结构化输出；三时段日报（盘前/午盘/盘后 §10.2）；DSA prompt/模板移植 + 可信度披露规范（§10.7）；报告页+推送；RedisAgentStateStore | 每日报告可用；DSA sidecar 退役评估 |
+| **M5 AI 多专家分析（2026-09-10 完成注记）** | 四专家 fan-out（technical/intel/risk/specialist=策略信号，prompt 移植自 DSA 资产，ADR-0008）+ 结构化输出 + 三时段日报（盘后挂 enriched 钩子非 cron）+ 报告页（extensions 插槽 `/ai/daily`）+ 推送订阅（V26）+ 披露五元组横切；DSA sidecar 退役评估已完成=ADR-0008（资产移植替代）；RedisAgentStateStore 未建（会话记忆归 reports/ai_usage_logs 域） | 每日报告可用（六票代码全落地 CI 绿；真实 LLM e2e 待 SiliconFlow 充值后 `node scripts/dev/e2e-report.mjs` 收口） |
 | **M6 ReAct 研究 Agent** | ResearchAgentFactory + 自研聚合域 @Tool + streamEvents SSE + HITL；MCP 挂载 fuyao 官方×4 + vibe-trading-mcp（§4.3-B） | 工作台内自然语言研究→回测 run card；fuyao/VT 工具经 MCP 可调 |
 | **M7 上游同步中心** | upstream 域 REST 化 + 前端页面 | 6 上游 checkpoint 可视化 |
 | **M8 增强能力包** | 事件驱动模块（§10.4）、板块热力图（§10.5）、投研角色库（§10.6）、知识库雏形（§10.9） | 财报/议息事件日历 + AI 影响分析可用 |

@@ -98,16 +98,9 @@ public class MiningCandidatePromotionExe {
     /** py_compile 一次性进程超时（秒；超时 destroy + 删文件回滚）。 */
     private static final int PY_COMPILE_TIMEOUT_SECONDS = 30;
 
-    /**
-     * py_compile 子进程环境白名单（MiningSidecarLauncher.ENV_WHITELIST 同键集——
-     * 审查 S2 红线：宿主其余变量含密钥类一律不进子进程）。
-     */
-    private static final String[] PY_ENV_WHITELIST = {
-            "PATH", "PYTHONUNBUFFERED", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC",
-            "TEMP", "TMP", "APPDATA", "PYTHONPATH",
-            "PROCESSOR_IDENTIFIER", "PROCESSOR_ARCHITECTURE",
-            "NUMBER_OF_PROCESSORS", "OS", "LC_CTYPE",
-    };
+    /** py_compile 子进程环境白名单单点：{@link PythonProcessPolicy#ENV_WHITELIST}
+     *  （审查 S2 红线：宿主其余变量含密钥类一律不进子进程）。 */
+    private static final String[] PY_ENV_WHITELIST = PythonProcessPolicy.ENV_WHITELIST;
 
     /** 候选指标白名单（TSP _candidate_metrics 同序；confidence 为字符串标量）。 */
     private static final List<String> METRIC_FIELDS = List.of(
@@ -749,15 +742,9 @@ public class MiningCandidatePromotionExe {
     private void pyCompile(Path file) {
         ProcessBuilder pb = new ProcessBuilder(properties.getPython(), "-m", "py_compile",
                 file.toAbsolutePath().toString());
-        Map<String, String> env = pb.environment();
+        final Map<String, String> env = pb.environment();
         env.clear();
-        for (String key : PY_ENV_WHITELIST) {
-            String value = System.getenv(key);
-            if (value != null) {
-                env.put(key, value);
-            }
-        }
-        env.put("PYTHONUNBUFFERED", "1");
+        env.putAll(PythonProcessPolicy.whitelistedEnvironment());
         pb.redirectErrorStream(true);
         StringBuilder captured = new StringBuilder();
         try {

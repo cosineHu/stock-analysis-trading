@@ -1,5 +1,6 @@
 package com.cosine.stock.app.mining;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.MiningErrors;
 import org.springframework.stereotype.Component;
@@ -78,12 +79,12 @@ public class MiningAvailabilityExe {
         if (assetType == null || !ASSET_TYPES.contains(assetType)) {
             throw new BizException(MiningErrors.PARAM_INVALID,
                     "asset_type 必须为 stock 或 etf: "
-                            + MiningRunExe.safe(String.valueOf(assetType)));
+                            + SafeEcho.sanitize(String.valueOf(assetType)));
         }
         if (budgetProfile == null || (!"exploratory".equals(budgetProfile)
                 && !"balanced".equals(budgetProfile) && !"strict".equals(budgetProfile))) {
             throw new BizException(MiningErrors.PARAM_INVALID,
-                    "未知预算档位: " + MiningRunExe.safe(String.valueOf(budgetProfile)));
+                    "未知预算档位: " + SafeEcho.sanitize(String.valueOf(budgetProfile)));
         }
         if (start != null && end != null && start.isAfter(end)) {
             throw new BizException(MiningErrors.PARAM_INVALID, "start 必须不晚于 end");

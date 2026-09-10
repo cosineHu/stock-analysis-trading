@@ -1,5 +1,6 @@
 package com.cosine.stock.app.ai;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.expert.ExpertAnalyst;
 import com.cosine.stock.app.ai.expert.ExpertInputPack;
@@ -40,7 +41,7 @@ import java.util.Map;
  * （独立 ReActAgent 实例）→ {@link AnalysisReport} 结构化输出（schema 串行预热缓存，
  * 运行期走 {@code call(msgs, JsonNode, ctx)} 绕开 2.0.2 共享 SchemaGenerator——与票 01
  * {@code ExpertAnalyst} 同方案）。汇总调用失败 fail-closed（AI-102，错误回显
- * {@code MiningRunExe.safe} 风格），不产半份假报告。
+ * {@code SafeEcho.sanitize} 风格），不产半份假报告。
  *
  * <p><b>分歧显式化</b>（DSA {@code src/agent/disagreement.py} 移植）：{@link Disagreement}
  * 按关键词把各专家 viewpoint 分桶（看多/看空/中性，降级意见不参与），归类 conflict_type
@@ -177,7 +178,7 @@ public class AnalysisOrchestrateExe {
                     if (e instanceof BizException biz && ExpertAnalyst.AI_NOT_CONFIGURED.equals(biz.getErrCode())) {
                         return Mono.error(biz);   // LLM 未配置：整批 fail-closed，给引导而非四份假意见
                     }
-                    return Mono.just(missingViewpoint(expertId, MiningRunExe.safe(String.valueOf(e.getMessage()))));
+                    return Mono.just(missingViewpoint(expertId, SafeEcho.sanitize(String.valueOf(e.getMessage()))));
                 });
     }
 
@@ -292,7 +293,7 @@ public class AnalysisOrchestrateExe {
         try {
             return reply.getStructuredData(AnalysisReport.class);
         } catch (RuntimeException ex) {
-            throw new BizException(AI_ORCHESTRATE_FAILED, "决策汇总绑定失败: " + MiningRunExe.safe(String.valueOf(ex.getMessage())));
+            throw new BizException(AI_ORCHESTRATE_FAILED, "决策汇总绑定失败: " + SafeEcho.sanitize(String.valueOf(ex.getMessage())));
         }
     }
 
@@ -302,7 +303,7 @@ public class AnalysisOrchestrateExe {
             return Mono.error(biz);
         }
         return Mono.error(new BizException(AI_ORCHESTRATE_FAILED,
-                "决策汇总失败: " + MiningRunExe.safe(String.valueOf(e.getMessage()))));
+                "决策汇总失败: " + SafeEcho.sanitize(String.valueOf(e.getMessage()))));
     }
 
     /** decision schema 串行预热（与 ExpertAnalyst 同方案：全应用唯一一次经过共享生成器）。 */

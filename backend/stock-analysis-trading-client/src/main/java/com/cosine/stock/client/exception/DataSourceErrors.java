@@ -1,5 +1,6 @@
 package com.cosine.stock.client.exception;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 
 /**
@@ -44,8 +45,8 @@ public final class DataSourceErrors {
         return new BizException(ALREADY_DONATED, "数据源已捐入全局池: " + dataSourceId);
     }
 
-    /** 错误信息里只允许回显受限字符，防注入/防泄露。 */
+    /** 错误回显净化（票03 口径；架构评审候选 1 归一——单点 SafeEcho.sanitize）。 */
     private static String safe(String raw) {
-        return raw == null ? "null" : raw.replaceAll("[^a-zA-Z0-9._-]", "");
+        return SafeEcho.sanitize(raw);
     }
 }

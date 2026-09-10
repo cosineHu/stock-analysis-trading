@@ -27,3 +27,19 @@ _Avoid_: 优雅降级（泛称）、空值兜底（暗示补默认值）
 **受管 Sidecar**:
 Spring 管理的 Python worker 进程（一任务一进程、stdout/stdin JSONL 协议、资源上限），承载 Python 原生计算与用户代码执行；Java 只做编排不掺计算。与 Java 主干（移植轨）互斥分工，判据见 ADR-0007。
 _Avoid_: Python 集成（泛称）、脚本调用（弱化了受管与协议语义）
+
+**挖掘 run（mining run）**:
+一次受管 sidecar 因子/策略挖掘任务：四专家口径外的全量搜索，产物是 runs/{id} 下的 factors/correlation/candidates/folds 四 parquet + manifest/summary/events.jsonl；状态机九态（queued→running→六终态），跨重启事实面在 PG 索引表。
+_Avoid_: 挖掘任务（泛称）、mining job
+
+**四专家**:
+日报编排的四个并行分析视角——technical（行情技术面）/ intel（新闻舆情）/ risk（风险异常）/ specialist（策略信号），各自结构化输出 ExpertOpinion 后由 decision 汇总为 AnalysisReport；单视角缺失降级不拖垮整批。
+_Avoid_: 多模型投票（暗示等权表决）、专家系统
+
+**披露五元组**:
+AI 产物强制附带的 provenance：数据覆盖率/置信度/生成时间/模型标识/风险提示，缺一 fail-closed 不落库（§10.7）。渲染为报告页横幅。
+_Avoid_: 元数据（泛称）、免责声明（只是其中一项）
+
+**AI 日报**:
+盘前/午盘/盘后三时段生成的结构化报告，四专家产出经 DSA 模板结构渲染为 HTML；路由 `/ai/daily`（extensions 插槽自研页，vendored 前端无此页）。
+_Avoid_: 每日报告（泛称）、研报（易与券商研报混淆）

@@ -1,5 +1,6 @@
 package com.cosine.stock.client.exception;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 
 /**
@@ -222,13 +223,9 @@ public final class MonitorErrors {
                 : "该规则由「持仓提醒」页托管, 请在持仓提醒页修改");
     }
 
-    /** 错误信息里只允许回显受限字符并截断，防注入/防泄露/防超长放大。 */
+    /** 错误回显净化（票03 口径；架构评审候选 1 归一——单点 SafeEcho.sanitize）。 */
     private static String safe(String raw) {
-        if (raw == null) {
-            return "null";
-        }
-        String filtered = raw.replaceAll("[^a-zA-Z0-9._\\-]", "");
-        return filtered.length() <= 64 ? filtered : filtered.substring(0, 64);
+        return SafeEcho.sanitize(raw);
     }
 
     /** 枚举词表单一来源（client 为分层最底层，domain {@code MonitorRules} 复用同一常量；

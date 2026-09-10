@@ -67,17 +67,12 @@ public class MiningSidecarLauncher {
     static final ObjectMapper JSON = new ObjectMapper();
 
     /**
-     * 环境白名单（票01 边界测试同款清单；审查 S2 红线：宿主其余变量含密钥类
-     * 一律不进 sidecar）。PYTHONUNBUFFERED 强制置 1（stdout JSONL 逐行 flush）。
-     * LC_CTYPE：JDK Linux ProcessBuilder 在 env.clear() 后仍会注入（JDK 默认
-     * locale 面，CI run#60 实证）——白名单明示而非宿主泄漏。
+     * 环境白名单单点：{@link PythonProcessPolicy#ENV_WHITELIST}（票01 边界测试
+     * 同款清单；审查 S2 红线：宿主其余变量含密钥类一律不进 sidecar）。
+     * LC_CTYPE：JDK Linux ProcessBuilder 在 env.clear() 后仍会注入（CI run#60
+     * 实证）——白名单明示而非宿主泄漏。
      */
-    private static final String[] ENV_WHITELIST = {
-            "PATH", "PYTHONUNBUFFERED", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC",
-            "TEMP", "TMP", "APPDATA", "PYTHONPATH",
-            "PROCESSOR_IDENTIFIER", "PROCESSOR_ARCHITECTURE",
-            "NUMBER_OF_PROCESSORS", "OS", "LC_CTYPE",
-    };
+    private static final String[] ENV_WHITELIST = PythonProcessPolicy.ENV_WHITELIST;
 
     /** worker result.status 可归一终态（六终态白名单；V20 CHECK 同集）。 */
     private static final Set<String> TERMINAL_STATUSES = Set.of(
@@ -204,15 +199,9 @@ public class MiningSidecarLauncher {
     private Process startProcess() throws IOException {
         ProcessBuilder pb = new ProcessBuilder(properties.getPython(),
                 resolveWorkerScript().toAbsolutePath().toString());
-        Map<String, String> env = pb.environment();
+        final Map<String, String> env = pb.environment();
         env.clear();
-        for (String key : ENV_WHITELIST) {
-            String value = System.getenv(key);
-            if (value != null) {
-                env.put(key, value);
-            }
-        }
-        env.put("PYTHONUNBUFFERED", "1");
+        env.putAll(PythonProcessPolicy.whitelistedEnvironment());
         pb.redirectError(ProcessBuilder.Redirect.INHERIT);
         return pb.start();
     }

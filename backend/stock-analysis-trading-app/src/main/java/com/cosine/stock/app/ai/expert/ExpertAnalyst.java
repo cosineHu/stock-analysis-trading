@@ -1,5 +1,6 @@
 package com.cosine.stock.app.ai.expert;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.ThinkStripper;
 import com.cosine.stock.app.mining.MiningRunExe;
@@ -21,7 +22,7 @@ import java.util.List;
  * 单专家执行门面（票 M5-01 ④，tracer bullet）：组 prompt（专家 sysPrompt + 用户数据段）
  * → {@code call(msgs, JsonNode schema, ctx)} → {@code hasStructuredData()} 判定 →
  * {@link ExpertOpinion}。结构化失败不抛——兜底 Opinion（confidence=low、
- * raw=ThinkStripper 后原文）；LLM 调用异常同样降级（错误回显 {@code MiningRunExe.safe}
+ * raw=ThinkStripper 后原文）；LLM 调用异常同样降级（错误回显 {@code SafeEcho.sanitize}
  * 风格截断，密钥零进入）。
  *
  * <p><b>2.0.2 schema 并发隐患与预热方案</b>（research §6 / 上游 #2796）：
@@ -89,7 +90,7 @@ public class ExpertAnalyst {
         return agent.call(List.of(userMsg), schema, RuntimeContext.empty())
                 .timeout(CALL_TIMEOUT)
                 .map(this::toOpinion)
-                .onErrorResume(e -> Mono.just(callFailedOpinion(MiningRunExe.safe(String.valueOf(e.getMessage())))));
+                .onErrorResume(e -> Mono.just(callFailedOpinion(SafeEcho.sanitize(String.valueOf(e.getMessage())))));
     }
 
     /** 阻塞分析（单专家冒烟/顺序编排面）。 */
