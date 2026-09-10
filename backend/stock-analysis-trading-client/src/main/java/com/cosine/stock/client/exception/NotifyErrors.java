@@ -20,7 +20,7 @@ public final class NotifyErrors {
 
     public static BizException channelTypeInvalid(String raw) {
         return new BizException(CHANNEL_TYPE_INVALID, "不支持的推送渠道类型: " + safe(raw)
-                + "（可用 feishu_webhook/wecom_webhook/email/generic_webhook）");
+                + "（可用 feishu_webhook/wecom_webhook/email/generic_webhook/web_push）");
     }
 
     /** 渠道 config schema fail-closed（缺字段/错类型/未知字段均拒，AC1）。 */

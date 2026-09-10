@@ -88,6 +88,22 @@ public enum ChannelType {
             }
             return normalized(config);
         }
+    },
+
+    /**
+     * Web Push（VAPID，票 M9-06，§11.3）：浏览器 Service Worker 推送到手机通知栏。
+     * 无 per-channel config（登记空字段集即拒一切配置字段，fail-closed 语义不变）：
+     * 订阅密钥材料在 push_subscriptions 表（/api/settings/push/subscribe 存），VAPID
+     * 公私钥是部署级配置（app.notify.webpush.*，§9.7 .env 注入），都不随渠道实例走。
+     * 投递由 app/notify/gateway 的 web_push 网关按渠道归属用户扇出到其全部订阅设备。
+     */
+    WEB_PUSH(
+            Set.of(),
+            Set.of()) {
+        @Override
+        public Map<String, String> validate(Map<String, String> config) {
+            return normalized(config);
+        }
     };
 
     public static final String DEFAULT_HEADER_NAME = "X-Notify-Token";

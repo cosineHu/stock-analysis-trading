@@ -159,10 +159,15 @@ public class NotifyChannelCmdExe {
         return new Parsed(name, type, nonSensitive, writeJson(sensitive));
     }
 
-    /** cmd.config（JSON 对象反序列化的 Map）→ 扁平字符串 Map；嵌套/数组 = 错类型 → NOTIFY-002。 */
+    /**
+     * cmd.config（JSON 对象反序列化的 Map）→ 扁平字符串 Map；嵌套/数组 = 错类型 → NOTIFY-002。
+     * 空 config 不在此拒绝：缺必填由各类型 validate fail-closed 拒（webhook 缺 url/
+     * email 缺 smtp 同样 NOTIFY-002），而 web_push（票 M9-06）本就无 per-channel 字段，
+     * 空配置是其唯一合法形态。
+     */
     static Map<String, String> scalarConfig(Map<String, Object> raw) {
         if (raw == null || raw.isEmpty()) {
-            throw NotifyErrors.schemaInvalid("config", "config 不可为空");
+            return Map.of();
         }
         Map<String, String> out = new LinkedHashMap<>();
         raw.forEach((name, value) -> {
