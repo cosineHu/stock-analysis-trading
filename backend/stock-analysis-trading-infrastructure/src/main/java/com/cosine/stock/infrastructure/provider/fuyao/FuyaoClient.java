@@ -113,6 +113,16 @@ public class FuyaoClient {
     }
 
     /**
+     * 短线风向标竞价基准（endpoints-auction.md §2，票 M8-01）：
+     * GET /api/a-share/auction/short-term-benchmark——指定日期的竞价基准；
+     * 缺省=当日。竞价窗口（09:15-09:30）外/当日未生成 → 上游空 data，
+     * 本方法如实 empty（事件日历的 benchmark_today 据此标注 unavailable）。
+     */
+    public Optional<JsonNode> shortTermBenchmark(String apiKey) {
+        return get(apiKey, uri -> uri.path("/api/a-share/auction/short-term-benchmark"));
+    }
+
+    /**
      * 行情快照-批量模式（endpoints-prices.md §1）：thscodes 显式批量，忽略分页。
      * data.timestamp 语义 = 数据就绪时间（仅作新鲜度判断），批量模式为 null，
      * 客户端原样透传、不造时间。
