@@ -211,6 +211,19 @@ class EventApiFlowTest {
 
     @Test
     @Order(5)
+    void analyzeFailsClosedWithoutLlm() throws Exception {
+        // 测试环境无 AI_* 变量 → model bean 缺席 → analyze fail-closed 400（引导报错）
+        String key = System.getenv("AI_API_KEY");
+        org.junit.jupiter.api.Assumptions.assumeTrue(key == null || key.isBlank(),
+                "AI_API_KEY 已配置，跳过未配置分支");
+        JsonNode resp = Api.call(port, admin, "POST", "/api/events/ew-2026-10/analyze");
+        assertThat(resp.get("status").asInt()).isEqualTo(400);
+        assertThat(resp.at("/body/errCode").asText()).isEqualTo("AGENT-LLM");
+        assertThat(resp.at("/body/detail").asText()).contains("AI_API_KEY");
+    }
+
+    @Test
+    @Order(6)
     void detailNotFound() throws Exception {
         JsonNode resp = Api.call(port, admin, "GET", "/api/events/no-such-event");
         assertThat(resp.get("status").asInt()).isEqualTo(400);

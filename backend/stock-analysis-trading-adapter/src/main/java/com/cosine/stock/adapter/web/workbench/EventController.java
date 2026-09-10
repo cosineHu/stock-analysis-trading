@@ -3,6 +3,7 @@ package com.cosine.stock.adapter.web.workbench;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.event.EventAdminCmdExe;
 import com.cosine.stock.app.event.EarningsCalendarQryExe;
+import com.cosine.stock.app.event.EventAnalysisExe;
 import com.cosine.stock.app.event.EventCalendarQryExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
@@ -32,15 +33,17 @@ public class EventController {
     private final EventCalendarQryExe calendar;
     private final EventAdminCmdExe admin;
     private final EarningsCalendarQryExe earnings;
+    private final EventAnalysisExe analysis;
     private final EventRepository repository;
     private final UserContextResolver users;
 
     public EventController(EventCalendarQryExe calendar, EventAdminCmdExe admin,
-                           EarningsCalendarQryExe earnings, EventRepository repository,
-                           UserContextResolver users) {
+                           EarningsCalendarQryExe earnings, EventAnalysisExe analysis,
+                           EventRepository repository, UserContextResolver users) {
         this.calendar = calendar;
         this.admin = admin;
         this.earnings = earnings;
+        this.analysis = analysis;
         this.repository = repository;
         this.users = users;
     }
@@ -112,6 +115,23 @@ public class EventController {
         } else {
             resp.put("analysis", null);
         }
+        return resp;
+    }
+
+    /** 事件影响 AI 分析（幂等复用；LLM 未配置 fail-closed 400）。 */
+    @PostMapping("/{id}/analyze")
+    public Map<String, Object> analyze(@PathVariable String id) {
+        users.currentUserId();
+        EventAnalysisExe.AnalysisDone done = analysis.analyze(id);
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("reused", done.reused());
+        if (done.row() != null) {
+            Map<String, Object> a = new LinkedHashMap<>();
+            a.put("verdict", rawJson(done.row().verdictJson()));
+            a.put("provenance", rawJson(done.row().provenanceJson()));
+            resp.put("analysis", a);
+        }
+        resp.put("verdict_degraded", done.verdictDegraded());
         return resp;
     }
 
