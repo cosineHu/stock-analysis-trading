@@ -87,6 +87,19 @@ class EventApiFlowTest {
                 }
             };
         }
+
+        /** 东财预约披露桩：固定一行已披露（不触真实公网）。 */
+        @Bean
+        @Primary
+        com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient stubEastmoney() {
+            return new com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient("http://stub") {
+                @Override
+                public java.util.List<com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.AppointRow> appointDisclosure(String reportDate, int maxRows) {
+                    return java.util.List.of(new com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.AppointRow("002998", "优彩资源", "002998.SZ",
+                            "2026年 半年报", "2026-07-16", "2026-07-16", true, "深交所主板", "化学纤维"));
+                }
+            };
+        }
     }
 
     @Container
@@ -187,6 +200,17 @@ class EventApiFlowTest {
 
     @Test
     @Order(4)
+    void earningsContractShapeFromStub() throws Exception {
+        JsonNode resp = Api.call(port, admin, "GET", "/api/events/earnings?date=2026-07-16");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        assertThat(resp.at("/body/degraded").asBoolean()).isFalse();
+        assertThat(resp.at("/body/items").size()).isEqualTo(1);
+        assertThat(resp.at("/body/items/0/symbol").asText()).isEqualTo("002998");
+        assertThat(resp.at("/body/items/0/is_published").asBoolean()).isTrue();
+    }
+
+    @Test
+    @Order(5)
     void detailNotFound() throws Exception {
         JsonNode resp = Api.call(port, admin, "GET", "/api/events/no-such-event");
         assertThat(resp.get("status").asInt()).isEqualTo(400);

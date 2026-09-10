@@ -308,6 +308,49 @@ public class FuyaoClient {
                 .queryParam("end_date", endDate));
     }
 
+    // ---------------- THS 板块指数三族（票 M8-03，endpoints-index.md）----
+
+    /**
+     * 同花顺指数目录（endpoints-index.md §1）：GET
+     * /api/a-share-index/catalog/ths-index-list，queryParam tag 枚举
+     * {@code cn_concept / region / tszs / industry}（大小写不敏感，缺省
+     * cn_concept）。单 tag 全量返回、无分页（响应可能较大，调用方只保留目标项）。
+     * data={timestamp, item[]}，item[] 元素仅 {@code thscode}/{@code name}
+     * 两字段（指数维度不暴露纯 ticker，也不含成员数——member_count 需成分端点
+     * 逐板块下钻，热力图 MVP 不发该请求风暴）。
+     */
+    public Optional<JsonNode> thsIndexCatalog(String apiKey, String tag) {
+        return get(apiKey, uri -> uri.path("/api/a-share-index/catalog/ths-index-list")
+                .queryParam("tag", tag));
+    }
+
+    /**
+     * 指数成分股（endpoints-index.md §2）：GET
+     * /api/a-share-index/constituents/ths-stock-list，queryParam thscode=
+     * 单个指数 thscode（.TI 板块或 .SH/.SZ 标准指数，<b>不接受逗号</b>）。
+     * data={timestamp, item[]}，item[] 元素 thscode/ticker/name。
+     * <p>分页形态以 docs 为准：本端点仅 thscode 一个请求参数，无 limit/offset
+     * 也无 page/size（故方法签名无 page 入参）。热力图 MVP 不逐板块调用本端点
+     * （fuyao 动态限流，批量优先原则——成分下钻留后续票）。
+     */
+    public Optional<JsonNode> thsIndexConstituents(String apiKey, String indexCode) {
+        return get(apiKey, uri -> uri.path("/api/a-share-index/constituents/ths-stock-list")
+                .queryParam("thscode", indexCode));
+    }
+
+    /**
+     * 指数行情快照-批量模式（endpoints-index.md §3）：GET
+     * /api/a-share-index/prices/snapshot，thscodes 逗号分隔批量（<b>必须显式传</b>，
+     * 不支持全市场模式，空输入被上游拒绝；limit/offset 仅为签名兼容无实际效果，
+     * 不传）。item[] 字段结构与 endpoints-prices.md §1 PriceSnapshotItem 一致
+     * （{@code price_change_ratio_pct}=涨跌幅百分比数值，如 1.74=+1.74%）；
+     * data.timestamp 批量模式为 null，原样透传不造时间。
+     */
+    public Optional<JsonNode> thsIndexSnapshot(String apiKey, List<String> indexCodes) {
+        return get(apiKey, uri -> uri.path("/api/a-share-index/prices/snapshot")
+                .queryParam("thscodes", String.join(",", indexCodes)));
+    }
+
     // ------------------------------------------------------------------
 
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {

@@ -36,7 +36,11 @@ public class ResearchAgentFactory {
 
     private static final Logger log = LoggerFactory.getLogger(ResearchAgentFactory.class);
 
-    /** 研究助手系统提示词：工具面/约定/披露（§10.8 风险提示）内聚于此。 */
+    /**
+     * neutral 角色系统提示词（票 M6-04 原文；M8-04 起即角色库 neutral 锚——
+     * 文本一经发布不改，其余角色见 {@link ResearchRoles}）：工具面/约定/披露
+     * （§10.8 风险提示）内聚于此。
+     */
     static final String SYS_PROMPT = """
             你是量化交易工作台内的 A 股研究助手。工作台已注入以下工具：
             - get_indicators(symbol, days)：单标的近 N 日盘后 enriched 指标行；
@@ -114,8 +118,19 @@ public class ResearchAgentFactory {
         return m;
     }
 
-    /** 构建会话运行时：Toolkit（自研 ×4 + fuyao ×4）→ ReActAgent（maxIters 护栏）。 */
+    /** 构建会话运行时（neutral 默认角色，M6 现行为）：委托 {@link #build(String, String)}。 */
     public Built build(String ownerUsername) {
+        return build(ownerUsername, ResearchRoles.NEUTRAL);
+    }
+
+    /**
+     * 构建会话运行时：Toolkit（自研 ×4 + fuyao ×4）→ ReActAgent（maxIters 护栏），
+     * 系统提示词按投研角色选取（票 M8-04：{@link ResearchRoles#sysPromptOf}，
+     * 未知 roleId 抛 IllegalArgumentException——编排层先用 {@link ResearchRoles#exists}
+     * 校验转 AGENT-001）。
+     */
+    public Built build(String ownerUsername, String roleId) {
+        String sysPrompt = ResearchRoles.sysPromptOf(roleId);
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(new ResearchTools(ownerUsername, enriched, screenerRuns,
                 users, backtestJobs, factorBacktest, toolTimeout));
@@ -126,7 +141,7 @@ public class ResearchAgentFactory {
         }
         ReActAgent agent = ReActAgent.builder()
                 .name("research-agent")
-                .sysPrompt(SYS_PROMPT)
+                .sysPrompt(sysPrompt)
                 .model(model())
                 .toolkit(toolkit)
                 .maxIters(maxIters)

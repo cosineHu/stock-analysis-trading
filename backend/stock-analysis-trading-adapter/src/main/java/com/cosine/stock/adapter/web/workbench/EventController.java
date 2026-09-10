@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.workbench;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.event.EventAdminCmdExe;
+import com.cosine.stock.app.event.EarningsCalendarQryExe;
 import com.cosine.stock.app.event.EventCalendarQryExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -29,13 +31,16 @@ public class EventController {
 
     private final EventCalendarQryExe calendar;
     private final EventAdminCmdExe admin;
+    private final EarningsCalendarQryExe earnings;
     private final EventRepository repository;
     private final UserContextResolver users;
 
     public EventController(EventCalendarQryExe calendar, EventAdminCmdExe admin,
-                           EventRepository repository, UserContextResolver users) {
+                           EarningsCalendarQryExe earnings, EventRepository repository,
+                           UserContextResolver users) {
         this.calendar = calendar;
         this.admin = admin;
+        this.earnings = earnings;
         this.repository = repository;
         this.users = users;
     }
@@ -107,6 +112,37 @@ public class EventController {
         } else {
             resp.put("analysis", null);
         }
+        return resp;
+    }
+
+    /** 个股级预约披露：?date=（单日）或 ?start=&end=（区间≤31 天）。 */
+    @GetMapping("/earnings")
+    public Object earnings(@RequestParam(required = false) String date,
+                           @RequestParam(required = false) String start,
+                           @RequestParam(required = false) String end) {
+        users.currentUserId();
+        LocalDate d = EventAdminCmdExe.parseDate(date);
+        if (d != null) {
+            return earningsPayload(earnings.byDate(d));
+        }
+        LocalDate startDate = EventAdminCmdExe.parseDate(start);
+        LocalDate endDate = EventAdminCmdExe.parseDate(end);
+        if (startDate == null || endDate == null) {
+            throw new BizException("EVT-001", "须提供 date 或 start+end（yyyy-MM-dd）");
+        }
+        List<Object> views = new java.util.ArrayList<>();
+        for (EarningsCalendarQryExe.EarningsView view : earnings.byRange(startDate, endDate)) {
+            views.add(earningsPayload(view));
+        }
+        return views;
+    }
+
+    private static Map<String, Object> earningsPayload(EarningsCalendarQryExe.EarningsView view) {
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("date", view.date());
+        resp.put("degraded", view.degraded());
+        resp.put("note", view.note());
+        resp.put("items", view.items());
         return resp;
     }
 
