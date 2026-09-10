@@ -21,8 +21,8 @@ frameworks:                      # 构建期依赖
     cadence: 每 checkpoint
   agentscope-java:
     repo: https://github.com/agentscope-ai/agentscope-java
-    version: 2.0.2               # BOM 锁定（M0-04 票接入）
-    tag_commit: 6070cb6ce2de     # v2.0.2
+    version: 2.0.3               # BOM 锁定（M0-04 票接入；checkpoint 2026-09-11 升 2.0.3——46 修复面；#2796 schema 锁仍在 main，app 层预热模式保留）
+    tag_commit: dddea5298de632d44e62cf8c8868e2ee8bc99e3e     # v2.0.2
     verify: [编译+Agent冒烟 /ai/ping]
     cadence: 月度
   cola:

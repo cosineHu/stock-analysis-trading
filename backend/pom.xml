@@ -114,7 +114,8 @@
             <dependency>
                 <groupId>io.agentscope</groupId>
                 <artifactId>agentscope-bom</artifactId>
-                <version>2.0.2</version>
+                <!-- 2.0.3：checkpoint 2026-09-11 升级（46 修复面 API 零破坏；#2796 schema 锁仍在 main 未入 2.0.3——app 层预热模式保留） -->
+                <version>2.0.3</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
