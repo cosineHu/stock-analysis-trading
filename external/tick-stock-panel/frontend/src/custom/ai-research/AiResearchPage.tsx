@@ -30,6 +30,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
 import { cn } from '@/lib/cn'
 import { AiResearchApiError, aiResearchApi, aiResearchQK } from './api'
+import Markdown from './Markdown'
 
 const SESSION_LIMIT = 20
 /** SSE 传输层断开后最多自动重连次数，超过则本地终态（backtestTask.ts 同值） */
@@ -299,15 +300,17 @@ function ConfirmBanner({ calls }: { calls: Array<{ id: string; name: string }> }
 }
 
 function AssistantBlock({ view, live }: { view: AssistantItem; live?: boolean }) {
-  const bodyless = !view.content.trim() && view.tools.length === 0 && !view.thinking.trim()
   return (
     <div className="max-w-3xl space-y-2">
       {view.thinking.trim() && <ThinkingBlock text={view.thinking} />}
       {view.tools.map(t => <ToolCallCard key={t.id} tool={t} />)}
-      <div className="whitespace-pre-wrap break-words rounded-xl border border-border bg-surface/60 px-3 py-2.5 text-sm leading-relaxed text-foreground">
-        {view.content}
+      <div className="break-words rounded-xl border border-border bg-surface/60 px-3 py-2.5 text-sm leading-relaxed text-foreground">
+        {view.content.trim() ? (
+          <Markdown text={view.content} />
+        ) : live ? null : (
+          <span className="text-muted">（无文本产出）</span>
+        )}
         {live && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent align-middle" />}
-        {bodyless && !live && <span className="text-muted">（无文本产出）</span>}
       </div>
       {view.error && (
         <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs font-medium text-danger">
