@@ -83,6 +83,12 @@ app:
     webpush:
       public-key: ${WEBPUSH_PUBLIC_KEY:}
       private-key: ${WEBPUSH_PRIVATE_KEY:}
+    jpush:
+      # 极光推送（M10b，ANDROID_VENDOR 通道实装）：REST v3/push 直调（无 SDK）；
+      # Master Secret §9.7 密钥面——.env 注入勿提交；未配置渠道静默跳过
+      base-url: ${JPUSH_BASE_URL:https://api.jpush.cn}
+      app-key: ${JPUSH_APP_KEY:}
+      master-secret: ${JPUSH_MASTER_SECRET:}
       # RFC 8292 sub 声明（mailto/contact）；建议改指运维联系邮箱
       subject: ${WEBPUSH_SUBJECT:mailto:admin@example.com}
       # 推送在推送服务队列的存活秒数（RFC 8030 TTL 头；3600 = 1h 内未可达即弃）
