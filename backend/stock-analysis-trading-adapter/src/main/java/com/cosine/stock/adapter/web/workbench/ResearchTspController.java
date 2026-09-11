@@ -7,8 +7,6 @@ import com.cosine.stock.app.ai.research.ResearchSessionExe;
 import com.cosine.stock.app.ai.research.ResearchSessionRegistry;
 import com.cosine.stock.adapter.web.realtime.SseBufferPump;
 import com.cosine.stock.app.user.executor.UserContextResolver;
-import com.cosine.stock.infrastructure.storage.agent.AgentMessageRepository;
-import com.cosine.stock.infrastructure.storage.agent.AgentSessionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -39,9 +37,6 @@ import java.util.concurrent.TimeUnit;
 public class ResearchTspController {
 
     /** SSE 轮询间隔/心跳（MiningTspController 同值）。 */
-    /** Jackson2（testsupport 侧同源）仅用于 tool_calls JsonNode → Map 投影。 */
-    private static final ObjectMapper TOOL_CALLS_JSON = new ObjectMapper();
-
     private static final long SSE_POLL_MILLIS = 200;
     private static final long SSE_HEARTBEAT_MILLIS = 15_000;
 
@@ -90,9 +85,9 @@ public class ResearchTspController {
     @GetMapping("/sessions")
     public Map<String, Object> list(@RequestParam(defaultValue = "20") int limit) {
         long userId = users.currentUserId();
-        List<AgentSessionRepository.AgentSessionRow> rows = sessions.listMine(userId, limit);
+        List<ResearchSessionExe.SessionSummary> rows = sessions.listSummaries(userId, limit);
         List<Map<String, Object>> items = new ArrayList<>();
-        for (AgentSessionRepository.AgentSessionRow row : rows) {
+        for (ResearchSessionExe.SessionSummary row : rows) {
             items.add(sessionPayload(row));
         }
         Map<String, Object> resp = new LinkedHashMap<>();
@@ -105,25 +100,23 @@ public class ResearchTspController {
     @GetMapping("/sessions/{id}")
     public Map<String, Object> detail(@PathVariable String id) {
         long userId = users.currentUserId();
-        AgentSessionRepository.AgentSessionRow row = sessions.requireOwned(userId, id);
+        ResearchSessionExe.SessionDetail detail = sessions.detail(userId, id);
         List<Map<String, Object>> messages = new ArrayList<>();
-        for (AgentMessageRepository.AgentMessageRow msg : sessions.history(id)) {
+        for (ResearchSessionExe.MessageView msg : detail.messages()) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", msg.id());
             m.put("turn", msg.turn());
             m.put("role", msg.role());
             m.put("content", msg.content());
-            // Jackson3 会把 Jackson2 JsonNode 序列化为元数据垃圾（M5 投影同款坑）——转 Map
-            m.put("tool_calls", msg.toolCalls() == null ? null
-                    : TOOL_CALLS_JSON.convertValue(msg.toolCalls(), Object.class));
+            m.put("tool_calls", msg.toolCalls());
             m.put("prompt_tokens", msg.promptTokens());
             m.put("completion_tokens", msg.completionTokens());
             m.put("total_tokens", msg.totalTokens());
-            m.put("created_at", msg.createdAt().toString());
+            m.put("created_at", msg.createdAt());
             messages.add(m);
         }
         Map<String, Object> resp = new LinkedHashMap<>();
-        resp.put("session", sessionPayload(row));
+        resp.put("session", sessionPayload(detail.session()));
         resp.put("messages", messages);
         return resp;
     }
@@ -138,7 +131,7 @@ public class ResearchTspController {
                              @RequestHeader(value = "Last-Event-ID", required = false)
                              String lastEventId) {
         long userId = users.currentUserId();
-        sessions.requireOwned(userId, id);
+        sessions.assertOwned(userId, id);
         ResearchSessionRegistry.SessionEvents buffer = sessions.events(id);
         long cursor = parseCursor(lastEventId);
         SseEmitter emitter = new SseEmitter(0L);
@@ -178,7 +171,7 @@ public class ResearchTspController {
 
     // ─────────────────────────────────────────────── 小件
 
-    private static Map<String, Object> sessionPayload(AgentSessionRepository.AgentSessionRow row) {
+    private static Map<String, Object> sessionPayload(ResearchSessionExe.SessionSummary row) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", row.id());
         m.put("title", row.title());

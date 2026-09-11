@@ -150,6 +150,55 @@ public class ResearchSessionExe {
         return new SessionStarted(sessionId, runtime.keySource(), role, turn);
     }
 
+    /** 会话摘要视图（架构巡检 C3 治理：web 层不再感知会话仓储行类型）。 */
+    public record SessionSummary(String id, String title, String keySource, String roleId,
+                                 String createdAt, String updatedAt) {
+    }
+
+    /** 消息视图（toolCalls 已转 plain Object——Jackson2 JsonNode 直传会被 Jackson3
+     *  序列化为元数据垃圾，M5 投影同款坑；转换收编进本层）。 */
+    public record MessageView(long id, int turn, String role, String content, Object toolCalls,
+                              Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                              String createdAt) {
+    }
+
+    /** 历史回放面（会话摘要 + 消息视图）。 */
+    public record SessionDetail(SessionSummary session, List<MessageView> messages) {
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper TOOL_CALLS_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** 当前用户会话列表（新→旧，limit 钳制 [1,100]）。 */
+    public List<SessionSummary> listSummaries(long userId, int limit) {
+        return listMine(userId, limit).stream().map(ResearchSessionExe::toSummary).toList();
+    }
+
+    /** 历史回放面（归属校验 + 消息视图，tokens 随行）。 */
+    public SessionDetail detail(long userId, String sessionId) {
+        AgentSessionRepository.AgentSessionRow row = requireOwned(userId, sessionId);
+        List<MessageView> messages = history(sessionId).stream().map(msg -> new MessageView(
+                msg.id(), msg.turn(), msg.role(), msg.content(),
+                toToolCalls(msg.toolCalls()),
+                msg.promptTokens(), msg.completionTokens(), msg.totalTokens(),
+                msg.createdAt().toString())).toList();
+        return new SessionDetail(toSummary(row), messages);
+    }
+
+    /** 归属断言（SSE 面只需谓词语义，不消费行）。 */
+    public void assertOwned(long userId, String sessionId) {
+        requireOwned(userId, sessionId);
+    }
+
+    private static Object toToolCalls(com.fasterxml.jackson.databind.JsonNode node) {
+        return node == null ? null : TOOL_CALLS_JSON.convertValue(node, Object.class);
+    }
+
+    static SessionSummary toSummary(AgentSessionRepository.AgentSessionRow row) {
+        return new SessionSummary(row.id(), row.title(), row.keySource(), row.roleId(),
+                row.createdAt().toString(), row.updatedAt().toString());
+    }
+
     /** 会话归属谓词：跨用户/不存在同 AGENT-NF 404（不泄露存在性，mining 同款）。 */
     public AgentSessionRepository.AgentSessionRow requireOwned(long userId, String sessionId) {
         return sessions.findById(sessionId)

@@ -135,8 +135,12 @@ public class EventAnalysisExe {
             """;
 
     /** 分析结果：reused=命中既有（幂等复用）；verdictDegraded=结构化失败降级面。 */
+    static EventCalendarQryExe.AnalysisJson toAnalysisJson(EventRepository.AnalysisRow row) {
+        return new EventCalendarQryExe.AnalysisJson(row.verdictJson(), row.provenanceJson());
+    }
+
     public record AnalysisDone(boolean reused, boolean verdictDegraded,
-                               EventRepository.AnalysisRow row) {
+                               EventCalendarQryExe.AnalysisJson analysis) {
     }
 
     /**
@@ -146,7 +150,7 @@ public class EventAnalysisExe {
     public AnalysisDone analyze(String eventId) {
         Optional<EventRepository.AnalysisRow> existing = events.findAnalysis(eventId);
         if (existing.isPresent()) {
-            return new AnalysisDone(true, false, existing.get());
+            return new AnalysisDone(true, false, toAnalysisJson(existing.get()));
         }
         EventRepository.EventRow event = calendarQry.findById(eventId)
                 .orElseThrow(() -> EventErrors.eventNotFound(eventId));
@@ -182,9 +186,11 @@ public class EventAnalysisExe {
             events.insertAnalysis(eventId, verdictJson, provenanceJson);
         } catch (DataIntegrityViolationException e) {
             // 并发双击：另一请求已落库 → 归复用
-            return new AnalysisDone(true, false, events.findAnalysis(eventId).orElse(null));
+            return new AnalysisDone(true, false, events.findAnalysis(eventId)
+                    .map(EventAnalysisExe::toAnalysisJson).orElse(null));
         }
-        return new AnalysisDone(false, verdict.degraded, events.findAnalysis(eventId).orElse(null));
+        return new AnalysisDone(false, verdict.degraded, events.findAnalysis(eventId)
+                    .map(EventAnalysisExe::toAnalysisJson).orElse(null));
     }
 
     /** prompt 组装：事件详情 + 可用市场面摘要（不可用项如实标注）。 */

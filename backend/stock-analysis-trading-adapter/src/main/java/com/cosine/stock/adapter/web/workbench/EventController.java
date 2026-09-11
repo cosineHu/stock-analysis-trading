@@ -7,7 +7,6 @@ import com.cosine.stock.app.event.EarningsCalendarQryExe;
 import com.cosine.stock.app.event.EventAnalysisExe;
 import com.cosine.stock.app.event.EventCalendarQryExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
-import com.cosine.stock.infrastructure.storage.event.EventRepository;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,17 +34,15 @@ public class EventController {
     private final EventAdminCmdExe admin;
     private final EarningsCalendarQryExe earnings;
     private final EventAnalysisExe analysis;
-    private final EventRepository repository;
     private final UserContextResolver users;
 
     public EventController(EventCalendarQryExe calendar, EventAdminCmdExe admin,
                            EarningsCalendarQryExe earnings, EventAnalysisExe analysis,
-                           EventRepository repository, UserContextResolver users) {
+                           UserContextResolver users) {
         this.calendar = calendar;
         this.admin = admin;
         this.earnings = earnings;
         this.analysis = analysis;
-        this.repository = repository;
         this.users = users;
     }
 
@@ -94,20 +91,20 @@ public class EventController {
     @GetMapping("/{id}")
     public Map<String, Object> detail(@PathVariable String id) {
         users.currentUserId();   // 登录门（全局链已拦，此处显式语义化）
-        EventRepository.EventRow row = calendar.findById(id)
+        EventCalendarQryExe.EventView row = calendar.detail(id)
                 .orElseThrow(() -> EventErrors.eventNotFound(id));
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("id", row.id());
         event.put("kind", row.kind());
         event.put("title", row.title());
-        event.put("start", row.startDate().toString());
-        event.put("end", row.endDate().toString());
+        event.put("start", row.start());
+        event.put("end", row.end());
         event.put("scope", row.scope());
         event.put("source", row.source());
         event.put("note", row.note());
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("event", event);
-        EventRepository.AnalysisRow analysis = repository.findAnalysis(id).orElse(null);
+        EventCalendarQryExe.AnalysisJson analysis = calendar.analysisOf(id).orElse(null);
         if (analysis != null) {
             Map<String, Object> a = new LinkedHashMap<>();
             a.put("verdict", rawJson(analysis.verdictJson()));
@@ -126,10 +123,10 @@ public class EventController {
         EventAnalysisExe.AnalysisDone done = analysis.analyze(id);
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("reused", done.reused());
-        if (done.row() != null) {
+        if (done.analysis() != null) {
             Map<String, Object> a = new LinkedHashMap<>();
-            a.put("verdict", rawJson(done.row().verdictJson()));
-            a.put("provenance", rawJson(done.row().provenanceJson()));
+            a.put("verdict", rawJson(done.analysis().verdictJson()));
+            a.put("provenance", rawJson(done.analysis().provenanceJson()));
             resp.put("analysis", a);
         }
         resp.put("verdict_degraded", done.verdictDegraded());

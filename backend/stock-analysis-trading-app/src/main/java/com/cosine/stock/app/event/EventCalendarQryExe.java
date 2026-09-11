@@ -136,6 +136,31 @@ public class EventCalendarQryExe {
         }
     }
 
+    /** 详情视图（架构巡检 C3 治理：web 层不再感知 event 仓储行类型）。 */
+    public record EventView(String id, String kind, String title, String start, String end,
+                            String scope, String source, String note) {
+    }
+
+    /** 分析面视图（verdict/provenance 原始 jsonb 串，web 层 rawJson 直透）。 */
+    public record AnalysisJson(String verdictJson, String provenanceJson) {
+    }
+
+    /** 详情：日历事件视图（rule 现算 + manual 同形）。 */
+    public java.util.Optional<EventView> detail(String id) {
+        return findById(id).map(EventCalendarQryExe::toView);
+    }
+
+    /** 详情分析面（event_analyses jsonb 原串；无分析 → empty）。 */
+    public java.util.Optional<AnalysisJson> analysisOf(String id) {
+        return events.findAnalysis(id)
+                .map(r -> new AnalysisJson(r.verdictJson(), r.provenanceJson()));
+    }
+
+    static EventView toView(EventRepository.EventRow row) {
+        return new EventView(row.id(), row.kind(), row.title(), row.startDate().toString(),
+                row.endDate().toString(), row.scope(), row.source(), row.note());
+    }
+
     /** 事件详情（rule 窗口按 id 现算匹配；manual 自 PG）。 */
     public Optional<EventRepository.EventRow> findById(String id) {
         Optional<EventRepository.EventRow> manual = events.findById(id);
