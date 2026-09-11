@@ -8,7 +8,7 @@ traces:
       repo: financial-api
       path: docs/api/            # 契约快照目录（endpoints-* + README + capability-map 为唯一源）
       files: [README.md, endpoints-prices.md, capability-map.md]  # 通用协议/错误码 + 日K与快照端点 + 能力路由
-    baseline_commit: 765513c26160   # docs@2026-08-27
+    baseline_commit: 44b7aa34dd504675f3ddaa15b3d478ea16f97884   # docs@2026-09-08
     status: adapted
     milestone: M1                  # 11 号票（fuyao provider + 能力路由）
     notes: >
@@ -31,7 +31,7 @@ traces:
       repo: financial-api
       path: docs/api/            # 契约快照目录（endpoints-special-data.md + endpoints-auction.md）
       files: [endpoints-special-data.md, endpoints-auction.md]   # §1 涨停池/§2 连板天梯/§11 炸板池 + §1 竞价快照
-    baseline_commit: 765513c26160   # docs@2026-08-27
+    baseline_commit: 44b7aa34dd504675f3ddaa15b3d478ea16f97884   # docs@2026-09-08
     status: adapted
     milestone: M3                  # 票 M3-02（fuyao 涨停官方口径数据面 + limit-ladder [M3] 位）
     notes: >
@@ -59,7 +59,7 @@ traces:
       repo: financial-api
       path: docs/api/            # 契约快照目录（endpoints-special-data.md）
       files: [endpoints-special-data.md]   # §5 飙升榜 / §6 热股榜 / §8 热股排名趋势
-    baseline_commit: 765513c26160   # docs@2026-08-27
+    baseline_commit: 44b7aa34dd504675f3ddaa15b3d478ea16f97884   # docs@2026-09-08
     status: adapted
     milestone: M4                  # 票 M4-08（热度因子——fuyao 热榜数据面 + 排名因子族）
     notes: >
@@ -938,7 +938,7 @@ traces:
       repo: financial-api
       path: docs/api/            # 契约快照目录（endpoints-special-data.md）
       files: [endpoints-special-data.md]   # §3 anomaly-analysis-list / §4 anomaly-analysis-stock
-    baseline_commit: 765513c26160   # docs@2026-08-27
+    baseline_commit: 44b7aa34dd504675f3ddaa15b3d478ea16f97884   # docs@2026-09-08
     status: adapted
     milestone: M3                  # 票 M3-07（异动解释层数据面）
     notes: >
@@ -959,7 +959,7 @@ traces:
       repo: financial-api
       path: docs/api/endpoints-special-data.md   # §3/§4 item[] 归一形
       files: [endpoints-special-data.md]
-    baseline_commit: 765513c26160
+    baseline_commit: 44b7aa34dd504675f3ddaa15b3d478ea16f97884
     status: ported
     milestone: M3                  # 票 M3-07（异动原因域模型：解读文本/标签/关键词）
     notes: >
@@ -974,7 +974,7 @@ traces:
       repo: financial-api
       path: docs/INTEGRATION-PLAN.md   # §10.10 异动解释层（TSP 无对应实现——上游无此面）
       files: [endpoints-special-data.md]
-    baseline_commit: 765513c26160
+    baseline_commit: 44b7aa34dd504675f3ddaa15b3d478ea16f97884
     status: adapted
     milestone: M3                  # 票 M3-07（告警原因注入：AlertReasonEnricher 实现）
     notes: >
@@ -1592,7 +1592,7 @@ traces:
       repo: financial-api
       path: src/api/index/       # 指数目录/成分/快照端点实现目录（契约快照 docs/api/endpoints-index.md）
       files: [endpoints-index.md]   # §1 目录 / §2 成分 / §3 快照（docs@2026-08-27）
-    baseline_commit: 765513c26160   # docs@2026-08-27
+    baseline_commit: 44b7aa34dd504675f3ddaa15b3d478ea16f97884   # docs@2026-09-08
     status: adapted
     milestone: M8                  # 票 M8-03（板块热度热力图全链）
     notes: >
