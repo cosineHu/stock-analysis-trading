@@ -1,6 +1,7 @@
 package com.cosine.stock.app.notify.executor;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.notify.WebPushFanout;
 import com.cosine.stock.client.dto.PushSubscribeCmd;
 import com.cosine.stock.client.dto.PushSubscriptionVO;
 import com.cosine.stock.client.exception.NotifyErrors;
@@ -64,7 +65,7 @@ class PushSubscribeCmdExeTest {
 
     static PushSubscribeCmdExe exe(Subscriptions store) {
         WebPushSender sender = new WebPushSender(PUBLIC_KEY, "aa", "mailto:x@example.com", 60);
-        return new PushSubscribeCmdExe(store, sender);
+        return new PushSubscribeCmdExe(store, sender, new WebPushFanout(store, sender));
     }
 
     static final String P256DH = Base64.getUrlEncoder().withoutPadding()
@@ -199,7 +200,8 @@ class PushSubscribeCmdExeTest {
     @Test
     void vapidPublicKeyPassesThroughUnconfiguredAsEmpty() {
         WebPushSender sender = new WebPushSender("", "priv", "mailto:x@example.com", 60);
-        assertThat(new PushSubscribeCmdExe(new Subscriptions(), sender).vapidPublicKey())
+        assertThat(new PushSubscribeCmdExe(new Subscriptions(), sender,
+                new WebPushFanout(new Subscriptions(), sender)).vapidPublicKey())
                 .isEmpty();
     }
 
@@ -254,7 +256,8 @@ class PushSubscribeCmdExeTest {
         try {
             WebPushSender sender = new WebPushSender(keys[0], keys[1], "mailto:t@example.com", 60);
             Subscriptions store = new Subscriptions();
-            PushSubscribeCmdExe executor = new PushSubscribeCmdExe(store, sender);
+            PushSubscribeCmdExe executor = new PushSubscribeCmdExe(store, sender,
+                    new WebPushFanout(store, sender));
             executor.subscribe(7, cmd("http://127.0.0.1:" + ok.getAddress().getPort() + "/push/ok"));
             executor.subscribe(7, cmd("http://127.0.0.1:" + gone.getAddress().getPort() + "/push/gone"));
 
@@ -278,9 +281,11 @@ class PushSubscribeCmdExeTest {
                 .isEqualTo(new com.cosine.stock.client.dto.PushTestVO(0, 0, 0));
         Subscriptions store = new Subscriptions();
         WebPushSender unconfigured = new WebPushSender("", "", "mailto:x@example.com", 60);
-        new PushSubscribeCmdExe(store, unconfigured).subscribe(7,
+        new PushSubscribeCmdExe(store, unconfigured,
+                new WebPushFanout(store, unconfigured)).subscribe(7,
                 cmd("https://push.example.com/dev"));
-        assertThat(new PushSubscribeCmdExe(store, unconfigured).sendTest(7))
+        assertThat(new PushSubscribeCmdExe(store, unconfigured,
+                new WebPushFanout(store, unconfigured)).sendTest(7))
                 .isEqualTo(new com.cosine.stock.client.dto.PushTestVO(1, 0, 1));  // 未配置：全失败不抛
     }
 }

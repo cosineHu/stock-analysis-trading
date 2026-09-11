@@ -2,6 +2,7 @@ package com.cosine.stock.app.notify.executor;
 
 import com.cosine.stock.client.dto.PushSubscribeCmd;
 import com.cosine.stock.client.dto.PushSubscriptionVO;
+import com.cosine.stock.app.notify.WebPushFanout;
 import com.cosine.stock.client.dto.PushTestVO;
 import com.cosine.stock.client.exception.NotifyErrors;
 import com.cosine.stock.infrastructure.notify.webpush.WebPushSender;
@@ -13,7 +14,6 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
-import java.util.Set;
 
 /**
  * Web Push 订阅 CRUD（票 M9-06）：POST /api/settings/push/subscribe 存 per-user
@@ -39,15 +39,16 @@ public class PushSubscribeCmdExe {
     /** P-256 未压缩点：0x04 || X(32) || Y(32)。 */
     static final int P256DH_LENGTH = 65;
     static final int ENDPOINT_MAX = 1000;
-    /** RFC 8030：推送服务对已失效订阅返回 404/410（与 PushDispatch 同口径，顺手清理）。 */
-    private static final Set<Integer> GONE_STATUSES = Set.of(404, 410);
 
     private final PushSubscriptionRepository repository;
     private final WebPushSender sender;
+    private final WebPushFanout fanout;
 
-    public PushSubscribeCmdExe(PushSubscriptionRepository repository, WebPushSender sender) {
+    public PushSubscribeCmdExe(PushSubscriptionRepository repository, WebPushSender sender,
+                               WebPushFanout fanout) {
         this.repository = repository;
         this.sender = sender;
+        this.fanout = fanout;
     }
 
     /** 订阅（幂等 upsert）：合法即落库，返回订阅视图（不含密钥材料）。 */
@@ -84,27 +85,10 @@ public class PushSubscribeCmdExe {
      * SW 深链按 eventType=SYSTEM 落首页。
      */
     public PushTestVO sendTest(long userId) {
-        List<PushSubscriptionEntity> subscriptions = repository.findByUserId(userId);
-        if (!sender.configured() || subscriptions.isEmpty()) {
-            return new PushTestVO(subscriptions.size(), 0, subscriptions.size());
-        }
         String payload = "{\"title\":\"量化工作台\",\"message\":\"测试推送 "
                 + Instant.now() + "：通知链路已打通\",\"eventType\":\"SYSTEM\"}";
-        int ok = 0;
-        int failed = 0;
-        for (PushSubscriptionEntity subscription : subscriptions) {
-            WebPushSender.PushResult result = sender.send(subscription.getEndpoint(),
-                    subscription.getP256dh(), subscription.getAuth(), payload);
-            if (result.ok()) {
-                ok++;
-            } else {
-                failed++;
-                if (result.statusCode() != null && GONE_STATUSES.contains(result.statusCode())) {
-                    repository.delete(subscription);
-                }
-            }
-        }
-        return new PushTestVO(subscriptions.size(), ok, failed);
+        WebPushFanout.FanoutResult r = fanout.fanout(userId, payload);
+        return new PushTestVO(r.total(), r.ok(), r.failed());
     }
 
     record Keys(String p256dh, String auth) {

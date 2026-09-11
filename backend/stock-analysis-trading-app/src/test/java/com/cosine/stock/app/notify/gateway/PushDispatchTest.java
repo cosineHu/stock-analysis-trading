@@ -1,5 +1,6 @@
 package com.cosine.stock.app.notify.gateway;
 
+import com.cosine.stock.app.notify.WebPushFanout;
 import com.cosine.stock.domain.notify.ChannelType;
 import com.cosine.stock.domain.notify.EventType;
 import com.cosine.stock.infrastructure.notify.webpush.WebPushSender;
@@ -212,7 +213,7 @@ class PushDispatchTest {
 
     @Test
     void supportsOnlyWebPush() {
-        assertThat(new PushDispatch(new Channels(), new Subs(), new FakeSender()).supports())
+        assertThat(new PushDispatch(new Channels(), new WebPushFanout(new Subs(), new FakeSender())).supports())
                 .containsExactly(ChannelType.WEB_PUSH);
     }
 
@@ -224,7 +225,7 @@ class PushDispatchTest {
         Channels channels = new Channels();
         channels.save(channelOf(7L));
         NotifyGateway.SendResult sent =
-                new PushDispatch(channels, new Subs(), unconfigured).send(delivery(1L));
+                new PushDispatch(channels, new WebPushFanout(new Subs(), unconfigured)).send(delivery(1L));
         assertThat(sent.ok()).isFalse();
         assertThat(sent.error()).contains("未配置");
     }
@@ -236,12 +237,12 @@ class PushDispatchTest {
 
         // 渠道不存在
         NotifyGateway.SendResult ghost =
-                new PushDispatch(channels, new Subs(), new FakeSender()).send(delivery(99L));
+                new PushDispatch(channels, new WebPushFanout(new Subs(), new FakeSender())).send(delivery(99L));
         assertThat(ghost.ok()).isFalse();
 
         // 无订阅设备
         NotifyGateway.SendResult result =
-                new PushDispatch(channels, new Subs(), new FakeSender()).send(delivery(1L));
+                new PushDispatch(channels, new WebPushFanout(new Subs(), new FakeSender())).send(delivery(1L));
         assertThat(result.ok()).isFalse();
         assertThat(result.error()).contains("无已订阅设备");
     }
@@ -255,7 +256,7 @@ class PushDispatchTest {
         subs.save(new PushSubscriptionEntity(7L, "https://push.example.com/dev-2", "k2", "a2"));
 
         FakeSender sender = new FakeSender();
-        NotifyGateway.SendResult result = new PushDispatch(channels, subs, sender).send(delivery(1L));
+        NotifyGateway.SendResult result = new PushDispatch(channels, new WebPushFanout(subs, sender)).send(delivery(1L));
 
         assertThat(result.ok()).isTrue();
         assertThat(sender.sentEndpoints).containsExactlyInAnyOrder(
@@ -277,7 +278,7 @@ class PushDispatchTest {
 
         FakeSender sender = new FakeSender();
         sender.next = new WebPushSender.PushResult(false, 410, "HTTP 410", 1);
-        NotifyGateway.SendResult result = new PushDispatch(channels, subs, sender).send(delivery(1L));
+        NotifyGateway.SendResult result = new PushDispatch(channels, new WebPushFanout(subs, sender)).send(delivery(1L));
 
         assertThat(result.ok()).isFalse();
         assertThat(subs.findByEndpoint("https://push.example.com/gone")).isEmpty();   // 失效清理
@@ -293,7 +294,7 @@ class PushDispatchTest {
 
         FakeSender sender = new FakeSender();
         sender.next = new WebPushSender.PushResult(false, 500, "HTTP 500", 2);
-        NotifyGateway.SendResult result = new PushDispatch(channels, subs, sender).send(delivery(1L));
+        NotifyGateway.SendResult result = new PushDispatch(channels, new WebPushFanout(subs, sender)).send(delivery(1L));
 
         assertThat(result.ok()).isFalse();
         assertThat(result.error()).contains("全部设备投递失败");

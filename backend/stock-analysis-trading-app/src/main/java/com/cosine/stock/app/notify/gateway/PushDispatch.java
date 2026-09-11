@@ -1,17 +1,14 @@
 package com.cosine.stock.app.notify.gateway;
 
+import com.cosine.stock.app.notify.WebPushFanout;
 import com.cosine.stock.domain.notify.ChannelType;
-import com.cosine.stock.infrastructure.notify.webpush.WebPushSender;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
-import com.cosine.stock.infrastructure.storage.notify.PushSubscriptionEntity;
-import com.cosine.stock.infrastructure.storage.notify.PushSubscriptionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
 import java.util.Set;
 
 /**
@@ -36,19 +33,13 @@ public class PushDispatch implements NotifyGateway {
 
     private static final Logger log = LoggerFactory.getLogger(PushDispatch.class);
     private static final ObjectMapper JSON = new ObjectMapper();
-    /** RFC 8030：推送服务对已失效订阅返回 404/410。 */
-    private static final Set<Integer> GONE_STATUSES = Set.of(404, 410);
 
     private final NotificationChannelRepository channelRepository;
-    private final PushSubscriptionRepository subscriptionRepository;
-    private final WebPushSender sender;
+    private final WebPushFanout fanout;
 
-    public PushDispatch(NotificationChannelRepository channelRepository,
-                        PushSubscriptionRepository subscriptionRepository,
-                        WebPushSender sender) {
+    public PushDispatch(NotificationChannelRepository channelRepository, WebPushFanout fanout) {
         this.channelRepository = channelRepository;
-        this.subscriptionRepository = subscriptionRepository;
-        this.sender = sender;
+        this.fanout = fanout;
     }
 
     @Override
@@ -58,7 +49,7 @@ public class PushDispatch implements NotifyGateway {
 
     @Override
     public SendResult send(Delivery delivery) {
-        if (!sender.configured()) {
+        if (!fanout.configured()) {
             return new SendResult(false, "web push 未配置（app.notify.webpush.*）", 0);
         }
         long userId = channelRepository.findById(delivery.channelId())
@@ -67,32 +58,16 @@ public class PushDispatch implements NotifyGateway {
         if (userId <= 0) {
             return new SendResult(false, "渠道不存在", 0);
         }
-        List<PushSubscriptionEntity> subscriptions = subscriptionRepository.findByUserId(userId);
-        if (subscriptions.isEmpty()) {
+        String payload = payloadOf(delivery);
+        WebPushFanout.FanoutResult r = fanout.fanout(userId, payload);
+        if (r.total() == 0) {
             return new SendResult(false, "无已订阅设备", 0);
         }
-        String payload = payloadOf(delivery);
-        boolean anyOk = false;
-        int failed = 0;
-        long start = System.nanoTime();
-        for (PushSubscriptionEntity subscription : subscriptions) {
-            WebPushSender.PushResult result = sender.send(subscription.getEndpoint(),
-                    subscription.getP256dh(), subscription.getAuth(), payload);
-            if (result.ok()) {
-                anyOk = true;
-            } else {
-                failed++;
-                if (result.statusCode() != null && GONE_STATUSES.contains(result.statusCode())) {
-                    subscriptionRepository.delete(subscription);   // 失效订阅清理
-                }
-            }
-        }
-        long latencyMs = (System.nanoTime() - start) / 1_000_000L;
         log.debug("web push fanout: channel={} devices={} ok={} failed={}",
-                delivery.channelId(), subscriptions.size(), anyOk, failed);
-        return anyOk
-                ? new SendResult(true, null, latencyMs)
-                : new SendResult(false, "全部设备投递失败（" + failed + "）", latencyMs);
+                delivery.channelId(), r.total(), r.ok(), r.failed());
+        return r.ok() > 0
+                ? new SendResult(true, null, r.latencyMs())
+                : new SendResult(false, "全部设备投递失败（" + r.failed() + "）", r.latencyMs());
     }
 
     /** 推送体：{title, message, eventType}（深链等扩展留前端 SW 票）。 */
