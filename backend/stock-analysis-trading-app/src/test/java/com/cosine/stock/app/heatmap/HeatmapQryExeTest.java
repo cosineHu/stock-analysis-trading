@@ -1,5 +1,6 @@
 package com.cosine.stock.app.heatmap;
 
+import java.time.Clock;
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoException;
@@ -90,7 +91,7 @@ class HeatmapQryExeTest {
     private static HeatmapQryExe exe(StubFuyao fuyao, String key, long ttlSeconds) {
         return new HeatmapQryExe(fuyao,
                 key == null ? FuyaoKeyResolver.fixed(null, null) : FuyaoKeyResolver.fixed(key, FuyaoKeyResolver.SOURCE_USER),
-                ttlSeconds);
+                ttlSeconds, Clock.systemUTC());
     }
 
     @Test

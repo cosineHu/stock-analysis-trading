@@ -1,5 +1,6 @@
 package com.cosine.stock.app.heatmap;
 
+import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -52,16 +54,15 @@ public class HeatmapQryExe {
 
     private final FuyaoClient fuyao;
     private final FuyaoKeyResolver fuyaoKeys;
-    private final long cacheTtlMillis;
-
-    private final Map<String, CacheLine> cache = new ConcurrentHashMap<>();
+    private final TtlMemo.Keyed<String, HeatmapView> memo;
 
     @Autowired
     public HeatmapQryExe(FuyaoClient fuyao, FuyaoKeyResolver fuyaoKeys,
-                         @Value("${app.heatmap.cache-ttl-seconds:60}") long cacheTtlSeconds) {
+                         @Value("${app.heatmap.cache-ttl-seconds:60}") long cacheTtlSeconds,
+                         Clock clock) {
         this.fuyao = fuyao;
         this.fuyaoKeys = fuyaoKeys;
-        this.cacheTtlMillis = cacheTtlSeconds;
+        this.memo = new TtlMemo.Keyed<>(cacheTtlSeconds * 1000L, clock);
     }
 
     /**
@@ -100,21 +101,7 @@ public class HeatmapQryExe {
             return new HeatmapView(Instant.now().toString(), true, tag, List.of(),
                     "未知 tag（合法值 concept|industry|region|feature）");
         }
-        CacheLine line = cache.get(normalized);
-        if (line != null && System.currentTimeMillis() - line.builtAt < cacheTtlMillis) {
-            return line.view;
-        }
-        return buildAndCache(normalized);
-    }
-
-    private synchronized HeatmapView buildAndCache(String tag) {
-        CacheLine line = cache.get(tag);
-        if (line != null && System.currentTimeMillis() - line.builtAt < cacheTtlMillis) {
-            return line.view;   // 双检：等锁期间他线程已重建
-        }
-        HeatmapView view = build(tag);
-        cache.put(tag, new CacheLine(view, System.currentTimeMillis()));
-        return view;
+        return memo.get(normalized, this::build);
     }
 
     private HeatmapView build(String tag) {
@@ -179,6 +166,4 @@ public class HeatmapQryExe {
         return new HeatmapView(Instant.now().toString(), true, tag, List.of(), note);
     }
 
-    private record CacheLine(HeatmapView view, long builtAt) {
-    }
 }

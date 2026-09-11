@@ -2,6 +2,7 @@ package com.cosine.stock.app.upstream;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.infrastructure.upstream.PortTraceReader;
 import com.cosine.stock.infrastructure.upstream.UpstreamLockReader;
 import org.slf4j.Logger;
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 
@@ -38,18 +40,17 @@ public class UpstreamCheckpointQryExe {
     private final UpstreamLockReader lockReader;
     private final PortTraceReader traceReader;
     private final GitRunner git;
-    private final long cacheTtlMillis;
-
-    private volatile CacheLine cache;
+    private final TtlMemo.Single<CheckpointsView> memo;
 
     @Autowired
     public UpstreamCheckpointQryExe(UpstreamLockReader lockReader, PortTraceReader traceReader,
                                     GitRunner git,
-                                    @Value("${app.upstream.cache-ttl-seconds:600}") long cacheTtlSeconds) {
+                                    @Value("${app.upstream.cache-ttl-seconds:600}") long cacheTtlSeconds,
+                                    Clock clock) {
         this.lockReader = lockReader;
         this.traceReader = traceReader;
         this.git = git;
-        this.cacheTtlMillis = cacheTtlSeconds * 1000L;
+        this.memo = new TtlMemo.Single<>(cacheTtlSeconds * 1000L, clock);
     }
 
     /**
@@ -77,22 +78,12 @@ public class UpstreamCheckpointQryExe {
 
     /** TTL 内命中缓存；否则现算。 */
     public CheckpointsView get() {
-        CacheLine line = cache;
-        if (line != null && System.currentTimeMillis() - line.builtAt < cacheTtlMillis) {
-            return line.view;
-        }
-        return buildAndCache();
+        return memo.get(this::build);
     }
 
     /** 强失效重建（POST /refresh）。 */
     public CheckpointsView refresh() {
-        return buildAndCache();
-    }
-
-    private synchronized CheckpointsView buildAndCache() {
-        CheckpointsView view = build();
-        cache = new CacheLine(view, System.currentTimeMillis());
-        return view;
+        return memo.refresh(this::build);
     }
 
     private CheckpointsView build() {
@@ -267,6 +258,4 @@ public class UpstreamCheckpointQryExe {
         }
     }
 
-    private record CacheLine(CheckpointsView view, long builtAt) {
-    }
 }

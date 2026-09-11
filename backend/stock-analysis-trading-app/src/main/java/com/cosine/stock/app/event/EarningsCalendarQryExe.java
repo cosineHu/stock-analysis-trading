@@ -1,5 +1,6 @@
 package com.cosine.stock.app.event;
 
+import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -8,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -35,14 +37,14 @@ public class EarningsCalendarQryExe {
     public static final int MAX_ROWS_PER_REPORT = 20_000;
 
     private final EastmoneyClient eastmoney;
-    private final long cacheTtlMillis;
-    private final Map<String, CacheLine> cache = new LinkedHashMap<>();
+    private final TtlMemo.Keyed<LocalDate, EarningsView> memo;
     private static final DateTimeFormatter REPORT_DATE = DateTimeFormatter.ISO_LOCAL_DATE;
 
     public EarningsCalendarQryExe(EastmoneyClient eastmoney,
-                                  @Value("${app.event.earnings-cache-ttl-seconds:21600}") long cacheTtlSeconds) {
+                                  @Value("${app.event.earnings-cache-ttl-seconds:21600}") long cacheTtlSeconds,
+                                  Clock clock) {
         this.eastmoney = eastmoney;
-        this.cacheTtlMillis = cacheTtlSeconds * 1000L;
+        this.memo = new TtlMemo.Keyed<>(cacheTtlSeconds * 1000L, clock, 64);
     }
 
     /** 单行视图（契约 items[] 键序；snake 经控制器 Map 手拼或 record 直出）。 */
@@ -60,17 +62,7 @@ public class EarningsCalendarQryExe {
 
     /** 某日预约/实际披露清单。 */
     public EarningsView byDate(LocalDate date) {
-        String key = date.toString();
-        CacheLine line = cache.get(key);
-        if (line != null && System.currentTimeMillis() - line.builtAt < cacheTtlMillis) {
-            return line.view;
-        }
-        EarningsView view = build(date);
-        if (cache.size() > 64) {
-            cache.clear();   // 简单防膨胀（日级键量级小）
-        }
-        cache.put(key, new CacheLine(view, System.currentTimeMillis()));
-        return view;
+        return memo.get(date, this::build);
     }
 
     /** 区间逐日聚合（护栏 {@value #MAX_RANGE_DAYS} 天）。 */
@@ -141,6 +133,4 @@ public class EarningsCalendarQryExe {
         return out;
     }
 
-    private record CacheLine(EarningsView view, long builtAt) {
-    }
 }

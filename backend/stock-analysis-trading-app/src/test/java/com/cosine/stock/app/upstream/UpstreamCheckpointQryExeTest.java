@@ -1,5 +1,6 @@
 package com.cosine.stock.app.upstream;
 
+import java.time.Clock;
 import com.cosine.stock.infrastructure.upstream.PortTraceReader;
 import com.cosine.stock.infrastructure.upstream.UpstreamLockReader;
 import org.junit.jupiter.api.Test;
@@ -75,7 +76,8 @@ class UpstreamCheckpointQryExeTest {
 
     private UpstreamCheckpointQryExe newExe(Path docsDir, GitRunner git, long ttlSeconds) {
         return new UpstreamCheckpointQryExe(
-                new UpstreamLockReader(docsDir), new PortTraceReader(docsDir), git, ttlSeconds);
+                new UpstreamLockReader(docsDir), new PortTraceReader(docsDir), git, ttlSeconds,
+                Clock.systemUTC());
     }
 
     private Path writeLock(@TempDir Path dir) throws Exception {
