@@ -1,5 +1,6 @@
 package com.cosine.stock.app.event;
 
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.domain.market.TradingCalendar;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
@@ -68,14 +69,15 @@ class EventCalendarQryExeTest {
     }
 
     private EventCalendarQryExe exe(TradingCalendar calendar, FuyaoClient fuyao,
-                                    java.util.function.Supplier<Optional<String>> key) {
-        return new EventCalendarQryExe(repoWithManual(), calendar, fuyao, key);
+                                    String key) {
+        return new EventCalendarQryExe(repoWithManual(), calendar, fuyao,
+                key == null ? FuyaoKeyResolver.fixed(null, null) : FuyaoKeyResolver.fixed(key, FuyaoKeyResolver.SOURCE_USER));
     }
 
     @Test
     void ruleWindowsGeneratedWithStableIdsAndSortedMerge() {
         EventCalendarQryExe exe = exe(fixedCalendar(true), fuyaoReturning(null),
-                () -> Optional.of("k"));
+                "k");
         EventCalendarQryExe.CalendarView view =
                 exe.calendar(LocalDate.of(2026, 8, 1), LocalDate.of(2026, 11, 30));
         List<String> ids = view.events().stream().map(EventCalendarQryExe.CalendarEvent::id).toList();
@@ -90,7 +92,7 @@ class EventCalendarQryExeTest {
     @Test
     void windowStartBacksOffExactly15TradingDaysWhenCalendarAvailable() {
         EventCalendarQryExe exe = exe(fixedCalendar(true), fuyaoReturning(null),
-                () -> Optional.of("k"));
+                "k");
         EventCalendarQryExe.CalendarEvent q3 = exe.calendar(
                         LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31))
                 .events().stream()
@@ -108,7 +110,7 @@ class EventCalendarQryExeTest {
     @Test
     void windowDegradesToCalendarDaysApproximationWhenTradingCalendarMissing() {
         EventCalendarQryExe exe = exe(fixedCalendar(false), fuyaoReturning(null),
-                () -> Optional.of("k"));
+                "k");
         EventCalendarQryExe.CalendarEvent q3 = exe.calendar(
                         LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31))
                 .events().stream()
@@ -122,21 +124,21 @@ class EventCalendarQryExeTest {
 
     @Test
     void benchmarkTodayThreeStates() {
-        assertThat(exe(fixedCalendar(true), fuyaoReturning(null), () -> Optional.empty())
+        assertThat(exe(fixedCalendar(true), fuyaoReturning(null), null)
                 .calendar(LocalDate.of(2026, 9, 10), LocalDate.of(2026, 9, 11))
                 .benchmarkToday())
                 .satisfies(b -> {
                     assertThat(b.available()).isFalse();
                     assertThat(b.note()).contains("未配置");
                 });
-        assertThat(exe(fixedCalendar(true), fuyaoReturning(null), () -> Optional.of("k"))
+        assertThat(exe(fixedCalendar(true), fuyaoReturning(null), "k")
                 .benchmarkToday())
                 .satisfies(b -> {
                     assertThat(b.available()).isFalse();
                     assertThat(b.note()).contains("竞价窗口外");
                 });
         assertThat(exe(fixedCalendar(true), fuyaoReturning("{\"data\":{\"value\":1}}"),
-                () -> Optional.of("k")).benchmarkToday())
+                "k").benchmarkToday())
                 .satisfies(b -> {
                     assertThat(b.available()).isTrue();
                     assertThat(b.note()).contains("value");
@@ -146,7 +148,7 @@ class EventCalendarQryExeTest {
     @Test
     void findByIdResolvesRuleWindowByStableId() {
         EventCalendarQryExe exe = exe(fixedCalendar(true), fuyaoReturning(null),
-                () -> Optional.of("k"));
+                "k");
         EventRepository.EventRow row = exe.findById("ew-2026-10").orElseThrow();
         assertThat(row.kind()).isEqualTo("earnings_window");
         assertThat(row.source()).isEqualTo("rule");

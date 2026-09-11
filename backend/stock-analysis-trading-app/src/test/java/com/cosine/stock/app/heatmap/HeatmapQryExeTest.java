@@ -1,5 +1,6 @@
 package com.cosine.stock.app.heatmap;
 
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -86,9 +87,10 @@ class HeatmapQryExeTest {
               {"thscode": "881102.TI", "last_price": 50.0, "price_change_ratio_pct": -0.85}
             ]}""";
 
-    private static HeatmapQryExe exe(StubFuyao fuyao, java.util.function.Supplier<Optional<String>> key,
-                                     long ttlSeconds) {
-        return new HeatmapQryExe(fuyao, key, ttlSeconds);
+    private static HeatmapQryExe exe(StubFuyao fuyao, String key, long ttlSeconds) {
+        return new HeatmapQryExe(fuyao,
+                key == null ? FuyaoKeyResolver.fixed(null, null) : FuyaoKeyResolver.fixed(key, FuyaoKeyResolver.SOURCE_USER),
+                ttlSeconds);
     }
 
     @Test
@@ -96,7 +98,7 @@ class HeatmapQryExeTest {
         StubFuyao fuyao = new StubFuyao();
         fuyao.catalogResult = Optional.of(CATALOG);
         fuyao.snapshotResult = Optional.of(SNAPSHOT);
-        HeatmapQryExe.HeatmapView view = exe(fuyao, () -> Optional.of("k"), 60)
+        HeatmapQryExe.HeatmapView view = exe(fuyao, "k", 60)
                 .sectors("industry");
 
         assertThat(view.degraded()).isFalse();
@@ -128,7 +130,7 @@ class HeatmapQryExeTest {
     void noKeyDegradedWithZeroUpstreamCalls() {
         StubFuyao fuyao = new StubFuyao();
         fuyao.catalogResult = Optional.of(CATALOG);   // 有 key 也不会被碰到
-        HeatmapQryExe.HeatmapView view = exe(fuyao, () -> Optional.empty(), 60)
+        HeatmapQryExe.HeatmapView view = exe(fuyao, null, 60)
                 .sectors("concept");
 
         assertThat(view.degraded()).isTrue();
@@ -142,7 +144,7 @@ class HeatmapQryExeTest {
     void upstreamFailureAndNotReadyDegradeWithoutThrowing() {
         StubFuyao throwing = new StubFuyao();
         throwing.catalogThrow = FuyaoException.callerError(1001, "参数错误", "req-1");
-        HeatmapQryExe.HeatmapView failed = exe(throwing, () -> Optional.of("k"), 60)
+        HeatmapQryExe.HeatmapView failed = exe(throwing, "k", 60)
                 .sectors("industry");
         assertThat(failed.degraded()).isTrue();
         assertThat(failed.sectors()).isEmpty();
@@ -150,7 +152,7 @@ class HeatmapQryExeTest {
 
         StubFuyao notReady = new StubFuyao();
         notReady.catalogResult = Optional.empty();   // 3002 未就绪语义 → empty
-        HeatmapQryExe.HeatmapView ready = exe(notReady, () -> Optional.of("k"), 60)
+        HeatmapQryExe.HeatmapView ready = exe(notReady, "k", 60)
                 .sectors("industry");
         assertThat(ready.degraded()).isTrue();
         assertThat(ready.note()).contains("未就绪");
@@ -159,7 +161,7 @@ class HeatmapQryExeTest {
         StubFuyao noRows = new StubFuyao();
         noRows.catalogResult = Optional.of(CATALOG);
         noRows.snapshotResult = Optional.of("{\"timestamp\": null, \"item\": []}");
-        HeatmapQryExe.HeatmapView empty = exe(noRows, () -> Optional.of("k"), 60)
+        HeatmapQryExe.HeatmapView empty = exe(noRows, "k", 60)
                 .sectors("industry");
         assertThat(empty.degraded()).isTrue();
         assertThat(empty.sectors()).isEmpty();
@@ -171,7 +173,7 @@ class HeatmapQryExeTest {
         StubFuyao fuyao = new StubFuyao();
         fuyao.catalogResult = Optional.of(CATALOG);
         fuyao.snapshotResult = Optional.of(SNAPSHOT);
-        HeatmapQryExe exe = exe(fuyao, () -> Optional.of("k"), 60);
+        HeatmapQryExe exe = exe(fuyao, "k", 60);
 
         HeatmapQryExe.HeatmapView first = exe.sectors("industry");
         HeatmapQryExe.HeatmapView second = exe.sectors("industry");
@@ -193,7 +195,7 @@ class HeatmapQryExeTest {
         StubFuyao expiring = new StubFuyao();
         expiring.catalogResult = Optional.of(CATALOG);
         expiring.snapshotResult = Optional.of(SNAPSHOT);
-        HeatmapQryExe noCache = exe(expiring, () -> Optional.of("k"), 0);
+        HeatmapQryExe noCache = exe(expiring, "k", 0);
         noCache.sectors("industry");
         noCache.sectors("industry");
         assertThat(expiring.catalogCalls.get()).as("TTL=0 每次现算").isEqualTo(2);
@@ -202,7 +204,7 @@ class HeatmapQryExeTest {
     @Test
     void invalidTagIsToleratedAtExeLayer() {
         StubFuyao fuyao = new StubFuyao();
-        HeatmapQryExe.HeatmapView view = exe(fuyao, () -> Optional.of("k"), 60)
+        HeatmapQryExe.HeatmapView view = exe(fuyao, "k", 60)
                 .sectors("bogus");
         assertThat(view.degraded()).isTrue();
         assertThat(view.sectors()).isEmpty();

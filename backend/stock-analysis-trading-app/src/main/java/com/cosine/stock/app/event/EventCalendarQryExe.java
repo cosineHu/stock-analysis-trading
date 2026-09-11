@@ -1,5 +1,6 @@
 package com.cosine.stock.app.event;
 
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.market.TradingCalendar;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
@@ -7,7 +8,6 @@ import com.cosine.stock.infrastructure.storage.event.EventRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -17,7 +17,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Supplier;
 
 /**
  * 事件日历聚合（票 M8-01，spec Q2）：窗口规则现算 + 手工事件自 PG + 当日盘前
@@ -38,23 +37,15 @@ public class EventCalendarQryExe {
     private final EventRepository events;
     private final TradingCalendar calendar;
     private final FuyaoClient fuyao;
-    private final Supplier<Optional<String>> fuyaoKey;
+    private final FuyaoKeyResolver fuyaoKeys;
 
     @org.springframework.beans.factory.annotation.Autowired
     public EventCalendarQryExe(EventRepository events, TradingCalendar calendar,
-                               FuyaoClient fuyao,
-                               @Value("${FUYAO_API_KEY:}") String fuyaoApiKey) {
-        this(events, calendar, fuyao, () -> Optional.ofNullable(
-                fuyaoApiKey == null || fuyaoApiKey.isBlank() ? null : fuyaoApiKey));
-    }
-
-    /** 测试直注形态（key Supplier 注入避免真实上游）。 */
-    EventCalendarQryExe(EventRepository events, TradingCalendar calendar, FuyaoClient fuyao,
-                        Supplier<Optional<String>> fuyaoKey) {
+                               FuyaoClient fuyao, FuyaoKeyResolver fuyaoKeys) {
         this.events = events;
         this.calendar = calendar;
         this.fuyao = fuyao;
-        this.fuyaoKey = fuyaoKey;
+        this.fuyaoKeys = fuyaoKeys;
     }
 
     /** 日历事件行（spec 冻结契约 events[] 键序）。 */
@@ -129,9 +120,9 @@ public class EventCalendarQryExe {
 
     /** 当日盘前风向标（fuyao short-term-benchmark；失败/无 key/窗口外如实 unavailable）。 */
     BenchmarkToday benchmarkToday() {
-        Optional<String> key = fuyaoKey.get();
+        Optional<String> key = fuyaoKeys.resolveForCurrentUser().optional();
         if (key.isEmpty()) {
-            return new BenchmarkToday(false, "未配置 fuyao API Key（设置中心数据源面）");
+            return new BenchmarkToday(false, "未配置 fuyao 密钥（用户/系统通道均无，设置中心数据源面）");
         }
         try {
             Optional<JsonNode> raw = fuyao.shortTermBenchmark(key.get());

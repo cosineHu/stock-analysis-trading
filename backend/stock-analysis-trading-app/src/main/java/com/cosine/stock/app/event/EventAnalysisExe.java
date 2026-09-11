@@ -2,6 +2,7 @@ package com.cosine.stock.app.event;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.AgentErrors;
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.domain.market.TradingCalendar;
@@ -59,7 +60,7 @@ public class EventAnalysisExe {
 
     private final EventCalendarQryExe calendarQry;
     private final TradingCalendar calendar;
-    private final Supplier<Optional<String>> fuyaoKey;
+    private final FuyaoKeyResolver fuyaoKeys;
     private final Model model;
     private final String modelName;
     private final EventRepository events;
@@ -73,31 +74,26 @@ public class EventAnalysisExe {
     @org.springframework.beans.factory.annotation.Autowired
     public EventAnalysisExe(EventCalendarQryExe calendarQry, TradingCalendar calendar,
                             FuyaoClient fuyao, ObjectProvider<Model> modelProvider,
-                            EventRepository events,
-                            @Value("${FUYAO_API_KEY:}") String fuyaoApiKey,
+                            EventRepository events, FuyaoKeyResolver fuyaoKeys,
                             @Value("${AI_API_KEY:}") String aiKey,
                             @Value("${AI_BASE_URL:}") String aiBaseUrl,
                             @Value("${AI_MODEL_NAME:unknown}") String modelName) {
         this(calendarQry, calendar, fuyao, modelProvider.getIfAvailable(), events,
-                keySupplier(fuyaoApiKey), aiKey, aiBaseUrl, modelName);
+                fuyaoKeys, aiKey, aiBaseUrl, modelName);
     }
 
     EventAnalysisExe(EventCalendarQryExe calendarQry, TradingCalendar calendar,
                      FuyaoClient fuyao, Model model, EventRepository events,
-                     Supplier<Optional<String>> fuyaoKey, String aiKey, String aiBaseUrl,
+                     FuyaoKeyResolver fuyaoKeys, String aiKey, String aiBaseUrl,
                      String modelName) {
         this.calendarQry = calendarQry;
         this.calendar = calendar;
         this.model = model;
         this.events = events;
-        this.fuyaoKey = fuyaoKey;
+        this.fuyaoKeys = fuyaoKeys;
         this.aiKey = aiKey;
         this.aiBaseUrl = aiBaseUrl;
         this.modelName = modelName;
-    }
-
-    private static Supplier<Optional<String>> keySupplier(String key) {
-        return () -> Optional.ofNullable(key == null || key.isBlank() ? null : key);
     }
 
     @PostConstruct
@@ -215,7 +211,7 @@ public class EventAnalysisExe {
 
     private boolean benchmarkAvailable() {
         try {
-            return fuyaoKey.get().isPresent();
+            return fuyaoKeys.resolveForCurrentUser().available();
         } catch (RuntimeException e) {
             return false;
         }

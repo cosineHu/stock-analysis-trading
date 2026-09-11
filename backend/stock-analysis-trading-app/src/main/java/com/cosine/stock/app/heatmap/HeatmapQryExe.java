@@ -1,5 +1,6 @@
 package com.cosine.stock.app.heatmap;
 
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -50,24 +51,17 @@ public class HeatmapQryExe {
     static final int SNAPSHOT_CHUNK = 50;
 
     private final FuyaoClient fuyao;
-    private final Supplier<Optional<String>> fuyaoKey;
+    private final FuyaoKeyResolver fuyaoKeys;
     private final long cacheTtlMillis;
 
     private final Map<String, CacheLine> cache = new ConcurrentHashMap<>();
 
     @Autowired
-    public HeatmapQryExe(FuyaoClient fuyao,
-                         @Value("${FUYAO_API_KEY:}") String fuyaoApiKey,
+    public HeatmapQryExe(FuyaoClient fuyao, FuyaoKeyResolver fuyaoKeys,
                          @Value("${app.heatmap.cache-ttl-seconds:60}") long cacheTtlSeconds) {
-        this(fuyao, () -> Optional.ofNullable(
-                fuyaoApiKey == null || fuyaoApiKey.isBlank() ? null : fuyaoApiKey), cacheTtlSeconds);
-    }
-
-    /** 测试直注形态（key Supplier 注入避免真实上游；TTL 可注入便于快照测试）。 */
-    HeatmapQryExe(FuyaoClient fuyao, Supplier<Optional<String>> fuyaoKey, long cacheTtlMillis) {
         this.fuyao = fuyao;
-        this.fuyaoKey = fuyaoKey;
-        this.cacheTtlMillis = cacheTtlMillis;
+        this.fuyaoKeys = fuyaoKeys;
+        this.cacheTtlMillis = cacheTtlSeconds;
     }
 
     /**
@@ -124,9 +118,9 @@ public class HeatmapQryExe {
     }
 
     private HeatmapView build(String tag) {
-        Optional<String> key = fuyaoKey.get();
+        Optional<String> key = fuyaoKeys.resolveForCurrentUser().optional();
         if (key.isEmpty()) {
-            return degraded(tag, "未配置 FUYAO_API_KEY——热力图降级空态（配置后自动恢复）");
+            return degraded(tag, "未配置 fuyao 密钥（用户/系统通道均无）——热力图降级空态（配置后自动恢复）");
         }
         try {
             Optional<JsonNode> catalog = fuyao.thsIndexCatalog(key.get(), WIRE_TAGS.get(tag));

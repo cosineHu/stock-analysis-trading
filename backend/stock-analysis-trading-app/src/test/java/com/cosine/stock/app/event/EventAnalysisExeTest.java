@@ -1,5 +1,6 @@
 package com.cosine.stock.app.event;
 
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.domain.market.TradingCalendar;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
@@ -22,7 +23,7 @@ class EventAnalysisExeTest {
     /** model=null 构造（fail-closed 面）；纯函数经包内可见方法测。 */
     private EventAnalysisExe nullModelExe() {
         return new EventAnalysisExe(null, () -> Optional.empty(), null, (Model) null,
-                new EventRepository(null), () -> Optional.empty(), "", "", "test-model");
+                new EventRepository(null), FuyaoKeyResolver.fixed(null, null), "", "", "test-model");
     }
 
     private static final class ObjectMapperProbe {

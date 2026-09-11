@@ -1,5 +1,6 @@
 package com.cosine.stock.app.ai.research;
 
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
@@ -8,18 +9,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * FuyaoMcpGateway 单测（票 M6-03）：密钥解析优先级/无密钥空注册/单服务失败降级/
- * 官方托管 MCP 真实注册与 meta 消歧留证（FUYAO_API_KEY 存在时守卫启用）。
+ * FuyaoMcpGateway 单测（票 M6-03）：无密钥空注册/单服务失败降级/官方托管 MCP
+ * 真实注册与 meta 消歧留证（FUYAO_API_KEY 存在时守卫启用）。密钥解析链测试
+ * 归 {@link FuyaoKeyResolverTest}（架构巡检 C1 起解析归 FuyaoKeyResolver）。
  */
 class FuyaoMcpGatewayTest {
 
-    /** currentUserId 桩（不触仓储）；SecurityContext 由 gateway withOwner 桥接。 */
+    /** currentUserId 桩（不触仓储）；SecurityContext 由 resolver withOwner 桥接。 */
     private static UserContextResolver stubUsers() {
         return new UserContextResolver(null) {
             @Override
@@ -31,44 +32,9 @@ class FuyaoMcpGatewayTest {
 
     private static FuyaoMcpGateway gateway(UserSecretProvider userSecrets,
                                            Optional<String> poolKey, String envKey, String baseUrl) {
-        return new FuyaoMcpGateway(userSecrets, provider -> poolKey, stubUsers(),
-                baseUrl, Duration.ofSeconds(1), () -> envKey);
-    }
-
-    @Test
-    void resolveKeyPrefersUserSecretOverSystemPool() {
-        FuyaoMcpGateway g = gateway((userId, provider) -> Optional.of("user-key"), Optional.of("pool-key"),
-                "env-key", "http://127.0.0.1:1");
-        FuyaoMcpGateway.ResolvedKey resolved = g.resolveKey("alice");
-        assertThat(resolved.key()).isEqualTo("user-key");
-        assertThat(resolved.source()).isEqualTo(FuyaoMcpGateway.KEY_SOURCE_USER);
-    }
-
-    @Test
-    void resolveKeyFallsBackToEnvThenMarksSystemChannel() {
-        FuyaoMcpGateway g = gateway((userId, provider) -> Optional.empty(), Optional.of("pool-key"),
-                "env-key", "http://127.0.0.1:1");
-        FuyaoMcpGateway.ResolvedKey resolved = g.resolveKey("alice");
-        assertThat(resolved.key()).isEqualTo("env-key");
-        assertThat(resolved.source()).isEqualTo(FuyaoMcpGateway.KEY_SOURCE_SYSTEM);
-    }
-
-    @Test
-    void resolveKeyFallsBackToSystemPoolWhenEnvBlank() {
-        FuyaoMcpGateway g = gateway((userId, provider) -> Optional.empty(), Optional.of("pool-key"),
-                "", "http://127.0.0.1:1");
-        FuyaoMcpGateway.ResolvedKey resolved = g.resolveKey("alice");
-        assertThat(resolved.key()).isEqualTo("pool-key");
-        assertThat(resolved.source()).isEqualTo(FuyaoMcpGateway.KEY_SOURCE_SYSTEM);
-    }
-
-    @Test
-    void resolveKeyReturnsNullSourceWhenNothingConfigured() {
-        FuyaoMcpGateway g = gateway((userId, provider) -> Optional.empty(), Optional.empty(),
-                null, "http://127.0.0.1:1");
-        FuyaoMcpGateway.ResolvedKey resolved = g.resolveKey("alice");
-        assertThat(resolved.key()).isNull();
-        assertThat(resolved.source()).isNull();
+        return new FuyaoMcpGateway(
+                new FuyaoKeyResolver(userSecrets, provider -> poolKey, stubUsers(), () -> envKey),
+                baseUrl, Duration.ofSeconds(1));
     }
 
     @Test
@@ -95,7 +61,7 @@ class FuyaoMcpGatewayTest {
         assertThat(reg.toolCount()).isZero();
         assertThat(reg.registered()).isFalse();
         assertThat(reg.failedServices()).containsExactlyElementsOf(FuyaoMcpGateway.SERVICES);
-        assertThat(reg.keySource()).isEqualTo(FuyaoMcpGateway.KEY_SOURCE_SYSTEM);
+        assertThat(reg.keySource()).isEqualTo(FuyaoKeyResolver.SOURCE_SYSTEM);
         assertThat(toolkit.getToolSchemas()).as("失败服务不挂工具").isEmpty();
     }
 
