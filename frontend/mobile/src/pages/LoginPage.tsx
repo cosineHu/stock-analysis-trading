@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, Form, Input, Toast } from 'antd-mobile'
 import { authApi } from '../api/auth'
+import { scheduleDeviceRegistration } from '../api/jpush'
 import { ApiError } from '../api/client'
 import { getApiBase, isNative, isValidApiBase, setApiBase } from '../api/native'
 
@@ -37,6 +38,10 @@ export default function LoginPage() {
         await authApi.login(values.username.trim(), values.password)
       }
       Toast.clear()
+      if (native) {
+        // M10b：登录成功后再调度一轮极光设备注册（rid 可能仍在异步注册，10s/60s 兜底重试）
+        scheduleDeviceRegistration()
+      }
       navigate('/', { replace: true })
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : '登录失败，请稍后重试'

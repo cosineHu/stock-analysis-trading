@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
 import { registerSW } from 'virtual:pwa-register'
+import { scheduleDeviceRegistration } from './api/jpush'
 import { isNative } from './api/native'
 import 'antd-mobile/es/global'
 import 'antd-mobile/es/global/theme-dark.css'
@@ -19,6 +20,9 @@ document.documentElement.setAttribute('data-prefers-color-scheme', 'dark')
 // 原生壳不注册（cap:sync 以 --base=/ 构建，SW 归 Web PWA 专管）
 if (!isNative()) {
   registerSW({ immediate: true })
+} else {
+  // M10b：原生壳启动即调度极光设备注册（10s/60s 两点重试；未登录时由 LoginPage 再调度一轮）
+  scheduleDeviceRegistration()
 }
 
 const queryClient = new QueryClient({
