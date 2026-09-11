@@ -1,5 +1,6 @@
 package com.cosine.stock.app.event;
 
+import com.cosine.stock.client.exception.EventErrors;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
@@ -36,10 +37,10 @@ public class EventAdminCmdExe {
 
     public Created createManual(String title, LocalDate date, String scope, String note) {
         if (title == null || title.isBlank() || title.length() > 200) {
-            throw new BizException("EVT-001", "title 必须为 1-200 字符");
+            throw EventErrors.schemaInvalid("title 必须为 1-200 字符");
         }
         if (date == null) {
-            throw new BizException("EVT-001", "date 不能为空（yyyy-MM-dd）");
+            throw EventErrors.schemaInvalid("date 不能为空（yyyy-MM-dd）");
         }
         long userId = users.currentUserId();
         requireAdmin(userId);
@@ -56,7 +57,7 @@ public class EventAdminCmdExe {
                 .map(UserEntity::getId)
                 .anyMatch(id -> id != null && id == userId);
         if (!admin) {
-            throw new BizException("EVT-403", "仅 ADMIN 可录入事件");
+            throw EventErrors.forbidden();
         }
     }
 

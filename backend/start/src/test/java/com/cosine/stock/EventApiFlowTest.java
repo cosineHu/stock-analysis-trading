@@ -161,10 +161,10 @@ class EventApiFlowTest {
     @Test
     @Order(3)
     void manualEventRequiresAdminAndShowsInCalendar() throws Exception {
-        // 非 ADMIN → EVT-403
+        // 非 ADMIN → EVT-403（C4 归一：403 语义，原 400 为未登记缺省）
         JsonNode forbidden = Api.call(port, plain, "POST", "/api/events",
                 "{\"title\":\"非管理员录入\",\"date\":\"2026-09-17\"}");
-        assertThat(forbidden.get("status").asInt()).isEqualTo(400);
+        assertThat(forbidden.get("status").asInt()).isEqualTo(403);
         assertThat(forbidden.at("/body/errCode").asText()).isEqualTo("EVT-403");
 
         // 参数非法
@@ -218,7 +218,7 @@ class EventApiFlowTest {
                 "AI_API_KEY 已配置，跳过未配置分支");
         JsonNode resp = Api.call(port, admin, "POST", "/api/events/ew-2026-10/analyze");
         assertThat(resp.get("status").asInt()).isEqualTo(400);
-        assertThat(resp.at("/body/errCode").asText()).isEqualTo("AGENT-LLM");
+        assertThat(resp.at("/body/errCode").asText()).isEqualTo("EVT-LLM");   // C4 归一：事件域自有码
         assertThat(resp.at("/body/detail").asText()).contains("AI_API_KEY");
     }
 
@@ -226,7 +226,7 @@ class EventApiFlowTest {
     @Order(6)
     void detailNotFound() throws Exception {
         JsonNode resp = Api.call(port, admin, "GET", "/api/events/no-such-event");
-        assertThat(resp.get("status").asInt()).isEqualTo(400);
+        assertThat(resp.get("status").asInt()).isEqualTo(404);
         assertThat(resp.at("/body/errCode").asText()).isEqualTo("EVT-NF");
     }
 }

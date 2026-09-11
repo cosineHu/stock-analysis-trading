@@ -24,6 +24,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<String> onBizException(BizException e) {
         HttpStatus status = switch (ErrorHttpStatus.of(e.getErrCode())) {
             case UNAUTHORIZED -> HttpStatus.UNAUTHORIZED;
+            case FORBIDDEN -> HttpStatus.FORBIDDEN;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
             case CONFLICT -> HttpStatus.CONFLICT;
             case TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS;

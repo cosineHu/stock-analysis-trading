@@ -28,6 +28,7 @@ public final class ErrorHttpStatus {
     public enum Status {
         BAD_REQUEST(400),
         UNAUTHORIZED(401),
+        FORBIDDEN(403),
         NOT_FOUND(404),
         CONFLICT(409),
         TOO_MANY_REQUESTS(429);
@@ -55,6 +56,12 @@ public final class ErrorHttpStatus {
         register(MiningErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
         register(ReportErrors.REPORT_NOT_FOUND, Status.NOT_FOUND);
         register(AgentErrors.SESSION_NOT_FOUND, Status.NOT_FOUND);
+        // ── 事件域（架构巡检 C4 归一：analyze 入口此前借 AGENT 码、detail 裸串
+        //    EVT-NF 未登记退化 400——同语义两码两状态）──
+        register(EventErrors.EVENT_NOT_FOUND, Status.NOT_FOUND);
+        register(EventErrors.FORBIDDEN, Status.FORBIDDEN);
+        register(EventErrors.SCHEMA_INVALID, Status.BAD_REQUEST);
+        register(EventErrors.LLM_FAILED, Status.BAD_REQUEST);
         // ── 冲突 → 409（票 M3-08 批次托管规则改删——TSP monitor_rules.py 409 同语义；
         //    票 M4.5-05 挖掘候选发布达标门不过 409）──
         register(MonitorErrors.LOT_CUSTODY, Status.CONFLICT);

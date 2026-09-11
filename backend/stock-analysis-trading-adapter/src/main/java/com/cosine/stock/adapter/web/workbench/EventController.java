@@ -1,5 +1,6 @@
 package com.cosine.stock.adapter.web.workbench;
 
+import com.cosine.stock.client.exception.EventErrors;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.event.EventAdminCmdExe;
 import com.cosine.stock.app.event.EarningsCalendarQryExe;
@@ -82,7 +83,7 @@ public class EventController {
         String title = str(body.get("title"));
         LocalDate date = EventAdminCmdExe.parseDate(str(body.get("date")));
         if (date == null) {
-            throw new BizException("EVT-001", "date 必须为 yyyy-MM-dd");
+            throw EventErrors.schemaInvalid("date 必须为 yyyy-MM-dd");
         }
         EventAdminCmdExe.Created created =
                 admin.createManual(title, date, str(body.get("scope")), str(body.get("note")));
@@ -94,7 +95,7 @@ public class EventController {
     public Map<String, Object> detail(@PathVariable String id) {
         users.currentUserId();   // 登录门（全局链已拦，此处显式语义化）
         EventRepository.EventRow row = calendar.findById(id)
-                .orElseThrow(() -> new BizException("EVT-NF", "事件不存在: " + id));
+                .orElseThrow(() -> EventErrors.eventNotFound(id));
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("id", row.id());
         event.put("kind", row.kind());

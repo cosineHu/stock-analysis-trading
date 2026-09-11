@@ -4,6 +4,7 @@ import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -58,8 +59,11 @@ public class FuyaoKeyResolver {
 
     @Autowired
     public FuyaoKeyResolver(UserSecretProvider userSecrets, SystemDataSourceKeys systemKeys,
-                            UserContextResolver users) {
-        this(userSecrets, systemKeys, users, () -> System.getenv(ENV_KEY));
+                            UserContextResolver users,
+                            @Value("${FUYAO_API_KEY:}") String envKey) {
+        // env 键经 Spring 属性源（环境变量天然并入；FlowTest 的 DynamicPropertyRegistry
+        // 亦走此路——System.getenv 直读会漏测试属性注入）
+        this(userSecrets, systemKeys, users, () -> envKey);
     }
 
     /** 测试/特殊装配面：显式 env 供应商（跨包测试需 public；Spring 走 3 参生产构造）。 */

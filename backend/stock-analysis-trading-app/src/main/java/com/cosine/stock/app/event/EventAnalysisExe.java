@@ -1,8 +1,8 @@
 package com.cosine.stock.app.event;
 
 import com.alibaba.cola.exception.BizException;
-import com.cosine.stock.client.exception.AgentErrors;
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
+import com.cosine.stock.client.exception.EventErrors;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.domain.market.TradingCalendar;
@@ -55,8 +55,6 @@ public class EventAnalysisExe {
     public static final String RISK_NOTICE =
             "以上为基于公开事件规则的 AI 推演，不构成投资建议；市场有风险，决策需独立判断。";
 
-    /** 事件域 LLM 未配置/失败错误码（400 缺省面——注册表免登记）。 */
-    public static final String EVT_LLM = "EVT-LLM";
 
     private final EventCalendarQryExe calendarQry;
     private final TradingCalendar calendar;
@@ -151,13 +149,11 @@ public class EventAnalysisExe {
             return new AnalysisDone(true, false, existing.get());
         }
         EventRepository.EventRow event = calendarQry.findById(eventId)
-                .orElseThrow(() -> new BizException(AgentErrors.SESSION_NOT_FOUND,
-                        "事件不存在: " + SafeEcho.sanitize(eventId)));
+                .orElseThrow(() -> EventErrors.eventNotFound(eventId));
         // 显式 env 检查先行：agentscope starter 在 AI_* 缺失时也会装配空 key Model bean，
         // 不拦住会真发 HTTP 重试 60s 才失败（FlowTest 实测）
         if (!ModelFactory.isConfigured(aiKey, aiBaseUrl, modelName)) {
-            throw new BizException(AgentErrors.ORCHESTRATION_FAILED,
-                    "AI 未配置（AI_API_KEY/AI_BASE_URL/AI_MODEL_NAME），无法生成事件影响分析");
+            throw EventErrors.llmNotConfigured();
         }
         String userSegment = buildUserSegment(event);
         JsonNode schema = warmUpSchema();
@@ -171,7 +167,7 @@ public class EventAnalysisExe {
             verdict = toVerdict(reply, rawText);
         } catch (RuntimeException e) {
             log.warn("event analysis call failed: {}", SafeEcho.sanitize(e.toString()));
-            throw new BizException(EVT_LLM, "事件分析生成失败：" + SafeEcho.sanitize(
+            throw new BizException(EventErrors.LLM_FAILED, "事件分析生成失败：" + SafeEcho.sanitize(
                     String.valueOf(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
         }
         String verdictJson;
@@ -180,7 +176,7 @@ public class EventAnalysisExe {
             verdictJson = JSON.writeValueAsString(verdict);
             provenanceJson = JSON.writeValueAsString(provenance(verdict));
         } catch (Exception e) {
-            throw new BizException(EVT_LLM, "分析结果序列化失败");
+            throw new BizException(EventErrors.LLM_FAILED, "分析结果序列化失败");
         }
         try {
             events.insertAnalysis(eventId, verdictJson, provenanceJson);
