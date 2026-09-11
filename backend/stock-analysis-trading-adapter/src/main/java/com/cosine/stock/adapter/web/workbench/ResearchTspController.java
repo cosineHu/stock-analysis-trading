@@ -5,6 +5,7 @@ import com.cosine.stock.client.exception.AgentErrors;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.app.ai.research.ResearchSessionExe;
 import com.cosine.stock.app.ai.research.ResearchSessionRegistry;
+import com.cosine.stock.adapter.web.realtime.SseBufferPump;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.storage.agent.AgentMessageRepository;
 import com.cosine.stock.infrastructure.storage.agent.AgentSessionRepository;
@@ -142,12 +143,36 @@ public class ResearchTspController {
         long cursor = parseCursor(lastEventId);
         SseEmitter emitter = new SseEmitter(0L);
         if (buffer == null) {
-            ResearchTspControllerPump.sendAndComplete(emitter, "error", Map.of(
+            SseBufferPump.sendOnceAndComplete(emitter, "research-sse-once-", "error", Map.of(
                     "message", SafeEcho.sanitize("会话运行时不可用（服务重启或已过期），历史请回看会话详情"),
                     "turn", 0));
             return emitter;
         }
-        ResearchTspControllerPump.pump(emitter, buffer, cursor);
+        SseBufferPump.pump(emitter, "research-sse-pump-", cursor,
+                SSE_POLL_MILLIS, SSE_HEARTBEAT_MILLIS, new SseBufferPump.Buffer() {
+                    @Override
+                    public List<SseBufferPump.Frame> from(long cursor) {
+                        return buffer.from(cursor).stream()
+                                .map(e -> new SseBufferPump.Frame(e.id(), e.name(), e.payload()))
+                                .toList();
+                    }
+
+                    @Override
+                    public boolean terminal() {
+                        return buffer.terminal();
+                    }
+
+                    @Override
+                    public SseBufferPump.Frame terminalReplay() {
+                        // 游标越过终端事件的补发（终态收流必达客户端）
+                        return new SseBufferPump.Frame(0, "done", Map.of("replayed", true));
+                    }
+
+                    @Override
+                    public boolean isTerminalName(String name) {
+                        return "done".equals(name) || "error".equals(name);
+                    }
+                });
         return emitter;
     }
 
@@ -179,75 +204,4 @@ public class ResearchTspController {
         }
     }
 
-    /** SSE 泵（静态内聚类，mining events 泵同款：轮询缓冲 + 心跳 + 终态必达）。 */
-    private static final class ResearchTspControllerPump {
-
-        static void pump(SseEmitter emitter, ResearchSessionRegistry.SessionEvents buffer,
-                         long cursor) {
-            Thread.ofVirtual().name("research-sse-pump-", 0).start(() -> {
-                long localCursor = cursor;
-                long lastSend = System.currentTimeMillis();
-                boolean terminalSent = false;
-                try {
-                    synchronized (emitter) {
-                        emitter.send(SseEmitter.event().comment("connected").reconnectTime(3000));
-                    }
-                    while (true) {
-                        for (ResearchSessionRegistry.SessionEvent event : buffer.from(localCursor)) {
-                            localCursor = event.id();
-                            if ("done".equals(event.name()) || "error".equals(event.name())) {
-                                terminalSent = true;
-                            }
-                            send(emitter, event.name(), event.payload());
-                            lastSend = System.currentTimeMillis();
-                        }
-                        if (buffer.terminal()) {
-                            if (!terminalSent) {
-                                // 游标已越过终端事件的补发（终态收流必达客户端）
-                                send(emitter, "done", Map.of("replayed", true));
-                            }
-                            synchronized (emitter) {
-                                emitter.complete();
-                            }
-                            return;
-                        }
-                        if (System.currentTimeMillis() - lastSend >= SSE_HEARTBEAT_MILLIS) {
-                            synchronized (emitter) {
-                                emitter.send(SseEmitter.event().comment("heartbeat"));
-                            }
-                            lastSend = System.currentTimeMillis();
-                        }
-                        TimeUnit.MILLISECONDS.sleep(SSE_POLL_MILLIS);
-                    }
-                } catch (Exception e) {
-                    emitter.completeWithError(e);
-                }
-            });
-        }
-
-        static void sendAndComplete(SseEmitter emitter, String name, Map<String, Object> payload) {
-            Thread.ofVirtual().name("research-sse-once-", 0).start(() -> {
-                try {
-                    synchronized (emitter) {
-                        emitter.send(SseEmitter.event().name(name)
-                                .data(payload, MediaType.APPLICATION_JSON));
-                        emitter.complete();
-                    }
-                } catch (Exception e) {
-                    emitter.completeWithError(e);
-                }
-            });
-        }
-
-        private static void send(SseEmitter emitter, String name, Map<String, Object> payload) {
-            try {
-                synchronized (emitter) {
-                    emitter.send(SseEmitter.event().name(name)
-                            .data(payload, MediaType.APPLICATION_JSON));
-                }
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        }
-    }
 }

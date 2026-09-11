@@ -12,7 +12,7 @@
 //                           AGENT-STATE 拒绝，与桌面一致）；
 //   done / error          → 终态：done 记 tokens 页脚并落助手消息；error 红字落流。
 //
-// **SSE 断线语义（对齐桌面 / 后端泵 ResearchTspControllerPump，实测对齐）**：泵按内部
+// **SSE 断线语义（对齐桌面 / 后端泵 SseBufferPump——research/mining 共用单一 wire 契约面，实测对齐）**：泵按内部
 //   游标回放，SSE 帧不带 wire id（实测 0 条 id: 行）→ EventSource 自动重连时无
 //   Last-Event-ID，后端 parseCursor(null)=0 从头回放。客户端两手防重复：
 //   ① 重连 onopen 时重置 live 累积器——回放帧从头重建本轮内容，不叠加；

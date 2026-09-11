@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.adapter.web.realtime.SseBufferPump;
 import com.cosine.stock.app.mining.MiningAutoScreenExe;
 import com.cosine.stock.app.mining.MiningAvailabilityExe;
 import com.cosine.stock.app.mining.MiningCandidatePromotionExe;
@@ -204,7 +205,8 @@ public class MiningTspController {
         MiningRun run = requireRun(userId, runId);
         long cursor = parseCursor(lastEventId);
         SseEmitter emitter = new SseEmitter(0L);
-        pumpExecutor.execute(() -> pumpEvents(emitter, run, cursor));
+        pumpExecutor.execute(() -> SseBufferPump.pump(emitter, "mining-sse-pump-",
+                cursor, SSE_POLL_MILLIS, SSE_HEARTBEAT_MILLIS, miningBuffer(run)));
         emitter.onCompletion(() -> { });
         emitter.onTimeout(() -> emitter.complete());
         emitter.onError(error -> emitter.completeWithError(error));
@@ -213,18 +215,15 @@ public class MiningTspController {
 
     // ─────────────────────────────────────────────── SSE 泵
 
-    private void pumpEvents(SseEmitter emitter, MiningRun run, long cursor) {
-        long lastSend = System.currentTimeMillis();
-        boolean terminalSent = false;
-        try {
-            synchronized (emitter) {
-                emitter.send(SseEmitter.event().comment("connected").reconnectTime(3000));
-            }
-            while (true) {
-                List<RunEvent> events = registry.eventsFrom(run, cursor);
-                for (RunEvent event : events) {
-                    cursor = event.id();
-                    String eventName = event.name();
+
+    /** 终态补发载荷（TSP：{status, message: error}；worker result 含 status/error）。 */
+    /** mining 缓冲适配：RunEvent(JsonNode) → wire 帧（终态事件补 status 字段）。 */
+    private SseBufferPump.Buffer miningBuffer(MiningRun run) {
+        return new SseBufferPump.Buffer() {
+            @Override
+            public List<SseBufferPump.Frame> from(long cursor) {
+                List<SseBufferPump.Frame> frames = new ArrayList<>();
+                for (RunEvent event : registry.eventsFrom(run, cursor)) {
                     JsonNode payload = event.payload();
                     Map<String, Object> data = new LinkedHashMap<>();
                     if (payload != null && payload.isObject()) {
@@ -233,56 +232,32 @@ public class MiningTspController {
                     } else if (payload != null) {
                         data.put("value", payload.asText());
                     }
-                    if (isTerminal(eventName)) {
-                        data.putIfAbsent("status", eventName);
-                        terminalSent = true;
+                    if (isTerminal(event.name())) {
+                        data.putIfAbsent("status", event.name());
                     }
-                    sendEvent(emitter, eventName, data);
-                    lastSend = System.currentTimeMillis();
+                    frames.add(new SseBufferPump.Frame(event.id(), event.name(), data));
                 }
-                if (run.done()) {
-                    if (!terminalSent) {
-                        // 游标已越过终态事件的补发（TSP 同款：终态收流必达客户端）
-                        sendEvent(emitter, run.terminalStatus(), terminalPayload(run));
-                    }
-                    synchronized (emitter) {
-                        emitter.complete();
-                    }
-                    return;
-                }
-                if (System.currentTimeMillis() - lastSend >= SSE_HEARTBEAT_MILLIS) {
-                    synchronized (emitter) {
-                        emitter.send(SseEmitter.event().comment("heartbeat"));
-                    }
-                    lastSend = System.currentTimeMillis();
-                }
-                TimeUnit.MILLISECONDS.sleep(SSE_POLL_MILLIS);
+                return frames;
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();     // 连接方断开：pump 取消（任务继续）
-        } catch (IOException | IllegalStateException e) {
-            emitter.completeWithError(e);           // 客户端断开：注释 emitter
-        } catch (Exception e) {
-            log.error("mining SSE pump failed: run={}", run.runId(), e);
-            emitter.completeWithError(e);
-        }
+
+            @Override
+            public boolean terminal() {
+                return run.done();
+            }
+
+            @Override
+            public SseBufferPump.Frame terminalReplay() {
+                // 游标越过终态事件的补发（TSP 同款：终态收流必达客户端）
+                return new SseBufferPump.Frame(0, run.terminalStatus(), terminalPayload(run));
+            }
+
+            @Override
+            public boolean isTerminalName(String name) {
+                return isTerminal(name);
+            }
+        };
     }
 
-    private static void sendEvent(SseEmitter emitter, String event, Map<String, Object> data)
-            throws IOException {
-        String json;
-        try {
-            json = JSON.writeValueAsString(data);
-        } catch (JsonProcessingException e) {
-            json = "{}";
-        }
-        synchronized (emitter) {
-            emitter.send(SseEmitter.event().name(event)
-                    .data(json, MediaType.APPLICATION_JSON));
-        }
-    }
-
-    /** 终态补发载荷（TSP：{status, message: error}；worker result 含 status/error）。 */
     private static Map<String, Object> terminalPayload(MiningRun run) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", run.terminalStatus());
