@@ -14,12 +14,14 @@ import { getApiBase, isNative, isValidApiBase, setApiBase } from '../api/native'
 interface LoginFormValues {
   username: string
   password: string
+  nickname?: string
   apiBase?: string
 }
 
 export default function LoginPage() {
   const navigate = useNavigate()
   const native = isNative()
+  const [mode, setMode] = useState<'login' | 'register'>('login')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -33,9 +35,19 @@ export default function LoginPage() {
           throw new ApiError('请填写正确的后端地址（如 http://192.168.1.10:8080）')
         }
         setApiBase(base) // 先落库：request() 由 getApiBase() 取绝对地址
-        await authApi.tokenLogin(values.username.trim(), values.password)
+      }
+      const username = values.username.trim()
+      const password = values.password
+      if (mode === 'register') {
+        // M10b：注册成功即自动登录（native=token / web=cookie session）
+        await authApi.register(username, password, values.nickname)
+        Toast.clear()
+        Toast.show({ content: '注册成功，已自动登录', position: 'top' })
+      }
+      if (native) {
+        await authApi.tokenLogin(username, password)
       } else {
-        await authApi.login(values.username.trim(), values.password)
+        await authApi.login(username, password)
       }
       Toast.clear()
       if (native) {
@@ -56,7 +68,7 @@ export default function LoginPage() {
     <div className="flex min-h-full flex-col justify-center px-6 py-10">
       <div className="mb-8 text-center">
         <h1 className="text-xl font-semibold text-slate-100">量化工作台</h1>
-        <p className="mt-2 text-sm text-slate-500">移动端 · 请登录</p>
+        <p className="mt-2 text-sm text-slate-500">移动端 · {mode === 'login' ? '请登录' : '注册新账号'}</p>
       </div>
 
       <Form
@@ -64,7 +76,7 @@ export default function LoginPage() {
         onFinish={onFinish}
         footer={
           <Button block color="primary" size="large" type="submit" loading={loading}>
-            登录
+            {mode === 'login' ? '登录' : '注册并登录'}
           </Button>
         }
       >
@@ -98,11 +110,31 @@ export default function LoginPage() {
           name="password"
           rules={[{ required: true, message: '请输入密码' }]}
         >
-          <Input placeholder="密码" type="password" autoComplete="current-password" />
+          <Input
+            placeholder="密码"
+            type="password"
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+          />
         </Form.Item>
+        {mode === 'register' && (
+          <Form.Item label="昵称（可选）" name="nickname">
+            <Input placeholder="昵称（可选）" maxLength={20} clearable />
+          </Form.Item>
+        )}
       </Form>
 
       {error && <p className="mt-3 text-center text-sm text-red-400">{error}</p>}
+      <div className="mt-2 text-center">
+        <button
+          className="text-sm text-slate-400 hover:text-slate-200"
+          onClick={() => {
+            setMode(mode === 'login' ? 'register' : 'login')
+            setError('')
+          }}
+        >
+          {mode === 'login' ? '没有账号？注册新账号' : '已有账号？去登录'}
+        </button>
+      </div>
       <p className="mt-6 text-center text-xs text-slate-600">
         {native
           ? '原生壳 · token 认证：登录后自动刷新，后端地址保存在本机设置'

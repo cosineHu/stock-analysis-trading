@@ -36,4 +36,12 @@ export const authApi = {
   /** 会话失效：后端 invalidate session 并清 cookie（Web）；原生侧仅清本地 token 由 MePage 处理 */
   logout: () => apiPost<null>('/auth/logout'),
   me: () => apiGet<UserVO>('/auth/me'),
+  /** 注册新账号（registration-strategy=OPEN；成功后调用方自动登录） */
+  register: (username: string, password: string, nickname?: string) =>
+    apiPost<UserVO>('/auth/register', {
+      username,
+      password,
+      nickname: nickname ?? '',
+      inviteCode: '',
+    }),
 }
