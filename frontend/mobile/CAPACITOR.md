@@ -1,5 +1,17 @@
 # Capacitor 壳（M10a 票03）
 
+## 已验证构建命令（2026-09-11 实测，JDK21 + 命令行 SDK）
+
+前置一次性：①Android SDK 装在 `C:/Applications/android_sdk`（cmdline-tools 需 `latest/` 标准层布局）；②JDK21 在 `C:/Applications/Java/jdk-21`；③`sdkmanager --licenses` + 装 `platforms;android-36 build-tools;36.0.0 platform-tools`；④android/local.properties 写 `sdk.dir=C:/Applications/android_sdk`（**正斜杠**，反斜杠转义会被 properties 规范吞掉成非法卷标）；⑤全局 GRADLE_USER_HOME（D:\gradle-8.4\init.d）的 init.gradle 含 http:// Bstek 仓库会卡死新 Gradle——构建时显式 `GRADLE_USER_HOME=C:/Users/11459/.gradle` 绕开（该目录 init.d 已放 Aliyun 镜像脚本）；⑥gradle-wrapper distributionUrl 已切腾讯镜像。
+
+```bash
+cd frontend/mobile
+pnpm run cap:sync
+cd android
+JAVA_HOME=C:/Applications/Java/jdk-21 GRADLE_USER_HOME=C:/Users/11459/.gradle ./gradlew assembleDebug --no-daemon
+# 产物：android/app/build/outputs/apk/debug/app-debug.apk（实测 7.17MB，95 tasks，6m19s）
+```
+
 ## 装 Android Studio 后的三步（M10b 接线已完成，零改动可构建）
 
 本机（开发机）当前无 Android SDK / 合适 JDK，代码接线已全部就绪；装完 Android Studio 后：
