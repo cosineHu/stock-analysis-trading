@@ -19,6 +19,13 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: true,
   },
+  plugins: {
+    // fetch/XHR 走原生层——WebView(https://localhost) 对 http 后端属跨域，无 CORS 头
+    // 会被浏览器层拦截；原生层无此限制（PWA/Web 运行时不打补丁，行为不变）
+    CapacitorHttp: {
+      enabled: true,
+    },
+  },
 }
 
 export default config

@@ -5,7 +5,6 @@ import { useState } from 'react'
 import { authApi } from '../api/auth'
 import type { DataTableStatus, DataStatus } from '../api/data'
 import { dataApi } from '../api/data'
-import { ApiError } from '../api/client'
 import { clearTokens, getApiBase, isNative, isValidApiBase, setApiBase } from '../api/native'
 
 // 设置页（票 01，/m/me tab 内）：GET /api/auth/me 用户名/角色 + GET /api/data/status
@@ -93,7 +92,7 @@ export default function MePage() {
           </div>
         ) : meQuery.isError ? (
           <p className="text-sm text-red-400">
-            {meQuery.error instanceof ApiError ? meQuery.error.message : '加载失败'}
+            {meQuery.error instanceof Error ? meQuery.error.message : '加载失败'}
           </p>
         ) : (
           <div className="flex items-center justify-between">
@@ -152,7 +151,7 @@ export default function MePage() {
           </div>
         ) : statusQuery.isError ? (
           <p className="px-1 py-3 text-sm text-red-400">
-            {statusQuery.error instanceof ApiError ? statusQuery.error.message : '加载失败'}
+            {statusQuery.error instanceof Error ? statusQuery.error.message : '加载失败'}
           </p>
         ) : (
           <List className="rounded-xl border border-slate-800 bg-slate-900/60">
