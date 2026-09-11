@@ -1,0 +1,12 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-fund-nav-001",
+  "data": {
+    "timestamp": 1757409600000,
+    "item": [
+      { "nav_date": 1786377600000, "unit_nav": 2.088, "adj_nav": 2.088 },
+      { "nav_date": 1789056000000, "unit_nav": 2.103, "adj_nav": null }
+    ]
+  }
+}

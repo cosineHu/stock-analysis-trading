@@ -1,0 +1,25 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-fund-snap-001",
+  "data": {
+    "timestamp": 1757409600000,
+    "item": [
+      {
+        "thscode": "159915.SZ",
+        "ticker": "159915",
+        "last_price": 2.115,
+        "open_price": 2.098,
+        "high_price": 2.12,
+        "low_price": 2.095,
+        "prev_price": 2.103,
+        "price_change_ratio_pct": 0.57,
+        "price_change": 0.012,
+        "price_amplitude_ratio_pct": 1.19,
+        "volume": 183452900,
+        "turnover": 386125000.0,
+        "turnover_ratio_pct": 5.72
+      }
+    ]
+  }
+}

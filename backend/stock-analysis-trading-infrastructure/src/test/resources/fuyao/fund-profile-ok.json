@@ -1,0 +1,33 @@
+{
+  "code": 0,
+  "message": "ok",
+  "request_id": "req-fund-profile-001",
+  "data": {
+    "timestamp": 1757409600000,
+    "item": [
+      {
+        "thscode": "159915.SZ",
+        "ticker": "159915",
+        "fund_name": "易方达创业板ETF",
+        "estab_date": 1311801600000,
+        "company_id": "80135532",
+        "mgmt_name": "易方达基金管理有限公司",
+        "manager_name": "刘树荣",
+        "fund_scale": 42.83,
+        "unit_nav": 2.103,
+        "manager_info": [
+          {
+            "manager_id": "m-1001",
+            "manager_name": "刘树荣",
+            "tenure_return_pct": 38.52,
+            "tenure_days": 2400,
+            "start_date_ms": 1483200000000,
+            "end_date_ms": null
+          }
+        ],
+        "trade_rule": [],
+        "rate_info": []
+      }
+    ]
+  }
+}
