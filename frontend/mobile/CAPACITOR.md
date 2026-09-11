@@ -1,5 +1,13 @@
 # Capacitor 壳（M10a 票03）
 
+## ⚠️ 双构建纪律（必读）：dist 只有一份，两种 base
+
+- **后端托管 /m/（PWA）**：`vite build`（默认 base=/m/）——dist/index.html 引用 /m/assets/*；
+- **Capacitor APK**：`vite build --base=/ && cap sync android`——assets 进 android/ 壳；
+- **每次跑完 cap:sync 构建完 APK，必须再跑一次 `vite build` 恢复 /m/ 托管态**——
+  否则 8080/m/ 白页（index.html 引用 /assets/* 在后端 404）。
+- 桌面 dev（3011）启动须带 `BACKEND_PORT=8080`（默认 3018 → proxy ECONNREFUSED 白屏）。
+
 ## 已验证构建命令（2026-09-11 实测，JDK21 + 命令行 SDK）
 
 前置一次性：①Android SDK 装在 `C:/Applications/android_sdk`（cmdline-tools 需 `latest/` 标准层布局）；②JDK21 在 `C:/Applications/Java/jdk-21`；③`sdkmanager --licenses` + 装 `platforms;android-36 build-tools;36.0.0 platform-tools`；④android/local.properties 写 `sdk.dir=C:/Applications/android_sdk`（**正斜杠**，反斜杠转义会被 properties 规范吞掉成非法卷标）；⑤全局 GRADLE_USER_HOME（D:\gradle-8.4\init.d）的 init.gradle 含 http:// Bstek 仓库会卡死新 Gradle——构建时显式 `GRADLE_USER_HOME=C:/Users/11459/.gradle` 绕开（该目录 init.d 已放 Aliyun 镜像脚本）；⑥gradle-wrapper distributionUrl 已切腾讯镜像。
