@@ -72,6 +72,22 @@ class OscillatorVolatilityIndicatorIncrementalTest {
             // 跳过随机周末式缺口，覆盖停牌缺口形态（指标只按行序推进，不看日历）
             date = date.plusDays(1 + random.nextInt(4));
             double close = 1 + random.nextDouble() * 499;
+            if (random.nextInt(12) == 0) {
+                // 连续一字行（high = low = close，2~13 根）：9 日窗全平时触发
+                // KDJ 零区间 skip 分支（upstream cc48d51c2 回移植口径），不变量
+                // 必须在该分支上同样逐位成立
+                int run = Math.min(2 + random.nextInt(12), len - i);
+                Double volume = random.nextInt(20) == 0 ? null : random.nextDouble() * 1e7;
+                for (int r = 0; r < run; r++) {
+                    rows.add(new KlineRow("600000.SH", date, close, close, close, close,
+                            volume, volume == null ? null : close * volume));
+                    if (r < run - 1) {
+                        date = date.plusDays(1 + random.nextInt(4));
+                    }
+                }
+                i += run - 1;
+                continue;
+            }
             double spread = close * (0.001 + random.nextDouble() * 0.03);
             Double volume = random.nextInt(20) == 0 ? null : random.nextDouble() * 1e7;
             rows.add(new KlineRow("600000.SH", date, close - spread / 2,

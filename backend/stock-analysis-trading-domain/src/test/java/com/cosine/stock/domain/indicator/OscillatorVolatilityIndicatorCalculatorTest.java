@@ -27,11 +27,13 @@ import static org.assertj.core.api.Assertions.within;
  *       rsi = 100 − 100/(1 + avg_gain/avg_loss)；</li>
  *   <li>boll_upper/lower（<b>TSP 无 boll_mid 列——mid 即 ma20</b>）：
  *       ma20 ± 2×rolling_std(20)（样本标准差 ddof=1），行数 &lt; 20 → null；</li>
- *   <li>kdj_k/d/j：RSV = 100×(close − ln9)/(hn9 − ln9)（9 日窗，行数 &lt; 9 → null，
- *       即 <b>头部 8 行 null</b>）；K = EMA(RSV, α=1/3)——<b>种子 = 首个 RSV，
- *       非 50</b>；D = EMA(K, α=1/3) 种子 = 首个 K；J = 3K − 2D；
- *       9 日窗 high==low → 分母 0 → 0/0 = NaN → NaN 经 EMA 递推<b>永久污染</b>
- *       K/D/J，逐行 NaN → 清洗为 null；</li>
+ *   <li>kdj_k/d/j：RSV = when(hn9 − ln9 &gt; 0).then(100×(close − ln9)/(hn9 − ln9))，
+ *       否则 null（9 日窗，行数 &lt; 9 → null，即 <b>头部 8 行 null</b>）；
+ *       K = EMA(RSV, α=1/3, ignore_nulls)——<b>种子 = 首个 RSV，非 50</b>，
+ *       RSV null 日（<b>9 日窗 high==low 零区间</b>——场内货币 ETF/长期无成交标的）
+ *       输出 null、状态结转，后续恢复递推（upstream cc48d51c2 零分母守卫回移植，
+ *       checkpoint 2026-09-11；旧口径 0/0=NaN 经 EMA 递推永久污染已废弃）；
+ *       D = EMA(K, α=1/3, ignore_nulls) 种子 = 首个 K；J = 3K − 2D；</li>
  *   <li>atr_14：TR = max(high−low, |high−prev_close|, |low−prev_close|)
  *       （首行 prev_close null → max_horizontal 忽略 null → TR = high−low），
  *       Wilder 平滑 ewm_mean(alpha=1/14, adjust=False)（种子 = 首个 TR，
@@ -185,9 +187,10 @@ class OscillatorVolatilityIndicatorCalculatorTest {
     }
 
     @Test
-    void kdjZeroRangeWindowYieldsNullAndNanPoisonsForever() {
-        // 12 根一字板（high = low = close）：行 8 起分母 0 → 0/0 = NaN →
-        // EMA 递推永久污染 → 清洗为 null（且窗口恢复有波动也不自愈——TSP NaN 语义）
+    void kdjZeroRangeWindowSkipsRecursionAndSeedsAtRecovery() {
+        // 12 根一字板（high = low = close）：行 8 起区间 0 → RSV 置空（EWM 跳过，
+        // 状态未播种）→ K/D/J null；行 12 恢复波动（窗口 rows 4..12：ln=8, hn=12）
+        // → 首个非空 RSV = 100×(10−8)/(12−8) = 50 直接作 K/D 种子，J = K
         double[] flat = new double[12];
         java.util.Arrays.fill(flat, 10.0);
         List<KlineRow> rows = new java.util.ArrayList<>(flats(flat));
@@ -195,13 +198,83 @@ class OscillatorVolatilityIndicatorCalculatorTest {
         List<OscillatorVolatilityIndicators> out = OscillatorVolatilityIndicatorCalculator.compute(rows);
 
         for (int i = 0; i < 8; i++) {
-            assertThat(out.get(i).kdjK()).isNull();
+            assertThat(out.get(i).kdjK()).as("kdj_k row %d (预热)", i).isNull();
         }
-        for (int i = 8; i <= 12; i++) {
-            assertThat(out.get(i).kdjK()).as("kdj_k row %d (NaN 污染)", i).isNull();
-            assertThat(out.get(i).kdjD()).as("kdj_d row %d (NaN 污染)", i).isNull();
-            assertThat(out.get(i).kdjJ()).as("kdj_j row %d (NaN 污染)", i).isNull();
+        for (int i = 8; i <= 11; i++) {
+            assertThat(out.get(i).kdjK()).as("kdj_k row %d (零区间置空)", i).isNull();
+            assertThat(out.get(i).kdjD()).as("kdj_d row %d (零区间置空)", i).isNull();
+            assertThat(out.get(i).kdjJ()).as("kdj_j row %d (零区间置空)", i).isNull();
         }
+        // 恢复日：种子 = 当日 RSV（非 50 惯例、非结转污染值）
+        assertThat(out.get(12).kdjK()).isCloseTo(50.0, within(1e-12));
+        assertThat(out.get(12).kdjD()).isCloseTo(50.0, within(1e-12));
+        assertThat(out.get(12).kdjJ()).isCloseTo(50.0, within(1e-12));
+    }
+
+    @Test
+    void kdjFlatRangeRecoversAfterSeededViaSkipCarryState() {
+        // 上游 backend/tests/test_kdj_flat_range.py 场景复刻（upstream cc48d51c2）：
+        // 已播种后进入 9 日平盘窗（offsets 12..20），该窗滚出后必须恢复递推而非
+        // 永久 NaN；skip 语义 = K/D 状态结转自最后一个非空日（row 19）。
+        List<KlineRow> rows = new java.util.ArrayList<>();
+        double close = 10.0;
+        for (int offset = 0; offset < 40; offset++) {
+            double open;
+            double high;
+            double low;
+            if (offset >= 12 && offset < 21) {
+                open = high = low = close;   // 平盘：high = low = close（close 不动）
+            } else {
+                close = close * (1.0 + 0.01 * Math.sin(offset / 3.0));
+                open = close;
+                high = close * 1.02;
+                low = close * 0.98;
+            }
+            rows.add(new KlineRow("511990.SH", D0.plusDays(offset), open, high, low, close,
+                    1000.0, 10000.0));
+        }
+        List<OscillatorVolatilityIndicators> out = OscillatorVolatilityIndicatorCalculator.compute(rows);
+
+        // 前 8 行预热 null；第 9 平盘日（row 20）RSV 无定义 → null
+        for (int i = 0; i < 8; i++) {
+            assertThat(out.get(i).kdjK()).as("kdj_k row %d (预热)", i).isNull();
+        }
+        assertThat(out.get(20).kdjK()).as("平盘末日置空").isNull();
+        assertThat(out.get(20).kdjD()).isNull();
+        assertThat(out.get(20).kdjJ()).isNull();
+        // 平盘窗滚出后全部恢复（非永久 NaN）
+        for (int i = 21; i < 40; i++) {
+            assertThat(out.get(i).kdjK()).as("kdj_k row %d (恢复)", i).isNotNull();
+            assertThat(out.get(i).kdjD()).as("kdj_d row %d (恢复)", i).isNotNull();
+            assertThat(out.get(i).kdjJ()).as("kdj_j row %d (恢复)", i).isNotNull();
+        }
+        assertThat(out.stream().filter(r -> r.kdjK() == null).count()).isEqualTo(9);
+
+        // skip 结转闭式：K[21] = α·RSV[21] + (1−α)·K[19]（row 20 被跳过，非 NaN 接力）
+        double k19 = out.get(19).kdjK();
+        double d19 = out.get(19).kdjD();
+        double ln21 = rows.subList(13, 22).stream().mapToDouble(KlineRow::low).min().orElseThrow();
+        double hn21 = rows.subList(13, 22).stream().mapToDouble(KlineRow::high).max().orElseThrow();
+        double rsv21 = 100.0 * (rows.get(21).close() - ln21) / (hn21 - ln21);
+        double k21 = 1.0 / 3.0 * rsv21 + (1 - 1.0 / 3.0) * k19;
+        double d21 = 1.0 / 3.0 * k21 + (1 - 1.0 / 3.0) * d19;
+        assertThat(out.get(21).kdjK()).isCloseTo(k21, within(1e-10));
+        assertThat(out.get(21).kdjD()).isCloseTo(d21, within(1e-10));
+        assertThat(out.get(21).kdjJ()).isCloseTo(3 * k21 - 2 * d21, within(1e-10));
+
+        // polars 1.44 真值锚点（生成脚本同 upstream 测试数据，math.sin 与 numpy.sin
+        // 仅 ulp 级差异）：K[8..19] 锁定既有口径（upstream test_kdj_before_flat_window_
+        // is_unchanged 向量），恢复日锁定新口径数值。
+        double[] preFlatK = {79.038803, 78.910706, 77.639870, 73.898865, 69.964340,
+                65.401917, 59.955997, 54.126106, 50.239616, 47.648457, 46.534885, 47.689919};
+        for (int i = 8; i <= 19; i++) {
+            assertThat(out.get(i).kdjK()).as("kdj_k row %d (polars 锚点)", i)
+                    .isCloseTo(preFlatK[i - 8], within(1e-3));
+        }
+        assertThat(out.get(21).kdjK()).isCloseTo(48.459966, within(1e-3));
+        assertThat(out.get(21).kdjD()).isCloseTo(49.978320, within(1e-3));
+        assertThat(out.get(21).kdjJ()).isCloseTo(45.423257, within(1e-3));
+        assertThat(out.get(22).kdjK()).isCloseTo(51.873937, within(1e-3));
     }
 
     @Test

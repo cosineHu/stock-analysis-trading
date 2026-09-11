@@ -84,7 +84,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/market_time.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M1                  # 05 号票
     notes: 市场时段判定 + 已交易分钟数（周末=240 口径）；Clock 可注入化改造。
@@ -93,7 +93,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/services/trading_day.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M1                  # 05 号票
     notes: 三态探针 + TTL 缓存（1h/30m/5m）+ 9:40 竞价缓冲；
@@ -103,7 +103,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/price_limits.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M1                  # 05 号票
     notes: 板块涨跌幅 + 2026-07-06 主板 ST 5%→10% 切换 + 整数分半进位涨停价。
@@ -112,7 +112,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: tiers.yaml
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M1                  # 05 号票
     notes: rpm×batch 档位语义 + 60s 滑动窗口限流（SlidingWindowRateLimiter）；
@@ -123,7 +123,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/tickflow/client.py
       files: [backend/app/tickflow/client.py, tiers.yaml, backend/app/data_providers/tickflow_provider.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M1                  # 10 号票（TickFlow 主链 tracer bullet）
     notes: >
@@ -140,7 +140,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/indicators/pipeline.py
       files: [backend/app/indicators/pipeline.py]   # compute_indicators（趋势/基础族段）+ filter_halt_days
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 02 号票（指标流水线·趋势与基础族）
     notes: >
@@ -163,10 +163,11 @@ traces:
       repo: tick-stock-panel
       path: backend/app/indicators/pipeline.py   # compute_indicators 振荡/波动段（Pass1-5）
       files: [backend/app/indicators/pipeline.py]   # _ema12/_ema26/_boll_std/_kdj_ln/_kdj_hn/_tr/_rsi_avg_* 段
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 03 号票（指标流水线·振荡与波动族）
     notes: >
+      2026-09-11 回移植 upstream cc48d51c2 KDJ 零分母守卫（PR #287）：9 日窗 high==low → RSV 置空、ewm ignore_nulls 跳空结转（append() range>0 分支；向量锚点复刻上游 test_kdj_flat_range.py，对拍 golden 2/2 绿，checkpoint 2026-09-11）。
       振荡/波动族逐列镜像（复权价上计算，同文件前复权/停牌过滤复用票02 约定）：
       macd_dif = EMA12−EMA26（ewm α=2/(N+1), adjust=False，种子=首个 close，行 0
       即产出 dif₀=0）；macd_dea = dif 的 EMA9（种子=dif₀）；macd_hist = (dif−dea)×2。
@@ -200,7 +201,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/indicators/pipeline.py   # compute_limit_signals（连板计数段）
       files: [backend/app/indicators/pipeline.py, backend/app/price_limits.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M2                  # 02 号票（自 testfix 票01 读取侧镜像上收为 domain 纯类）
     notes: >
@@ -217,7 +218,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/indicators/pipeline.py   # ENRICHED_STORAGE_COLS（15 列落盘口径）
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M2                  # 02 号票（enriched 15 列 writer 侧模型）
     notes: >
@@ -240,7 +241,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/strategy/engine.py   # StrategyEngine 注册/查找契约
       files: [backend/app/strategy/engine.py, backend/app/strategy/builtin/]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M2                  # 06 号票（注册表骨架）
     notes: >
@@ -254,7 +255,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/strategy/engine.py   # resolve_params + META["params"] schema
       files: [backend/app/strategy/engine.py, backend/app/strategy/builtin/]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M2                  # 06 号票（参数 schema fail-closed 校验）
     notes: >
@@ -267,7 +268,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/backtest/matrix.py   # MarketDataMatrix valid-bar 语义
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M2                  # 06 号票（评估输入模型）
     notes: >
@@ -281,7 +282,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/backtest/matrix.py   # matrix_feature 即时计算列
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票（派生特征）
     notes: >
@@ -295,7 +296,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/backtest/matrix.py   # float32 面板列 + numpy NEP-50 弱提升
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M2                  # 06 号票（float32 边界镜像）
     notes: >
@@ -309,7 +310,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/active_limit_gene.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 涨停基因活跃股：60 日涨停计数≥3 + 当日涨幅<7% + 量比≤1.2（休整日）；
@@ -319,7 +320,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/boll_breakout.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 布林突破：close>boll_upper + 量比≥1.5；出场=close<boll_lower。
@@ -329,7 +330,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/breakout_new_high_60d.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 放量创60日新高：close>shift(high_60d,1)（收盘价滚动极值前移一日）+
@@ -339,7 +340,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/broken_board_recovery.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 断板反包：涨停锁板 + 量比≥1.5 + 涨幅>3%（小数口径）；出场=MA20 跌破
@@ -350,7 +351,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/bullish_alignment.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 均线多头：MA5>MA10>MA20>MA60 + momentum_20d>0；出场=死叉或 MA20 跌破。
@@ -360,7 +361,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/consecutive_limit_ups.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 连板股：涨停锁板（⟺ 连板计数>0，与 panel signal_limit_up 逐行等价，
@@ -372,7 +373,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/factor_rank_research.py
       files: [backend/app/strategy/builtin/factor_rank_research.py, backend/app/backtest/matrix.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M2                  # 06 号票
     notes: >
@@ -388,7 +389,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/high_turnover_surge.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 高换手拉升：换手率（enriched 存储列，百分数）>5% + 涨幅>3%；出场=
@@ -398,7 +399,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/limit_up_momentum.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 连板接力：涨幅>5% + 连板数≥1；无出场通道。float32 边界关键例：ST 5%
@@ -409,7 +410,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/long_lower_shadow_reversal.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 长下影反击：下影=(min(open,close)−low)/昨收×100≥3% + 5 日动量≤−5% +
@@ -420,7 +421,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/low_volatility_leader.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 低波动龙头：momentum_20d>0 + 年化波动(20)<0.30 + close>ma20；出场=
@@ -430,7 +431,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/ma_convergence_breakout.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 均线粘合突破：三线带宽≤2.5% 持续 5 日（不含今日）+ close>band_top +
@@ -442,7 +443,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/ma_golden_cross.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: MA 金叉：MA5 上穿 MA20 + 量比≥1.2 + close>ma60；出场=死叉。
@@ -452,7 +453,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/macd_below_zero_revival.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: MACD 零下回升：收盘 ≤ 前 20 日最低收盘（np.fmin 链式部分语义——部分
@@ -463,7 +464,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/macd_golden.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: >
@@ -476,7 +477,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/n_day_low_reversal.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 新低反转：close≤low_60d（收盘价滚动最小、含当日）+ 收阳 + 量比≥1.5；
@@ -486,7 +487,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/near_limit_up.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 逼近涨停：涨幅>7% 且涨幅 ≥ 生效涨跌幅−3%（主板 7%/ST 历史 2%/创业
@@ -498,7 +499,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/oversold_bounce.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 超跌反弹：RSI14<30 + 收阳 + 量比≥1.2；出场=MA20 跌破交叉。
@@ -508,7 +509,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/oversold_reversal.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 超跌反转：RSI14<30 + 涨幅>1% + close>ma5；出场=MA20 跌破交叉。
@@ -518,7 +519,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/platform_consolidation_breakout.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 平台整理突破：前 10 日高低价极差≤8%（fmax/fmin 链式部分语义）+
@@ -528,7 +529,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/pullback_ma20_bounce.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 均线回踩反弹：close∈ma20±2%（百分数口径）+ MA5>MA20>MA60 + 当日上涨；
@@ -538,7 +539,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/pullback_to_support.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 缩量回踩：close∈ma20±0.02（小数口径，与 pullback_ma20_bounce 不同）+
@@ -549,7 +550,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/rsi_midline_pullback.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M2                  # 06 号票
     notes: RSI 中轴回踩：close>ma60 + RSI∈[45,60] + 近 5 日出现过 RSI>中轴上沿+5
@@ -561,7 +562,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/strong_open.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 强势高开：open>昨收×(1+3%)（float32 乘法镜像）+ 收阳 + 涨幅>3%；
@@ -571,7 +572,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/trend_breakout.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 趋势突破：close>ma60 + close≥high_60d（收盘价滚动极值、含当日）+
@@ -583,7 +584,7 @@ traces:
     upstream:
       repo: tick-stock-panel
       path: backend/app/strategy/builtin/volume_price_surge.py
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M2                  # 06 号票
     notes: 量价齐升：close 上穿 ma20 + 量比≥2.0 + 收阳；出场=下穿 ma20。
@@ -599,7 +600,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/services/watchlist.py   # 列表序/幂等重加/M:N 成员/分组栏语义
       files: [backend/app/services/watchlist.py, backend/app/api/watchlist.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-01（核心 CRUD/batch/top/group/groups 全族）
     notes: >
@@ -622,7 +623,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/services/watchlist.py   # fetch_quotes（tickflow quote 批量）
       files: [backend/app/services/watchlist.py, backend/app/api/watchlist.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-01（GET /api/watchlist/quotes）
     notes: >
@@ -637,7 +638,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/watchlist.py        # watchlist_enriched（自选 × enriched）
       files: [backend/app/api/watchlist.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-01（GET /api/watchlist/enriched）
     notes: >
@@ -663,7 +664,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/monitor_rules.py   # 端点语义：save upsert 保留 created_at/分组存在性校验/seed
       files: [backend/app/api/monitor_rules.py, backend/app/strategy/monitor_rules.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-03（CRUD/校验/runtime_warning/seed/上限）
     notes: >
@@ -698,7 +699,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/monitor_rules.py   # get_options：字段/信号/枚举/分时支持/板块对象
       files: [backend/app/api/monitor_rules.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-03（GET /api/monitor-rules/options）
     notes: >
@@ -725,7 +726,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/services/alert_store.py   # append/list_recent/clear/delete_one/prune
       files: [backend/app/services/alert_store.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-04（V14 alerts 单表：ts 毫秒/user_id/rule_id/source/type/payload jsonb）
     notes: >
@@ -745,7 +746,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/alerts.py   # seed 的 push_alerts（SSE 形状）+ trigger_ladder 三步发布序
       files: [backend/app/api/alerts.py, backend/app/api/monitor_rules.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-04（单一发布口：落库 → SSE strategy_alert → MONITOR_HIT 外推）
     notes: >
@@ -765,10 +766,11 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/alerts.py   # list_alerts/clear_alerts/delete_alert/seed_demo_alerts
       files: [backend/app/api/alerts.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-04（alerts 端点族用例 + seed 演示数据全量镜像）
     notes: >
+      2026-09-11 契约偏差登记：上游 68005c92e 将 days 缺省改 MAX_DAYS 且越界 422——本仓维持「缺省 7 + 越界收敛不报错」（两端已依赖现行为；如需对齐另开票，checkpoint 2026-09-11）。
       GET days 缺省 7（TSP alerts.py `days: int = 7`——查询窗口缺省，非保留窗
       口）、limit 缺省 5000（MAX_RECORDS）、越界护栏收敛 [1,365]/[1,5000] 不
       报错；source/type 精确过滤；ext_columns 忽略（alerts 无扩展数据面，参数
@@ -786,7 +788,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/monitor_rules.py   # test_ladder / trigger_ladder dev 端点
       files: [backend/app/api/monitor_rules.py, backend/app/strategy/monitor.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-04（对请求体 ladder 规则演练求值 / 真实触发全链）
     notes: >
@@ -813,7 +815,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/strategy/monitor.py   # MonitorRuleEngine.evaluate / _match_conditions /
       files: [backend/app/strategy/monitor.py, backend/app/strategy/monitor_rules.py]   # _match_strategy / evaluate_date_rules / _apply_scope
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-05（盘中评估引擎：price/signal/strategy/date 族 + 竞价专项轮）
     notes: >
@@ -858,7 +860,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/services/quote_service.py   # _update_volume_delta 快照差分状态机
       files: [backend/app/services/quote_service.py, backend/app/strategy/monitor.py]   # + _evaluate_volume_delta 阈值/批量/基础过滤
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-06（volume_delta 差分窗口纯函数 + S4 对拍）
     notes: >
@@ -885,7 +887,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/services/abnormal_moves.py   # board_of/is_st/rule_for 阈值表/build_overview 接近度
       files: [backend/app/services/abnormal_moves.py, backend/app/strategy/monitor.py]   # + _evaluate_abnormal_rule/_abnormal_message
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-06（异动检测领域移植 + abnormal 规则求值面）
     notes: >
@@ -913,7 +915,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/strategy/monitor.py   # _build_condition_mask / cooldown 判定 / date_rule_in_window（monitor_rules.py）
       files: [backend/app/strategy/monitor.py, backend/app/strategy/monitor_rules.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-05（求值纯函数：条件树/cooldown/date 窗口/direction 门）
     notes: >
@@ -995,7 +997,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/services/abnormal_moves.py   # build_overview / build_intraday
       files: [backend/app/services/abnormal_moves.py, backend/app/api/abnormal.py, backend/app/indicators/pipeline.py]   # + 端点语义 + signal_* 条件
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-07（abnormal overview/intraday 双端点视图）
     notes: >
@@ -1031,7 +1033,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/lots.py   # 端点语义：GET {lots}/POST {ok,lot} upsert/DELETE {ok:true}
       files: [backend/app/api/lots.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-08（lots CRUD 三端点，ADR-0006 原生 JSON）
     notes: >
@@ -1045,7 +1047,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/lots.py   # upsert_lot（服务端生成 id）/ delete_lot（未知 400）
       files: [backend/app/api/lots.py, backend/app/strategy/lots.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-08（CRUD 用例 + per-user 上限护栏）
     notes: >
@@ -1061,7 +1063,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/strategy/lots.py   # validate_lot / normalize_lot / lot_to_rules
       files: [backend/app/strategy/lots.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-08（批次域模型 + 派生虚拟规则纯映射）
     notes: >
@@ -1083,7 +1085,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/strategy/lots.py   # load_all / save_one / delete_one（文件存储）
       files: [backend/app/strategy/lots.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M3                  # 票 M3-08（V15 lots 单表，文件存储上收 PG）
     notes: >
@@ -1141,7 +1143,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/indicators/pipeline.py   # compute_indicators 派生段（Pass1 极值/量均线 + Pass4 动量/波动/振幅）
       files: [backend/app/indicators/pipeline.py]   # ema5..ema60/momentum_Nd/annual_vol_20d/amplitude/prev_close/vol_ma10/high_60d/low_60d 段
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M4                  # 票 M4-04（16 个派生指标列 + golden，因子平台 64 全功能档位解锁前提）
     notes: >
@@ -1368,7 +1370,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/factors/dsl.py   # 因子公式 DSL 编译器 (P2)
       files: [backend/app/factors/dsl.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M4                  # 票 M4-05（tokenizer→递归下降 AST→语义检查→求值计划）
     notes: >
@@ -1401,7 +1403,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/factors/registry.py   # 因子注册表 (L-REG) 单一权威源
       files: [backend/app/factors/registry.py, backend/app/strategy/scoring.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M4                  # 票 M4-05（77 内置目录 + 依赖展开 + 动态注册位 + 虚拟因子求值）
     notes: >
@@ -1430,7 +1432,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/backtest/factor.py   # 因子回测服务 (IC/分层/多空/换手)
       files: [backend/app/backtest/factor.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M4                  # 票 M4-07（检验面纯计算核心，app 编排分离）
     notes: >
@@ -1465,7 +1467,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/backtest/stats_v2.py   # metrics_v2 (NW HAC/BH-FDR/DSR)
       files: [backend/app/backtest/stats_v2.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: ported
     milestone: M4                  # 票 M4-07（metrics_v2 零依赖手写移植）
     notes: >
@@ -1489,7 +1491,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/factors/store.py   # 自定义/复合因子存储 (P3)
       files: [backend/app/factors/store.py, backend/app/api/factors.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M4                  # 票 M4-06（定义→spec 装配 + id 方案 + 环检测）
     notes: >
@@ -1516,7 +1518,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/api/backtest.py   # 因子检验端点族 (/factor/columns|run|batch)
       files: [backend/app/api/backtest.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M4                  # 票 M4-07（columns/run/batch 三端点）
     notes: >
@@ -1541,7 +1543,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/backtest/factor.py   # _load_factor_panel / FACTOR_WARMUP_DAYS
       files: [backend/app/backtest/factor.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M4                  # 票 M4-07（检验面板全历史窗装载）
     notes: >
@@ -1560,7 +1562,7 @@ traces:
       repo: tick-stock-panel
       path: backend/app/backtest/worker.py   # _worker_entry mining 分支（178-282 行）组装模板
       files: [backend/app/backtest/worker.py, backend/app/backtest/mining_runtime.py]
-    baseline_commit: e9359c4fa77e
+    baseline_commit: a90c12b3a
     status: adapted
     milestone: M4.5                 # 票 01（环境锁定 + sidecar worker 骨架 + 进程边界接缝）
     notes: >

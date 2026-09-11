@@ -29,10 +29,14 @@ import java.util.Map;
  * _boll_std   = close.rolling_std(20)（样本标准差 ddof=1）     行数 &lt; 20 → null
  * boll_upper/lower = ma20 ± 2×_boll_std（TSP 无 boll_mid 列）
  * _kdj_ln/_kdj_hn = low.rolling_min(9)/high.rolling_max(9)    行数 &lt; 9 → RSV null → K/D/J null
- * rsv   = 100×(close − ln)/(hn − ln)（分母 null→1e-12 只填 null；
- *         分母 0 不填 → ±inf/0÷0=NaN → NaN 经 EMA 递推永久污染 K/D/J）
- * kdj_k = ewm_mean(rsv, α=1/3)   种子 = 首个 RSV（非 50）
- * kdj_d = ewm_mean(kdj_k, α=1/3) 种子 = 首个 K
+ * rsv   = when(hn − ln &gt; 0).then(100×(close − ln)/(hn − ln))   否则 null
+ *         （零分母守卫：9 日窗 high==low——场内货币 ETF/长期无成交标的——该日
+ *         RSV 置空，ewm ignore_nulls=True 跳过空值继续递推；与 backtest/matrix
+ *         矩阵路径口径一致。旧口径 fill_null(1e-12) 拦不住 0 分母 → NaN 永久
+ *         污染 K/D/J，回移植 upstream cc48d51c2 修复，见 checkpoint 2026-09-11）
+ * kdj_k = ewm_mean(rsv, α=1/3, ignore_nulls)   种子 = 首个 RSV（非 50）；
+ *         RSV null 日输出 null、状态结转（K 保持前值）
+ * kdj_d = ewm_mean(kdj_k, α=1/3, ignore_nulls) 种子 = 首个 K；K null 日同跳过
  * kdj_j = 3K − 2D
  * _tr   = max(high−low, |high−prev_close|, |low−prev_close|) 首行 prev_close null
  *         → max_horizontal 忽略 null → TR = high−low
@@ -51,8 +55,9 @@ import java.util.Map;
  * <p>增量语义：{@link #newState()} 建态后逐行 {@link #append}——与
  * {@link #compute(List)} 全量折叠共享同一算术，逐位相等
  * （{@code OscillatorVolatilityIndicatorIncrementalTest} 不变量锁定）。
- * 递推标量（EMA/Wilder/K/D/ATR）以<b>原值</b>（含 NaN/Inf 污染）存于 State、
- * 仅在产出侧清洗，与 polars ewm 的 NaN 传播语义一致。
+ * 递推标量（EMA/Wilder/K/D/ATR）以<b>原值</b>存于 State、
+ * 仅在产出侧清洗（EMA/Wilder/ATR 与 polars ewm 的 NaN 传播语义一致；
+ * KDJ 经零分母守卫不再产生 NaN——见 {@link #append}）。
  */
 public final class OscillatorVolatilityIndicatorCalculator {
 
@@ -165,7 +170,9 @@ public final class OscillatorVolatilityIndicatorCalculator {
         }
 
         // KDJ：9 日窗未满 → RSV null（K/D/J null）；种子 = 首个 RSV/K；
-        // 分母 0 → ±inf/NaN 原值入递推（NaN 永久污染，产出侧清洗）
+        // 零分母守卫（upstream cc48d51c2 回移植）：9 日窗 high==low → 区间 0 →
+        // 该日 RSV 置空且 EWM 跳过空值（ignore_nulls=True 语义）——K/D 状态结转、
+        // 该日输出 null、后续非空 RSV 自结转状态恢复递推（不产生 NaN 污染）
         state.kdjHighs.addLast(high);
         state.kdjLows.addLast(low);
         if (state.kdjHighs.size() > KDJ_WINDOW) {
@@ -177,12 +184,15 @@ public final class OscillatorVolatilityIndicatorCalculator {
         if (state.kdjHighs.size() == KDJ_WINDOW) {
             double ln = state.minKdjLow();
             double hn = state.maxKdjHigh();
-            double rsv = 100.0 * (close - ln) / (hn - ln);
-            state.kdjK = ewm(KDJ_ALPHA, rsv, state.kdjK);
-            kdjK = state.kdjK;
-            // D 跟随 K 的首个非 null 值播种（ewm over kdj_k 的 leading-null 语义）
-            state.kdjD = ewm(KDJ_ALPHA, kdjK, state.kdjD);
-            kdjD = state.kdjD;
+            double range = hn - ln;
+            if (range > 0) {
+                double rsv = 100.0 * (close - ln) / range;
+                state.kdjK = ewm(KDJ_ALPHA, rsv, state.kdjK);
+                kdjK = state.kdjK;
+                // D 跟随 K 的首个非 null 值播种（ewm over kdj_k 的 leading-null 语义）
+                state.kdjD = ewm(KDJ_ALPHA, kdjK, state.kdjD);
+                kdjD = state.kdjD;
+            }
         }
         Double kdjJ = kdjK == null ? null : 3 * kdjK - 2 * kdjD;
 

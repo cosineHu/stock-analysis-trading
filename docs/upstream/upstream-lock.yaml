@@ -16,7 +16,7 @@ sidecars:                        # 运行时容器（本地构建/镜像）
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
     repo: https://github.com/shy3130/tick-stock-panel
-    pinned_commit: e9359c4fa77e  # subtree add 基线（squash 来源 commit）
+    pinned_commit: a90c12b3a  # subtree squash 基线（2026-09-11 pull；09-09 那轮 9a4bdcd07 未记账，本次一并收口）
     verify: [vendor 前端 tsc（CI PR 探测）]
     cadence: 每 checkpoint
   agentscope-java:
