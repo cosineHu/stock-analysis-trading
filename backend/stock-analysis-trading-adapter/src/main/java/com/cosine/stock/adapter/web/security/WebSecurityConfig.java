@@ -29,6 +29,9 @@ public class WebSecurityConfig {
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/setup",
                             "/api/auth/status", "/health").permitAll()
+                    // 移动端 PWA 静态壳（票 08 顺路修复）：壳/SW/图标无敏感数据，
+                    // 登录页本身就需要壳；数据面仍全部经 /api/** 认证
+                    .requestMatchers("/m/**").permitAll()
                     // /api/auth/status + /health 放行为票19（TSP 登录页须未登录可探状态；
                     // setup 为首用户引导，重复调用后端业务校验拒绝）
                     // 全市场 dump 导入为管理面操作（票13），仅 ADMIN

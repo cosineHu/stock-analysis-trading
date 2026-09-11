@@ -40,9 +40,12 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // SPA 壳缓存：所有导航请求回落到 /m/ 壳；/api 一律走网络不回落
+        // SPA 壳缓存：所有导航请求回落到 /m/ 壳；/api 与推送日志诊断位不回落
         navigateFallback: '/m/',
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/m\/__last-push$/],
+        // 票 08：push/notificationclick 监听挂进主 SW（importScripts 共享全局作用域）；
+        // v=N 查询参数让片段更新可被 SW 版本化发现（片段不在 precache 清单）
+        importScripts: ['/m/push-sw.js?v=3'],
       },
       devOptions: {
         enabled: false,

@@ -281,6 +281,26 @@ class PushSettingsFlowTest {
         assertThat(userId).isPositive();
     }
 
+    @Test
+    @Order(6)
+    void testEndpointFansOutToDevice() throws Exception {
+        // 票 08 闭环：POST /api/settings/push/test → 扇出小结 + WireMock 收到第二条
+        // RFC 8030 请求，密文解出「量化工作台」测试标题（同一解密回环）
+        JsonNode result = call("POST", "/api/settings/push/test");
+        assertThat(result.get("status").asInt()).isEqualTo(200);
+        assertThat(result.at("/body/data/total").asInt()).isEqualTo(1);
+        assertThat(result.at("/body/data/ok").asInt()).isEqualTo(1);
+        assertThat(result.at("/body/data/failed").asInt()).isEqualTo(0);
+
+        var requests = PUSH_SERVICE.findAll(postRequestedFor(urlPathEqualTo("/wpush/device-1")));
+        assertThat(requests).hasSize(2);   // Order(5) 渠道分发 1 条 + 本用例 1 条
+        String payload = decryptAes128Gcm(requests.get(1).getBody());
+        JsonNode message = JSON.readTree(payload);
+        assertThat(message.get("title").asText()).isEqualTo("量化工作台");
+        assertThat(message.get("message").asText()).contains("测试推送");
+        assertThat(message.get("eventType").asText()).isEqualTo("SYSTEM");
+    }
+
     // ---- RFC 8291 aes128gcm 手动解密（与 WebPushSenderTest 同款；浏览器侧视角） ----
 
     static String decryptAes128Gcm(byte[] body) throws Exception {

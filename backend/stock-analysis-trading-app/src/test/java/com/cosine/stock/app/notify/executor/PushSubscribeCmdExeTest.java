@@ -9,6 +9,7 @@ import com.cosine.stock.infrastructure.storage.notify.PushSubscriptionEntity;
 import com.cosine.stock.infrastructure.storage.notify.PushSubscriptionRepository;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.Base64;
 import java.util.List;
@@ -71,13 +72,16 @@ class PushSubscribeCmdExeTest {
     static final String AUTH = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(new byte[16]);
 
+    /** 真实 P-256 公钥点（65B 未压缩）——sendTest 走真实 ECDH 加密链，假点会被 BC 拒。 */
     static byte[] p256dhBytes() {
-        byte[] point = new byte[65];
-        point[0] = 0x04;
-        for (int i = 1; i < 65; i++) {
-            point[i] = (byte) i;
+        try {
+            java.security.KeyPairGenerator gen = java.security.KeyPairGenerator.getInstance("EC", "SunEC");
+            gen.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+            byte[] spki = gen.generateKeyPair().getPublic().getEncoded();
+            return java.util.Arrays.copyOfRange(spki, spki.length - 65, spki.length);
+        } catch (java.security.GeneralSecurityException e) {
+            throw new IllegalStateException(e);
         }
-        return point;
     }
 
     static PushSubscribeCmd cmd(String endpoint) {
@@ -202,5 +206,81 @@ class PushSubscribeCmdExeTest {
     @Test
     void vapidPublicKeyPassesThroughWhenConfigured() {
         assertThat(exe(new Subscriptions()).vapidPublicKey()).isEqualTo(PUBLIC_KEY);
+    }
+
+    // ---- 测试推送（票 08）：真实密钥 + 环回推送服务 mock ----
+
+    /** 环回 mock 推送服务：固定返回给定状态码（RFC 8030 面的最小仿真）。 */
+    static com.sun.net.httpserver.HttpServer loopbackPushService(int status) throws IOException {
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+        });
+        server.start();
+        return server;
+    }
+
+    /** 真实 P-256 VAPID 密钥对（base64url；与 .env 生产键无关，仅测加密链）。 */
+    static String[] realVapidKeys() throws Exception {
+        java.security.KeyPairGenerator gen = java.security.KeyPairGenerator.getInstance("EC", "SunEC");
+        gen.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        java.security.KeyPair pair = gen.generateKeyPair();
+        java.security.PublicKey pub = pair.getPublic();
+        byte[] raw = pub.getEncoded();   // SPKI；尾 65B = 0x04||X||Y
+        byte[] point = java.util.Arrays.copyOfRange(raw, raw.length - 65, raw.length);
+        byte[] priv = pair.getPrivate().getEncoded();
+        // SunEC PKCS8（纯 SEC1 包装，无公钥段）：inner ECPrivateKey 的 04 20 <priv32>
+        byte[] scalar = null;
+        for (int i = 0; i + 34 <= priv.length; i++) {
+            if (priv[i] == 0x04 && priv[i + 1] == 0x20) {
+                scalar = java.util.Arrays.copyOfRange(priv, i + 2, i + 34);
+                break;
+            }
+        }
+        if (scalar == null || scalar.length != 32) {
+            throw new IllegalStateException("PKCS8 scalar not found");
+        }
+        Base64.Encoder enc = Base64.getUrlEncoder().withoutPadding();
+        return new String[]{enc.encodeToString(point), enc.encodeToString(scalar)};
+    }
+
+    @Test
+    void sendTestFansOutCleansGoneAndCounts() throws Exception {
+        String[] keys = realVapidKeys();
+        com.sun.net.httpserver.HttpServer ok = loopbackPushService(201);
+        com.sun.net.httpserver.HttpServer gone = loopbackPushService(410);
+        try {
+            WebPushSender sender = new WebPushSender(keys[0], keys[1], "mailto:t@example.com", 60);
+            Subscriptions store = new Subscriptions();
+            PushSubscribeCmdExe executor = new PushSubscribeCmdExe(store, sender);
+            executor.subscribe(7, cmd("http://127.0.0.1:" + ok.getAddress().getPort() + "/push/ok"));
+            executor.subscribe(7, cmd("http://127.0.0.1:" + gone.getAddress().getPort() + "/push/gone"));
+
+            com.cosine.stock.client.dto.PushTestVO result = executor.sendTest(7);
+
+            assertThat(result.total()).isEqualTo(2);
+            assertThat(result.ok()).isEqualTo(1);       // 201 设备成功
+            assertThat(result.failed()).isEqualTo(1);   // 410 设备失效
+            // 410 失效订阅顺手清理
+            assertThat(store.findByUserId(7L)).hasSize(1);
+            assertThat(store.findByUserId(7L).get(0).getEndpoint()).contains("/push/ok");
+        } finally {
+            ok.stop(0);
+            gone.stop(0);
+        }
+    }
+
+    @Test
+    void sendTestWithoutDevicesOrConfigReturnsZeroCounts() {
+        assertThat(exe(new Subscriptions()).sendTest(7))
+                .isEqualTo(new com.cosine.stock.client.dto.PushTestVO(0, 0, 0));
+        Subscriptions store = new Subscriptions();
+        WebPushSender unconfigured = new WebPushSender("", "", "mailto:x@example.com", 60);
+        new PushSubscribeCmdExe(store, unconfigured).subscribe(7,
+                cmd("https://push.example.com/dev"));
+        assertThat(new PushSubscribeCmdExe(store, unconfigured).sendTest(7))
+                .isEqualTo(new com.cosine.stock.client.dto.PushTestVO(1, 0, 1));  // 未配置：全失败不抛
     }
 }

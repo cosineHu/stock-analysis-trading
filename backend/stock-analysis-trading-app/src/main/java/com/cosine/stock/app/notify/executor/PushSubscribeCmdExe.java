@@ -2,6 +2,7 @@ package com.cosine.stock.app.notify.executor;
 
 import com.cosine.stock.client.dto.PushSubscribeCmd;
 import com.cosine.stock.client.dto.PushSubscriptionVO;
+import com.cosine.stock.client.dto.PushTestVO;
 import com.cosine.stock.client.exception.NotifyErrors;
 import com.cosine.stock.infrastructure.notify.webpush.WebPushSender;
 import com.cosine.stock.infrastructure.storage.notify.PushSubscriptionEntity;
@@ -9,8 +10,10 @@ import com.cosine.stock.infrastructure.storage.notify.PushSubscriptionRepository
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Web Push 订阅 CRUD（票 M9-06）：POST /api/settings/push/subscribe 存 per-user
@@ -36,6 +39,8 @@ public class PushSubscribeCmdExe {
     /** P-256 未压缩点：0x04 || X(32) || Y(32)。 */
     static final int P256DH_LENGTH = 65;
     static final int ENDPOINT_MAX = 1000;
+    /** RFC 8030：推送服务对已失效订阅返回 404/410（与 PushDispatch 同口径，顺手清理）。 */
+    private static final Set<Integer> GONE_STATUSES = Set.of(404, 410);
 
     private final PushSubscriptionRepository repository;
     private final WebPushSender sender;
@@ -70,6 +75,36 @@ public class PushSubscribeCmdExe {
     /** VAPID 公钥下发面（未配置 = 空串，不抛——前端按空值隐藏入口）。 */
     public String vapidPublicKey() {
         return sender.publicKey();
+    }
+
+    /**
+     * 测试推送（票 08）：向当前用户全部已订阅设备各推一条，扇出小结返回。
+     * 与渠道分发链（PushDispatch）同口径：未配置/无设备不抛，failed 计数表达；
+     * 404/410 失效订阅顺手清理。payload 与渠道面同形 {@code {title,message,eventType}}，
+     * SW 深链按 eventType=SYSTEM 落首页。
+     */
+    public PushTestVO sendTest(long userId) {
+        List<PushSubscriptionEntity> subscriptions = repository.findByUserId(userId);
+        if (!sender.configured() || subscriptions.isEmpty()) {
+            return new PushTestVO(subscriptions.size(), 0, subscriptions.size());
+        }
+        String payload = "{\"title\":\"量化工作台\",\"message\":\"测试推送 "
+                + Instant.now() + "：通知链路已打通\",\"eventType\":\"SYSTEM\"}";
+        int ok = 0;
+        int failed = 0;
+        for (PushSubscriptionEntity subscription : subscriptions) {
+            WebPushSender.PushResult result = sender.send(subscription.getEndpoint(),
+                    subscription.getP256dh(), subscription.getAuth(), payload);
+            if (result.ok()) {
+                ok++;
+            } else {
+                failed++;
+                if (result.statusCode() != null && GONE_STATUSES.contains(result.statusCode())) {
+                    repository.delete(subscription);
+                }
+            }
+        }
+        return new PushTestVO(subscriptions.size(), ok, failed);
     }
 
     record Keys(String p256dh, String auth) {

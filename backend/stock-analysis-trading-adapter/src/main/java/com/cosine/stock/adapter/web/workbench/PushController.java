@@ -5,6 +5,7 @@ import com.cosine.stock.app.notify.executor.PushSubscribeCmdExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.dto.PushSubscribeCmd;
 import com.cosine.stock.client.dto.PushSubscriptionVO;
+import com.cosine.stock.client.dto.PushTestVO;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -52,5 +53,11 @@ public class PushController {
     @GetMapping("/subscriptions")
     public SingleResponse<List<PushSubscriptionVO>> subscriptions() {
         return SingleResponse.of(pushSubscribeCmdExe.list(userContextResolver.currentUserId()));
+    }
+
+    /** 测试推送（票 08）：向本人全部已订阅设备各推一条，扇出小结。 */
+    @PostMapping("/test")
+    public SingleResponse<PushTestVO> test() {
+        return SingleResponse.of(pushSubscribeCmdExe.sendTest(userContextResolver.currentUserId()));
     }
 }

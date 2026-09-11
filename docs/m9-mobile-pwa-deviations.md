@@ -32,3 +32,10 @@ vite-plugin-pwa autoUpdate + navigateFallback '/m/' + denylist /^\/api\//（API 
 - e2e-mobile.mjs：登录链 + 九页 API 面逐页形状 + PWA manifest（MOBILE_BASE 提供时）；
 - 浏览器移动视口 390×844 点亮截图：看盘（快照卡如实「—」）/ AI 日报（双报告 period 徽标）/ Agent 对话（真实流式回答 + 系统通道徽标 + tokens 9935 页脚）；
 - 全 reactor 8 模块绿（含票06 后端 25 例新增测试）。
+
+## H. 票08 Web Push 闭环（2026-09-11 补账）
+
+- **M9-G 清偿（SPA 深链回退）**：`MobileSpaFallbackFilter`——/m/** GET 文档导航（Accept: text/html）且 dist 无对应产物时 forward /m/index.html；非 GET / 脚本 / fetch 的 404 照旧不掩盖。背景：静态 404 → Boot /error 派发被 `anyRequest().authenticated()` 拦成 401，浏览器文档导航收无 challenge 401 直接渲染错误页（net::ERR_HTTP_RESPONSE_CODE_FAILURE），登录页/通知深链全断。
+- **生产托管缺陷两处（E2E 实测暴露）**：① WebSecurityConfig `/m/**` 本被 anyRequest 拦截——静态壳无敏感数据改 permitAll，数据面仍全经 /api/** 认证；② `MobileRootController` 在 @RestController 里 `return "forward:/m/index.html"` 是响应体字面量（MVC forward 前缀只在视图解析器生效）——改 RequestDispatcher 真转发。启动参数补 `--app.mobile.dist-dir` 绝对路径（默认 `../frontend/mobile/dist` 相对 backend/ cwd，从仓库根起服时解析不到）。
+- **SW push 消费**：`public/push-sw.js` 经 workbox `importScripts` 挂进 generateSW 产物（一个 scope 一个 SW，push 监听必须住主 SW）。片段不在 precache 清单——**片段更新须 bump importScripts 的 `?v=N`**，否则 sw.js 字节不变浏览器不换版。push 处理器内诊断日志（最近一条原文写 Cache `/m/__last-push`）与 showNotification 解耦 waitUntil——OS 压制显示不拖垮留证。
+- **票08-B（环境性缺口，如实记录）**：真实 Edge → WNS 通道订阅落库全真（endpoint wns2-sg2p.notify.windows.com；真实 VAPID 密钥；设备清单在屏截图 docs/evidence/m9-ticket08-subscribed.png）；后端 /test 扇出 VAPID 签名 + aes128gcm 加密投递 WNS 全部 2xx；SW 通知对象在屏（title/tag/deep-link 逐字）。**未观察到 WNS→浏览器进程的 push 事件分发**（累计观察窗 ~15 分钟；TTL 3600 内迟达可能）。归因：Windows 通知基建面（WNS 区域节点/系统通知开关/后台连接），非本仓代码；协议层真实性由 FlowTest WireMock 收包 + RFC 8291 解密回环背书。另：CDP Browser.grantPermissions 是会话级授权，Edge 重启即失——自动化联调须把 `profile.content_settings.exceptions.notifications` 写进 profile Preferences 持久化。
