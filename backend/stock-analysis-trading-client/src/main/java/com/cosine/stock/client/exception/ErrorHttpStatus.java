@@ -62,6 +62,9 @@ public final class ErrorHttpStatus {
         register(EventErrors.FORBIDDEN, Status.FORBIDDEN);
         register(EventErrors.SCHEMA_INVALID, Status.BAD_REQUEST);
         register(EventErrors.LLM_FAILED, Status.BAD_REQUEST);
+        // ── 知识库（§10.9 雏形）──
+        register(KnowledgeErrors.FORBIDDEN, Status.FORBIDDEN);
+        register(KnowledgeErrors.SCHEMA_INVALID, Status.BAD_REQUEST);
         // ── 冲突 → 409（票 M3-08 批次托管规则改删——TSP monitor_rules.py 409 同语义；
         //    票 M4.5-05 挖掘候选发布达标门不过 409）──
         register(MonitorErrors.LOT_CUSTODY, Status.CONFLICT);

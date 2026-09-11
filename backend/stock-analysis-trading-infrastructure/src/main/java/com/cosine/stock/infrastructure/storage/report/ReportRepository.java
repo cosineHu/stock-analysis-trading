@@ -113,6 +113,45 @@ public class ReportRepository {
         return total == null ? 0 : total;
     }
 
+    // ─────────────────────────────────────────────── 知识库面（§10.9 雏形）
+
+    /** 知识库条目行（conclusion 为 jsonb 原串；未写结论 → null）。 */
+    public record KnowledgeEntry(String id, String period, LocalDate tradeDate, String title,
+                                 String conclusionJson) {
+    }
+
+    private static final org.springframework.jdbc.core.RowMapper<KnowledgeEntry> KNOWLEDGE_MAPPER =
+            (rs, i) -> new KnowledgeEntry(rs.getString("id"), rs.getString("period"),
+                    rs.getObject("trade_date", LocalDate.class), rs.getString("title"),
+                    rs.getString("conclusion"));
+
+    /** 知识库列表（trade_date DESC，limit 钳制在调用方）。 */
+    public List<KnowledgeEntry> listKnowledge(int limit) {
+        return jdbc.query("""
+                SELECT id, period, trade_date, title, conclusion::text AS conclusion
+                FROM reports
+                ORDER BY trade_date DESC, id ASC
+                LIMIT ?
+                """, KNOWLEDGE_MAPPER, Math.max(1, limit));
+    }
+
+    /** 知识库单条（不存在 → empty）。 */
+    public java.util.Optional<KnowledgeEntry> findKnowledgeById(String id) {
+        List<KnowledgeEntry> hits = jdbc.query("""
+                SELECT id, period, trade_date, title, conclusion::text AS conclusion
+                FROM reports
+                WHERE id = ?
+                """, KNOWLEDGE_MAPPER, id);
+        return hits.isEmpty() ? java.util.Optional.empty() : java.util.Optional.of(hits.getFirst());
+    }
+
+    /** 写结构化结论（jsonb 原串；返回更新行数，0 = 报告不存在）。 */
+    public int updateConclusion(String id, String conclusionJson) {
+        return jdbc.update("""
+                UPDATE reports SET conclusion = ?::jsonb, updated_at = now() WHERE id = ?
+                """, conclusionJson, id);
+    }
+
     /** 探针清理面（测试探针用后即删；返回删除行数）。 */
     public int deleteById(String id) {
         return jdbc.update("DELETE FROM reports WHERE id = ?", id);
