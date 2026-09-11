@@ -14,7 +14,8 @@
 //  - WatchlistGroup（WatchlistExe#groupShape）：{ id, name, color }，id 为字符串数字。
 //  - K 线：后端仅原生 日线（/api/kline/daily）与 1 分钟（/api/kline/minute-range），
 //    无 15m/60m 聚合端点 → 前端由 minute-range 客户端重采样（见 WatchPage）。
-import { ApiError, LOGIN_PATH, apiGet, apiPost } from './client'
+import { ApiError, apiGet, apiPost, loginPath } from './client'
+import { getApiBase, isNative, joinApiBase } from './native'
 
 /** 行情快照轮询间隔（票面：15s，useQuery refetchInterval） */
 export const QUOTE_REFRESH_MS = 15_000
@@ -139,7 +140,9 @@ export const watchQK = {
  * watchlist 族的 DELETE 端点在此按同款约定补齐：401 跳登录、COLA 信封兼容解包。
  */
 async function apiDelete<T>(path: string): Promise<T> {
-  const url = path.startsWith('/api') ? path : `/api${path.startsWith('/') ? path : `/${path}`}`
+  const p = path.startsWith('/api') ? path : `/api${path.startsWith('/') ? path : `/${path}`}`
+  // 原生壳走绝对地址（与 client.ts 同款 getApiBase 前缀）；Web 保持同源相对路径
+  const url = isNative() ? joinApiBase(getApiBase(), p) : p
   const res = await fetch(url, {
     method: 'DELETE',
     credentials: 'same-origin',
@@ -147,7 +150,7 @@ async function apiDelete<T>(path: string): Promise<T> {
   })
   if (res.status === 401) {
     if (typeof window !== 'undefined' && !window.location.pathname.endsWith('/login')) {
-      window.location.replace(LOGIN_PATH)
+      window.location.replace(loginPath())
     }
     throw new ApiError('未登录或会话已过期', 'UNAUTHORIZED')
   }

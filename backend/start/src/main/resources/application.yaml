@@ -53,6 +53,16 @@ app:
     # TSP 单密码桥接账号（票19）：vendored 前端登录体仅 {password}，
     # 以该统一账号名走统一登录链（首用户注册自动 ADMIN，见 api-contract §2.2 偏差表）
     tsp-bridge-username: admin
+  # App 端 token 认证（M10a 票01，§11.5）：access JWT（HS256，30min）签名密钥——
+  # §9.7 密钥面，生产必须 .env 注入（openssl rand -base64 32）；缺省用固定 dev
+  # 派生串（仅本地开发）。refresh 为 opaque 256bit 随机（库存 SHA-256 hash）。
+  token:
+    jwt-secret: ${APP_TOKEN_JWT_SECRET:}
+  # App 版本协商（M10a 票02，§11.5-3）：GET /api/app/min-version 免认证下发；
+  # 缺省 0.0.0 = 不强制。X-Api-Version 服务端记录不强制（M10a 不拦截）
+  app-version:
+    min: ${APP_MIN_VERSION:0.0.0}
+    latest: ${APP_LATEST_VERSION:0.0.0}
   # 监控规则（票 M3-03）：per-user 规则数上限（§9.5 引擎单轮评估负载上界，防风暴打底）
   monitor:
     max-rules-per-user: 50

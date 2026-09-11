@@ -25,6 +25,16 @@
             <groupId>jakarta.validation</groupId>
             <artifactId>jakarta.validation-api</artifactId>
         </dependency>
+        <!--
+          Jackson 注解（Jackson3 无 3.x annotations 线，沿用 com.fasterxml 2.x 最新）：
+          对外契约 record 的 snake 契约键经 @JsonProperty 显式映射（AGENTS.md——
+          Jackson3 按 accessor 名序列化，不加注解输出 camelCase 偏离契约）。
+          版本由 spring-boot-dependencies 的 jackson-bom 收敛。
+        -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-annotations</artifactId>
+        </dependency>
     </dependencies>
 
 </project>

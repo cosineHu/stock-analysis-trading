@@ -1,18 +1,28 @@
 package com.cosine.stock.adapter.web.security;
 
+import com.cosine.stock.infrastructure.security.AccessTokenCodec;
+import com.cosine.stock.infrastructure.storage.auth.AuthTokenStore;
+import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
+
+import java.time.Clock;
 
 /**
  * Web 安全过滤链（ADR-0006：统一登录体系；TSP 兼容端点同样走本链，
  * 仅放行注册与登录）。会话由 Redis 承载（spring-session-data-redis）。
  * 未认证统一 401（api-contract：前端 401 → 全局登录跳转）。
+ *
+ * <p>M10a 票01（§11.5）增量：Bearer token 过滤链并入本链（{@link BearerTokenFilter}
+ * 置于 {@code UsernamePasswordAuthenticationFilter} 之前，与 cookie session 并存，
+ * 既有规则语义零改动）；min-version 与 token login/refresh 免认证（App 首登前置面）。
  */
 @Configuration
 @EnableWebSecurity
@@ -24,11 +34,19 @@ public class WebSecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, AccessTokenCodec accessTokenCodec,
+                                                   AuthTokenStore authTokenStore,
+                                                   UserRepository userRepository, Clock clock) throws Exception {
         http.csrf(csrf -> csrf.disable())          // 纯 JSON API + 会话认证
+            // M10a 票01：Bearer JWT 过滤链（App 端双通道；非 bean 避免 servlet 全局链双跑）
+            .addFilterBefore(new BearerTokenFilter(accessTokenCodec, authTokenStore, userRepository, clock),
+                    UsernamePasswordAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/setup",
-                            "/api/auth/status", "/health").permitAll()
+                            "/api/auth/status", "/health",
+                            "/api/auth/token/login", "/api/auth/token/refresh").permitAll()
+                    // M10a 票02：版本协商免认证（App 启动期无凭据即可协商）
+                    .requestMatchers("/api/app/min-version").permitAll()
                     // 移动端 PWA 静态壳（票 08 顺路修复）：壳/SW/图标无敏感数据，
                     // 登录页本身就需要壳；数据面仍全部经 /api/** 认证
                     .requestMatchers("/m/**").permitAll()

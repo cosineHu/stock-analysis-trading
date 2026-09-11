@@ -1,6 +1,9 @@
 // 认证端点族（AuthController，COLA SingleResponse 信封已由 client.ts 解包）。
-// spec Q2：Redis session cookie 共享——登录成功后端 Set-Cookie，移动端零新认证面。
+// spec Q2：Redis session cookie 共享——登录成功后端 Set-Cookie，Web 零新认证面。
+// 原生壳（M10a 票03）：token 认证双通道——tokenLogin 走 /api/auth/token/login，
+// 后续请求由 client.ts 自动附 Authorization: Bearer + 401 自动 refresh 重放。
 import { apiGet, apiPost } from './client'
+import { getOrCreateDeviceId, parseDeviceName, parseTokenPair, setTokens } from './native'
 
 /** AuthController#me 投影（UserVO，不含密码哈希） */
 export interface UserVO {
@@ -14,7 +17,23 @@ export const authApi = {
   /** {username,password} → COLA 形态 SingleResponse<UserVO>（200 置 session cookie） */
   login: (username: string, password: string) =>
     apiPost<UserVO>('/auth/login', { username, password }),
-  /** 会话失效：后端 invalidate session 并清 cookie */
+  /**
+   * 原生环境 token 登录（票 01 冻结契约）：{username,password,device_id,device_name?} →
+   * 200 {access_token, refresh_token, ...}；成功即落库（client.ts 后续自动附 Bearer）。
+   * device_id = localStorage 持久随机 id（无 @capacitor/device 插件）；device_name = UA 摘要。
+   */
+  tokenLogin: async (username: string, password: string): Promise<void> => {
+    const body = await apiPost<unknown>('/api/auth/token/login', {
+      username,
+      password,
+      device_id: getOrCreateDeviceId(),
+      device_name: parseDeviceName(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
+    })
+    const pair = parseTokenPair(body)
+    if (!pair) throw new Error('登录响应格式异常（缺少 access_token/refresh_token）')
+    setTokens(pair.access_token, pair.refresh_token)
+  },
+  /** 会话失效：后端 invalidate session 并清 cookie（Web）；原生侧仅清本地 token 由 MePage 处理 */
   logout: () => apiPost<null>('/auth/logout'),
   me: () => apiGet<UserVO>('/auth/me'),
 }

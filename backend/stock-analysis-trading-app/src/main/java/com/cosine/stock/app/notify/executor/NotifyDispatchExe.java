@@ -167,6 +167,11 @@ public class NotifyDispatchExe implements SystemEventRouter {
             }
             NotifyGateway gateway = gateways.get(type);
             if (gateway == null) {
+                if (type == ChannelType.ANDROID_VENDOR) {
+                    // M10a 票02：android_vendor 枚举先落（Gateway M10b 实接极光聚合），
+                    // 未实现网关期间静默跳过（不产生「无可用网关」失败记录）
+                    continue;
+                }
                 results.add(new ChannelResult(channelId, false, "无可用网关"));
                 continue;
             }

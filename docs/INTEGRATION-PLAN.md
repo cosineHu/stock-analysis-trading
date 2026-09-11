@@ -343,7 +343,7 @@ git subtree pull --prefix=external/tick-stock-panel tsp main --squash   # 每个
 | **M7 上游同步中心** | upstream 域 REST 化 + 前端页面 | 6 上游 checkpoint 可视化 |
 | **M8 增强能力包** | 事件驱动模块（§10.4）、板块热力图（§10.5）、投研角色库（§10.6）、知识库雏形（§10.9） | 财报/议息事件日历 + AI 影响分析可用 |
 | **M9 移动端 PWA 工作台** | 自研 mobile-first 前端完整交付（骨架 M2 后即可启动，页面随里程碑增量交付，见 §十一） | 手机端完整工作台体验：看盘/自选/监控提醒/AI 日报/Agent 对话/策略观察/设置 |
-| **M10 App 端（可选）** | Capacitor 封装 workbench-mobile 成原生壳（系统推送/生物识别/应用商店分发）；后端配套 token 认证 + 设备推送注册（§11.5） | App 安装包可用，锁屏系统级推送可达 |
+| **M10 App 端（可选）** | Capacitor 封装 workbench-mobile 成原生壳（系统推送/生物识别/应用商店分发）；后端配套 token 认证 + 设备推送注册（§11.5） | App 安装包可用，锁屏系统级推送可达 |  **进度：M10a 已收口（2026-09-11，token 认证 + 设备注册 + 版本协商 + Capacitor 壳骨架，docs/m10a-app-shell-deviations.md）；M10b 前置 = 公网部署 + 极光账号（推送实接/iOS/生物识别）** |
 
 每阶段收尾例行一次 Tier A/B checkpoint 更新；port-trace 随代码维护。
 

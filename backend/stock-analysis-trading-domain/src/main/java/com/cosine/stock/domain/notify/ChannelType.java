@@ -104,6 +104,23 @@ public enum ChannelType {
         public Map<String, String> validate(Map<String, String> config) {
             return normalized(config);
         }
+    },
+
+    /**
+     * Android 厂商通道聚合（M10a 票02，§11.5-2）：枚举占位——国内无 Google 服务，
+     * 走厂商通道（华为/小米/OPPO/vivo/荣耀）经聚合推送服务（极光）统一接入。
+     * 与 web_push 同形：无 per-channel config（设备 registration id 在 device_tokens
+     * 表，POST /api/devices/register 存；服务级 appkey/secret 是部署级配置，M10b 实接
+     * 时 §9.7 密钥面注入）。分发 Gateway M10b 实接——未实现前 NotifyDispatchExe
+     * 对本类型<b>静默跳过</b>（不产生「无可用网关」失败记录）。
+     */
+    ANDROID_VENDOR(
+            Set.of(),
+            Set.of()) {
+        @Override
+        public Map<String, String> validate(Map<String, String> config) {
+            return normalized(config);
+        }
     };
 
     public static final String DEFAULT_HEADER_NAME = "X-Notify-Token";

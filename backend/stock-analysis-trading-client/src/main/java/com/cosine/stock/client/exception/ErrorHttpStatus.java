@@ -46,6 +46,11 @@ public final class ErrorHttpStatus {
         // ── 凭证类 → 401（票 M2 auth）──
         register(AuthErrors.CREDENTIALS_INVALID, Status.UNAUTHORIZED);
         register(AuthErrors.ACCOUNT_LOCKED, Status.UNAUTHORIZED);
+        // ── App token 认证（M10a 票01，§11.5）：登录拒/refresh 失效 → 401，
+        //    请求形状不合法 → 400（refresh 无效不区分轮换重放/吊销，防凭据状态泄露）──
+        register(AuthTokenErrors.LOGIN_INVALID, Status.UNAUTHORIZED);
+        register(AuthTokenErrors.REFRESH_INVALID, Status.UNAUTHORIZED);
+        register(AuthTokenErrors.SCHEMA_INVALID, Status.BAD_REQUEST);
         // ── 路径定位不存在 → 404（票 M3-01 watchlist KeyError；票 M3-04 alerts 按 ts 删未命中；
         //    票 M4.5-04 挖掘 run 不存在/非当前用户——隔离谓词同 404 不泄露存在性；
         //    票 M5-03 AI 日报报告不存在——系统级产物 id 定位无行 404；

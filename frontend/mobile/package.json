@@ -7,9 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "cap:sync": "tsc -b && vite build --base=/ && cap sync android"
   },
   "dependencies": {
+    "@capacitor/core": "^8.5.1",
     "@tanstack/react-query": "^5.102.8",
     "antd-mobile": "^5.42.3",
     "echarts": "^5.6.0",
@@ -20,6 +22,8 @@
     "react-router-dom": "^7.18.3"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.5.1",
+    "@capacitor/cli": "^8.5.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^24.13.3",
     "@types/react": "^18.3.31",

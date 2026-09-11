@@ -3,16 +3,22 @@ import { useNavigate } from 'react-router-dom'
 import { Button, Form, Input, Toast } from 'antd-mobile'
 import { authApi } from '../api/auth'
 import { ApiError } from '../api/client'
+import { getApiBase, isNative, isValidApiBase, setApiBase } from '../api/native'
 
-// 登录页（票 01，无壳）：POST /api/auth/login（{username,password} COLA 形态，
+// 登录页（票 01，无壳）：Web POST /api/auth/login（{username,password} COLA 形态，
 // 成功 200 置 session cookie）→ 跳 /m/；失败展示 errMessage。
+// 原生壳分支（M10a 票03）：额外显示「API 地址」输入（localStorage 持久化，默认空 →
+// 启动引导输入），登录走 token 模式 POST /api/auth/token/login（device_id 持久随机 id、
+// device_name UA 摘要），token 由 authApi.tokenLogin 落库、client.ts 后续自动附 Bearer。
 interface LoginFormValues {
   username: string
   password: string
+  apiBase?: string
 }
 
 export default function LoginPage() {
   const navigate = useNavigate()
+  const native = isNative()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -20,7 +26,16 @@ export default function LoginPage() {
     setLoading(true)
     setError('')
     try {
-      await authApi.login(values.username.trim(), values.password)
+      if (native) {
+        const base = values.apiBase ?? ''
+        if (!isValidApiBase(base) || base.trim() === '') {
+          throw new ApiError('请填写正确的后端地址（如 http://192.168.1.10:8080）')
+        }
+        setApiBase(base) // 先落库：request() 由 getApiBase() 取绝对地址
+        await authApi.tokenLogin(values.username.trim(), values.password)
+      } else {
+        await authApi.login(values.username.trim(), values.password)
+      }
       Toast.clear()
       navigate('/', { replace: true })
     } catch (e) {
@@ -48,6 +63,24 @@ export default function LoginPage() {
           </Button>
         }
       >
+        {native && (
+          <Form.Item
+            label="后端 API 地址"
+            name="apiBase"
+            initialValue={getApiBase()}
+            rules={[
+              {
+                required: true,
+                validator: (_, v: string) =>
+                  isValidApiBase(v) && v.trim() !== ''
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('须为 http(s):// 完整地址（如 http://192.168.1.10:8080）')),
+              },
+            ]}
+          >
+            <Input placeholder="http://192.168.1.10:8080" clearable inputMode="url" />
+          </Form.Item>
+        )}
         <Form.Item
           label="用户名"
           name="username"
@@ -66,7 +99,9 @@ export default function LoginPage() {
 
       {error && <p className="mt-3 text-center text-sm text-red-400">{error}</p>}
       <p className="mt-6 text-center text-xs text-slate-600">
-        与桌面端共享后端 session cookie（spec Q2）；会话过期将自动回到本页
+        {native
+          ? '原生壳 · token 认证：登录后自动刷新，后端地址保存在本机设置'
+          : '与桌面端共享后端 session cookie（spec Q2）；会话过期将自动回到本页'}
       </p>
     </div>
   )

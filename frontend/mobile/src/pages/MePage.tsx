@@ -1,13 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { Button, List, SpinLoading, Tag, Toast } from 'antd-mobile'
+import { Button, Input, List, SpinLoading, Tag, Toast } from 'antd-mobile'
+import { useState } from 'react'
 import { authApi } from '../api/auth'
 import type { DataTableStatus, DataStatus } from '../api/data'
 import { dataApi } from '../api/data'
 import { ApiError } from '../api/client'
+import { clearTokens, getApiBase, isNative, isValidApiBase, setApiBase } from '../api/native'
 
 // 设置页（票 01，/m/me tab 内）：GET /api/auth/me 用户名/角色 + GET /api/data/status
 // 数据源状态只读 + 退出（POST /api/auth/logout → 跳 /m/login）。
+// 原生壳（M10a 票03）：额外显示「后端 API 地址」设置项（localStorage 持久化，保存即
+// 生效并重拉全部查询）；退出改为清本地 token（后端吊销端点 M10b 再接）。
 // 可编辑配置（/api/settings/*）在 /m/settings，由后续票填实。
 
 const ROLE_LABEL: Record<string, string> = {
@@ -46,10 +50,30 @@ function DataTableRows({ status }: { status: DataStatus }) {
 export default function MePage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const native = isNative()
+  const [apiBaseDraft, setApiBaseDraft] = useState(() => (native ? getApiBase() : ''))
   const meQuery = useQuery({ queryKey: ['auth', 'me'], queryFn: authApi.me })
   const statusQuery = useQuery({ queryKey: ['data', 'status'], queryFn: dataApi.status })
 
+  const onSaveApiBase = () => {
+    try {
+      setApiBase(apiBaseDraft)
+      Toast.show({ icon: 'success', content: '已保存，正在刷新数据' })
+      // 换地址后全部查询失效，按新 base 重拉
+      void queryClient.invalidateQueries()
+    } catch {
+      Toast.show({ content: 'API 地址须为 http(s):// 完整地址', position: 'top' })
+    }
+  }
+
   const onLogout = async () => {
+    if (native) {
+      clearTokens()
+      queryClient.clear()
+      Toast.clear()
+      navigate('/login', { replace: true })
+      return
+    }
     try {
       await authApi.logout()
     } catch {
@@ -85,6 +109,38 @@ export default function MePage() {
           </div>
         )}
       </section>
+
+      {native && (
+        <section>
+          <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
+            原生壳设置
+          </h2>
+          <List className="rounded-xl border border-slate-800 bg-slate-900/60">
+            <List.Item title="后端 API 地址">
+              <div className="flex w-full items-center gap-2">
+                <Input
+                  value={apiBaseDraft}
+                  onChange={setApiBaseDraft}
+                  placeholder="http://192.168.1.10:8080"
+                  inputMode="url"
+                  clearable
+                />
+                <Button
+                  size="small"
+                  color="primary"
+                  disabled={!isValidApiBase(apiBaseDraft) || apiBaseDraft.trim() === ''}
+                  onClick={onSaveApiBase}
+                >
+                  保存
+                </Button>
+              </div>
+            </List.Item>
+          </List>
+          <p className="mt-1 px-1 text-xs text-slate-600">
+            原生 App 直连后端的绝对地址，保存在本机；修改后立即生效
+          </p>
+        </section>
+      )}
 
       <section>
         <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
