@@ -2,9 +2,11 @@ package com.cosine.stock.app.ai;
 
 import com.cosine.stock.app.ai.expert.ExpertInputPack;
 import com.cosine.stock.app.factor.HotnessDataExe;
+import com.cosine.stock.app.monitor.AnomalyReasonExe;
 import com.cosine.stock.app.realtime.executor.SnapshotFetcher;
 import com.cosine.stock.app.screener.LadderOfficialExe;
 import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.market.AnomalyReason;
 import com.cosine.stock.domain.market.AuctionQuote;
 import com.cosine.stock.domain.market.HotListRow;
 import com.cosine.stock.domain.market.MarketSessions;
@@ -28,6 +30,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -43,7 +47,9 @@ import java.util.Optional;
  *       （{@link HotnessDataExe} 热榜/妖股榜 Top5）。<b>隔夜外盘本仓无数据面</b>——
  *       盘前段如实「（缺失）」，不编造；</li>
  *   <li><b>risk</b>=M3 异动当日触发（alerts 表当日窗内记录，调度面借用首个 ACTIVE
- *       ADMIN 的用户域——PipelineJobRunner 同款借用先例）；</li>
+ *       ADMIN 的用户域——PipelineJobRunner 同款借用先例）+ 异动解释层官方原因
+ *       （§10.10：逐触发标的批量 fuyao anomaly-analysis-stock，官方解读原样追加，
+ *       无原因/失败该行保持原样——零编造，见 {@link #riskTriggers}）；</li>
  *   <li><b>specialist</b>=M2 screener 当日运行快照（screener_runs 按日取，逐策略
  *       最新一条：命中数 + Top5 标的）。</li>
  * </ul>
@@ -73,13 +79,14 @@ public class LiveInputPackSource implements ReportInputPackSource {
     private final AlertRepository alerts;
     private final ScreenerRunRepository screenerRuns;
     private final UserRepository users;
+    private final AnomalyReasonExe anomalyReasons;
     private final Clock clock;
 
     public LiveInputPackSource(RealtimeProperties properties, SnapshotFetcher snapshots,
                                ParquetEnrichedRepository enriched, LadderOfficialExe ladder,
                                HotnessDataExe hotness, AlertRepository alerts,
                                ScreenerRunRepository screenerRuns, UserRepository users,
-                               Clock clock) {
+                               AnomalyReasonExe anomalyReasons, Clock clock) {
         this.properties = properties;
         this.snapshots = snapshots;
         this.enriched = enriched;
@@ -88,6 +95,7 @@ public class LiveInputPackSource implements ReportInputPackSource {
         this.alerts = alerts;
         this.screenerRuns = screenerRuns;
         this.users = users;
+        this.anomalyReasons = anomalyReasons;
         this.clock = clock;
     }
 
@@ -307,7 +315,15 @@ public class LiveInputPackSource implements ReportInputPackSource {
 
     // ---------------------------------------------------------------- 风险面 / 策略面
 
-    /** M3 异动当日触发（alerts 当日窗内；借用首个 ACTIVE ADMIN 用户域）。 */
+    /**
+     * M3 异动当日触发（alerts 当日窗内；借用首个 ACTIVE ADMIN 用户域）+ 官方异动
+     * 原因注入（§10.10 日报侧最小实现）：逐触发行解析标的 → 去重后一次批量取
+     * fuyao 官方解读（本清单 {@value #ALERT_LINE_LIMIT} 行已远低于批量 50 上限），
+     * 命中行原样追加「；异动原因：{官方解读}（{标签}）」+ 清单尾统一标注来源。
+     * 零编造：无原因（上游未披露/未就绪/无密钥/失败）的行保持原样不追加、不
+     * 降级清单本身；取数失败整段照常输出（reasonsOf 内部已降级，防御性 catch
+     * 兜底——单面异常不传染，类注释降级语义）。
+     */
     private List<String> riskTriggers(LocalDate tradeDate) {
         try {
             long adminId = firstAdminId();
@@ -318,14 +334,67 @@ public class LiveInputPackSource implements ReportInputPackSource {
             List<AlertRepository.AlertRow> rows =
                     alerts.list(adminId, cutoff, ALERT_LINE_LIMIT, null, null);
             List<String> lines = new ArrayList<>();
+            List<String> lineSymbols = new ArrayList<>();
+            Set<String> distinct = new LinkedHashSet<>();
             for (AlertRepository.AlertRow row : rows) {
                 lines.add(ALERT_TIME.format(Instant.ofEpochMilli(row.ts()).atZone(MarketSessions.CN_TZ))
                         + " [" + safe(row.type()) + "] 规则 " + safe(row.ruleId()));
+                String symbol = symbolOf(row);
+                lineSymbols.add(symbol);
+                if (!symbol.isEmpty()) {
+                    distinct.add(symbol);
+                }
             }
+            appendAnomalyReasons(lines, lineSymbols, distinct);
             return lines;
         } catch (RuntimeException e) {
             log.info("report input pack: day triggers unavailable: {}", e.getMessage());
             return List.of();
+        }
+    }
+
+    /** 官方异动原因追加（尽力而为）：命中行追加解读+标签，尾行统一标注来源。 */
+    private void appendAnomalyReasons(List<String> lines, List<String> lineSymbols,
+                                      Set<String> distinctSymbols) {
+        try {
+            if (distinctSymbols.isEmpty()) {
+                return;
+            }
+            Map<String, AnomalyReason> reasons = anomalyReasons.reasonsOf(List.copyOf(distinctSymbols));
+            if (reasons.isEmpty()) {
+                return;
+            }
+            boolean anyHit = false;
+            for (int i = 0; i < lines.size(); i++) {
+                AnomalyReason reason = reasons.get(lineSymbols.get(i));
+                if (reason == null || reason.analysisContent() == null
+                        || reason.analysisContent().isBlank()) {
+                    continue;   // 无官方解读的行不追加（零编造）
+                }
+                lines.set(i, lines.get(i) + "；异动原因：" + reason.analysisContent()
+                        + (reason.tagName() == null || reason.tagName().isBlank()
+                                ? "" : "（" + reason.tagName() + "）"));
+                anyHit = true;
+            }
+            if (anyHit) {
+                lines.add("（异动原因来源：同花顺异动分析，官方解读原样）");
+            }
+        } catch (RuntimeException e) {
+            log.info("report input pack: anomaly reasons unavailable: {}", e.getMessage());
+        }
+    }
+
+    /** 告警 payload JSON 中的 symbol 键（脏写/异形 → 空串不参与异动原因查询）。 */
+    private String symbolOf(AlertRepository.AlertRow row) {
+        String payload = row.payloadJson();
+        if (payload == null || payload.isBlank()) {
+            return "";
+        }
+        try {
+            JsonNode symbol = JSON.readTree(payload).get("symbol");
+            return symbol == null || symbol.isNull() ? "" : symbol.asText("").trim();
+        } catch (Exception e) {
+            return "";
         }
     }
 
