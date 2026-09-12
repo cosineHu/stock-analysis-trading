@@ -30,11 +30,14 @@ public class SystemTspController {
     private final RealtimeProperties properties;
     private final IntradayQuotePoller poller;
     private final Environment env;
+    private final com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes;
 
-    public SystemTspController(RealtimeProperties properties, IntradayQuotePoller poller, Environment env) {
+    public SystemTspController(RealtimeProperties properties, IntradayQuotePoller poller, Environment env,
+                               com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes) {
         this.properties = properties;
         this.poller = poller;
         this.env = env;
+        this.indexQuotes = indexQuotes;
     }
 
     /** GET /health（api-contract §2.2）：FastAPI 形状的存活探针。 */
@@ -244,9 +247,11 @@ public class SystemTspController {
         return Map.of("ok", true);
     }
 
-    /** POST /api/data/refresh-cache：盘后缓存面（enriched 直读 parquet 无服务端缓存）→ 幂等 ok。 */
+    /** POST /api/data/refresh-cache（上游语义：重建服务端内存缓存，不同步数据）：
+     *  本仓真实缓存 = 指数行情 TTL memo（强失效重建）；enriched 直读 parquet 无缓存。 */
     @org.springframework.web.bind.annotation.PostMapping("/api/data/refresh-cache")
     public Map<String, Object> refreshCache() {
+        indexQuotes.invalidate();
         return Map.of("ok", true);
     }
 

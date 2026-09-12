@@ -115,10 +115,17 @@ public class AdjustmentSyncExe {
         List<String> thscodes = InstrumentTable.of(symbols).thscodes().stream().toList();
         int thresholdBps = resolveThresholdBps(userId);
 
-        // 拉双源 + 归一
+        // 拉双源 + 归一（fuyao 主基准；TickFlow 校验源——档位无该能力时降级单源，
+        // 契约：none 档无 adj_factor 限流规则属部署常态而非故障）
         List<AdjustmentEvent> fuyaoEvents = fetchFuyaoEvents(userId, thscodes, preferUserKeys);
-        List<AdjustmentEvent> tickflowEvents = new TickFlowAdjFactorNormalizer()
-                .normalize(tickFlowClient.adjFactorsBatch(resolveTickFlowKey(userId, preferUserKeys), thscodes, null, null));
+        List<AdjustmentEvent> tickflowEvents;
+        try {
+            tickflowEvents = new TickFlowAdjFactorNormalizer()
+                    .normalize(tickFlowClient.adjFactorsBatch(resolveTickFlowKey(userId, preferUserKeys), thscodes, null, null));
+        } catch (RuntimeException e) {
+            log.warn("TickFlow 复权因子不可用（档位/网络），降级 fuyao 单源: {}", e.getMessage());
+            tickflowEvents = List.of();
+        }
 
         // fuyao 主基准因子推导：本地日K回看除权前收盘（缺价事件因子留 null）
         List<AdjustmentEvent> fuyaoWithFactors = deriveFuyaoFactors(fuyaoEvents);
@@ -168,10 +175,13 @@ public class AdjustmentSyncExe {
     }
 
     private List<AdjustmentEvent> fetchFuyaoEvents(long userId, List<String> thscodes, boolean preferUserKeys) {
-        String apiKey = preferUserKeys
-                ? userSecrets.plainValue(userId, FUYAO_PROVIDER)
-                        .orElseGet(() -> systemKeys.plainValue(FUYAO_PROVIDER).orElse(null))
-                : systemKeys.plainValue(FUYAO_PROVIDER).orElse(null);
+        // env 直读优先（FUYAO_API_KEY，与 DailyKlineSyncExe 同链）→ 用户密钥 → 系统池
+        String poolKey = systemKeys.plainValue(FUYAO_PROVIDER).orElse(null);
+        String userKey = preferUserKeys
+                ? userSecrets.plainValue(userId, FUYAO_PROVIDER).orElse(poolKey)
+                : poolKey;
+        String apiKey = com.cosine.stock.app.data.executor.GlobalKeyResolution.envThenPool(
+                System.getenv(FUYAO_ENV_KEY), () -> java.util.Optional.ofNullable(userKey));
         if (apiKey == null || apiKey.isBlank()) {
             throw new BizException("ADJ-003", "未配置 fuyao API Key（user_secrets/FUYAO_API_KEY/系统密钥池）");
         }

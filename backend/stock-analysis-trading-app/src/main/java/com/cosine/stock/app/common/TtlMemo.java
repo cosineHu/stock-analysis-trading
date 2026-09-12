@@ -91,6 +91,11 @@ public final class TtlMemo {
                             : new Slot<>(loader.apply(k), now)).value();
         }
 
+        /** 全清失效（refresh-cache 类管理面按钮；下次 get 全部重建）。 */
+        public void clear() {
+            slots.clear();
+        }
+
         private void evictIfNeeded(long now) {
             if (slots.size() < maxKeys) {
                 return;

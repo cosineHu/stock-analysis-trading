@@ -58,6 +58,11 @@ public class IndexQuoteQryExe {
         return memoBySymbolKey.get(key, k -> build(symbols));
     }
 
+    /** 强失效缓存（POST /api/data/refresh-cache 消费；下次 get 全量重建）。 */
+    public void invalidate() {
+        memoBySymbolKey.clear();
+    }
+
     private List<Map<String, Object>> build(List<String> symbols) {
         List<Map<String, Object>> out = new ArrayList<>(symbols.size());
         for (String symbol : symbols) {

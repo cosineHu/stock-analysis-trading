@@ -1,5 +1,8 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.pipeline.PipelineJobRunner;
+import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -7,56 +10,149 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
- * 管道任务端点族空形占位（M4 收口小修）：TSP 前端 Layout 数据同步指示器
- * 周期轮询 {@code GET /api/pipeline/jobs}（active_id 驱动「同步中」徽标），
- * 本仓管道调度器（PipelineScheduler）无用户可见任务注册表面——按「未启用态
- * 空形占位」惯例（spec Further Notes：后端空形，前端零改动无 toast 噪音）
- * 返回空任务态：恒无活动任务、任务列表恒空。
+ * 管道任务端点族（parity 清扫收口：原 501 空形桩 → 真 pipeline_jobs 任务面）。
  *
- * <p>{@code /run}/{@code /jobs/{id}}/{@code /jobs/{id}/cancel} 为任务操作面，
- * 返回 501 {detail}（MiningTspController 未启用态同款）；{@code /jobs} 空形
- * 消费 Layout 轮询、{@code /jobs?limit} 的 limit 参数接受但无行为差异。
+ * <p>对照上游：看板「获取数据」POST /run（异步任务，返回 {job_id, reused}）→
+ * 前端 1s 轮询 GET /jobs/{id}（PipelineJob 形状）→ succeeded 后重拉看板；
+ * Layout 数据同步指示器轮询 GET /jobs（active_id 驱动「同步中」徽标）。
+ * 后端执行体 = PipelineJobRunner（claim 幂等 + pipeline_jobs 落库 + 系统管理员
+ * 桥接），虚拟线程异步执行；进度粒度 = 任务级（RUNNING 中 progress 50、终态 100，
+ * 无分阶段日志——log 恒空数组诚实）。
  */
 @RestController
 @RequestMapping("/api/pipeline")
 public class PipelineTspController {
 
-    private static final String NOT_ENABLED_DETAIL =
-            "同步任务面板未启用（本仓管道调度无用户可见任务面），当前恒无活动任务";
+    /** 看板「获取数据」对应的管道（盘后：日K 回填→复权→enriched→市场指标）。 */
+    static final String DASHBOARD_JOB = "post-market";
 
-    /** 任务列表空形：{active_id: null, jobs: []}（Layout 轮询消费形状；Map.of 拒 null 值）。 */
+    private static final ZoneId CN = ZoneId.of("Asia/Shanghai");
+
+    private final PipelineJobRunner runner;
+    private final PipelineJobStore jobStore;
+    private final Clock clock;
+
+    public PipelineTspController(PipelineJobRunner runner, PipelineJobStore jobStore, Clock clock) {
+        this.runner = runner;
+        this.jobStore = jobStore;
+        this.clock = clock;
+    }
+
+    /** POST /run：异步启动盘后管道；当日已 RUNNING/SUCCEEDED → reused=true 幂等。 */
+    @PostMapping("/run")
+    public Map<String, Object> run() {
+        LocalDate today = LocalDate.now(clock.withZone(CN));
+        Optional<PipelineJobStore.PipelineJob> existing = jobStore.find(DASHBOARD_JOB, today);
+        if (existing.isPresent()
+                && PipelineJobStore.STATUS_RUNNING.equals(existing.get().status())) {
+            return Map.of("job_id", String.valueOf(existing.get().id()), "reused", true);
+        }
+        if (existing.isPresent()
+                && PipelineJobStore.STATUS_SUCCEEDED.equals(existing.get().status())) {
+            return Map.of("job_id", String.valueOf(existing.get().id()), "reused", true);
+        }
+        Thread.ofVirtual().name("pipeline-manual-" + today).start(() -> runner.run(DASHBOARD_JOB, true));
+        // claim 在异步线程内完成：短暂等待拿到落库行 id（拿不到退化为 job 名寻址）
+        String jobId = existing.map(j -> String.valueOf(j.id())).orElse(null);
+        for (int i = 0; i < 25 && jobId == null; i++) {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            jobId = jobStore.find(DASHBOARD_JOB, today)
+                    .map(j -> String.valueOf(j.id())).orElse(null);
+        }
+        return Map.of("job_id", jobId != null ? jobId : DASHBOARD_JOB, "reused", false);
+    }
+
+    /** GET /jobs：{active_id, jobs[]}（Layout 轮询 + 看板恢复进行中任务）。 */
     @GetMapping("/jobs")
     public Map<String, Object> jobs(@RequestParam(required = false) Integer limit) {
+        List<PipelineJobStore.PipelineJob> recent = jobStore.recent(limit == null ? 20 : limit);
+        String activeId = null;
+        List<Map<String, Object>> jobs = new ArrayList<>();
+        for (PipelineJobStore.PipelineJob j : recent) {
+            if (activeId == null && PipelineJobStore.STATUS_RUNNING.equals(j.status())) {
+                activeId = String.valueOf(j.id());
+            }
+            jobs.add(summary(j));
+        }
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("active_id", null);
-        body.put("jobs", List.of());
+        body.put("active_id", activeId);
+        body.put("jobs", jobs);
         return body;
     }
 
-    /** 任务操作面（M4.5 评估后接入）：501 {detail} 未启用态。 */
-    @PostMapping("/run")
-    public org.springframework.http.ResponseEntity<Map<String, Object>> run() {
-        return notEnabled();
-    }
-
+    /** GET /jobs/{id}：数字=行 id；任务名=当日行。PipelineJob 形状（前端 1s 轮询消费）。 */
     @GetMapping("/jobs/{id}")
-    public org.springframework.http.ResponseEntity<Map<String, Object>> job(@PathVariable String id) {
-        return notEnabled();
+    public Map<String, Object> job(@PathVariable String id) {
+        PipelineJobStore.PipelineJob j = resolve(id);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", String.valueOf(j.id()));
+        body.put("status", j.status().toLowerCase());
+        body.put("stage", j.jobName());
+        boolean terminal = PipelineJobStore.STATUS_SUCCEEDED.equals(j.status())
+                || PipelineJobStore.STATUS_FAILED.equals(j.status());
+        body.put("progress", terminal ? 100 : 50);
+        body.put("stage_pct", terminal ? 100 : 50);
+        body.put("log", List.of());
+        body.put("started_at", j.startedAt());
+        body.put("finished_at", j.finishedAt());
+        body.put("duration_s", j.durationMs() == null ? null : j.durationMs() / 1000);
+        body.put("result", null);
+        body.put("error", j.errorSummary());
+        return body;
     }
 
+    /** POST /jobs/{id}/cancel：协作式取消未实现（任务将在完成/失败后自行终态）——语义 400。 */
     @PostMapping("/jobs/{id}/cancel")
-    public org.springframework.http.ResponseEntity<Map<String, Object>> cancel(@PathVariable String id) {
-        return notEnabled();
+    public Map<String, Object> cancel(@PathVariable String id) {
+        PipelineJobStore.PipelineJob j = resolve(id);
+        if (!PipelineJobStore.STATUS_RUNNING.equals(j.status())) {
+            return Map.of("cancelled", j.jobName());
+        }
+        throw new BizException("PIPE-CANCEL-001", "同步任务不支持中途取消（将在完成或失败后自行结束）");
     }
 
-    private static org.springframework.http.ResponseEntity<Map<String, Object>> notEnabled() {
-        return org.springframework.http.ResponseEntity.status(
-                org.springframework.http.HttpStatus.NOT_IMPLEMENTED)
-                .body(Map.of("detail", NOT_ENABLED_DETAIL, "message", NOT_ENABLED_DETAIL));
+    private PipelineJobStore.PipelineJob resolve(String id) {
+        if (id == null || id.isBlank()) {
+            throw new BizException("PIPE-ID-001", "job id is required");
+        }
+        if (id.chars().allMatch(Character::isDigit)) {
+            return jobStore.recent(50).stream()
+                    .filter(j -> String.valueOf(j.id()).equals(id))
+                    .findFirst()
+                    .orElseThrow(() -> new BizException("PIPE-ID-002", "任务不存在: " + id));
+        }
+        // 任务名寻址（/run 降级形态）：取该任务当日/最近一行
+        return jobStore.recent(50).stream()
+                .filter(j -> id.equals(j.jobName()))
+                .findFirst()
+                .orElseThrow(() -> new BizException("PIPE-ID-002", "任务不存在: " + id));
+    }
+
+    private Map<String, Object> summary(PipelineJobStore.PipelineJob j) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", String.valueOf(j.id()));
+        m.put("job_name", j.jobName());
+        m.put("trade_date", j.tradeDate() == null ? null : j.tradeDate().toString());
+        m.put("status", j.status().toLowerCase());
+        m.put("started_at", j.startedAt());
+        m.put("finished_at", j.finishedAt());
+        m.put("duration_s", j.durationMs() == null ? null : j.durationMs() / 1000);
+        m.put("error", j.errorSummary());
+        return m;
     }
 }

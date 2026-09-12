@@ -39,12 +39,14 @@ public class PostMarketPipeline implements MarketPipeline {
     private final DataQualityCheckExe qualityCheck;
     private final SystemEventBridge systemEventBridge;
     private final RealtimeProperties properties;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instrumentsRepository;
 
     public PostMarketPipeline(DailyKlineSyncExe dailyKlineSync, AdjustmentSyncExe adjustmentSync,
                               EnrichedUpdateExe enrichedUpdate, MarketIndicatorsExe marketIndicators,
                               UserContextResolver userContextResolver, DataQualityCheckExe qualityCheck,
                               SystemEventBridge systemEventBridge,
-                              RealtimeProperties properties) {
+                              RealtimeProperties properties,
+            com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instrumentsRepository) {
         this.dailyKlineSync = dailyKlineSync;
         this.adjustmentSync = adjustmentSync;
         this.enrichedUpdate = enrichedUpdate;
@@ -53,6 +55,7 @@ public class PostMarketPipeline implements MarketPipeline {
         this.qualityCheck = qualityCheck;
         this.systemEventBridge = systemEventBridge;
         this.properties = properties;
+        this.instrumentsRepository = instrumentsRepository;
     }
 
     @Override
@@ -60,9 +63,26 @@ public class PostMarketPipeline implements MarketPipeline {
         return NAME;
     }
 
+    /** 盘后标的宇宙：instruments 全表 → 回退轮询集合。 */
+    private List<String> universe() {
+        var all = instrumentsRepository.all();
+        if (!all.isEmpty()) {
+            List<String> symbols = new java.util.ArrayList<>(all.keySet());
+            java.util.Collections.sort(symbols);
+            log.info("post-market universe: {} symbols from instruments", symbols.size());
+            return symbols;
+        }
+        List<String> fallback = properties.getPoll().getSymbols();
+        log.warn("instruments 目录为空，回退轮询集合（{} 只）——看板广度将不完整", fallback.size());
+        return fallback;
+    }
+
     @Override
     public void execute() throws Exception {
-        List<String> symbols = properties.getPoll().getSymbols();
+        // 标的宇宙 = 全市场 instruments 目录（上游 universe 语义；轮询小集合只服务
+        // 实时监控，盘后管道增量应覆盖全市场，否则 enriched 分区残缺、看板广度失真）。
+        // 目录面缺失（冷启动）时回退轮询集合，保持「没数据也能跑」。
+        List<String> symbols = universe();
 
         int klineRows = step("kline-sync", () -> dailyKlineSync.sync(symbols, KLINE_BACKFILL_DAYS));
         log.info("post-market kline sync: {} rows for {} symbols", klineRows, symbols.size());
