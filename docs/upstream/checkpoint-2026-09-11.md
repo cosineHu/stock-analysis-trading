@@ -23,3 +23,14 @@
 ## 遗留工单
 
 见 `.scratch/upstream-checkpoint-2026-09-11/issues/`（01 TSP subtree pull 评估 + P0 指标口径回移植对拍；02 FuyaoClient 契约核对）。
+
+## 增量复查 2026-09-12（次日例行，非新 checkpoint）
+
+两票已于 2026-09-11 收口（01→e4fcf8f31、02→ec1860caa），本轮对 fetch 后的最新上游头复查漂移并处置：
+
+| 上游 | 基线→新头 | 漂移 | 处置 |
+|---|---|---|---|
+| tick-stock-panel | a90c12b3a→54ef03ac7 | 2 commits（mining 环境补算弹窗 + settings full_minute 字段），traced 指标面零变更 | **subtree pull 执行**（3 文件不触 custom/ 插槽；vendor tsc 绿）；弹窗对本仓惰性（require_regime:false 固定 + /api/regime/recompute 未镜像——如启用 T-1 fail-closed 校验需补该端点，记候选）；full_minute 字段 Java SystemTspController 已镜像 |
+| financial-api | 44b7aa34→402574a62 | 快照 2026.09.11.1：消费面三端点（fund profile/nav/snapshot）零变更；ETF 历史日线标注固定前复权；新增 fund 回测×2/指标×2/QDII×2 与衍生品域 17 能力 | **零回移植**，仅记录；Fuyao*/Fund 回归绿（FundQryExe 9 + FuyaoFund WireMock 8 + 全家族）；fund_type 消歧正道（meta tickers/search asset_type）枚举扩 futures/options 不影响既有用法 |
+
+lock/trace 双前滚：tsp 67 条→54ef03ac7、financial 7 条→402574a62（docs@2026-09-11.1）。

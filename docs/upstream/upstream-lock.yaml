@@ -16,7 +16,7 @@ sidecars:                        # 运行时容器（本地构建/镜像）
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
     repo: https://github.com/shy3130/tick-stock-panel
-    pinned_commit: a90c12b3a  # subtree squash 基线（2026-09-11 pull；09-09 那轮 9a4bdcd07 未记账，本次一并收口）
+    pinned_commit: 54ef03ac7  # subtree squash 基线（2026-09-12 pull：mining 环境补算弹窗〔本仓惰性——require_regime:false 固定+/regime/recompute 未镜像〕+ settings 能力矩阵 full_minute 字段〔Java SystemTspController 已镜像〕；traced 指标面零变更）
     verify: [vendor 前端 tsc（CI PR 探测）]
     cadence: 每 checkpoint
   agentscope-java:
@@ -34,7 +34,7 @@ frameworks:                      # 构建期依赖
     cadence: 跟随使用者分支
   financial-api:                 # Tier C 文档契约快照（docs 唯一源）
     repo: https://github.com/HiThink-Tech/Financial-API
-    version: docs@2026-09-08
-    pinned_commit: 44b7aa34dd504675f3ddaa15b3d478ea16f97884  # docs/api 契约快照基线（FuyaoClient port-trace 指向此）
-    note: Java 按契约手写 REST 客户端; 官方 MCP 直挂; 10 个契约文件为唯一源; 2026-09-11 前滚——4cb4515a8 fund 域去 fund_type 参数不涉本仓消费面（零 /api/fund/* 端点）
+    version: docs@2026-09-11.1
+    pinned_commit: 402574a6221d5e255dba47166df8e5abb7149938  # docs/api 契约快照基线（FuyaoClient port-trace 指向此）
+    note: Java 按契约手写 REST 客户端; 官方 MCP 直挂; 10 个契约文件为唯一源; 2026-09-12 前滚——快照 2026.09.11.1（消费面三端点 profile/nav/snapshot 零变更；新增 fund 回测×2+指标×2+QDII×2 与衍生品域 17 能力均未消费，仅记录；ETF 历史日线标注固定前复权口径——后续接入时注意）
     cadence: 每 checkpoint
