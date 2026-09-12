@@ -197,4 +197,30 @@ public class StrategyTspController {
     /** POST/PATCH /api/strategies/config 请求体（§2.6）。 */
     public record ConfigCmd(String strategy_id, Map<String, Object> overrides) {
     }
+
+    /** 策略代码构建面（上游 Python 运行时 DSL→策略代码），本部署未接入——点击时如实 400。 */
+    private Map<String, Object> buildUnavailable() {
+        throw new com.alibaba.cola.exception.BizException("STRATEGY-BUILD-001",
+                "策略代码构建面未接入本部署（依赖上游 Python 运行时）");
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/strategies/code/validate")
+    public Map<String, Object> validateCode() {
+        return buildUnavailable();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/strategies/code/save")
+    public Map<String, Object> saveCode() {
+        return buildUnavailable();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/strategies/ai/save")
+    public Map<String, Object> aiSave() {
+        return buildUnavailable();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/strategies/composite/save")
+    public Map<String, Object> compositeSave() {
+        return buildUnavailable();
+    }
 }

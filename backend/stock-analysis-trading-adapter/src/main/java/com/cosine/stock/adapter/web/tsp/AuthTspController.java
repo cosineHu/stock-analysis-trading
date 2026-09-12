@@ -37,7 +37,7 @@ import java.util.Map;
  *   <li>login {password} 单密码形态由 workbench AuthController 同一映射分流承接；</li>
  *   <li>logout 复用 workbench POST /api/auth/logout（响应为 COLA 信封，
  *       前端不消费响应体，会话语义一致）；</li>
- *   <li>change-password 未实现（M1 点亮非必需，偏差已记录）。</li>
+ *   <li>change-password 已实现（parity 清扫：BCrypt 验旧换新 + 清锁定计数）。</li>
  * </ul>
  */
 @RestController
@@ -49,17 +49,23 @@ public class AuthTspController {
     private final LoginQryExe loginQryExe;
     private final SessionAuthenticator sessionAuthenticator;
     private final String bridgeUsername;
+    private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public AuthTspController(UserRepository userRepository,
                              UserRegisterCmdExe registerCmdExe,
                              LoginQryExe loginQryExe,
                              SessionAuthenticator sessionAuthenticator,
-                             @Value("${app.auth.tsp-bridge-username:admin}") String bridgeUsername) {
+                             @Value("${app.auth.tsp-bridge-username:admin}") String bridgeUsername,
+                             org.springframework.security.crypto.password.PasswordEncoder passwordEncoder,
+                             org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.userRepository = userRepository;
         this.registerCmdExe = registerCmdExe;
         this.loginQryExe = loginQryExe;
         this.sessionAuthenticator = sessionAuthenticator;
         this.bridgeUsername = bridgeUsername;
+        this.passwordEncoder = passwordEncoder;
+        this.jdbc = jdbc;
     }
 
     @GetMapping("/status")
@@ -89,6 +95,33 @@ public class AuthTspController {
         registerCmdExe.execute(new RegisterCmd(bridgeUsername, password, "TSP Viewer", ""));
         UserVO user = loginQryExe.execute(new LoginCmd(bridgeUsername, password), clientIp(request));
         sessionAuthenticator.establish(user, request, response);
+        return Map.of("ok", true);
+    }
+
+    /** POST /api/auth/change-password：验旧密码 → BCrypt 换新 + 清锁定计数（parity 清扫）。 */
+    @org.springframework.web.bind.annotation.PostMapping("/change-password")
+    public Map<String, Object> changePassword(@RequestBody Map<String, Object> body) {
+        org.springframework.security.core.Authentication authentication =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
+            throw new BizException("AUTH-TSP-003", "未登录");
+        }
+        String username = authentication.getName();
+        String oldPassword = body == null || body.get("old_password") == null
+                ? "" : String.valueOf(body.get("old_password"));
+        String newPassword = body == null || body.get("new_password") == null
+                ? "" : String.valueOf(body.get("new_password"));
+        if (newPassword.isBlank()) {
+            throw new BizException("AUTH-TSP-004", "new_password is required");
+        }
+        var entity = userRepository.findByUsername(username)
+                .orElseThrow(() -> new BizException("AUTH-TSP-005", "用户不存在"));
+        if (!passwordEncoder.matches(oldPassword, entity.getPasswordHash())) {
+            throw new BizException("AUTH-TSP-006", "原密码不正确");
+        }
+        jdbc.update("UPDATE users SET password_hash = ?, failed_attempts = 0, locked_until = NULL "
+                + "WHERE username = ?", passwordEncoder.encode(newPassword), username);
         return Map.of("ok", true);
     }
 

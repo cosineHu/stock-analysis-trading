@@ -173,6 +173,49 @@ public class ExtDataTspController {
         return body;
     }
 
+    /** GET /api/ext-data/schema-all：全配置的字段 schema（分析页配置构建器消费）。 */
+    @GetMapping("/schema-all")
+    public Map<String, Object> schemaAll() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (ExtDataStore.ExtConfigData c : store.list()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", c.id());
+            item.put("label", c.label());
+            item.put("mode", c.mode());
+            item.put("fields", c.raw().path("fields"));
+            item.put("latest_sync_date", store.latestSyncDate(c.id()));
+            items.add(item);
+        }
+        return Map.of("items", items);
+    }
+
+    /** POST /api/ext-data/detect-url：拉取 URL 可达性探测（真发请求，30s 超时）。 */
+    @PostMapping("/detect-url")
+    public Map<String, Object> detectUrl(@org.springframework.web.bind.annotation.RequestBody
+                                                 Map<String, Object> body) {
+        String url = body == null ? "" : String.valueOf(body.getOrDefault("url", ""));
+        if (url.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "url is required");
+        }
+        try {
+            var resp = java.net.http.HttpClient.newHttpClient().send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
+                            .timeout(java.time.Duration.ofSeconds(30))
+                            .header("Accept", "application/json")
+                            .GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", resp.statusCode() == 200);
+            out.put("status", resp.statusCode());
+            String bodyText = resp.body();
+            out.put("preview", bodyText.substring(0, Math.min(200, bodyText.length())));
+            return out;
+        } catch (Exception e) {
+            return Map.of("ok", false, "status", 0, "preview",
+                    String.valueOf(e.getMessage()));
+        }
+    }
+
     private ExtDataStore.ExtConfigData require(String configId) {
         if (configId == null || !ExtDataStore.VALID_ID.matcher(configId).matches()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "非法 config_id");

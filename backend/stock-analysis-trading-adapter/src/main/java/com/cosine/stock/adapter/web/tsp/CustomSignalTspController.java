@@ -1,0 +1,135 @@
+package com.cosine.stock.adapter.web.tsp;
+
+import com.alibaba.cola.exception.BizException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * 自定义信号（策略页 CustomSignalDialog 数据面，parity 清扫）。
+ * 存储：{dataDir}/user_data/custom_signals/{id}.json（上游同目录布局；每信号一文件，
+ * 契约体透传存取——形状演进由前端自治）。options 为 enriched 列静态枚举；
+ * AI 生成依赖上游 DSL 提示词面，本部署未接入（点击时如实 400）。
+ */
+@RestController
+@RequestMapping("/api/custom-signals")
+public class CustomSignalTspController {
+
+    private static final Pattern VALID_ID = Pattern.compile("^[a-zA-Z0-9_-]+$");
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private final Path dir;
+
+    public CustomSignalTspController(@Value("${app.data.dir}") String dataDir) {
+        this.dir = Paths.get(dataDir, "user_data", "custom_signals");
+    }
+
+    @GetMapping
+    public Map<String, Object> list() {
+        List<Map<String, Object>> signals = new ArrayList<>();
+        if (Files.isDirectory(dir)) {
+            try (var stream = Files.list(dir)) {
+                for (Path f : stream.filter(p -> p.getFileName().toString().endsWith(".json")).toList()) {
+                    try {
+                        signals.add(JSON.readValue(f.toFile(), Map.class));
+                    } catch (IOException ignored) {
+                        // 单文件损坏跳过，不阻断列表
+                    }
+                }
+            } catch (IOException ignored) {
+                // 目录缺失 = 空列表
+            }
+        }
+        signals.sort(Comparator.comparing(
+                (Map<String, Object> m) -> String.valueOf(m.getOrDefault("created_at", ""))).reversed());
+        return Map.of("signals", signals);
+    }
+
+    /** GET /options：enriched 列静态枚举（数值列 + 操作符 + 触发种类）。 */
+    @GetMapping("/options")
+    public Map<String, Object> options() {
+        List<Map<String, Object>> fields = new ArrayList<>();
+        for (String[] f : new String[][]{
+                {"close", "收盘价"}, {"change_pct", "涨跌幅"}, {"volume", "成交量"},
+                {"amount", "成交额"}, {"turnover_rate", "换手率"},
+                {"consecutive_limit_ups", "连板天数"}}) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("key", f[0]);
+            m.put("label", f[1]);
+            fields.add(m);
+        }
+        List<Map<String, Object>> kinds = new ArrayList<>();
+        for (String[] k : new String[][]{{"price", "价格触发"}, {"volume", "量能触发"},
+                {"indicator", "指标触发"}}) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("key", k[0]);
+            m.put("label", k[1]);
+            kinds.add(m);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("fields", fields);
+        body.put("operators", List.of(">", "<", ">=", "<=", "==", "cross_up", "cross_down"));
+        body.put("kinds", kinds);
+        body.put("maxDays", 60);
+        return body;
+    }
+
+    /** POST：保存（id 必填；契约体透传）。 */
+    @PostMapping
+    public Map<String, Object> save(@RequestBody Map<String, Object> signal) {
+        String id = String.valueOf(signal.getOrDefault("id", ""));
+        if (!VALID_ID.matcher(id).matches()) {
+            throw new BizException("SIGNAL-ID-001", "非法信号 id");
+        }
+        write(id, signal);
+        return Map.of("ok", true, "signal", signal);
+    }
+
+    @DeleteMapping("/{id}")
+    public Map<String, Object> delete(@PathVariable String id) {
+        if (!VALID_ID.matcher(id).matches()) {
+            throw new BizException("SIGNAL-ID-001", "非法信号 id");
+        }
+        try {
+            Files.deleteIfExists(dir.resolve(id + ".json"));
+        } catch (IOException e) {
+            throw new BizException("SIGNAL-DEL-001", "删除失败: " + e.getMessage());
+        }
+        return Map.of("ok", true);
+    }
+
+    /** POST /ai/generate：依赖上游信号 DSL 提示词面，本部署未接入（点击时如实 400）。 */
+    @PostMapping("/ai/generate")
+    public Map<String, Object> aiGenerate() {
+        throw new BizException("SIGNAL-AI-001", "AI 信号生成本部署未接入");
+    }
+
+    private void write(String id, Map<String, Object> signal) {
+        try {
+            Files.createDirectories(dir);
+            Path tmp = dir.resolve(id + ".json." + System.nanoTime() + ".tmp");
+            Files.writeString(tmp, JSON.writeValueAsString(signal));
+            Files.move(tmp, dir.resolve(id + ".json"),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            throw new BizException("SIGNAL-SAVE-001", "保存失败: " + e.getMessage());
+        }
+    }
+}

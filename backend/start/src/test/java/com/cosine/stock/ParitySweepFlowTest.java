@@ -1,0 +1,166 @@
+package com.cosine.stock;
+
+import com.cosine.stock.testsupport.Api;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * parity 清扫全面断言：此前 404 的 GET 挂载面端点全部转为诚实响应（非 404、
+ * 形状齐全）；点击类 POST 转为语义化拒绝/幂等 ok（不再裸 404）。
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Testcontainers
+class ParitySweepFlowTest {
+
+    static final Path dataDir = createTempDir();
+
+    static Path createTempDir() {
+        try {
+            return Files.createTempDirectory("parity-s1");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry registry) {
+        registry.add("app.data.dir", () -> dataDir.toAbsolutePath().toString());
+        registry.add("app.pipeline.enabled", () -> "false");
+    }
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("pgvector/pgvector:pg18-trixie")
+            .withUrlParam("stringtype", "unspecified");
+
+    @Container
+    @ServiceConnection(name = "redis")
+    static GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+
+    @LocalServerPort
+    int port;
+
+    HttpClient client;
+
+    @BeforeAll
+    void login() throws Exception {
+        client = Api.loginClient(port, "aparity");
+    }
+
+    /** 挂载期 GET：零 404 且顶层形状键在位。 */
+    @Test
+    void allMountedGetsAreHonest() throws Exception {
+        List<String[]> cases = List.of(
+                new String[]{"/api/financials/status", "available"},
+                new String[]{"/api/financials/reports", "reports"},
+                new String[]{"/api/market-recap/reports", "reports"},
+                new String[]{"/api/stock-analysis/reports", "reports"},
+                new String[]{"/api/regime/coverage", "rows"},
+                new String[]{"/api/custom-signals", "signals"},
+                new String[]{"/api/custom-signals/options", "fields"},
+                new String[]{"/api/settings/capability-matrix", "capabilities"},
+                new String[]{"/api/settings/ai", "ai_provider"},
+                new String[]{"/api/settings/endpoints", "endpoints"},
+                new String[]{"/api/ext-data/schema-all", "items"},
+                new String[]{"/api/ext-data", "items"},
+                new String[]{"/api/analysis-menus", "items"},
+                new String[]{"/api/settings/data-sources", "builtin"});
+        for (String[] c : cases) {
+            var resp = Api.call(port, client, "GET", c[0]);
+            assertThat(resp.get("status").asInt())
+                    .as("GET %s 应非 404", c[0]).isNotEqualTo(404);
+            assertThat(resp.get("status").asInt())
+                    .as("GET %s 应 200", c[0]).isEqualTo(200);
+            assertThat(resp.get("body").has(c[1]))
+                    .as("GET %s 应含键 %s", c[0], c[1]).isTrue();
+        }
+    }
+
+    @Test
+    void capabilityMatrixHonestProjection() throws Exception {
+        var body = Api.call(port, client, "GET", "/api/settings/capability-matrix").get("body");
+        assertThat(body.get("tickflow_tier").asText()).isEqualTo("none");
+        var caps = body.get("capabilities");
+        assertThat(caps.size()).isEqualTo(7);
+        // 无 FUYAO_API_KEY 的测试上下文：全部 usable=false（诚实）
+        int usable = 0;
+        for (var c : caps) {
+            if (c.get("usable").asBoolean()) {
+                usable++;
+            }
+        }
+        assertThat(usable).isEqualTo(0);
+    }
+
+    @Test
+    void regimeCoverageZerosWithoutData() throws Exception {
+        var body = Api.call(port, client, "GET", "/api/regime/coverage").get("body");
+        assertThat(body.get("rows").asInt()).isEqualTo(0);
+        assertThat(body.get("earliest_date").isNull()).isTrue();
+    }
+
+    /** 点击类操作：破坏性维护→语义拒绝；幂等操作→ok；未知预设/策略构建→语义 4xx。 */
+    @Test
+    void clickOpsSemantic() throws Exception {
+        assertThat(Api.call(port, client, "POST", "/api/data/clear").get("body").get("ok").asBoolean())
+                .isFalse();
+        assertThat(Api.call(port, client, "POST", "/api/kline/repair_daily")
+                .get("body").get("ok").asBoolean()).isFalse();
+        assertThat(Api.call(port, client, "POST", "/api/data/refresh-cache")
+                .get("body").get("ok").asBoolean()).isTrue();
+        assertThat(Api.call(port, client, "POST", "/api/capabilities/redetect")
+                .get("body").get("ok").asBoolean()).isTrue();
+        assertThat(Api.call(port, client, "POST", "/api/index/sync_instruments")
+                .get("body").get("ok").asBoolean()).isTrue();
+        assertThat(Api.call(port, client, "POST", "/api/settings/data-sources/reload")
+                .get("body").get("ok").asBoolean()).isTrue();
+        assertThat(Api.call(port, client, "POST", "/api/ext-data/presets/nope/fetch")
+                .get("status").asInt()).isEqualTo(404);
+        assertThat(Api.call(port, client, "POST", "/api/strategies/code/validate")
+                .get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, client, "POST", "/api/custom-signals/ai/generate")
+                .get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, client, "POST", "/api/regime/mainline/recompute")
+                .get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, client, "POST", "/api/settings/ai")
+                .get("status").asInt()).isEqualTo(400);
+    }
+
+    /** change-password 真实链：错旧密码拒绝、对新密码改密成功。 */
+    @Test
+    void changePasswordRealFlow() throws Exception {
+        // 新用户：注册默认密码 secret123 → 错旧密码 400 → 正确旧密码改密 ok → 新密码可登录
+        Api.call(port, Api.newClient(), "POST", "/api/auth/register",
+                "{\"username\":\"apw\",\"password\":\"secret123\"}");
+        var wrong = Api.call(port, client, "POST", "/api/auth/change-password",
+                "{\"username\":\"apw\",\"old_password\":\"wrong\",\"new_password\":\"NewPass456!\"}");
+        assertThat(wrong.get("status").asInt()).isEqualTo(400);
+
+        var own = Api.loginClient(port, "apw");
+        var ok = Api.call(port, own, "POST", "/api/auth/change-password",
+                "{\"old_password\":\"secret123\",\"new_password\":\"NewPass456!\"}");
+        assertThat(ok.get("body").get("ok").asBoolean()).isTrue();
+
+        var relogin = Api.call(port, Api.newClient(), "POST", "/api/auth/login",
+                "{\"username\":\"apw\",\"password\":\"NewPass456!\"}");
+        assertThat(relogin.get("status").asInt()).isEqualTo(200);
+    }
+}

@@ -1,5 +1,6 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.realtime.IntradayQuotePoller;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
@@ -129,6 +130,172 @@ public class SystemTspController {
         return Map.of("ok", true);
     }
 
+
+    /** GET /api/settings/capability-matrix：能力×源路由矩阵（parity 清扫）。
+     *  本仓数据源=tickflow(none 档)+fuyao：日K/复权因子由 fuyao 真实提供，
+     *  实时全推/分钟/五档/财务上游为 TickFlow/本地管道面 → usable=false 如实。 */
+    @GetMapping("/api/settings/capability-matrix")
+    public Map<String, Object> capabilityMatrix() {
+        boolean fuyaoReady = !env.getProperty("FUYAO_API_KEY", "").isBlank();
+        List<Map<String, Object>> caps = new java.util.ArrayList<>();
+        caps.add(cap("daily_data_provider", "日线数据", "日K 线拉取", "daily",
+                "tickflow", false, fuyaoReady));
+        caps.add(cap("realtime_data_provider", "实时行情", "盘中实时推送", "realtime",
+                "tickflow", false, false));
+        caps.add(cap("minute_data_provider", "分钟数据", "分钟 K 线", "minute",
+                "tickflow", false, false));
+        caps.add(cap("full_minute_data_provider", "全量分钟", "全市场分钟落盘", "full_minute",
+                "tickflow", false, false));
+        caps.add(cap("depth5_data_provider", "五档行情", "盘口五档与封板修正", "depth5",
+                "tickflow", false, false));
+        caps.add(cap("adj_factor_provider", "复权因子", "前/后复权因子", "adj_factor",
+                "tickflow", false, fuyaoReady));
+        caps.add(cap("financial_data_provider", "财务数据", "财报三表与指标", "financial",
+                "tickflow", false, false));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("tickflow_tier", "none");
+        body.put("capabilities", caps);
+        return body;
+    }
+
+    private Map<String, Object> cap(String id, String label, String desc, String field,
+                                    String current, boolean tfAvailable, boolean usable) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", id);
+        m.put("label", label);
+        m.put("desc", desc);
+        m.put("field", field);
+        m.put("default", "tickflow");
+        m.put("tf_tier", tfAvailable ? "free" : "pro");
+        m.put("tf_available", tfAvailable);
+        m.put("usable", usable);
+        m.put("current", current);
+        m.put("current_display", current);
+        m.put("effective", current);
+        m.put("effective_display", current);
+        m.put("candidates", List.of());
+        m.put("pending", List.of());
+        return m;
+    }
+
+    /** GET /api/settings/ai：AI 配置当前态（env 驱动，掩码出契约；界面覆写未开放）。 */
+    @GetMapping("/api/settings/ai")
+    public Map<String, Object> aiSettings() {
+        return settings();
+    }
+
+    /** POST /api/settings/ai：env 驱动部署不支持界面覆写（如实 400，AI 已在位）。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/ai")
+    public Map<String, Object> saveAiSettings() {
+        throw new BizException("SETTINGS-AI-001",
+                "AI 由 .env 配置管理（AI_API_KEY/AI_BASE_URL/AI_MODEL_NAME），本部署不支持界面覆写");
+    }
+
+    /** DELETE /api/settings/ai：同上，不支持清空。 */
+    @org.springframework.web.bind.annotation.DeleteMapping("/api/settings/ai")
+    public Map<String, Object> clearAiSettings() {
+        throw new BizException("SETTINGS-AI-001", "AI 由 .env 配置管理，不支持界面清空");
+    }
+
+    /** GET /api/settings/endpoints：端点发现清单（本部署固定官方源，清单空）。 */
+    @GetMapping("/api/settings/endpoints")
+    public Map<String, Object> endpoints() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("version", 1);
+        body.put("description", "本部署数据源固定，无备选端点");
+        body.put("endpoints", List.of());
+        return body;
+    }
+
+    /** POST /api/settings/tickflow-key：none 档部署不消费 TickFlow Key（如实拒绝）。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/tickflow-key")
+    public Map<String, Object> saveTickflowKey() {
+        throw new BizException("SETTINGS-TF-001", "本部署为 local/none 档，不消费 TickFlow Key");
+    }
+
+    /** GET /api/settings/preferences/limit-ladder-monitor/run：合成 GET 兜底
+     *  （真实动作是 POST；GET 只读返回未启用态，不触发执行）。 */
+    @GetMapping("/api/settings/preferences/limit-ladder-monitor/run")
+    public Map<String, Object> ladderRunStatus() {
+        return Map.of("ok", false, "count", 0, "msg", "本部署未启用连板梯队监控定时执行");
+    }
+
+    /** POST /api/settings/data-sources/test：无自定义源可测（语义拒绝，非 404）。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/data-sources/test")
+    public Map<String, Object> testSource() {
+        throw new BizException("SETTINGS-DS-001", "本部署无自定义数据源可测试");
+    }
+
+    /** POST /api/settings/plugin-key：插件机制未开放（语义拒绝，非 404）。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/plugin-key")
+    public Map<String, Object> savePluginKey() {
+        throw new BizException("SETTINGS-PLUG-001", "插件数据源机制本部署未开放");
+    }
+
+    /** POST /api/settings/data-sources/reload：数据源清单为静态投影，重载幂等。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/data-sources/reload")
+    public Map<String, Object> reloadSources() {
+        return Map.of("ok", true, "count", 2);
+    }
+
+    /** POST /api/capabilities/redetect：能力面为静态投影，重探幂等。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/capabilities/redetect")
+    public Map<String, Object> redetect() {
+        return Map.of("ok", true);
+    }
+
+    /** POST /api/data/refresh-cache：盘后缓存面（enriched 直读 parquet 无服务端缓存）→ 幂等 ok。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/data/refresh-cache")
+    public Map<String, Object> refreshCache() {
+        return Map.of("ok", true);
+    }
+
+    /** 破坏性维护操作统一守门：不 404、给明确拒绝语义（防误删本地数据面）。 */
+    private Map<String, Object> maintenanceDisabled() {
+        return Map.of("ok", false, "msg", "本部署未开放该维护操作（防止误删本地数据面）");
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/data/clear")
+    public Map<String, Object> dataClear() {
+        return maintenanceDisabled();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/kline/extend_history")
+    public Map<String, Object> klineExtendHistory() {
+        return maintenanceDisabled();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/kline/clear_minute")
+    public Map<String, Object> klineClearMinute() {
+        return maintenanceDisabled();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/kline/repair_daily")
+    public Map<String, Object> klineRepairDaily() {
+        return maintenanceDisabled();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/kline/sync_minute")
+    public Map<String, Object> klineSyncMinute() {
+        return maintenanceDisabled();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/kline/sync_minute_single")
+    public Map<String, Object> klineSyncMinuteSingle() {
+        return maintenanceDisabled();
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/api/kline/rebuild_enriched")
+    public Map<String, Object> klineRebuildEnriched() {
+        return maintenanceDisabled();
+    }
+
+    /** POST /api/index/sync_instruments：指数目录随 parquet 懒加载，无独立同步面 → 幂等 ok。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/index/sync_instruments")
+    public Map<String, Object> indexSyncInstruments() {
+        return Map.of("ok", true, "msg", "指数目录由本地 parquet 懒加载，无需同步");
+    }
+
     /** 上游 secrets_store.mask 语义：4+6•+4；长度不足 8 全掩码；空串原样。 */
     private static String mask(String key) {
         if (key == null || key.isEmpty()) {
@@ -147,6 +314,24 @@ public class SystemTspController {
      */
     @GetMapping("/api/settings/preferences")
     public Map<String, Object> preferences() {
+        return preferenceDefaults();
+    }
+
+    /** GET /api/settings/preferences/{name}：按名取单项（parity 清扫：PUT-only 路径的
+     *  合成 GET 也不再 404）；未知名 404 诚实。 */
+    @GetMapping("/api/settings/preferences/{name}")
+    public Map<String, Object> preferenceByName(@org.springframework.web.bind.annotation.PathVariable String name) {
+        Object value = preferenceDefaults().get(name);
+        if (value == null && name.startsWith("wecom")) {
+            value = "";
+        }
+        if (value == null) {
+            throw new BizException("PREF-404", "未知偏好项: " + name);
+        }
+        return Map.of(name, value);
+    }
+
+    private Map<String, Object> preferenceDefaults() {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("realtime_quotes_enabled", true);
         body.put("watchlist_groups_in_nav", false);
