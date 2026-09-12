@@ -85,6 +85,11 @@ function QuoteCards({ onOpen }: { onOpen: (symbol: string) => void }) {
   }
   return (
     <div className="flex flex-col gap-2.5">
+      <div className="flex justify-end">
+        <Link to="/watchlist" className="text-[11px] text-sky-400 underline-offset-2">
+          分组管理 →
+        </Link>
+      </div>
       {entries.map(e => {
         const q = quoteBy.get(e.symbol)
         const chg = quotePct(q)

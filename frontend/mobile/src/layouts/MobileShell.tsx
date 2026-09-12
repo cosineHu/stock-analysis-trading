@@ -1,10 +1,12 @@
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { TabBar } from 'antd-mobile'
 import type { LucideIcon } from 'lucide-react'
-import { BellRing, ChartCandlestick, Newspaper, Star, UserRound } from 'lucide-react'
+import { BellRing, ChartCandlestick, Globe2, Newspaper, UserRound } from 'lucide-react'
 
-// 布局壳（票 01）：顶栏（页面标题）+ 内容区 + 底部 tab（核心 5，spec Q1/Q3）。
-// safe-area：header 顶 inset-top（刘海屏）、nav 底 inset-bottom（Home indicator）。
+// 布局壳（票 01；tab 重构 mobile-capabilities 票）：顶栏（页面标题）+ 内容区 +
+// 底部 tab（核心 5）。tab1=市场全景（无个人配置也有内容），tab2=自选看盘；
+// 分组管理（/watchlist）降级为页内入口不占 tab。safe-area：header 顶 inset-top
+// （刘海屏）、nav 底 inset-bottom（Home indicator）。
 
 interface TabItem {
   key: string
@@ -13,17 +15,18 @@ interface TabItem {
 }
 
 const TABS: TabItem[] = [
-  { key: '/', title: '看盘', icon: ChartCandlestick },
-  { key: '/watchlist', title: '自选', icon: Star },
+  { key: '/', title: '市场', icon: Globe2 },
+  { key: '/watch', title: '自选', icon: ChartCandlestick },
   { key: '/alerts', title: '提醒', icon: BellRing },
   { key: '/daily', title: '日报', icon: Newspaper },
   { key: '/me', title: '我的', icon: UserRound },
 ]
 
-/** 顶栏标题表：5 tab + 有壳非 tab 页（事件/热力/对话/观察/设置 + 知识库/基金/连板梯队） */
+/** 顶栏标题表：5 tab + 有壳非 tab 页（分组管理/事件/热力/对话/观察/设置 + 知识库/基金/连板梯队/概念行业） */
 const TITLES: Record<string, string> = {
-  '/': '看盘',
-  '/watchlist': '自选',
+  '/': '市场',
+  '/watch': '自选',
+  '/watchlist': '自选分组',
   '/alerts': '监控提醒',
   '/daily': 'AI 日报',
   '/me': '我的',
@@ -35,6 +38,7 @@ const TITLES: Record<string, string> = {
   '/knowledge': '知识库',
   '/fund': '基金',
   '/limit-ladder': '连板梯队',
+  '/concept-analysis': '概念·行业',
 }
 
 export default function MobileShell() {

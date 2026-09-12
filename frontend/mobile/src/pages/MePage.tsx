@@ -20,6 +20,7 @@ const ROLE_LABEL: Record<string, string> = {
 
 /** 更多功能入口：非 tab 有壳页（含 tab 达不到的全部面） */
 const MORE_PAGES: ReadonlyArray<{ path: string; title: string }> = [
+  { path: '/concept-analysis', title: '概念·行业' },
   { path: '/limit-ladder', title: '连板梯队' },
   { path: '/knowledge', title: '知识库' },
   { path: '/fund', title: '基金' },

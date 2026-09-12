@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import MobileShell from './layouts/MobileShell'
+import MarketPage from './pages/MarketPage'
 import WatchPage from './pages/WatchPage'
 import WatchlistPage from './pages/WatchlistPage'
 import AlertsPage from './pages/AlertsPage'
@@ -14,17 +15,20 @@ import SettingsPage from './pages/SettingsPage'
 import KnowledgePage from './pages/KnowledgePage'
 import FundPage from './pages/FundPage'
 import LadderPage from './pages/LadderPage'
+import ConceptPage from './pages/ConceptPage'
 
-// 路由（票 01）：/m/ basename 下——
-//  5 tab：/（看盘）/watchlist /alerts /daily /me；
+// 路由（mobile-capabilities 票）：/m/ basename 下——
+//  5 tab：/（市场全景）/watch（自选看盘）/alerts /daily /me；
 //  无壳：/login；
-//  有壳非 tab（入口在「我的 → 更多功能」）：/events /heatmap /research /track
-//  /settings /knowledge /fund /limit-ladder。
+//  有壳非 tab（入口在「市场」磁贴与「我的 → 更多功能」）：/watchlist（分组管理）
+//  /events /heatmap /research /track /settings /knowledge /fund /limit-ladder
+//  /concept-analysis。
 export default function App() {
   return (
     <Routes>
       <Route element={<MobileShell />}>
-        <Route index element={<WatchPage />} />
+        <Route index element={<MarketPage />} />
+        <Route path="watch" element={<WatchPage />} />
         <Route path="watchlist" element={<WatchlistPage />} />
         <Route path="alerts" element={<AlertsPage />} />
         <Route path="daily" element={<DailyPage />} />
@@ -37,6 +41,7 @@ export default function App() {
         <Route path="knowledge" element={<KnowledgePage />} />
         <Route path="fund" element={<FundPage />} />
         <Route path="limit-ladder" element={<LadderPage />} />
+        <Route path="concept-analysis" element={<ConceptPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
       <Route path="login" element={<LoginPage />} />
