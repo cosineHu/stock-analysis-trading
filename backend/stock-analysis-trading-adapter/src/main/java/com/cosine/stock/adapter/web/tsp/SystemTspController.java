@@ -1,7 +1,9 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.realtime.IntradayQuotePoller;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
+import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -17,16 +19,21 @@ import java.util.Map;
  * data/version / quote-interval / minute-refresh 状态），字段缺失会破坏首屏或
  * SSE 刷新开关。持久化偏好属 M2+（票内偏差表记录）。
  * 行情轮询间隔从 app.poll.interval-sec 反映真实值。
+ * AI/数据源面读真实 env（dashboard-settings-mirror 票01）：AI_* 三元组经
+ * Spring 属性源（FlowTest DynamicPropertyRegistry 可注入），FUYAO_API_KEY 只决定
+ * 数据源条目在位性，密钥仅以掩码出契约。
  */
 @RestController
 public class SystemTspController {
 
     private final RealtimeProperties properties;
     private final IntradayQuotePoller poller;
+    private final Environment env;
 
-    public SystemTspController(RealtimeProperties properties, IntradayQuotePoller poller) {
+    public SystemTspController(RealtimeProperties properties, IntradayQuotePoller poller, Environment env) {
         this.properties = properties;
         this.poller = poller;
+        this.env = env;
     }
 
     /** GET /health（api-contract §2.2）：FastAPI 形状的存活探针。 */
@@ -42,6 +49,9 @@ public class SystemTspController {
     /** GET /api/settings（§2.10 SettingsState）：onboarding_completed=true 防首启误入引导页。 */
     @GetMapping("/api/settings")
     public Map<String, Object> settings() {
+        String aiKey = env.getProperty("AI_API_KEY", "");
+        String aiBaseUrl = env.getProperty("AI_BASE_URL", "");
+        String aiModel = env.getProperty("AI_MODEL_NAME", "");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("mode", "none");
         body.put("tickflow_api_key_masked", "");
@@ -52,13 +62,66 @@ public class SystemTspController {
         body.put("missing_caps", List.of());
         body.put("extras_caps", List.of());
         body.put("onboarding_completed", true);
-        body.put("ai_provider", "");
-        body.put("ai_base_url", "");
-        body.put("ai_api_key_masked", "");
-        body.put("has_ai_key", false);
-        body.put("ai_model", "");
+        body.put("ai_provider", env.getProperty("agentscope.model.provider", "openai"));
+        body.put("ai_base_url", aiBaseUrl);
+        body.put("ai_api_key_masked", mask(aiKey));
+        body.put("has_ai_key", !aiKey.isBlank());
+        body.put("ai_configured", ModelFactory.isConfigured(aiKey, aiBaseUrl, aiModel));
+        body.put("ai_model", aiModel);
         body.put("ai_user_agent", "");
         return body;
+    }
+
+    /**
+     * GET /api/settings/data-sources（上游 settings.py list_data_sources 契约）：
+     * builtin 静态列出本仓两个市场数据源（tickflow 对齐上游条目；fuyao datasets 按
+     * FuyaoClient 实有能力族命名）；插件/自定义源机制未建，恒空列表。
+     */
+    @GetMapping("/api/settings/data-sources")
+    public Map<String, Object> dataSources() {
+        Map<String, Object> tickflow = new LinkedHashMap<>();
+        tickflow.put("name", "tickflow");
+        tickflow.put("display_name", "TickFlow");
+        tickflow.put("datasets", List.of("daily", "adj_factor", "realtime", "minute"));
+        boolean fuyaoEnabled = !env.getProperty("FUYAO_API_KEY", "").isBlank();
+        Map<String, Object> fuyao = new LinkedHashMap<>();
+        fuyao.put("name", "fuyao");
+        fuyao.put("display_name", fuyaoEnabled ? "Fuyao" : "Fuyao（未配置 Key）");
+        fuyao.put("datasets", List.of("daily", "snapshot", "adj_factor", "valuations",
+                "limit_up", "auction", "anomaly", "hot_list", "dump"));
+        fuyao.put("path", null);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("builtin", List.of(tickflow, fuyao));
+        body.put("plugins", List.of());
+        body.put("custom", List.of());
+        body.put("errors", List.of());
+        body.put("config_dir", "");
+        return body;
+    }
+
+    /** GET /api/strategies/ai/status（自定义信号弹窗消费）：AI 三元组配置态。 */
+    @GetMapping("/api/strategies/ai/status")
+    public Map<String, Object> aiStatus() {
+        String aiKey = env.getProperty("AI_API_KEY", "");
+        String aiBaseUrl = env.getProperty("AI_BASE_URL", "");
+        String aiModel = env.getProperty("AI_MODEL_NAME", "");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("configured", ModelFactory.isConfigured(aiKey, aiBaseUrl, aiModel));
+        body.put("has_key", !aiKey.isBlank());
+        body.put("has_model", !aiModel.isBlank());
+        body.put("provider", env.getProperty("agentscope.model.provider", "openai"));
+        return body;
+    }
+
+    /** 上游 secrets_store.mask 语义：4+6•+4；长度不足 8 全掩码；空串原样。 */
+    private static String mask(String key) {
+        if (key == null || key.isEmpty()) {
+            return "";
+        }
+        if (key.length() <= 8) {
+            return "•".repeat(key.length());
+        }
+        return key.substring(0, 4) + "••••••" + key.substring(key.length() - 4);
     }
 
     /**
