@@ -272,12 +272,21 @@ public class ReportScheduler implements PipelineCompletionListener {
         if (wire == null) {
             throw new BizException(AnalysisOrchestrateExe.AI_ORCHESTRATE_FAILED, "编排空返回");
         }
+        // 方法学指纹（VT RunManifest 移植，吸收矩阵 2026-09-13）：四专家+decision
+        // sysPrompt 资产 + 模型标识 → sha256；资产变更即指纹变化，报告页/审计可 diff
+        String methodologyHash = RunManifest.methodologyHash(modelName, java.util.Map.of(
+                "technical", com.cosine.stock.app.ai.expert.ExpertPromptAssets.TECHNICAL_SYSPROMPT,
+                "intel", com.cosine.stock.app.ai.expert.ExpertPromptAssets.INTEL_SYSPROMPT,
+                "risk", com.cosine.stock.app.ai.expert.ExpertPromptAssets.RISK_SYSPROMPT,
+                "specialist", com.cosine.stock.app.ai.expert.ExpertPromptAssets.SPECIALIST_SYSPROMPT,
+                "decision", com.cosine.stock.app.ai.expert.ExpertPromptAssets.DECISION_SYSPROMPT));
         Provenance provenance = new Provenance(
                 meanCoverage(wire.experts()),
                 lowestConfidence(wire.experts()),
                 Instant.now(clock),
                 modelName,
-                RISK_NOTICE);
+                RISK_NOTICE,
+                methodologyHash);
         assertCompleteProvenance(provenance);   // 票05：五元组缺一 fail-closed，不落库
         String html = renderer.render(wire, provenance);
         String title = "AI 日报 · " + periodLabel + " · " + tradeDate

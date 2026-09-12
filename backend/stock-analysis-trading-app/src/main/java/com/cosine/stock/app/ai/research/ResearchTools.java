@@ -71,12 +71,14 @@ public class ResearchTools {
     private final UserRepository users;
     private final BacktestJobExe backtestJobs;
     private final FactorBacktestExe factorBacktest;
+    private final com.cosine.stock.app.strategy.StrategyLibrary strategies;
     private final Duration toolTimeout;
     private final ExecutorService guardExecutor;
 
     public ResearchTools(String ownerUsername, ParquetEnrichedRepository enriched,
                          ScreenerRunRepository screenerRuns, UserRepository users,
                          BacktestJobExe backtestJobs, FactorBacktestExe factorBacktest,
+                         com.cosine.stock.app.strategy.StrategyLibrary strategies,
                          Duration toolTimeout) {
         this.ownerUsername = ownerUsername;
         this.enriched = enriched;
@@ -84,12 +86,55 @@ public class ResearchTools {
         this.users = users;
         this.backtestJobs = backtestJobs;
         this.factorBacktest = factorBacktest;
+        this.strategies = strategies;
         this.toolTimeout = toolTimeout == null ? Duration.ofSeconds(DEFAULT_TOOL_TIMEOUT_SECONDS) : toolTimeout;
         this.guardExecutor = Executors.newThreadPerTaskExecutor(
                 Thread.ofVirtual().name("research-tool-", 0).factory());
     }
 
-    // ── 工具 ×4 ──────────────────────────────────────────────────────────
+    // ── 工具（吸收矩阵 2026-09-13 起 ×4→×6：策略库两件，DSA strategies 资产） ──
+
+    /** 策略库一览（紧凑行）：名称/别名/类别/适配行情/一句话——Agent 先选后取全文。 */
+    @Tool(name = "list_strategies",
+            description = "列出内置自然语言分析策略库（DSA 移植 15 套）：策略名/中文别名/类别/"
+                    + "适配行情标签(trending_up|sideways|volatile|sector_hot|trending_down)/一句话说明。"
+                    + "分析个股前可先按行情路由选策略，再用 get_strategy_detail 取完整框架。")
+    public String listStrategies() {
+        return guarded("list_strategies", () -> {
+            var rows = new java.util.ArrayList<java.util.Map<String, Object>>();
+            for (var a : strategies.all()) {
+                rows.add(java.util.Map.of(
+                        "name", a.name(),
+                        "display_name", a.displayName(),
+                        "aliases", String.join("/", a.aliases()),
+                        "category", a.category(),
+                        "market_regimes", String.join(",", a.marketRegimes())));
+            }
+            return java.util.Map.of("count", rows.size(), "strategies", rows);
+        });
+    }
+
+    /** 策略全文：instructions 分析框架 + core_rules 编号 + 评分调整建议。 */
+    @Tool(name = "get_strategy_detail",
+            description = "取单个策略的完整分析框架（instructions 中文原文：分析步骤/交易建议输出要求/"
+                    + "评分调整建议），及 core_rules 七条交易理念编号。按策略名或中文别名精确匹配。")
+    public String getStrategyDetail(
+            @ToolParam(name = "key", description = "策略名或中文别名，如 bull_trend / 龙头 / 缩量回踩",
+                    required = true)
+            String key) {
+        return guarded("get_strategy_detail", () -> strategies.byNameOrAlias(key)
+                .<Object>map(a -> java.util.Map.of(
+                        "name", a.name(),
+                        "display_name", a.displayName(),
+                        "description", a.description(),
+                        "category", a.category(),
+                        "core_rules", a.coreRules(),
+                        "market_regimes", a.marketRegimes(),
+                        "instructions", a.instructions()))
+                .orElseGet(() -> java.util.Map.of(
+                        "error", "策略不存在: " + key,
+                        "hint", "先调 list_strategies 查看可用策略")));
+    }
 
     @Tool(name = "get_indicators",
             description = "获取单只 A 股标的近 N 个交易日的盘后 enriched 指标行（开高低收/成交量额/换手率/连板高度）。"

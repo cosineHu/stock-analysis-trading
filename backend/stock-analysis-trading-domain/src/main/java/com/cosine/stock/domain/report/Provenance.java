@@ -27,7 +27,22 @@ public record Provenance(
         /** 模型标识（如实，如 deepseek-ai/DeepSeek-V4-Flash——spec Q5）。 */
         String model,
         /** 风险提示（报告级汇总文本，专家 risks 的合并视图）。 */
-        String riskNotice) {
+        String riskNotice,
+        /**
+         * 方法学指纹（吸收矩阵 2026-09-13，VT RunManifest 移植；sha256 十六进制）：
+         * 标识「哪套提示词+哪个模型」产出本报告（时间戳不入哈希，同方法学同指纹）。
+         * 可空——旧报告与未接指纹的产物如实 null，<b>不参与</b> fail-closed 五元组
+         * 判定（{@link #missingFields()} 词表不含它）。
+         */
+        String methodologyHash) {
+
+    /**
+     * 五元组兼容构造（指纹位如实 null）：既有调用面（编排/测试）签名不动。
+     */
+    public Provenance(Double dataCoverage, String confidence, Instant generatedAt,
+                      String model, String riskNotice) {
+        this(dataCoverage, confidence, generatedAt, model, riskNotice, null);
+    }
 
     /** 缺失字段中文名清单（渲染横幅占位与「披露不完整」标记的判定面）。 */
     public List<String> missingFields() {

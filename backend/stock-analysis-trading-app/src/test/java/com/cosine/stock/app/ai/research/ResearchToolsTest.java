@@ -20,20 +20,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ResearchToolsTest {
 
     private static ResearchTools tools(Duration timeout) {
-        return new ResearchTools("tooluser", null, null, null, null, null, timeout);
+        return new ResearchTools("tooluser", null, null, null, null, null,
+                new com.cosine.stock.app.strategy.StrategyLibrary(), timeout);
     }
 
     @Test
-    void registersExactlyFourToolsWithSnakeCaseNames() {
+    void registersExactlySixToolsWithSnakeCaseNames() {
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(tools(Duration.ofSeconds(1)));
         List<String> names = toolkit.getToolSchemas().stream()
                 .map(ToolSchema::getName)
                 .collect(Collectors.toList());
-        assertThat(names).hasSize(4);
+        // 吸收矩阵 2026-09-13：×4→×6（+list_strategies/get_strategy_detail，DSA 策略资产）
+        assertThat(names).hasSize(6);
         assertThat(names).allSatisfy(n -> assertThat(n).matches("[a-z][a-z0-9_]*"));
         assertThat(names).containsExactlyInAnyOrder(
-                "get_indicators", "run_screener", "run_backtest", "get_factor_ic");
+                "get_indicators", "run_screener", "run_backtest", "get_factor_ic",
+                "list_strategies", "get_strategy_detail");
     }
 
     @Test

@@ -168,6 +168,7 @@ public class ReportRepository {
                 ? null : provenance.generatedAt().toString());
         node.put("model", provenance.model());
         node.put("risk_notice", provenance.riskNotice());
+        node.put("methodology_hash", provenance.methodologyHash());
         return node.toString();
     }
 
@@ -189,7 +190,8 @@ public class ReportRepository {
                     generatedAt == null || generatedAt.isNull() ? null
                             : Instant.parse(generatedAt.asText()),
                     textOrNull(node.get("model")),
-                    textOrNull(node.get("risk_notice")));
+                    textOrNull(node.get("risk_notice")),
+                    textOrNull(node.get("methodology_hash")));
         } catch (Exception e) {
             // 脏写 provenance 不吞报：如实残缺面（五元组 fail-closed，渲染面标披露不完整）
             return new Provenance(null, null, null, null, null);

@@ -65,6 +65,7 @@ public class ResearchAgentFactory {
     private final UserRepository users;
     private final BacktestJobExe backtestJobs;
     private final FactorBacktestExe factorBacktest;
+    private final com.cosine.stock.app.strategy.StrategyLibrary strategyLibrary;
     private final FuyaoMcpGateway fuyaoGateway;
     private final Duration toolTimeout;
     private final int maxIters;
@@ -77,6 +78,7 @@ public class ResearchAgentFactory {
                                 UserRepository users,
                                 BacktestJobExe backtestJobs,
                                 FactorBacktestExe factorBacktest,
+                                com.cosine.stock.app.strategy.StrategyLibrary strategyLibrary,
                                 FuyaoMcpGateway fuyaoGateway,
                                 @Value("${app.ai.research.tool-timeout-seconds:120}") long toolTimeoutSeconds,
                                 @Value("${app.ai.research.max-iters:20}") int maxIters) {
@@ -86,6 +88,7 @@ public class ResearchAgentFactory {
         this.users = users;
         this.backtestJobs = backtestJobs;
         this.factorBacktest = factorBacktest;
+        this.strategyLibrary = strategyLibrary;
         this.fuyaoGateway = fuyaoGateway;
         this.toolTimeout = Duration.ofSeconds(toolTimeoutSeconds);
         this.maxIters = maxIters;
@@ -136,7 +139,7 @@ public class ResearchAgentFactory {
         String sysPrompt = ResearchRoles.sysPromptOf(roleId);
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(new ResearchTools(ownerUsername, enriched, screenerRuns,
-                users, backtestJobs, factorBacktest, toolTimeout));
+                users, backtestJobs, factorBacktest, strategyLibrary, toolTimeout));
         FuyaoMcpGateway.Registration reg = fuyaoGateway.registerInto(toolkit, ownerUsername);
         if (!reg.registered()) {
             log.info("research agent for {}: fuyao MCP not attached (key_source={})",
