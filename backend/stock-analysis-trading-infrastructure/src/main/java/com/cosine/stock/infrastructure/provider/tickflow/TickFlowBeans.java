@@ -54,6 +54,11 @@ public class TickFlowBeans {
     }
 
     @Bean
+    public com.cosine.stock.infrastructure.storage.market.ExtDataStore extDataStore(DataProperties properties) {
+        return new com.cosine.stock.infrastructure.storage.market.ExtDataStore(properties.getDir());
+    }
+
+    @Bean
     public ParquetMinuteKlineRepository parquetMinuteKlineRepository(DataProperties properties) {
         return new ParquetMinuteKlineRepository(properties.getDir());
     }
