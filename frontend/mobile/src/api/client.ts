@@ -117,11 +117,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const native = isNative()
   const apiBase = native ? getApiBase() : ''
   if (native && apiBase === '') throw new ApiNoEndpointError()
-  const url = native
-    ? joinApiBase(apiBase, path)
-    : path.startsWith('/api')
-      ? path
-      : `/api${path.startsWith('/') ? path : `/${path}`}`
+  // /api 前缀规则两模式统一（M10b 真机修复：native 分支此前丢前缀 → 全部调用 401）
+  const apiPath = path.startsWith('/api') ? path : `/api${path.startsWith('/') ? path : `/${path}`}`
+  const url = native ? joinApiBase(apiBase, apiPath) : apiPath
 
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (typeof init?.body === 'string') headers['Content-Type'] = 'application/json'

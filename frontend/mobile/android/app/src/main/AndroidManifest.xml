@@ -122,6 +122,10 @@
 
         <!-- Required：PushService（:pushcore 进程，可按需改进程配置） -->
         <service
+            android:name="cn.jpush.android.service.JCommonService"
+            android:process=":pushcore" />
+
+        <service
             android:name="cn.jpush.android.service.PushService"
             android:enabled="true"
             android:exported="false"

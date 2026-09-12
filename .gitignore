@@ -38,3 +38,6 @@ build/
 
 ### Local secrets (scripts/configure-ai.sh) ###
 .env
+
+### Runtime logs ###
+*.log
