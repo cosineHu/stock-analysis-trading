@@ -18,6 +18,18 @@ const ROLE_LABEL: Record<string, string> = {
   USER: '用户',
 }
 
+/** 更多功能入口：非 tab 有壳页（含 tab 达不到的全部面） */
+const MORE_PAGES: ReadonlyArray<{ path: string; title: string }> = [
+  { path: '/limit-ladder', title: '连板梯队' },
+  { path: '/knowledge', title: '知识库' },
+  { path: '/fund', title: '基金' },
+  { path: '/heatmap', title: '热力图' },
+  { path: '/events', title: '事件日历' },
+  { path: '/research', title: 'Agent 对话' },
+  { path: '/track', title: '策略观察' },
+  { path: '/settings', title: '设置' },
+]
+
 function DataTableRows({ status }: { status: DataStatus }) {
   // 有数据的表（M2 起仅 enriched 真实，其余表位 null 不渲染）
   const tables: [string, DataTableStatus][] = []
@@ -107,6 +119,24 @@ export default function MePage() {
             </Tag>
           </div>
         )}
+      </section>
+
+      <section>
+        <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
+          更多功能
+        </h2>
+        <List className="rounded-xl border border-slate-800 bg-slate-900/60">
+          {MORE_PAGES.map(p => (
+            <List.Item
+              key={p.path}
+              onClick={() => navigate(p.path)}
+              arrow
+              className="text-sm text-slate-200"
+            >
+              {p.title}
+            </List.Item>
+          ))}
+        </List>
       </section>
 
       {native && (

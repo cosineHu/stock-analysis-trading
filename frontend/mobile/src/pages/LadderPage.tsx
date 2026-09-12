@@ -1,0 +1,163 @@
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { RefreshCw, TriangleAlert } from 'lucide-react'
+import { SpinLoading } from 'antd-mobile'
+import { ApiError } from '../api/client'
+import { ladderApi, type LimitLadderStock } from '../api/ladder'
+
+// 连板梯队页（M3-02 官方口径移动化，桌面 /limit-ladder 移动布局 /m/limit-ladder）：
+//   涨停/跌停双方向切换 + 梯队列表（板数徽标降序 + 成分行：涨跌幅红涨绿跌/
+//   一字板标记/封板状态）；counts 双向计数头 + sealed 未就绪降级黄条。
+
+function errText(e: unknown): string {
+  if (e instanceof ApiError) return e.code ? `${e.message}（${e.code}）` : e.message
+  return e instanceof Error ? e.message : String(e)
+}
+
+function fmtPct(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
+}
+
+function pctColor(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v) || v === 0) return '#94a3b8'
+  return v > 0 ? '#e05252' : '#3ca37a'
+}
+
+const SEALED_LABEL: Record<string, string> = {
+  real: '真封',
+  fake: '炸板',
+  pending: '待确认',
+}
+
+function StockRow({ s }: { s: LimitLadderStock }) {
+  const pct = s.change_pct
+  return (
+    <div className="flex items-center gap-2 border-t border-slate-800/60 px-2.5 py-1.5 first:border-t-0">
+      <span className="font-mono text-xs text-slate-200">{s.symbol}</span>
+      {s.is_one_word && (
+        <span className="rounded bg-rose-500/15 px-1 py-px text-[10px] text-rose-400">一字</span>
+      )}
+      {s.sealed_status != null && (
+        <span
+          className={`rounded px-1 py-px text-[10px] ${
+            s.sealed_status === 'real'
+              ? 'bg-emerald-500/15 text-emerald-400'
+              : s.sealed_status === 'fake'
+                ? 'bg-amber-500/15 text-amber-400'
+                : 'bg-slate-800 text-slate-500'
+          }`}
+        >
+          {SEALED_LABEL[s.sealed_status] ?? s.sealed_status}
+        </span>
+      )}
+      <span className="ml-auto font-mono text-xs" style={{ color: pctColor(pct) }}>
+        {fmtPct(pct)}
+      </span>
+      <span className="w-14 text-right font-mono text-xs text-slate-400">
+        {s.close ?? '—'}
+      </span>
+    </div>
+  )
+}
+
+export default function LadderPage() {
+  const [direction, setDirection] = useState<'up' | 'down'>('up')
+
+  const ladderQuery = useQuery({
+    queryKey: ['ladder', direction],
+    queryFn: () => ladderApi.ladder(undefined, direction),
+  })
+
+  const result = ladderQuery.data
+  const tiers = result?.tiers.filter(t => t.count > 0) ?? []
+
+  return (
+    <div className="space-y-3">
+      {/* 方向切换 + 刷新 */}
+      <div className="flex items-center gap-2">
+        <div className="flex rounded-lg border border-slate-800 bg-slate-900/60 p-0.5">
+          {(['up', 'down'] as const).map(d => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setDirection(d)}
+              className={`rounded-md px-3 py-1 text-xs ${
+                direction === d
+                  ? d === 'up'
+                    ? 'bg-rose-500/20 text-rose-400'
+                    : 'bg-emerald-500/20 text-emerald-400'
+                  : 'text-slate-400'
+              }`}
+            >
+              {d === 'up' ? '连板梯队' : '连跌梯队'}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => void ladderQuery.refetch()}
+          className="ml-auto text-slate-500 active:opacity-70"
+          aria-label="刷新"
+        >
+          <RefreshCw className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* 双向计数头 + sealed 降级条 */}
+      {result?.counts && (
+        <p className="text-xs text-slate-500">
+          涨停 <span className="font-mono text-rose-400">{result.counts.up}</span>
+          <span className="mx-2 text-slate-700">/</span>
+          跌停 <span className="font-mono text-emerald-400">{result.counts.down}</span>
+          {result.sealed_ready === false && (
+            <span className="ml-2 text-slate-600">· 封板修正未就绪</span>
+          )}
+        </p>
+      )}
+      {result?.sealed_ready === false && (
+        <div className="flex items-start gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-400">
+          <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>五档封板数据未就绪，sealed 状态列降级展示</span>
+        </div>
+      )}
+
+      {ladderQuery.isPending ? (
+        <div className="flex items-center gap-2 py-8 text-sm text-slate-400">
+          <SpinLoading style={{ '--size': '18px' }} /> 加载中…
+        </div>
+      ) : ladderQuery.isError ? (
+        <p className="py-4 text-sm text-red-400">{errText(ladderQuery.error)}</p>
+      ) : tiers.length === 0 ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-center text-sm text-slate-500">
+          {direction === 'up' ? '今日无连板' : '今日无连跌'}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {tiers.map(t => (
+            <div key={t.boards} className="rounded-xl border border-slate-800 bg-slate-900/60">
+              <div className="flex items-center gap-2 px-2.5 py-2">
+                <span
+                  className={`flex h-6 w-6 items-center justify-center rounded font-mono text-xs font-semibold ${
+                    direction === 'up' ? 'bg-rose-500/15 text-rose-400' : 'bg-emerald-500/15 text-emerald-400'
+                  }`}
+                >
+                  {t.boards}
+                </span>
+                <span className="text-xs text-slate-400">
+                  {direction === 'up' ? `${t.boards} 板` : `${t.boards} 连跌`}
+                </span>
+                <span className="ml-auto text-xs text-slate-500">{t.count} 只</span>
+              </div>
+              <div className="border-t border-slate-800">
+                {t.stocks.map(s => (
+                  <StockRow key={s.symbol} s={s} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

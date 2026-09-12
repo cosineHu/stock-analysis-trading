@@ -20,7 +20,7 @@ const TABS: TabItem[] = [
   { key: '/me', title: '我的', icon: UserRound },
 ]
 
-/** 顶栏标题表：5 tab + 有壳非 tab 页（事件/热力/对话/观察/设置，票面路由） */
+/** 顶栏标题表：5 tab + 有壳非 tab 页（事件/热力/对话/观察/设置 + 知识库/基金/连板梯队） */
 const TITLES: Record<string, string> = {
   '/': '看盘',
   '/watchlist': '自选',
@@ -32,6 +32,9 @@ const TITLES: Record<string, string> = {
   '/research': 'Agent 对话',
   '/track': '策略观察',
   '/settings': '设置',
+  '/knowledge': '知识库',
+  '/fund': '基金',
+  '/limit-ladder': '连板梯队',
 }
 
 export default function MobileShell() {
