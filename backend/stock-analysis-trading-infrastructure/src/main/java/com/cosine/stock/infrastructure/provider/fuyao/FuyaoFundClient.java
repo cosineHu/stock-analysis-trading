@@ -113,6 +113,20 @@ public class FuyaoFundClient {
                 .queryParam("thscode", thscode));
     }
 
+    /**
+     * 基金定期披露重仓股（endpoints-fund.md §2）：GET /api/fund/portfolio/holdings，
+     * fund_type + 单个 thscode 均必填。data.item[] 携 stock_name/hold_ratio
+     * （百分数原值，8.88=8.88%）/security_market_value_rate_pct/period_increase_rate_pct/
+     * investment_rank/publish_date_ms 等；data 另有 total_stock_ratio_pct/main_industry/
+     * concentration_ratio 汇总（未披露省略或 null）。<b>定期披露口径非实时组合</b>
+     * （契约避错要点，回答须注明披露期）；3002 暂无披露 → Optional.empty。
+     */
+    public Optional<JsonNode> portfolioHoldings(String apiKey, FundType fundType, String thscode) {
+        return get(apiKey, uri -> uri.path("/api/fund/portfolio/holdings")
+                .queryParam("fund_type", fundType.wire())
+                .queryParam("thscode", thscode));
+    }
+
     // ---------------- 信封/重试矩阵（镜像 FuyaoClient，见类注释归一说明） ----
 
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {

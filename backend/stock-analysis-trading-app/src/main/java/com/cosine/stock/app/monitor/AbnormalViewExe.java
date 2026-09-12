@@ -79,15 +79,18 @@ public class AbnormalViewExe {
     private final ParquetEnrichedRepository enrichedRepository;
     private final ScreenerMarketView marketView;
     private final SnapshotCache snapshotCache;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
     private final Clock clock;
 
     public AbnormalViewExe(ParquetEnrichedRepository enrichedRepository,
                            ScreenerMarketView marketView,
                            SnapshotCache snapshotCache,
+                           com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
                            Clock clock) {
         this.enrichedRepository = enrichedRepository;
         this.marketView = marketView;
         this.snapshotCache = snapshotCache;
+        this.instruments = instruments;
         this.clock = clock;
     }
 
@@ -108,6 +111,9 @@ public class AbnormalViewExe {
         int watch = 0;
         if (asOf != null) {
             Map<String, List<StrategyBar>> windows = marketView.loadAllWindows(asOf);
+            // 名称面（用户反馈 2026-09-13）：快照缺失时回退 instruments 真名（不造名）
+            Map<String, String> catalogNames =
+                    instruments.namesBySymbol(windows.keySet());
             for (Map.Entry<String, List<StrategyBar>> entry : windows.entrySet()) {
                 String symbol = entry.getKey();
                 StrategyWindow window = ScreenerMarketView.prefixWindow(symbol, entry.getValue(), asOf);
@@ -116,7 +122,8 @@ public class AbnormalViewExe {
                 }
                 StrategyBar bar = window.latest();
                 SnapshotQuote snapshot = snapshots.get(symbol);
-                String name = snapshot != null && snapshot.name() != null ? snapshot.name() : null;
+                String name = snapshot != null && snapshot.name() != null ? snapshot.name()
+                        : catalogNames.get(symbol);
                 Double livePct = snapshot != null && snapshot.changePct() != null
                         ? snapshot.changePct() / 100.0 : null;
                 Double rtPct = includesToday ? bar.changePct()
@@ -258,6 +265,7 @@ public class AbnormalViewExe {
         }
         Map<String, List<StrategyBar>> windows = marketView.loadAllWindows(asOf);
         Map<String, SnapshotQuote> snapshots = snapshotIndex();
+        Map<String, String> catalogNames = instruments.namesBySymbol(windows.keySet());
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (String key : INTRADAY_SIGNALS) {
@@ -271,7 +279,8 @@ public class AbnormalViewExe {
             }
             StrategyBar bar = window.latest();
             SnapshotQuote snapshot = snapshots.get(symbol);
-            String name = snapshot != null && snapshot.name() != null ? snapshot.name() : null;
+            String name = snapshot != null && snapshot.name() != null ? snapshot.name()
+                    : catalogNames.get(symbol);
             List<String> signals = detectSignals(symbol, window, bar, name);
             if (signals.isEmpty()) {
                 continue;

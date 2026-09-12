@@ -106,6 +106,28 @@ interface FundPayloadBase {
 }
 
 export type FundProfileResp = FundPayloadBase & { profile: FundProfile | null }
+
+/** 定期披露重仓股行（hold_ratio 百分数原值 8.88=8.88%；publish 毫秒原样） */
+export interface FundHolding {
+  stock_name: string
+  thscode: string | null
+  hold_ratio: number | null
+  security_market_value_rate_pct: number | null
+  period_increase_rate_pct: number | null
+  investment_rank: number | null
+  publish_date_ms: number | null
+}
+
+/** 持仓详情投影（定期披露口径非实时组合） */
+export interface FundHoldings {
+  thscode: string
+  total_stock_ratio_pct: number | null
+  main_industry: string | null
+  concentration_ratio: number | null
+  publish_date_ms: number | null
+  rows: FundHolding[]
+}
+export type FundHoldingsResp = FundPayloadBase & { holdings: FundHoldings | null }
 export type FundNavResp = FundPayloadBase & { points: FundNavPoint[] | null }
 export type FundSnapshotResp = FundPayloadBase & { snapshot: FundSnapshot | null }
 
@@ -127,6 +149,11 @@ export const fundApi = {
     fundRequest<FundSnapshotResp>(
       `/api/fund/snapshot?code=${encodeURIComponent(code)}${typeQuery(type)}`,
     ),
+  /** 定期披露重仓股（3002 暂无披露 degraded note；后端 1h TTL） */
+  holdings: (code: string, type: FundTypeParam) =>
+    fundRequest<FundHoldingsResp>(
+      `/api/fund/holdings?code=${encodeURIComponent(code)}${typeQuery(type)}`,
+    ),
 }
 
 function typeQuery(type: FundTypeParam): string {
@@ -140,4 +167,5 @@ export const fundQK = {
   profile: (code: string, type: FundTypeParam) => ['fund', 'profile', code, type] as const,
   nav: (code: string, days: number, type: FundTypeParam) => ['fund', 'nav', code, days, type] as const,
   snapshot: (code: string, type: FundTypeParam) => ['fund', 'snapshot', code, type] as const,
+  holdings: (code: string, type: FundTypeParam) => ['fund', 'holdings', code, type] as const,
 }

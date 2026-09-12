@@ -51,6 +51,14 @@ public class FundController {
         return FundQryExe.toPayload(view, "points", view.body() == null ? null : view.body().points());
     }
 
+    /** 持仓详情面（定期披露口径；3002 暂无披露如实 degraded note）。 */
+    @GetMapping("/holdings")
+    public Map<String, Object> holdings(@RequestParam(required = false) String code,
+                                        @RequestParam(required = false) String type) {
+        FundQryExe.FundView<FundQryExe.HoldingsView> view = fund.holdings(code, type);
+        return FundQryExe.toPayload(view, "holdings", view.body());
+    }
+
     /** 场内快照面（场外基金如实 degraded note——3004 无场内行情）。 */
     @GetMapping("/snapshot")
     public Map<String, Object> snapshot(@RequestParam(required = false) String code,

@@ -72,6 +72,7 @@ public class FundQryExe {
     private final TtlMemo.Keyed<String, FundView<ProfileView>> profileMemo;
     private final TtlMemo.Keyed<String, FundView<NavView>> navMemo;
     private final TtlMemo.Keyed<String, FundView<SnapshotRow>> snapshotMemo;
+    private final TtlMemo.Keyed<String, FundView<HoldingsView>> holdingsMemo;
 
     @Autowired
     public FundQryExe(FuyaoFundClient fund,
@@ -79,12 +80,14 @@ public class FundQryExe {
                       @Value("${app.fund.profile-cache-ttl-sec:900}") long profileTtlSec,
                       @Value("${app.fund.nav-cache-ttl-sec:300}") long navTtlSec,
                       @Value("${app.fund.snapshot-cache-ttl-sec:60}") long snapshotTtlSec,
+        @Value("${app.fund.holdings-cache-ttl-sec:3600}") long holdingsTtlSec,
                       Clock clock) {
         this.fund = fund;
         this.fuyaoKeys = fuyaoKeys;
         this.profileMemo = new TtlMemo.Keyed<>(profileTtlSec * 1000L, clock);
         this.navMemo = new TtlMemo.Keyed<>(navTtlSec * 1000L, clock);
         this.snapshotMemo = new TtlMemo.Keyed<>(snapshotTtlSec * 1000L, clock);
+        this.holdingsMemo = new TtlMemo.Keyed<>(holdingsTtlSec * 1000L, clock);
     }
 
     // ---------------- 基金引用解析（fail-closed 校验面） ----------------
@@ -183,7 +186,7 @@ public class FundQryExe {
     // ---------------- 投影（snake via @JsonProperty；null=未披露不补零） ----
 
     /** 基金经理行（manager_info[] 投影子集）。 */
-    public record ManagerView(String managerName,
+    public record ManagerView(@JsonProperty("manager_name") String managerName,
                               @JsonProperty("tenure_return_pct") Double tenureReturnPct,
                               @JsonProperty("tenure_days") Long tenureDays) {
     }
@@ -213,6 +216,25 @@ public class FundQryExe {
     public record NavView(@JsonProperty("thscode") String thscode,
                           @JsonProperty("range") String range,
                           List<NavPoint> points) {
+    }
+
+    /** 定期披露重仓股行（hold_ratio 百分数原值 8.88=8.88%；publish 毫秒原样）。 */
+    public record HoldingRow(@JsonProperty("stock_name") String stockName,
+                             @JsonProperty("thscode") String thscode,
+                             @JsonProperty("hold_ratio") Double holdRatio,
+                             @JsonProperty("security_market_value_rate_pct") Double marketValueRatePct,
+                             @JsonProperty("period_increase_rate_pct") Double periodIncreasePct,
+                             @JsonProperty("investment_rank") Integer investmentRank,
+                             @JsonProperty("publish_date_ms") Long publishDateMs) {
+    }
+
+    /** 持仓详情投影（定期披露口径非实时组合；汇总面未披露如实 null）。 */
+    public record HoldingsView(@JsonProperty("thscode") String thscode,
+                               @JsonProperty("total_stock_ratio_pct") Double totalStockRatioPct,
+                               @JsonProperty("main_industry") String mainIndustry,
+                               @JsonProperty("concentration_ratio") Double concentrationRatio,
+                               @JsonProperty("publish_date_ms") Long publishDateMs,
+                               @JsonProperty("rows") List<HoldingRow> rows) {
     }
 
     /** 场内快照投影（endpoints-fund.md §6 item[] 字段子集，红涨绿跌数据面）。 */
@@ -249,6 +271,15 @@ public class FundQryExe {
     public FundView<SnapshotRow> snapshot(String code, String type) {
         FundRef ref = resolve(code, type);
         return snapshotMemo.get(ref.thscode() + "|" + ref.fundType(), k -> loadSnapshot(ref));
+    }
+
+    /**
+     * 定期披露重仓股（endpoints-fund.md §2；3600s TTL——披露低频更新）。
+     * 3002 暂无披露 → degraded note「披露口径」如实，不造相近基金持仓。
+     */
+    public FundView<HoldingsView> holdings(String code, String type) {
+        FundRef ref = resolve(code, type);
+        return holdingsMemo.get(ref.thscode() + "|" + ref.fundType(), k -> loadHoldings(ref));
     }
 
     // ------------------------------------------------------------ 内部
@@ -290,6 +321,61 @@ public class FundQryExe {
             return degraded(ref, "上游基金资料查询失败（code=" + e.upstreamCode() + "）：" + upstreamHint(e));
         } catch (RuntimeException e) {
             log.warn("fund profile degraded: {}", ref.thscode(), e);
+            return degraded(ref, "上游调用失败：" + e.getMessage() + "——降级空态");
+        }
+    }
+
+    private FundView<HoldingsView> loadHoldings(FundRef ref) {
+        Optional<String> key = requireKey();
+        if (key.isEmpty()) {
+            return degraded(ref, "未配置 fuyao 密钥（用户/系统通道均无）——持仓详情降级空态（配置后自动恢复）");
+        }
+        try {
+            Optional<JsonNode> data = fund.portfolioHoldings(key.get(),
+                    FuyaoFundClient.FundType.valueOf(ref.fundType().toUpperCase(Locale.ROOT)),
+                    ref.thscode());
+            if (data.isEmpty()) {
+                return degraded(ref, "该基金暂无可用披露持仓（3002）——定期披露未生成，不以相近基金替代");
+            }
+            JsonNode node = data.get();
+            JsonNode item = node.path("item");
+            List<HoldingRow> rows = new ArrayList<>();
+            long latestPublish = 0L;
+            if (item.isArray()) {
+                for (JsonNode h : item) {
+                    String name = textOrNull(h, "stock_name");
+                    if (name == null || name.isBlank()) {
+                        continue;   // 无名行不进投影
+                    }
+                    long publish = h.path("publish_date_ms").asLong(0L);
+                    if (publish > latestPublish) {
+                        latestPublish = publish;
+                    }
+                    rows.add(new HoldingRow(name,
+                            textOrNull(h, "thscode"),
+                            doubleOrNull(h, "hold_ratio"),
+                            doubleOrNull(h, "security_market_value_rate_pct"),
+                            doubleOrNull(h, "period_increase_rate_pct"),
+                            h.path("investment_rank").asInt(0) > 0 ? h.path("investment_rank").asInt() : null,
+                            publish));
+                }
+            }
+            if (rows.isEmpty()) {
+                return degraded(ref, "披露持仓行集为空——定期披露未生成");
+            }
+            HoldingsView view = new HoldingsView(
+                    textOrNull(node, "thscode") == null ? ref.thscode() : textOrNull(node, "thscode"),
+                    doubleOrNull(node, "total_stock_ratio_pct"),
+                    textOrNull(node, "main_industry"),
+                    doubleOrNull(node, "concentration_ratio"),
+                    latestPublish == 0L ? null : latestPublish,
+                    rows);
+            log.info("fund holdings loaded: {} rows={} publish={}", ref.thscode(), rows.size(), latestPublish);
+            return new FundView<>(false, ref.thscode(), ref.thscode(), ref.fundType(), null, view);
+        } catch (FuyaoException e) {
+            return degraded(ref, "上游持仓查询失败（code=" + e.upstreamCode() + "）：" + upstreamHint(e));
+        } catch (RuntimeException e) {
+            log.warn("fund holdings degraded: {}", ref.thscode(), e);
             return degraded(ref, "上游调用失败：" + e.getMessage() + "——降级空态");
         }
     }

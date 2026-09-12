@@ -34,7 +34,7 @@ function StockRow({ s }: { s: LimitLadderStock }) {
   const pct = s.change_pct
   return (
     <div className="flex items-center gap-2 border-t border-slate-800/60 px-2.5 py-1.5 first:border-t-0">
-      <span className="font-mono text-xs text-slate-200">{s.symbol}</span>
+      <span className="truncate text-xs text-slate-200">{s.name ?? s.symbol}</span>
       {s.is_one_word && (
         <span className="rounded bg-rose-500/15 px-1 py-px text-[10px] text-rose-400">一字</span>
       )}

@@ -71,6 +71,7 @@ public class WebSecurityConfig {
                     .requestMatchers(org.springframework.http.HttpMethod.GET,
                             "/api/overview/**",
                             "/api/intraday/indices",
+                            "/api/index/daily",
                             "/api/screener/limit-ladder",
                             "/api/heatmap/sectors",
                             "/api/ext-data/**",

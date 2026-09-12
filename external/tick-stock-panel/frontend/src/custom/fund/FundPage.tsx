@@ -119,6 +119,10 @@ export function FundPage() {
     queryKey: fundQK.snapshot(query.code, query.type),
     queryFn: () => fundApi.snapshot(query.code, query.type),
   })
+  const holdingsQ = useQuery({
+    queryKey: fundQK.holdings(query.code, query.type),
+    queryFn: () => fundApi.holdings(query.code, query.type),
+  })
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -233,6 +237,76 @@ export function FundPage() {
                 <Row label="最新单位净值" value={fmtNum(profile.unit_nav, 4)} />
                 <Row label="成立日期" value={fmtDate(profile.estab_date_ms)} />
               </>
+            )}
+          </Card>
+
+          {/* ── 持仓详情区（定期披露口径） ─────────────── */}
+          <Card title="持仓详情（定期披露）">
+            {holdingsQ.isError ? (
+              <div className="px-3 py-3 text-xs text-danger">加载失败：{errText(holdingsQ.error)}</div>
+            ) : holdingsQ.isPending ? (
+              <div className="flex h-24 items-center justify-center gap-2 text-xs text-muted">
+                <Loader2 className="h-4 w-4 animate-spin" />加载中…
+              </div>
+            ) : holdingsQ.data?.degraded || !holdingsQ.data?.holdings ? (
+              <div className="px-3 py-3">
+                {holdingsQ.data?.degraded && (
+                  <div className="mb-2 flex items-start gap-2 text-xs text-warning">
+                    <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+                    <span>数据降级{holdingsQ.data.note ? `：${holdingsQ.data.note}` : ''}</span>
+                  </div>
+                )}
+                <EmptyState
+                  icon={PieChart}
+                  title="暂无披露持仓"
+                  hint={holdingsQ.data?.note ?? '该基金暂无定期披露重仓股'}
+                />
+              </div>
+            ) : (
+              (() => {
+                const h = holdingsQ.data.holdings
+                return (
+                  <div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 px-3 pb-2 text-[10px] text-muted">
+                      <span>股票仓位 {fmtPctPoints(h.total_stock_ratio_pct)}</span>
+                      <span>主要行业 {h.main_industry ?? '—'}</span>
+                      <span>集中度 {fmtPctPoints(h.concentration_ratio)}</span>
+                      <span>披露期 {fmtDate(h.publish_date_ms)}</span>
+                      <span className="text-muted/60">定期披露口径，非实时组合</span>
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-border text-left text-[10px] text-muted">
+                          <th className="px-3 py-1.5 font-normal">#</th>
+                          <th className="px-2 py-1.5 font-normal">股票</th>
+                          <th className="px-2 py-1.5 text-right font-normal">占净值比</th>
+                          <th className="px-2 py-1.5 text-right font-normal">市值占比</th>
+                          <th className="px-3 py-1.5 text-right font-normal">本期变动</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {h.rows.slice(0, 15).map((row, i) => (
+                          <tr key={`${row.stock_name}-${i}`} className="border-b border-border/50">
+                            <td className="px-3 py-1.5 font-mono text-muted">{i + 1}</td>
+                            <td className="px-2 py-1.5">
+                              <div className="text-foreground">{row.stock_name}</div>
+                              {row.thscode && <div className="font-mono text-[10px] text-muted">{row.thscode}</div>}
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-mono">{fmtPctPoints(row.hold_ratio)}</td>
+                            <td className="px-2 py-1.5 text-right font-mono">{fmtPctPoints(row.security_market_value_rate_pct)}</td>
+                            <td className="px-3 py-1.5 text-right font-mono" style={{ color: pctColor(row.period_increase_rate_pct) }}>
+                              {fmtPctPoints(row.period_increase_rate_pct)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {h.rows.length > 15 && (
+                      <div className="px-3 py-1.5 text-[10px] text-muted">仅显示前 15 条，共 {h.rows.length} 条</div>
+                    )}
+                  </div>
+                )
+              })()
             )}
           </Card>
 

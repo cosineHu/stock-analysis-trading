@@ -117,7 +117,7 @@ class FundQryExeTest {
         return new FundQryExe(fund,
                 key == null ? FuyaoKeyResolver.fixed(null, null)
                         : FuyaoKeyResolver.fixed(key, FuyaoKeyResolver.SOURCE_USER),
-                900, 300, 60, Clock.systemUTC());
+                900, 300, 60, 3600, Clock.systemUTC());
     }
 
     // ---------------- 解析规则 ----------------

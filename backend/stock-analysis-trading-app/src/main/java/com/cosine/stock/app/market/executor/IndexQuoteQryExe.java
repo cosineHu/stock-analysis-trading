@@ -85,6 +85,11 @@ public class IndexQuoteQryExe {
     }
 
     /** 名称解析：核心指数专名 → instruments 名称面 → symbol 兜底。 */
+    /** 公开名称解析面（指数日K端点复用）：专名 → instruments 目录 → symbol 兜底。 */
+    public String displayName(String symbol) {
+        return nameOf(symbol);
+    }
+
     String nameOf(String symbol) {
         String core = CORE_INDEX_NAMES.get(symbol);
         if (core != null) {
