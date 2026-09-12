@@ -158,13 +158,17 @@ class ReportApiFlowTest {
 
     // ---------------- 用例 ----------------
 
+    /**
+     * 用户体系 v2 契约反转：AI 日报为系统级公共只读面（匿名 200，docs/user-system.md
+     * 公共矩阵）——原「登录门面」随公共化移除，本用例改为钉住公开可读契约。
+     */
     @Test
     @Order(1)
     void unauthenticatedRejected() throws Exception {
         HttpClient anon = HttpClient.newBuilder().build();
-        assertThat(Api.call(port, anon, "GET", "/api/ai/reports", null).get("status").asInt()).isEqualTo(401);
+        assertThat(Api.call(port, anon, "GET", "/api/ai/reports", null).get("status").asInt()).isEqualTo(200);
         assertThat(Api.call(port, anon, "GET", "/api/ai/reports/" + probeComplete, null)
-                .get("status").asInt()).isEqualTo(401);
+                .get("status").asInt()).isEqualTo(200);
     }
 
     @Test

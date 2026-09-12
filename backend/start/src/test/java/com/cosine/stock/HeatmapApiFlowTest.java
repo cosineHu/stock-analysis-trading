@@ -119,12 +119,16 @@ class HeatmapApiFlowTest {
         admin = Api.loginClient(port, "heatmap_admin");   // 首个注册用户自动 ADMIN
     }
 
+    /**
+     * 用户体系 v2 契约反转：热力图 GET 为公共只读面（匿名 200，密钥链走
+     * resolveForPublic 系统降级），docs/user-system.md 公共矩阵。
+     */
     @Test
     @Order(1)
     void unauthenticatedRejected() throws Exception {
         HttpClient anon = HttpClient.newBuilder().build();
         assertThat(Api.call(port, anon, "GET", "/api/heatmap/sectors?tag=industry")
-                .get("status").asInt()).isEqualTo(401);
+                .get("status").asInt()).isEqualTo(200);
     }
 
     @Test

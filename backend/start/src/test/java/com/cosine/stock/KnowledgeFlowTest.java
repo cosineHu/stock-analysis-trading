@@ -104,11 +104,15 @@ class KnowledgeFlowTest {
                 """);
     }
 
+    /**
+     * 用户体系 v2 契约反转：知识库列表为公共只读面（匿名 200，docs/user-system.md）；
+     * 写结论（PUT）仍认证挂 userId。
+     */
     @Test
     @Order(1)
     void listRequiresLogin() throws Exception {
         assertThat(call("anon", "GET", "/api/knowledge/entries", null).get("status").asInt())
-                .isEqualTo(401);
+                .isEqualTo(200);
     }
 
     @Test

@@ -123,12 +123,16 @@ class EventApiFlowTest {
         plain = Api.loginClient(port, "event_plain");
     }
 
+    /**
+     * 用户体系 v2 契约反转：日历 GET 为公共只读面（匿名 200），写面（POST/analyze）
+     * 仍认证——401 断言只保留在写路径（docs/user-system.md 公共矩阵）。
+     */
     @Test
     @Order(1)
     void unauthenticatedRejected() throws Exception {
         HttpClient anon = HttpClient.newBuilder().build();
         assertThat(Api.call(port, anon, "GET", "/api/events/calendar").get("status").asInt())
-                .isEqualTo(401);
+                .isEqualTo(200);
         assertThat(Api.call(port, anon, "POST", "/api/events",
                 "{\"title\":\"x\",\"date\":\"2026-09-17\"}").get("status").asInt()).isEqualTo(401);
     }

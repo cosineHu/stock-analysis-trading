@@ -29,6 +29,22 @@ public class UserContextResolver {
                 .getId();
     }
 
+    /**
+     * 匿名/未认证 → null（不抛）：用户体系 v2 公共只读面（ADR-0006 增补）上，
+     * 密钥链/偏好链需要对「游客」显式降级而非异常。anonymous token 的
+     * isAuthenticated() 恒 true，须按类型显式排除。
+     */
+    public Long currentUserIdOrNull() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
+            return null;
+        }
+        return userRepository.findByUsername(authentication.getName())
+                .map(com.cosine.stock.infrastructure.storage.user.UserEntity::getId)
+                .orElse(null);
+    }
+
     /** 当前登录 username（SSE 定向推送等按 username 键控的通道使用）。 */
     public String currentUsername() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();

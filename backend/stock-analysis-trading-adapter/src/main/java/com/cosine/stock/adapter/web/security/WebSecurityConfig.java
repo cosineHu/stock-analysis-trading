@@ -62,6 +62,26 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/data/valuations/refresh").hasRole("ADMIN")
                     // SYSTEM 凭证池只读查询为管理面操作（票18），仅 ADMIN
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                    // 用户体系 v2（ADR-0006 增补）：公共只读市场面——匿名 GET 可看。
+                    // 行情聚合/梯队/热力/概念行业/知识库/基金/事件/AI 日报均为全局
+                    // 非用户级数据（guest 安全审计：各 controller 无 UserContextResolver
+                    // 依赖，ReportTspController GET 门面已移除）；写操作与用户级面
+                    // （自选/提醒/研究/跟踪/设置/管道/挖掘）仍一律认证。仅放 GET，
+                    // POST/PUT/DELETE 落 anyRequest().authenticated()。
+                    .requestMatchers(org.springframework.http.HttpMethod.GET,
+                            "/api/overview/**",
+                            "/api/intraday/indices",
+                            "/api/screener/limit-ladder",
+                            "/api/heatmap/sectors",
+                            "/api/ext-data/**",
+                            "/api/knowledge/entries", "/api/knowledge/entries/*",
+                            "/api/fund/profile", "/api/fund/nav", "/api/fund/snapshot",
+                            "/api/events/calendar", "/api/events/earnings", "/api/events/*",
+                            "/api/ai/reports", "/api/ai/reports/*",
+                            "/api/market-recap/reports", "/api/stock-analysis/reports",
+                            "/api/financials/reports", "/api/financials/status",
+                            "/api/regime/coverage",
+                            "/api/data/status").permitAll()
                     .anyRequest().authenticated())
             .exceptionHandling(handling -> handling
                     .authenticationEntryPoint((request, response, ex) ->

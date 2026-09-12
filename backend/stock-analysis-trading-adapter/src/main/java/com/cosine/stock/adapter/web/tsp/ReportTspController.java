@@ -1,7 +1,6 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
-import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.ReportErrors;
 import com.cosine.stock.domain.report.Provenance;
 import com.cosine.stock.domain.report.Report;
@@ -27,7 +26,8 @@ import java.util.Map;
  * 纯只读薄面。content_html 为 Thymeleaf 渲染结果（自家模板输出，非不受信输入），
  * 前端按 text/html 由 extensions 页 iframe sandbox 受控渲染；404 面（不存在，
  * {@code ReportErrors.REPORT_NOT_FOUND}）不泄露任何额外信息。系统级产物（V24 头）：
- * 登录即可读（WebSecurityConfig anyRequest.authenticated 承载），无用户隔离谓词。
+ * 用户体系 v2 起为公共只读面（WebSecurityConfig 公共 GET 集承载），无用户隔离谓词
+ * ——原 currentUserId() 登录门面随公共化移除（公共只读矩阵见 docs/user-system.md）。
  */
 @RestController
 @RequestMapping("/api/ai/reports")
@@ -38,18 +38,15 @@ public class ReportTspController {
     private static final int DEFAULT_PAGE_SIZE = 20;
 
     private final ReportRepository reports;
-    private final UserContextResolver users;
 
-    public ReportTspController(ReportRepository reports, UserContextResolver users) {
+    public ReportTspController(ReportRepository reports) {
         this.reports = reports;
-        this.users = users;
     }
 
     /** 列表（分页 trade_date DESC）：{items, page, size, total}。 */
     @GetMapping
     public Map<String, Object> list(@RequestParam(defaultValue = "0") int page,
                                     @RequestParam(defaultValue = "20") int size) {
-        users.currentUserId();   // 登录门面（WebSecurityConfig 已拦，纵深一致）
         if (page < 0) {
             throw new BizException(ReportErrors.PARAM_INVALID, "page 必须非负: " + page);
         }
@@ -70,7 +67,6 @@ public class ReportTspController {
     /** 详情（content_html + provenance 五元组）；不存在 → 404（safe() 回显 id）。 */
     @GetMapping("/{reportId}")
     public Map<String, Object> detail(@PathVariable String reportId) {
-        users.currentUserId();
         Report report = reports.findById(reportId)
                 .orElseThrow(() -> ReportErrors.reportNotFound(reportId));
         Map<String, Object> out = projectItem(report);
@@ -102,6 +98,7 @@ public class ReportTspController {
                 ? null : provenance.generatedAt().toString());
         out.put("model", provenance.model());
         out.put("risk_notice", provenance.riskNotice());
+        out.put("methodology_hash", provenance.methodologyHash());
         out.put("complete", provenance.isComplete());
         return out;
     }

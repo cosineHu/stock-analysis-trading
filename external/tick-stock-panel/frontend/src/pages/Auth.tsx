@@ -1,9 +1,13 @@
 /**
- * 访问认证页 — 复用同一组件处理「首次设密码」和「登录」两种状态。
+ * 访问认证页 — 处理「首次设密码」「登录」「注册新账号」三种状态。
  *
- * 根据后端 /api/auth/status 的 configured 字段决定显示:
- *   - configured=false → 显示「设置访问密码」(首次)
- *   - configured=true  → 显示「登录」
+ * 根据后端 /api/auth/status 决定:
+ *   - configured=false → 「设置访问密码」(首次)
+ *   - configured=true → 「登录」；registration=OPEN/INVITE 时提供「注册新账号」切换
+ *     （用户体系 v2；CLOSED 不渲染注册入口，INVITE 要求邀请码）
+ *
+ * 多用户语义（用户体系 v2）: 登录用户名留空 = 主账号（后端 tsp-bridge，兼容上游
+ * 单密码形态）；填用户名则按多用户登录。注册成功即自动登录进面板。
  *
  * 安全:
  *   - 设密码接口后端限本机/内网; 公网用户设密码会被 403 拒绝, 页面据此提示。
@@ -13,20 +17,26 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { Eye, EyeOff, Loader2, Lock, ShieldCheck, ShieldAlert, Sparkles } from 'lucide-react'
+import { Eye, EyeOff, Loader2, Lock, ShieldCheck, ShieldAlert, Sparkles, UserPlus, UserRound } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Logo } from '@/components/Logo'
 import { cn } from '@/lib/cn'
 
+type Mode = 'login' | 'register'
+
 export function Auth() {
   const navigate = useNavigate()
+  const [mode, setMode] = useState<Mode>('login')
+  const [username, setUsername] = useState('')
+  const [nickname, setNickname] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
   const [password, setPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')  // 仅设密码时用
+  const [confirmPassword, setConfirmPassword] = useState('')  // 注册/设密码确认用
   const [showPwd, setShowPwd] = useState(false)
   const [localError, setLocalError] = useState('')
 
-  // 取认证状态(是否已设密码)
-  const [status, setStatus] = useState<{ configured: boolean } | null>(null)
+  // 取认证状态(是否已设密码 + 注册策略)
+  const [status, setStatus] = useState<{ configured: boolean; registration?: string } | null>(null)
   useEffect(() => {
     api.authStatus().then(s => {
       setStatus(s)
@@ -36,14 +46,20 @@ export function Auth() {
   }, [navigate])
 
   const isSetup = !status?.configured  // configured=false → 设密码模式
+  const registration = status?.registration ?? 'OPEN'
+  const registerAllowed = !isSetup && (registration === 'OPEN' || registration === 'INVITE')
 
-  // 登录 / 设密码 共用一个 mutation(按 isSetup 调不同接口)
+  // 登录 / 设密码 / 注册 共用 mutation(按模式调不同接口)
   const submitMut = useMutation({
     mutationFn: async () => {
       if (isSetup) {
         return api.authSetup(password)
       }
-      return api.authLogin(password)
+      if (mode === 'register') {
+        // 注册成功即自动登录（后端语义: 密码至少 8 位, 用户名 3-32 位字母数字下划线）
+        await api.authRegister(username.trim(), password, nickname.trim(), inviteCode.trim())
+      }
+      return api.authLogin(password, mode === 'register' ? username.trim() : username.trim() || undefined)
     },
     onSuccess: () => {
       // 成功: 跳回原页面(或首页)
@@ -51,8 +67,8 @@ export function Auth() {
       navigate(redirect, { replace: true })
     },
     onError: (err: any) => {
-      const msg = err?.message || (isSetup ? '设置失败' : '登录失败')
-      // 设密码/登录失败必须显示: 401(密码错)/403(公网设密码被拒)/429(限流) 都要提示
+      const msg = err?.message || (isSetup ? '设置失败' : mode === 'register' ? '注册失败' : '登录失败')
+      // 失败必须显示: 401(密码错)/403(公网设密码被拒/注册关闭)/429(限流)/409(用户名占用) 都要提示
       setLocalError(msg)
     },
   })
@@ -63,6 +79,12 @@ export function Auth() {
     if (isSetup) {
       if (password.length < 6) { setLocalError('密码至少 6 位'); return }
       if (password !== confirmPassword) { setLocalError('两次密码不一致'); return }
+    }
+    if (mode === 'register') {
+      if (!/^[a-zA-Z0-9_]{3,32}$/.test(username.trim())) { setLocalError('用户名须为 3-32 位字母数字下划线'); return }
+      if (password.length < 8) { setLocalError('密码至少 8 位'); return }
+      if (password !== confirmPassword) { setLocalError('两次密码不一致'); return }
+      if (registration === 'INVITE' && !inviteCode.trim()) { setLocalError('请输入邀请码'); return }
     }
     submitMut.mutate()
   }
@@ -97,29 +119,74 @@ export function Auth() {
           <div className="mb-5 flex items-center gap-2.5">
             <div className={cn(
               'grid h-9 w-9 place-items-center rounded-lg',
-              isSetup ? 'bg-accent/15 text-accent' : 'bg-purple-500/15 text-purple-400',
+              isSetup ? 'bg-accent/15 text-accent'
+                : mode === 'register' ? 'bg-emerald-500/15 text-emerald-400'
+                : 'bg-purple-500/15 text-purple-400',
             )}>
-              {isSetup ? <ShieldCheck className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
+              {isSetup ? <ShieldCheck className="h-5 w-5" />
+                : mode === 'register' ? <UserPlus className="h-5 w-5" />
+                : <Lock className="h-5 w-5" />}
             </div>
             <div>
               <div className="text-sm font-medium text-foreground">
-                {isSetup ? '设置访问密码' : '登录访问'}
+                {isSetup ? '设置访问密码' : mode === 'register' ? '注册新账号' : '登录访问'}
               </div>
               <div className="text-[11px] text-muted">
-                {isSetup ? '首次使用, 请为面板设置访问密码' : '请输入访问密码以继续'}
+                {isSetup ? '首次使用, 请为面板设置访问密码'
+                  : mode === 'register' ? '注册后自动登录（数据与你个人绑定）'
+                  : '用户名留空 = 主账号；填用户名按多用户登录'}
               </div>
             </div>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-3">
+            {/* 用户名(登录可选 / 注册必填; 设密码模式不显示) */}
+            {!isSetup && (
+              <div className="relative">
+                <UserRound className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+                <input
+                  type="text"
+                  value={username}
+                  onChange={e => setUsername(e.target.value)}
+                  placeholder={mode === 'register' ? '用户名（3-32 位字母数字下划线）' : '用户名（可选，留空 = 主账号）'}
+                  autoComplete="username"
+                  className="h-10 w-full rounded-btn border border-border bg-base pl-9 pr-3 text-sm text-foreground outline-none transition-colors focus:border-accent/50"
+                />
+              </div>
+            )}
+
+            {/* 昵称 + 邀请码(仅注册; 邀请码 INVITE 策略才要求) */}
+            {mode === 'register' && !isSetup && (
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={nickname}
+                  onChange={e => setNickname(e.target.value)}
+                  placeholder="昵称（可选）"
+                  autoComplete="nickname"
+                  className="h-10 w-full rounded-btn border border-border bg-base px-3 text-sm text-foreground outline-none transition-colors focus:border-accent/50"
+                />
+                {registration === 'INVITE' && (
+                  <input
+                    type="text"
+                    value={inviteCode}
+                    onChange={e => setInviteCode(e.target.value)}
+                    placeholder="邀请码"
+                    className="h-10 w-full rounded-btn border border-border bg-base px-3 text-sm text-foreground outline-none transition-colors focus:border-accent/50"
+                  />
+                )}
+              </div>
+            )}
+
             {/* 密码输入 */}
             <div className="relative">
               <input
                 type={showPwd ? 'text' : 'password'}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                placeholder="访问密码"
+                placeholder={isSetup ? '访问密码' : mode === 'register' ? '密码（至少 8 位）' : '访问密码'}
                 autoFocus
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                 className="h-10 w-full rounded-btn border border-border bg-base px-3 pr-9 text-sm text-foreground outline-none transition-colors focus:border-accent/50"
               />
               <button
@@ -132,13 +199,14 @@ export function Auth() {
               </button>
             </div>
 
-            {/* 确认密码(仅设密码模式) */}
-            {isSetup && (
+            {/* 确认密码(设密码 / 注册模式) */}
+            {(isSetup || mode === 'register') && (
               <input
                 type={showPwd ? 'text' : 'password'}
                 value={confirmPassword}
                 onChange={e => setConfirmPassword(e.target.value)}
                 placeholder="再次输入密码"
+                autoComplete={mode === 'register' ? 'new-password' : 'off'}
                 className="h-10 w-full rounded-btn border border-border bg-base px-3 text-sm text-foreground outline-none transition-colors focus:border-accent/50"
               />
             )}
@@ -153,16 +221,31 @@ export function Auth() {
 
             <button
               type="submit"
-              disabled={submitMut.isPending || !password}
+              disabled={submitMut.isPending || !password || (!isSetup && mode === 'register' && !username)}
               className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-btn bg-accent text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-50"
             >
               {submitMut.isPending ? (
                 <><Loader2 className="h-4 w-4 animate-spin" />处理中…</>
               ) : (
-                <>{isSetup ? '设置并进入' : '登录'}</>
+                <>{isSetup ? '设置并进入' : mode === 'register' ? '注册并登录' : '登录'}</>
               )}
             </button>
           </form>
+
+          {/* 模式切换（仅已配置且注册开放时显示） */}
+          {registerAllowed && (
+            <button
+              type="button"
+              onClick={() => {
+                setMode(mode === 'login' ? 'register' : 'login')
+                setLocalError('')
+                setConfirmPassword('')
+              }}
+              className="mt-3 w-full text-center text-[11px] text-accent underline-offset-2 hover:underline"
+            >
+              {mode === 'login' ? '没有账号？注册新账号' : '已有账号？返回登录'}
+            </button>
+          )}
 
           {/* 提示: 设密码模式告知本机限制 */}
           {isSetup && (

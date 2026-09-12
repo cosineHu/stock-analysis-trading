@@ -41,7 +41,7 @@ public class KnowledgeController {
     /** 知识库详情：{entry:{...}, content_html}（正文受控渲染由前端 sandbox 承担）。 */
     @GetMapping("/entries/{id}")
     public Map<String, Object> detail(@PathVariable String id) {
-        users.currentUserId();
+        // 用户体系 v2：知识库条目为公共只读面（GET），写结论（PUT）仍认证挂 userId
         KnowledgeExe.DetailView detail = knowledge.detail(id);
         return Map.of("entry", detail.entry(), "content_html", detail.contentHtml());
     }

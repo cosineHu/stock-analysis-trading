@@ -1880,17 +1880,24 @@ export const api = {
   health: () => request<{ status: string; version: string; mode: string }>('/health'),
 
   // ===== Auth (访问认证) =====
+  // 用户体系 v2：registration 策略随状态披露（OPEN/INVITE/CLOSED，前端据此渲染注册入口）
   authStatus: () =>
-    request<{ configured: boolean; authenticated: boolean }>('/api/auth/status'),
+    request<{ configured: boolean; authenticated: boolean; registration?: string }>('/api/auth/status'),
   authSetup: (password: string) =>
     request<{ ok: boolean }>('/api/auth/setup', {
       method: 'POST',
       body: JSON.stringify({ password }),
     }),
-  authLogin: (password: string) =>
+  // username 可选：留空走后端 tsp-bridge 单密码语义（主账号）；填了则多用户登录
+  authLogin: (password: string, username?: string) =>
     request<{ ok: boolean }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(username ? { username, password } : { password }),
+    }),
+  authRegister: (username: string, password: string, nickname: string, inviteCode: string) =>
+    request<unknown>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, nickname, inviteCode }),
     }),
   authLogout: () =>
     request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),

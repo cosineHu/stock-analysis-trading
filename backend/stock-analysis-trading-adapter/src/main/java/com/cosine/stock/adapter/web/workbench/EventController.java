@@ -90,7 +90,7 @@ public class EventController {
     /** 事件详情：{event:{...}, analysis:{verdict, provenance, reused?}|null}。 */
     @GetMapping("/{id}")
     public Map<String, Object> detail(@PathVariable String id) {
-        users.currentUserId();   // 登录门（全局链已拦，此处显式语义化）
+        // 用户体系 v2：事件日历/详情为公共只读面（GET）；创建/analyze 写面仍认证
         EventCalendarQryExe.EventView row = calendar.detail(id)
                 .orElseThrow(() -> EventErrors.eventNotFound(id));
         Map<String, Object> event = new LinkedHashMap<>();
@@ -138,7 +138,6 @@ public class EventController {
     public Object earnings(@RequestParam(required = false) String date,
                            @RequestParam(required = false) String start,
                            @RequestParam(required = false) String end) {
-        users.currentUserId();
         LocalDate d = EventAdminCmdExe.parseDate(date);
         if (d != null) {
             return earningsPayload(earnings.byDate(d));

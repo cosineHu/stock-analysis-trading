@@ -158,8 +158,9 @@ class AuthTokenFlowTest {
         String access = login.at("/body/access_token").asText();
         String refresh = login.at("/body/refresh_token").asText();
 
-        // 无 Bearer → 401；有 Bearer → 200（受保护端点双通道可达）
-        assertThat(call("GET", "/api/knowledge/entries?limit=5", null, null).get("status").asInt())
+        // 无 Bearer → 401（探针用仍受保护的监控规则面——knowledge/entries 已公共化，
+        // 用户体系 v2 后不再代表「受保护」）；有 Bearer → 200（双通道可达）
+        assertThat(call("GET", "/api/monitor-rules", null, null).get("status").asInt())
                 .isEqualTo(401);
         JsonNode entries = call("GET", "/api/knowledge/entries?limit=5", null, access);
         assertThat(entries.get("status").asInt()).isEqualTo(200);
@@ -257,7 +258,8 @@ class AuthTokenFlowTest {
         assertThat(revoke.at("/body/revoked").asInt()).isEqualTo(1);
 
         // 该设备 access 即刻失效 401（不等 30min 自然过期），refresh 同断
-        assertThat(call("GET", "/api/knowledge/entries?limit=5", null, access1).get("status").asInt())
+        // （探针用仍受保护的监控面——knowledge/entries 已公共化，见用户体系 v2）
+        assertThat(call("GET", "/api/monitor-rules", null, access1).get("status").asInt())
                 .isEqualTo(401);
         JsonNode refreshAfter = call("POST", "/api/auth/token/refresh",
                 "{\"device_id\":\"phone-1\",\"refresh_token\":\"" + refresh1 + "\"}", null);
@@ -332,7 +334,7 @@ class AuthTokenFlowTest {
         JsonNode revoke = call("POST", "/api/auth/token/revoke", "{}", access);
         assertThat(revoke.get("status").asInt()).isEqualTo(200);
         assertThat(revoke.at("/body/revoked").asInt()).isEqualTo(1);
-        assertThat(call("GET", "/api/knowledge/entries?limit=5", null, access).get("status").asInt())
+        assertThat(call("GET", "/api/monitor-rules", null, access).get("status").asInt())
                 .isEqualTo(401);
         Integer activeRows = jdbc.queryForObject(
                 "SELECT count(*) FROM auth_tokens WHERE user_id = ? AND status = 'ACTIVE'",

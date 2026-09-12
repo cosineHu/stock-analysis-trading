@@ -51,6 +51,7 @@ public class AuthTspController {
     private final String bridgeUsername;
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final com.cosine.stock.infrastructure.config.AuthProperties authProperties;
 
     public AuthTspController(UserRepository userRepository,
                              UserRegisterCmdExe registerCmdExe,
@@ -58,7 +59,8 @@ public class AuthTspController {
                              SessionAuthenticator sessionAuthenticator,
                              @Value("${app.auth.tsp-bridge-username:admin}") String bridgeUsername,
                              org.springframework.security.crypto.password.PasswordEncoder passwordEncoder,
-                             org.springframework.jdbc.core.JdbcTemplate jdbc) {
+                             org.springframework.jdbc.core.JdbcTemplate jdbc,
+                             com.cosine.stock.infrastructure.config.AuthProperties authProperties) {
         this.userRepository = userRepository;
         this.registerCmdExe = registerCmdExe;
         this.loginQryExe = loginQryExe;
@@ -66,6 +68,7 @@ public class AuthTspController {
         this.bridgeUsername = bridgeUsername;
         this.passwordEncoder = passwordEncoder;
         this.jdbc = jdbc;
+        this.authProperties = authProperties;
     }
 
     @GetMapping("/status")
@@ -78,6 +81,9 @@ public class AuthTspController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("configured", configured);
         body.put("authenticated", authenticated);
+        // 用户体系 v2：注册策略随状态面披露——前端据此渲染/隐藏「注册新账号」入口
+        // （CLOSED 不渲染；INVITE 渲染但要求邀请码；OPEN 直开）
+        body.put("registration", authProperties.registrationStrategy().name());
         return body;
     }
 

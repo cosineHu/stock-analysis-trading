@@ -75,9 +75,29 @@ public class FuyaoKeyResolver {
         this.envKey = envKey;
     }
 
-    /** 请求线程面：当前登录用户优先（Controller 入口语义）。 */
+    /**
+     * 请求线程面：当前登录用户优先（Controller 入口语义）。用户体系 v2 起匿名
+     * 感知——游客（公共只读面）无用户凭证层，直接走 env → SYSTEM 池降级链
+     * （{@link #resolveForPublic()}），不再抛「no authenticated user」。
+     */
     public ResolvedKey resolveForCurrentUser() {
-        return resolve(users.currentUserId());
+        Long userId = users.currentUserIdOrNull();
+        return userId == null ? resolveForPublic() : resolve(userId);
+    }
+
+    /**
+     * 公共只读面降级链：env → SYSTEM 池（跳过 user_secrets——游客本就无用户层）。
+     * 与 {@link #resolve(long)} 的系统段逐字同语义。
+     */
+    public ResolvedKey resolveForPublic() {
+        String env = envKey.get();
+        if (env != null && !env.isBlank()) {
+            return new ResolvedKey(env, SOURCE_SYSTEM);
+        }
+        return systemKeys.plainValue(PROVIDER_KEY)
+                .filter(k -> !k.isBlank())
+                .map(k -> new ResolvedKey(k, SOURCE_SYSTEM))
+                .orElse(new ResolvedKey(null, null));
     }
 
     /** Agent 工具/虚拟线程面：以会话属主 username 桥接 SecurityContext 后同链解析。 */

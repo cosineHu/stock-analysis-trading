@@ -156,13 +156,17 @@ class StrategyCatalogApiFlowTest {
 
     // ------------------------------------------------------------- 目录/鉴权
 
+    /**
+     * 用户体系 v2 契约反转：/api/data/status 为公共只读面（匿名 200，
+     * docs/user-system.md 公共矩阵）；/api/strategies 仍认证。
+     */
     @Test
     @Order(1)
     void unauthenticatedRejected() throws Exception {
         assertThat(callGet(HttpClient.newBuilder().build(), "/api/strategies")
                 .get("status").asInt()).isEqualTo(401);
         assertThat(callGet(HttpClient.newBuilder().build(), "/api/data/status")
-                .get("status").asInt()).isEqualTo(401);
+                .get("status").asInt()).isEqualTo(200);
     }
 
     @Test
