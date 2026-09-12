@@ -118,6 +118,27 @@ public class ParquetKlineRepository {
         return read(thscode, start, end, Integer.MAX_VALUE);
     }
 
+    /**
+     * 批量读路径（enriched 全市场重算，issue enriched-scan-perf/01）：全部分区
+     * 一次性读入按 symbol 分组，仅保留 thsCodes 内的标的（null = 不过滤）。
+     * 替代逐标的 readDaily 的 O(标的×分区) 次文件打开（5558 只 × 246 分区），
+     * 整库只开分区数次。分区按日期升序遍历，组内日期升序。
+     */
+    public Map<String, List<KlineRow>> readAllGroupedBySymbol(java.util.Set<String> thsCodes) {
+        Map<String, List<KlineRow>> bySymbol = new HashMap<>();
+        List<java.nio.file.Path> partitions = listPartitionsDesc();
+        for (int i = partitions.size() - 1; i >= 0; i--) {
+            for (KlineRow row : readPartition(partitions.get(i), null)) {
+                if (thsCodes != null && !thsCodes.contains(row.symbol())) {
+                    continue;
+                }
+                bySymbol.computeIfAbsent(row.symbol(), k -> new ArrayList<>()).add(row);
+            }
+        }
+        bySymbol.values().forEach(rows -> rows.sort(Comparator.comparing(KlineRow::date)));
+        return bySymbol;
+    }
+
     private List<KlineRow> read(String thscode, LocalDate start, LocalDate end, int days) {
         List<KlineRow> rows = new ArrayList<>();
         int partitionsRead = 0;

@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * enriched 日K更新（票 M2-04）：盘后管道 kline-sync / adjustment-sync 之后
@@ -47,16 +48,33 @@ public class EnrichedUpdateExe {
         this.enrichedRepository = enrichedRepository;
     }
 
-    /** 重算并落盘指定标的（symbol 可为裸代码，内部归一 thscode）；返回落盘行数合计。 */
+    /**
+     * 重算并落盘指定标的（symbol 可为裸代码，内部归一 thscode）；返回落盘行数合计。
+     *
+     * <p>读路径为批量式（issue enriched-scan-perf/01）：kline 全分区一次读入按
+     * symbol 分组、adj_factor 单文件一次读入按 symbol 分组——替代逐标的
+     * readDaily/read 的 O(标的×分区) 次文件打开（5558 只实测 2.5h+，批量后
+     * 降为分区数次）；计算与落盘语义不变（同标的全历史递推 + (symbol,date) upsert）。
+     */
     public int sync(List<String> symbols) {
+        java.util.Set<String> thsCodes = new java.util.HashSet<>();
+        for (String symbol : symbols) {
+            thsCodes.add(Thscode.normalize(symbol));
+        }
+        Map<String, List<KlineRow>> klineBySymbol =
+                klineRepository.readAllGroupedBySymbol(thsCodes);
+        Map<String, List<AdjustmentFactor>> factorsBySymbol =
+                adjFactorRepository.readAllGroupedBySymbol();
         List<EnrichedRow> rows = new ArrayList<>();
         for (String symbol : symbols) {
             String thscode = Thscode.normalize(symbol);
-            List<KlineRow> raw = HaltDayFilter.filter(klineRepository.readDaily(thscode, null, null));
+            List<KlineRow> raw =
+                    HaltDayFilter.filter(klineBySymbol.getOrDefault(thscode, List.of()));
             if (raw.isEmpty()) {
                 continue;   // 无本地行情（未同步/未知标的）：跳过，不造数
             }
-            List<AdjustmentFactor> factors = adjFactorRepository.read(thscode);
+            List<AdjustmentFactor> factors =
+                    factorsBySymbol.getOrDefault(thscode, List.of());
             List<KlineRow> adjusted = ForwardAdjustmentCalculator.forwardAdjust(raw, factors);
             List<LimitStreak> streaks =
                     LimitStreakCalculator.streaks(raw, factors, false);

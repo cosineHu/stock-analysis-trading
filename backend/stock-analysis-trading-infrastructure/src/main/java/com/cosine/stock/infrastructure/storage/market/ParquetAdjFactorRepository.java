@@ -93,6 +93,19 @@ public class ParquetAdjFactorRepository {
         return readAll().stream().filter(f -> f.symbol().equals(symbol)).toList();
     }
 
+    /**
+     * 全量按 symbol 分组（组内 trade_date 升序）——enriched 全市场重算的批量读
+     * 路径（issue enriched-scan-perf/01）：单文件一次打开替代逐标的 read 的
+     * O(标的) 次全量读。readAll 文件序即 (symbol, trade_date) 升序，组内天然有序。
+     */
+    public Map<String, List<AdjustmentFactor>> readAllGroupedBySymbol() {
+        Map<String, List<AdjustmentFactor>> bySymbol = new java.util.LinkedHashMap<>();
+        for (AdjustmentFactor f : readAll()) {
+            bySymbol.computeIfAbsent(f.symbol(), k -> new ArrayList<>()).add(f);
+        }
+        return bySymbol;
+    }
+
     private static AdjustmentFactor toFactor(GenericRecord rec) {
         return new AdjustmentFactor(
                 String.valueOf(rec.get("symbol")),
