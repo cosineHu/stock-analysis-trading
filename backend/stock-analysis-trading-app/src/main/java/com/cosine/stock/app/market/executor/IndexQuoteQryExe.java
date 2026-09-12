@@ -1,0 +1,90 @@
+package com.cosine.stock.app.market.executor;
+
+import com.cosine.stock.app.common.TtlMemo;
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import org.springframework.stereotype.Component;
+
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 指数行情查询（GET /api/intraday/indices + 看板 indices 段共用，dashboard 票02 后续）。
+ * 数据面 = kline_index_daily parquet 最近两日收盘（last/prev→涨跌幅，百分数口径，
+ * 与上游 kline_index_daily SQL 口径一致）；名称解析顺序：指数专名（CORE_INDEX_NAMES 镜像
+ * upstream index_const）→ instruments 名称面 → symbol 兜底。本地无指数
+ * 日K 分区时各价格字段如实 null（未披露不补零）。30s TTL 缓存（前端 10-15s 轮询）。
+ */
+@Component
+public class IndexQuoteQryExe {
+
+    /** 核心指数清单单一权威（镜像 upstream app/services/index_const.py）。 */
+    public static final Map<String, String> CORE_INDEX_NAMES;
+
+    static {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("000001.SH", "上证指数");
+        m.put("399001.SZ", "深证成指");
+        m.put("399006.SZ", "创业板指");
+        m.put("000680.SH", "科创综指");
+        CORE_INDEX_NAMES = java.util.Collections.unmodifiableMap(m);
+    }
+
+    private final ParquetKlineRepository indexKline;
+    private final ParquetInstrumentsRepository instruments;
+    private final TtlMemo.Keyed<String, List<Map<String, Object>>> memoBySymbolKey;
+
+    public IndexQuoteQryExe(
+            @org.springframework.beans.factory.annotation.Qualifier("parquetIndexKlineRepository")
+            ParquetKlineRepository indexKline,
+            ParquetInstrumentsRepository instruments,
+            Clock clock) {
+        // 指数行情读 kline_index_daily 面（@Primary 个股面之外的第二 bean，qualifier 消歧）
+        this.indexKline = indexKline;
+        this.instruments = instruments;
+        this.memoBySymbolKey = new TtlMemo.Keyed<>(30_000, clock, 64);
+    }
+
+    /**
+     * 指定符号的指数行情行（保持入参顺序）。无 kline 数据的符号照常输出行，
+     * 价格字段 null——前端卡片显示空值而非报错。
+     */
+    public List<Map<String, Object>> quotes(List<String> symbols) {
+        String key = String.join(",", symbols);
+        return memoBySymbolKey.get(key, k -> build(symbols));
+    }
+
+    private List<Map<String, Object>> build(List<String> symbols) {
+        List<Map<String, Object>> out = new ArrayList<>(symbols.size());
+        for (String symbol : symbols) {
+            List<KlineRow> bars = indexKline.readDaily(symbol, 2);
+            Double last = bars.size() >= 1 ? bars.get(bars.size() - 1).close() : null;
+            Double prev = bars.size() >= 2 ? bars.get(bars.size() - 2).close() : null;
+            Double changeAmount = last != null && prev != null && prev != 0 ? last - prev : null;
+            Double changePct = last != null && prev != null && prev != 0 ? (last - prev) / prev * 100 : null;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("symbol", symbol);
+            row.put("name", nameOf(symbol));
+            row.put("last_price", last);
+            row.put("close", last);
+            row.put("prev_close", prev);
+            row.put("change_pct", changePct);
+            row.put("change_amount", changeAmount);
+            out.add(row);
+        }
+        return out;
+    }
+
+    /** 名称解析：核心指数专名 → instruments 名称面 → symbol 兜底。 */
+    String nameOf(String symbol) {
+        String core = CORE_INDEX_NAMES.get(symbol);
+        if (core != null) {
+            return core;
+        }
+        return instruments.namesBySymbol(List.of(symbol)).get(symbol);
+    }
+}

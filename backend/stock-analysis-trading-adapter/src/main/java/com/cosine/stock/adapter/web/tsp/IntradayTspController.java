@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.cosine.stock.adapter.web.realtime.SseEmitterRegistry;
+import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
 import com.cosine.stock.app.realtime.IntradayQuotePoller;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
@@ -9,11 +10,13 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -21,6 +24,7 @@ import java.util.Map;
  * GET  /api/intraday/stream  全局实时 SSE（quotes_updated / 心跳；连接级认证走统一安全链）
  * GET  /api/intraday/status  轮询服务状态
  * POST /api/intraday/refresh 手动触发一轮拉取
+ * GET  /api/intraday/indices 指数行情（侧栏指数条轮询；dashboard 票02 后续补齐）
  */
 @RestController
 @RequestMapping("/api/intraday")
@@ -30,13 +34,16 @@ public class IntradayTspController {
     private final IntradayQuotePoller poller;
     private final SnapshotCache cache;
     private final RealtimeProperties properties;
+    private final IndexQuoteQryExe indexQuotes;
 
     public IntradayTspController(SseEmitterRegistry emitters, IntradayQuotePoller poller,
-                                 SnapshotCache cache, RealtimeProperties properties) {
+                                 SnapshotCache cache, RealtimeProperties properties,
+                                 IndexQuoteQryExe indexQuotes) {
         this.emitters = emitters;
         this.poller = poller;
         this.cache = cache;
         this.properties = properties;
+        this.indexQuotes = indexQuotes;
     }
 
     /** SSE 握手：未登录在安全过滤链即被 401 拒绝；单用户超并发上限 → 429。 */
@@ -67,5 +74,22 @@ public class IntradayTspController {
     public Map<String, Object> refresh() {
         int pushed = poller.runOnce().size();
         return Map.of("status", "ok", "quotes", pushed);
+    }
+
+    /**
+     * GET /api/intraday/indices?symbols=（缺省=核心四只）：指数行情行
+     * {rows, count}。本地无指数日K 时价格字段 null（侧栏指数条显示空值不报错）。
+     */
+    @GetMapping("/indices")
+    public Map<String, Object> indices(
+            @RequestParam(name = "symbols", required = false) List<String> symbols) {
+        List<String> wanted = symbols == null || symbols.isEmpty()
+                ? List.copyOf(IndexQuoteQryExe.CORE_INDEX_NAMES.keySet())
+                : symbols;
+        List<Map<String, Object>> rows = indexQuotes.quotes(wanted);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("rows", rows);
+        body.put("count", rows.size());
+        return body;
     }
 }

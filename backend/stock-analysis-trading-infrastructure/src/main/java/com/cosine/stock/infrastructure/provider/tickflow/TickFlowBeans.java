@@ -5,6 +5,7 @@ import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
@@ -35,9 +36,21 @@ public class TickFlowBeans {
         return new TickFlowClient(client, tiers, properties.getTickflow().getTier(), clock);
     }
 
+    /** @Primary：既有消费方（dump 导入/enriched/K 线查询）均指个股面，无 qualifier 注入。 */
     @Bean
+    @org.springframework.context.annotation.Primary
     public ParquetKlineRepository parquetKlineRepository(DataProperties properties) {
         return new ParquetKlineRepository(properties.getDir());
+    }
+
+    @Bean
+    public ParquetKlineRepository parquetIndexKlineRepository(DataProperties properties) {
+        return new ParquetKlineRepository(properties.getDir(), "kline_index_daily");
+    }
+
+    @Bean
+    public ParquetInstrumentsRepository parquetInstrumentsRepository(DataProperties properties) {
+        return new ParquetInstrumentsRepository(properties.getDir());
     }
 
     @Bean

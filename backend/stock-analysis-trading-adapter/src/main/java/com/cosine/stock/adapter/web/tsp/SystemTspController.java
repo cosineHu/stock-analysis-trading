@@ -113,6 +113,22 @@ public class SystemTspController {
         return body;
     }
 
+    /**
+     * GET /api/analysis-menus（Layout 挂载即拉，缺则每页 toast 404）：用户自建
+     * 扩展分析菜单。本仓无 ext_data 维度面与菜单持久化 → 诚实空表（侧栏「分析」
+     * 组不渲染额外项；不臆造菜单）。形状对齐上游 {items: AnalysisMenu[]}。
+     */
+    @GetMapping("/api/analysis-menus")
+    public Map<String, Object> analysisMenus() {
+        return Map.of("items", List.of());
+    }
+
+    /** PUT /api/analysis-menus/reorder：菜单项恒空，重排为幂等 no-op。 */
+    @org.springframework.web.bind.annotation.PutMapping("/api/analysis-menus/reorder")
+    public Map<String, Object> analysisMenusReorder() {
+        return Map.of("ok", true);
+    }
+
     /** 上游 secrets_store.mask 语义：4+6•+4；长度不足 8 全掩码；空串原样。 */
     private static String mask(String key) {
         if (key == null || key.isEmpty()) {

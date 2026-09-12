@@ -5,6 +5,7 @@ import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.indicator.MarketIndicators;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.testsupport.Api;
@@ -82,14 +83,24 @@ class OverviewMarketFlowTest {
     @Autowired
     ParquetKlineRepository klineRepository;
 
+    @org.springframework.beans.factory.annotation.Qualifier("parquetIndexKlineRepository")
+    @Autowired
+    ParquetKlineRepository indexKlineRepository;
+
     @Autowired
     ParquetMarketIndicatorsRepository marketIndicatorsRepository;
+
+    @Autowired
+    ParquetInstrumentsRepository instrumentsRepository;
 
     HttpClient client;
 
     @BeforeAll
     void seedAndLogin() throws Exception {
         seedEnriched();
+        instrumentsRepository.upsert(List.of(
+                new ParquetInstrumentsRepository.InstrumentRow("600001.SH", "演示股份", "600001", "SH", "stock"),
+                new ParquetInstrumentsRepository.InstrumentRow("300001.SZ", "演示创科", "300001", "SZ", "stock")));
         seedIndexKlines();
         marketIndicatorsRepository.upsert(D2, new MarketIndicators(
                 new MarketIndicators.Breadth(5, 4, 3, 2, 0.8, 0.6, 0.4, 3, 4),
@@ -135,7 +146,7 @@ class OverviewMarketFlowTest {
     }
 
     void seedIndexKlines() {
-        klineRepository.upsert(List.of(
+        indexKlineRepository.upsert(List.of(
                 new KlineRow("000001.SH", D1, 2990.0, 3005.0, 2985.0, 3000.0, 1e8, 3e10),
                 new KlineRow("000001.SH", D2, 3020.0, 3035.0, 3015.0, 3030.0, 1e8, 3.1e10),
                 new KlineRow("399001.SZ", D2, 9950.0, 10050.0, 9900.0, 10000.0, 1e8, 2e10)));
@@ -173,6 +184,7 @@ class OverviewMarketFlowTest {
         assertThat(tiers.get(0).get("boards").asInt()).isEqualTo(3);
         assertThat(tiers.get(0).get("count").asInt()).isEqualTo(1);
         assertThat(tiers.get(0).get("stocks").get(0).get("symbol").asText()).isEqualTo("600001.SH");
+        assertThat(tiers.get(0).get("stocks").get(0).get("name").asText()).isEqualTo("演示股份");
 
         // distribution 8 分带（19/20 的浮点误差使 -5% 落 "<-5%" 带；分母=有涨跌幅 5）
         var dist = body.get("distribution");
@@ -215,6 +227,7 @@ class OverviewMarketFlowTest {
 
         // top 排行
         assertThat(body.get("top_gainers").get(0).get("symbol").asText()).isEqualTo("600001.SH");
+        assertThat(body.get("top_gainers").get(0).get("name").asText()).isEqualTo("演示股份");
         assertThat(body.get("top_gainers").get(0).get("change_pct").asDouble())
                 .isEqualTo(0.10, within(1e-9));
         assertThat(body.get("top_gainers").get(0).get("board").asText()).isEqualTo("沪主板");
@@ -263,6 +276,23 @@ class OverviewMarketFlowTest {
         assertThat(body.get("radar").size()).isEqualTo(0);
         assertThat(body.get("emotion").get("label").asText()).isEqualTo("暂无");
         assertThat(body.get("limit").get("tiers").size()).isEqualTo(0);
+    }
+
+    @Test
+    void intradayIndicesEndpointServesRowsAndCount() throws Exception {
+        var body = Api.call(port, client, "GET", "/api/intraday/indices").get("body");
+        assertThat(body.get("count").asInt()).isEqualTo(4);
+        var rows = body.get("rows");
+        assertThat(rows.size()).isEqualTo(4);
+        assertThat(rows.get(0).get("symbol").asText()).isEqualTo("000001.SH");
+        assertThat(rows.get(0).get("name").asText()).isEqualTo("上证指数");
+        assertThat(rows.get(0).get("last_price").asDouble()).isEqualTo(3030.0, within(1e-9));
+        assertThat(rows.get(0).get("change_pct").asDouble()).isEqualTo(1.0, within(1e-9));
+        // 非核心符号：instruments 名称面解析，无 kline 条 → 价格 null
+        var custom = Api.call(port, client, "GET",
+                "/api/intraday/indices?symbols=600001.SH").get("body");
+        assertThat(custom.get("rows").get(0).get("name").asText()).isEqualTo("演示股份");
+        assertThat(custom.get("rows").get(0).get("last_price").isNull()).isTrue();
     }
 
     @Test

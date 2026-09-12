@@ -4,7 +4,7 @@ import com.cosine.stock.app.realtime.IntradayQuotePoller;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import org.springframework.stereotype.Component;
 
@@ -31,40 +31,32 @@ import java.util.TreeMap;
 @Component
 public class OverviewQryExe {
 
-    /** 核心指数清单单一权威（镜像 upstream app/services/index_const.py）。 */
-    static final Map<String, String> CORE_INDEX_NAMES;
-
-    static {
-        Map<String, String> m = new LinkedHashMap<>();
-        m.put("000001.SH", "上证指数");
-        m.put("399001.SZ", "深证成指");
-        m.put("399006.SZ", "创业板指");
-        m.put("000680.SH", "科创综指");
-        CORE_INDEX_NAMES = java.util.Collections.unmodifiableMap(m);
-    }
-
     /** 行 + 当日涨跌幅（小数；前日分区前复权收缺失为 null）。 */
     private record Quote(EnrichedRow row, Double changePct) {}
 
     private final ParquetEnrichedRepository enriched;
-    private final ParquetKlineRepository kline;
     private final ParquetMarketIndicatorsRepository marketIndicators;
     private final IntradayQuotePoller poller;
+    private final IndexQuoteQryExe indexQuotes;
+    private final ParquetInstrumentsRepository instruments;
 
     public OverviewQryExe(ParquetEnrichedRepository enriched,
-                          ParquetKlineRepository kline,
                           ParquetMarketIndicatorsRepository marketIndicators,
-                          IntradayQuotePoller poller) {
+                          IntradayQuotePoller poller,
+                          IndexQuoteQryExe indexQuotes,
+                          ParquetInstrumentsRepository instruments) {
         this.enriched = enriched;
-        this.kline = kline;
         this.marketIndicators = marketIndicators;
         this.poller = poller;
+        this.indexQuotes = indexQuotes;
+        this.instruments = instruments;
     }
 
     /** GET /api/overview/market（as_of 缺省=最新有数据日）。 */
     public Map<String, Object> marketOverview(LocalDate asOf) {
         LocalDate latest = resolveLatest(asOf);
-        List<Map<String, Object>> indices = indexQuotes(asOf);
+        List<Map<String, Object>> indices =
+                indexQuotes.quotes(List.copyOf(IndexQuoteQryExe.CORE_INDEX_NAMES.keySet()));
         if (latest == null) {
             return zeroShape(indices);
         }
@@ -187,30 +179,6 @@ public class OverviewQryExe {
                 .orElse(null);
     }
 
-    /** 核心指数最近两日收 → last/prev/change（百分比数值口径，对齐上游）。 */
-    private List<Map<String, Object>> indexQuotes(LocalDate asOf) {
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (var e : CORE_INDEX_NAMES.entrySet()) {
-            List<KlineRow> bars = kline.readDaily(e.getKey(), 2);
-            if (asOf != null) {
-                bars = bars.stream().filter(b -> !b.date().isAfter(asOf)).toList();
-            }
-            bars = bars.stream().sorted(Comparator.comparing(KlineRow::date)).toList();
-            Double last = bars.size() >= 1 ? bars.get(bars.size() - 1).close() : null;
-            Double prev = bars.size() >= 2 ? bars.get(bars.size() - 2).close() : null;
-            Double changeAmount = last != null && prev != null && prev != 0 ? last - prev : null;
-            Double changePct = last != null && prev != null && prev != 0 ? (last - prev) / prev * 100 : null;
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("symbol", e.getKey());
-            row.put("name", e.getValue());
-            row.put("last_price", last);
-            row.put("change_pct", changePct);
-            row.put("change_amount", changeAmount);
-            out.add(row);
-        }
-        return out;
-    }
-
     /** 前一分区的前复权收 map（change_pct 分母；跨分区同库同复权基，等价上游 shift(1)）。 */
     private Map<String, Double> prevAdjustedCloses(LocalDate latest) {
         return enriched.partitionDatesDesc().stream()
@@ -261,7 +229,7 @@ public class OverviewQryExe {
             }
             Map<String, Object> stock = new LinkedHashMap<>();
             stock.put("symbol", r.symbol());
-            stock.put("name", r.symbol());
+            stock.put("name", nameOf(r.symbol()));
             stock.put("amount", r.amount() == null ? 0.0 : r.amount());
             byBoards.computeIfAbsent(n, k -> new ArrayList<>()).add(stock);
         }
@@ -403,7 +371,7 @@ public class OverviewQryExe {
             EnrichedRow r = t.row();
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("symbol", r.symbol());
-            row.put("name", r.symbol());
+            row.put("name", nameOf(r.symbol()));
             row.put("close", r.close());
             row.put("change_pct", t.pct());
             row.put("amount", r.amount());
@@ -480,6 +448,11 @@ public class OverviewQryExe {
             return 50;
         }
         return Math.max(0, Math.min(100, (int) Math.round((value - low) / (high - low) * 100)));
+    }
+
+    /** 名称解析：instruments 名称面 → symbol 兜底（零编造：无真名不臆造）。 */
+    private String nameOf(String symbol) {
+        return instruments.namesBySymbol(List.of(symbol)).get(symbol);
     }
 
     private static Map<String, Object> rad(String key, String label, int value) {

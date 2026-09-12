@@ -54,7 +54,12 @@ public class ParquetKlineRepository {
     private final java.nio.file.Path klineDir;
 
     public ParquetKlineRepository(String dataDir) {
-        this.klineDir = Paths.get(dataDir, "kline_daily");
+        this(dataDir, "kline_daily");
+    }
+
+    /** 指数/ETF 等同构日K面（kline_index_daily / kline_etf_daily）复用本仓布局。 */
+    public ParquetKlineRepository(String dataDir, String subdirectory) {
+        this.klineDir = Paths.get(dataDir, subdirectory);
     }
 
     /** 追加/覆盖写入；按 (symbol,date) 去重，返回分区文件最终行数合计。 */

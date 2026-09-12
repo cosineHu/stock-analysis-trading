@@ -102,6 +102,15 @@ class SystemSettingsMirrorFlowTest {
     }
 
     @Test
+    void analysisMenusEmptyHonestProjection() throws Exception {
+        var body = Api.call(port, client, "GET", "/api/analysis-menus").get("body");
+        assertThat(body.get("items").isArray()).isTrue();
+        assertThat(body.get("items").size()).isEqualTo(0);
+        var reorder = Api.call(port, client, "PUT", "/api/analysis-menus/reorder", "[]").get("body");
+        assertThat(reorder.get("ok").asBoolean()).isTrue();
+    }
+
+    @Test
     void aiStatusReflectsConfiguredState() throws Exception {
         var body = Api.call(port, client, "GET", "/api/strategies/ai/status").get("body");
         assertThat(body.get("configured").asBoolean()).isTrue();
