@@ -121,6 +121,9 @@ class ExtDataFlowTest {
         assertThat(rows.get("rows").get(0).get("code").asText()).isEqualTo("600001");
         assertThat(rows.get("rows").get(0).get("name").asText()).isEqualTo("演示股份");
         assertThat(rows.get("rows").get(0).has("date") || rows.has("date")).isTrue();
+        // fields 必须是纯数组（Jackson2 JsonNode 直入响应会被 Jackson3 按 bean 属性展开成对象——概念页崩溃根因）
+        assertThat(rows.get("fields").isArray()).isTrue();
+        assertThat(rows.get("fields").get(0).get("name").asText()).isEqualTo("symbol");
 
         // 配置列表带 latest_sync_date（刚落盘 → 非空）
         var list = Api.call(port, client, "GET", "/api/ext-data").get("body");

@@ -44,6 +44,17 @@ public class ExtDataTspController {
         this.instruments = instruments;
     }
 
+    private static final com.fasterxml.jackson.databind.ObjectMapper VALUE_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** JsonNode → 纯 Map/List（Jackson 2 节点直入响应会被 Jackson 3 按 bean 属性展开）。 */
+    private static Object plain(Object node) {
+        if (node instanceof com.fasterxml.jackson.databind.JsonNode n) {
+            return VALUE_MAPPER.convertValue(n, Object.class);
+        }
+        return node;
+    }
+
     /** GET /api/ext-data：{items: [config + latest_sync_date + date_range]}。 */
     @GetMapping
     public Map<String, Object> list() {
@@ -53,13 +64,13 @@ public class ExtDataTspController {
             item.put("id", c.id());
             item.put("label", c.label());
             item.put("mode", c.mode());
-            item.put("fields", c.raw().path("fields"));
+            item.put("fields", plain(c.raw().path("fields")));
             item.put("description", c.description());
-            item.put("symbol_map", c.raw().path("symbol_map"));
-            item.put("code_map", c.raw().path("code_map"));
+            item.put("symbol_map", plain(c.raw().path("symbol_map")));
+            item.put("code_map", plain(c.raw().path("code_map")));
             item.put("created_at", c.raw().path("created_at").asText(null));
             item.put("updated_at", c.raw().path("updated_at").asText(null));
-            item.put("pull", c.raw().path("pull"));
+            item.put("pull", plain(c.raw().path("pull")));
             item.put("latest_sync_date", store.latestSyncDate(c.id()));
             item.put("date_range", null);
             items.add(item);
@@ -123,7 +134,7 @@ public class ExtDataTspController {
         body.put("date", activeDate);
         body.put("total", total);
         body.put("limit", capped);
-        body.put("fields", config.raw().path("fields"));
+        body.put("fields", plain(config.raw().path("fields")));
         body.put("rows", page);
         return body;
     }
@@ -182,7 +193,7 @@ public class ExtDataTspController {
             item.put("id", c.id());
             item.put("label", c.label());
             item.put("mode", c.mode());
-            item.put("fields", c.raw().path("fields"));
+            item.put("fields", plain(c.raw().path("fields")));
             item.put("latest_sync_date", store.latestSyncDate(c.id()));
             items.add(item);
         }

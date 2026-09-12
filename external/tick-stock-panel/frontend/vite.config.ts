@@ -33,6 +33,9 @@ export default defineConfig({
         },
       },
       '/health': backendTarget,
+      // 移动版（本仓 frontend/mobile dist 由后端 /m/ 托管）：dev 3011 手机访问也
+      // 能拿到真移动版（配合 index.html 小屏跳转脚本，M10b 真机反馈）
+      '/m': backendTarget,
     },
   },
   build: {
