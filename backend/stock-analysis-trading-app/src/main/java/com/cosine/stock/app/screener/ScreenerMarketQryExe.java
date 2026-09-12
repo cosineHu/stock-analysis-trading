@@ -40,15 +40,18 @@ public class ScreenerMarketQryExe {
     private final ParquetEnrichedRepository enrichedRepository;
     private final ScreenerMarketView marketView;
     private final LadderOfficialExe ladderOfficial;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
     private final Clock clock;
 
     public ScreenerMarketQryExe(ParquetEnrichedRepository enrichedRepository,
                                 ScreenerMarketView marketView,
                                 LadderOfficialExe ladderOfficial,
+                                com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
                                 Clock clock) {
         this.enrichedRepository = enrichedRepository;
         this.marketView = marketView;
         this.ladderOfficial = ladderOfficial;
+        this.instruments = instruments;
         this.clock = clock;
     }
 
@@ -138,6 +141,30 @@ public class ScreenerMarketQryExe {
         int countsUp = officialMode ? official.get().limitUps().size() : rawUp;
 
         Map<String, Object> body = new LinkedHashMap<>();
+        // 名称兜底（用户反馈 2026-09-13）：本地口径行/官方池缺失行 name 补 instruments
+        // 真名——官方池仅覆盖当日涨停池，停牌/池外成员原样裸 symbol
+        if (!tiers.isEmpty()) {
+            List<String> allSymbols = new ArrayList<>();
+            for (var t : tiers) {
+                for (var st : (List<Map<String, Object>>) t.get("stocks")) {
+                    if (st.get("name") == null) {
+                        allSymbols.add(String.valueOf(st.get("symbol")));
+                    }
+                }
+            }
+            Map<String, String> names = allSymbols.isEmpty()
+                    ? Map.of() : instruments.namesBySymbol(allSymbols);
+            for (var t : tiers) {
+                for (var st : (List<Map<String, Object>>) t.get("stocks")) {
+                    if (st.get("name") == null) {
+                        String real = names.get(String.valueOf(st.get("symbol")));
+                        if (real != null && !real.isBlank()) {
+                            st.put("name", real);
+                        }
+                    }
+                }
+            }
+        }
         body.put("as_of", day == null ? null : day.toString());
         body.put("tiers", tiers);
         Map<String, Object> counts = new LinkedHashMap<>();
