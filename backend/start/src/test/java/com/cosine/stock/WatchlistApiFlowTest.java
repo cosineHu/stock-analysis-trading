@@ -490,14 +490,22 @@ class WatchlistApiFlowTest {
         assertThat(Api.call(port, bob, "DELETE", "/api/watchlist", null).at("/body/removed").asInt()).isEqualTo(1);
     }
 
+    /**
+     * 用户反馈 2026-09-13 契约反转：实时快照缺失的标的不再缺席——日线兜底行
+     * （enriched 最新前复权收/前日收/涨跌，source=daily）。缓存空 → 全部自选走
+     * 日线兜底（无 enriched 行的 MISSING 如实缺席）；缓存播种 → rt 行优先 +
+     * 缺缓存行日线兜底（PLAIN_B）。
+     */
     @Test
     @Order(10)
-    void quotesFromSnapshotCacheWithNullPreservation() throws Exception {
-        // 缓存空 → 空集不报错
+    void quotesFallBackToDailyWhenSnapshotMissing() throws Exception {
+        // 缓存空 → 全部自选走日线兜底（MISSING 无 enriched 行如实缺席）
         snapshotCache.replaceAll(List.of());
         JsonNode empty = Api.call(port, alice, "GET", "/api/watchlist/quotes", null);
         assertThat(empty.get("status").asInt()).isEqualTo(200);
-        assertThat(empty.at("/body/quotes").size()).isZero();
+        assertThat(empty.at("/body/quotes").size()).isEqualTo(3);
+        assertThat(empty.at("/body/quotes/0/source").asText()).isEqualTo("daily");
+        assertThat(empty.at("/body/quotes/0/symbol").asText()).isEqualTo(STREAK);
 
         snapshotCache.replaceAll(List.of(
                 // 播种序与自选序相反：证明输出按自选序而非缓存序
@@ -511,8 +519,8 @@ class WatchlistApiFlowTest {
         JsonNode resp = Api.call(port, alice, "GET", "/api/watchlist/quotes", null);
         assertThat(resp.get("status").asInt()).isEqualTo(200);
         JsonNode quotes = resp.at("/body/quotes");
-        // 只含自选 ∩ 缓存，按自选序（600001.SH 居首，000001.SZ 末位；非自选被滤）
-        assertThat(quotes.size()).isEqualTo(2);
+        // 自选序：STREAK(rt) / MISSING(无缓存且无日线→缺席) / PLAIN_B(daily 兜底) / PLAIN_A(rt)
+        assertThat(quotes.size()).isEqualTo(3);
         JsonNode first = quotes.get(0);
         assertThat(first.get("symbol").asText()).isEqualTo(STREAK);
         assertThat(first.get("price").asDouble()).isEqualTo(1501.2);
@@ -520,12 +528,15 @@ class WatchlistApiFlowTest {
         assertThat(first.get("close").asDouble()).isEqualTo(1475.5);
         assertThat(first.get("change_pct").asDouble()).isEqualTo(1.74);
         JsonNode second = quotes.get(1);
-        assertThat(second.get("symbol").asText()).isEqualTo(PLAIN_A);
+        assertThat(second.get("symbol").asText()).isEqualTo(PLAIN_B);
+        assertThat(second.get("source").asText()).isEqualTo("daily");
+        JsonNode third = quotes.get(2);
+        assertThat(third.get("symbol").asText()).isEqualTo(PLAIN_A);
         // 缺源字段 null 不补零（ADR-0003）
-        assertThat(second.get("price").asDouble()).isEqualTo(10.5);
-        assertThat(second.get("pct").isNull()).isTrue();
-        assertThat(second.get("close").isNull()).isTrue();
-        assertThat(second.get("change_pct").isNull()).isTrue();
+        assertThat(third.get("price").asDouble()).isEqualTo(10.5);
+        assertThat(third.get("pct").isNull()).isTrue();
+        assertThat(third.get("close").isNull()).isTrue();
+        assertThat(third.get("change_pct").isNull()).isTrue();
     }
 
     @Test

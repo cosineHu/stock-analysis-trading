@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
 import { SpinLoading } from 'antd-mobile'
 import { ApiError } from '../api/client'
@@ -33,7 +34,10 @@ const SEALED_LABEL: Record<string, string> = {
 function StockRow({ s }: { s: LimitLadderStock }) {
   const pct = s.change_pct
   return (
-    <div className="flex items-center gap-2 border-t border-slate-800/60 px-2.5 py-1.5 first:border-t-0">
+    <Link
+      to={`/stock-detail?symbol=${encodeURIComponent(s.symbol)}`}
+      className="flex items-center gap-2 border-t border-slate-800/60 px-2.5 py-1.5 first:border-t-0 active:bg-slate-800/50"
+    >
       <span className="truncate text-xs text-slate-200">{s.name ?? s.symbol}</span>
       {s.is_one_word && (
         <span className="rounded bg-rose-500/15 px-1 py-px text-[10px] text-rose-400">一字</span>
@@ -57,7 +61,7 @@ function StockRow({ s }: { s: LimitLadderStock }) {
       <span className="w-14 text-right font-mono text-xs text-slate-400">
         {s.close ?? '—'}
       </span>
-    </div>
+    </Link>
   )
 }
 

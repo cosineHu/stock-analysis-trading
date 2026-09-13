@@ -31,12 +31,21 @@ public class WatchlistQuoteQryExe {
     private final WatchlistRepository repository;
     private final UserContextResolver userContext;
     private final SnapshotCache snapshotCache;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository;
+    private final java.time.Clock clock;
+    private final com.cosine.stock.app.common.TtlMemo.Keyed<String, java.util.Optional<java.util.List<com.cosine.stock.domain.indicator.EnrichedRow>>> dailyMemo;
 
     public WatchlistQuoteQryExe(WatchlistRepository repository, UserContextResolver userContext,
-                                SnapshotCache snapshotCache) {
+                                SnapshotCache snapshotCache,
+                                com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository,
+                                java.time.Clock clock) {
         this.repository = repository;
         this.userContext = userContext;
         this.snapshotCache = snapshotCache;
+        this.enrichedRepository = enrichedRepository;
+        this.clock = clock;
+        // 日线兜底快照 60s TTL（15s 轮询面降读压；日线低频更新）
+        this.dailyMemo = new com.cosine.stock.app.common.TtlMemo.Keyed<>(60_000L, clock);
     }
 
     /** 契约形状的 quotes 列表（自选序，缓存命中子集；空集 = 无数据不报错）。 */
@@ -44,9 +53,10 @@ public class WatchlistQuoteQryExe {
         List<String> symbols = repository.items(userContext.currentUserId()).stream()
                 .map(WatchlistRepository.ItemRow::symbol)
                 .toList();
-        if (symbols.isEmpty() || snapshotCache.size() == 0) {
+        if (symbols.isEmpty()) {
             return List.of();
         }
+        // 注意：快照缓存为空（实时关/无权限）不再早退——日线兜底仍出报价
         Map<String, SnapshotQuote> bySymbol = new HashMap<>();
         snapshotCache.values().forEach(q -> bySymbol.put(q.symbol(), q));
         List<Map<String, Object>> quotes = new ArrayList<>(symbols.size());
@@ -54,9 +64,40 @@ public class WatchlistQuoteQryExe {
             SnapshotQuote quote = bySymbol.get(symbol);
             if (quote != null) {
                 quotes.add(shape(quote));
+                continue;
             }
+            // 日线兜底（用户反馈 2026-09-13：/m/ 自选卡无股价）：实时快照缺失
+            // 时回退 enriched 日线口径（最新前复权收/前日收/涨跌/量额），不补零
+            var daily = dailyMemo.get(symbol, k -> java.util.Optional.ofNullable(loadDaily(symbol)));
+            daily.ifPresent(rows -> quotes.add(dailyShape(symbol, rows)));
         }
         return quotes;
+    }
+
+    /** 最近两根 enriched 行 → 日线口径报价（不足两根/无行 = null 不造数）。 */
+    private List<com.cosine.stock.domain.indicator.EnrichedRow> loadDaily(String thscode) {
+        List<com.cosine.stock.domain.indicator.EnrichedRow> rows =
+                enrichedRepository.readDaily(thscode, 2);
+        return rows.isEmpty() ? null : rows;
+    }
+
+    /** 日线口径报价形状：price=最新前复权收 / close=前日收 / pct=涨跌百分数。 */
+    static Map<String, Object> dailyShape(String symbol,
+            List<com.cosine.stock.domain.indicator.EnrichedRow> rows) {
+        var last = rows.get(rows.size() - 1);
+        Double prevClose = rows.size() >= 2 ? rows.get(rows.size() - 2).close() : null;
+        Double changePct = prevClose != null && prevClose != 0
+                ? Math.round((last.close() - prevClose) / prevClose * 1_000_000.0) / 10000.0
+                : null;
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("symbol", symbol);
+        row.put("name", null);
+        row.put("price", last.close());
+        row.put("pct", changePct);
+        row.put("close", prevClose);
+        row.put("change_pct", changePct);
+        row.put("source", "daily");
+        return row;
     }
 
     /** Quote 契约形状（§2.4；缺源字段 null 不补零）。 */

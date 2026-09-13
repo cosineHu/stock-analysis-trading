@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { ChevronLeft, Download, RefreshCw, TriangleAlert } from 'lucide-react'
 import { SearchBar, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
@@ -90,16 +91,23 @@ function MembersDrill({
             共 {membersQ.data?.total ?? 0} 只成分股
           </p>
           <div className="divide-y divide-slate-800/60 rounded-xl border border-slate-800 bg-slate-900/60">
-            {(membersQ.data?.rows ?? []).map((row, i) => (
-              <div key={i} className="flex items-center gap-2 px-3 py-2 text-xs">
-                <span className="truncate text-slate-100">
-                  {row['股票简称'] ?? row['name'] ?? row['symbol'] ?? '—'}
-                </span>
-                <span className="ml-auto shrink-0 font-mono text-[11px] text-slate-400">
-                  {row['股票代码'] ?? row['code'] ?? row['symbol'] ?? '—'}
-                </span>
-              </div>
-            ))}
+            {(membersQ.data?.rows ?? []).map((row, i) => {
+              const sym = row['股票代码'] ?? row['symbol'] ?? ''
+              return (
+                <Link
+                  key={i}
+                  to={`/stock-detail?symbol=${encodeURIComponent(String(sym))}`}
+                  className="flex items-center gap-2 px-3 py-2 text-xs active:bg-slate-800/50"
+                >
+                  <span className="truncate text-slate-100">
+                    {row['股票简称'] ?? row['name'] ?? '—'}
+                  </span>
+                  <span className="ml-auto shrink-0 font-mono text-[11px] text-slate-400">
+                    {sym || '—'}
+                  </span>
+                </Link>
+              )
+            })}
             {(membersQ.data?.rows?.length ?? 0) === 0 && (
               <div className="px-3 py-4 text-center text-xs text-slate-500">无成分股数据</div>
             )}
