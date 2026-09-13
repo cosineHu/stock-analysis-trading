@@ -129,6 +129,13 @@ public class ReportScheduler implements PipelineCompletionListener {
     @Autowired(required = false)
     volatile ReportNotifyExe reportNotifier;
 
+    /**
+     * 决策信号抽取/评估挂载（候选票 03；同 reportNotifier 可选字段注入惯例）。
+     * 抽取失败只记日志不影响报告本体；盘后评估在 close 报告后尽力而为。
+     */
+    @Autowired(required = false)
+    volatile com.cosine.stock.app.decision.DecisionSignalExe decisionSignals;
+
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean ticking = new AtomicBoolean();
     private volatile ScheduledExecutorService scheduler;
@@ -230,6 +237,37 @@ public class ReportScheduler implements PipelineCompletionListener {
         } catch (RuntimeException e) {
             log.warn("close report generation failed (job result unaffected): {}", e.getMessage());
         }
+        // 候选票03：盘后 enriched 就绪 → 前向归因评估（尽力而为，不阻断管道语义）
+        com.cosine.stock.app.decision.DecisionSignalExe signals = decisionSignals;
+        if (signals != null) {
+            try {
+                int evaluated = signals.evaluatePending();
+                if (evaluated > 0) {
+                    log.info("decision signals evaluated: {} progressed", evaluated);
+                }
+            } catch (RuntimeException e) {
+                log.warn("decision signal evaluation failed: {}", e.getMessage());
+            }
+        }
+    }
+
+    /** 决策信号卡抽取（报告落库后；失败只记日志不回滚报告）。 */
+    private void extractDecisionSignal(Report report, AnalysisReport wire,
+                                       ReportInputPackSource.Focus focus) {
+        com.cosine.stock.app.decision.DecisionSignalExe signals = decisionSignals;
+        if (signals == null || focus.code() == null || focus.code().isBlank()) {
+            return;
+        }
+        try {
+            boolean stored = signals.extractFromReport(report.id(), focus.code(),
+                    report.tradeDate(), report.period(), wire);
+            if (stored) {
+                log.info("decision signal extracted: report={} symbol={}",
+                        report.id(), focus.code());
+            }
+        } catch (RuntimeException e) {
+            log.warn("decision signal extraction failed (report unaffected): {}", e.getMessage());
+        }
     }
 
     /** 纯函数：窗口到达判定（now ≥ 起点；同日语义由调用方轮询节拍承载）。 */
@@ -294,6 +332,7 @@ public class ReportScheduler implements PipelineCompletionListener {
         Report report = new Report(UUID.randomUUID().toString().replace("-", ""),
                 periodCode, tradeDate, title, html, provenance, null, null);
         reports.insert(report);
+        extractDecisionSignal(report, wire, focus);   // 候选票03：信号卡抽取（尽力而为）
         notifyStored(report, wire);   // 票05：落库成功后尽力而为推送（复用分支不经过此处）
         log.info("ai report stored: period={} tradeDate={} stock={} coverage={} confidence={}",
                 periodCode, tradeDate, focus.code(), provenance.dataCoverage(), provenance.confidence());

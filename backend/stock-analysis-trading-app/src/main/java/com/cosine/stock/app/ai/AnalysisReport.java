@@ -44,14 +44,58 @@ public record AnalysisReport(
         @JsonPropertyDescription("决策仪表盘，四段结构（DSA dashboard 移植）")
         Dashboard dashboard,
 
+        /**
+         * 结构化决策信号卡（候选票 03，可选）：decision 对当前标的给出的量化决策。
+         * 字段全可选——模型未给出时整体为 null（抽取面跳过，不造信号）。
+         */
+        @JsonPropertyDescription("结构化决策信号卡：score/action/confidence 与狙击四价（能给则给）")
+        DecisionSignalCard signal,
+
         /** fan-out 意见挂载（Java 侧回填，不进 schema、不由模型填写）。 */
         @JsonIgnore
         List<ExpertOpinion> experts) {
+
+    /** 兼容构造（票 03 前 5 处调用面）：signal 置 null 的便捷形态。 */
+    public AnalysisReport(String tradeDate, String period, String summary,
+                          SignalDistribution signalDistribution, Dashboard dashboard,
+                          List<ExpertOpinion> experts) {
+        this(tradeDate, period, summary, signalDistribution, dashboard, null, experts);
+    }
 
     /** 报告时段三档（spec Q3：盘前/午盘/盘后）。 */
     public static final String PERIOD_PREMARKET = "盘前";
     public static final String PERIOD_MIDDAY = "午盘";
     public static final String PERIOD_POSTMARKET = "盘后";
+
+    /**
+     * 结构化决策信号卡（候选票 03）：decision 的量化决策产物，抽取面校验后落
+     * decision_signals 做 1/3/5/10 日前向归因与 Beta 权重自学习。action 必须
+     * buy/watch/sell；score 0-100；四价只允许专家意见中出现过的价位（缺失填 null，
+     * 不得编造）。
+     */
+    public record DecisionSignalCard(
+            @JsonPropertyDescription("决策评分 0-100（越高越坚定；观望通常 40-60）")
+            Integer score,
+
+            @JsonProperty(required = true, value = "action")
+            @JsonPropertyDescription("操作方向，只能取：buy/watch/sell")
+            String action,
+
+            @JsonPropertyDescription("置信度，只能取：high/medium/low")
+            String confidence,
+
+            @JsonPropertyDescription("建议进场价（专家意见中出现过的价位；无则 null）")
+            Double entryPrice,
+
+            @JsonPropertyDescription("止损价（必给——风险是否决项；实在无依据则 null）")
+            Double stopPrice,
+
+            @JsonPropertyDescription("第一目标价（无则 null）")
+            Double targetPrice1,
+
+            @JsonPropertyDescription("第二目标价（无则 null）")
+            Double targetPrice2) {
+    }
 
     /** 方向分布三桶（buy/watch/sell）：decision 按四份意见如实统计。 */
     public record SignalDistribution(

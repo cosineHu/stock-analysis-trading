@@ -12,11 +12,18 @@
 // 错误边界由 ExtensionBoundary 天然隔离；fetch / COLA success=false 的 UI 态分区呈现。
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, FileText, RefreshCw } from 'lucide-react'
+import { ArrowLeft, FileText, RefreshCw, Target } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
 import { cn } from '@/lib/cn'
-import { AiDailyApiError, aiDailyApi, aiDailyQK, type ReportProvenance } from './api'
+import {
+  AiDailyApiError,
+  aiDailyApi,
+  aiDailyQK,
+  type DecisionActionStat,
+  type DecisionHorizonEval,
+  type ReportProvenance,
+} from './api'
 
 const PAGE_SIZE = 20
 
@@ -144,6 +151,139 @@ function ProvenanceBanner({ provenance }: { provenance: ReportProvenance }) {
   )
 }
 
+const PERIOD_LABEL: Record<string, string> = {
+  morning: '盘前',
+  midday: '午盘',
+  close: '盘后',
+}
+
+const ACTION_CLASS: Record<string, string> = {
+  buy: 'border-bull/30 bg-bull/10 text-bull',
+  watch: 'border-warning/30 bg-warning/10 text-warning',
+  sell: 'border-bear/30 bg-bear/10 text-bear',
+}
+
+function ActionBadge({ action }: { action: string }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex whitespace-nowrap rounded-full border px-1.5 py-px text-[10px] font-medium',
+        ACTION_CLASS[action] ?? 'border-border bg-elevated text-secondary',
+      )}
+    >
+      {action}
+    </span>
+  )
+}
+
+/** 单视野归因格：hit=true 红（多头命中语义以涨跌色为准——统一用 hit 布尔着色） */
+function HorizonCell({ label, eval: ev }: { label: string; eval: DecisionHorizonEval | null }) {
+  if (ev == null) {
+    return <td className={cn(td, 'text-center text-[10px] text-muted')}>{label === '10d' ? '待到' : '—'}</td>
+  }
+  const hitTone = ev.hit == null
+    ? 'text-muted'
+    : ev.hit
+      ? 'text-bull font-medium'
+      : 'text-bear font-medium'
+  return (
+    <td className={cn(td, 'text-center')}>
+      <div className={cn('font-mono text-[11px]', hitTone)}>
+        {ev.hit == null ? '—' : ev.hit ? '命中' : '未中'}
+      </div>
+      <div className="font-mono text-[9px] text-muted">
+        {ev.ret_pct > 0 ? '+' : ''}{ev.ret_pct.toFixed(2)}%
+      </div>
+    </td>
+  )
+}
+
+function StatChip({ stat }: { stat: DecisionActionStat }) {
+  const tone = stat.action === 'buy' ? 'text-bull' : stat.action === 'sell' ? 'text-bear' : 'text-secondary'
+  return (
+    <div className="flex items-center gap-1.5 rounded-lg border border-border/60 bg-surface/60 px-2 py-1">
+      <ActionBadge action={stat.action} />
+      <span className={cn('font-mono text-xs font-semibold', tone)}>
+        ×{stat.weight.toFixed(2)}
+      </span>
+      <span className="font-mono text-[10px] text-muted" title="命中/未中（1/3/5/10 日前向归因合计）">
+        {stat.hits}/{stat.misses}
+      </span>
+    </div>
+  )
+}
+
+/** 决策信号区（候选票 03）：Beta 权重 chips + 最近信号表（前向归因逐视野） */
+function DecisionSignalsSection() {
+  const signalsQ = useQuery({
+    queryKey: aiDailyQK.decisionSignals(20),
+    queryFn: () => aiDailyApi.decisionSignals(20),
+  })
+  if (signalsQ.isLoading) return null
+  if (signalsQ.isError) return null   // 端点异常不拖垮报告列表主体
+  const { signals, stats } = signalsQ.data ?? { signals: [], stats: null }
+  if (signals.length === 0 && (!stats || stats.actions.length === 0)) return null
+  return (
+    <SectionCard
+      title={
+        <span className="inline-flex items-center gap-1.5">
+          <Target className="h-3.5 w-3.5 text-accent" />决策信号（LLM alpha 闭环）
+        </span>
+      }
+      extra={
+        stats && stats.actions.length > 0 ? (
+          <span className="flex flex-wrap gap-1.5">
+            {stats.actions.map(a => <StatChip key={a.action} stat={a} />)}
+          </span>
+        ) : undefined
+      }
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] text-xs">
+          <thead>
+            <tr>
+              <th className={th}>交易日</th>
+              <th className={th}>时段</th>
+              <th className={th}>标的</th>
+              <th className={th}>方向</th>
+              <th className={th}>评分</th>
+              <th className={th}>进场/止损</th>
+              <th className={th}>+1d</th>
+              <th className={th}>+3d</th>
+              <th className={th}>+5d</th>
+              <th className={th}>+10d</th>
+              <th className={th}>状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            {signals.map(s => (
+              <tr key={s.id} className="transition-colors hover:bg-elevated/60">
+                <td className={cn(td, 'whitespace-nowrap font-mono text-[11px] text-secondary')}>{s.trade_date}</td>
+                <td className={cn(td, 'whitespace-nowrap text-[11px] text-muted')}>{PERIOD_LABEL[s.period] ?? s.period}</td>
+                <td className={cn(td, 'whitespace-nowrap font-mono text-[11px] text-foreground')}>{s.symbol}</td>
+                <td className={td}><ActionBadge action={s.action} /></td>
+                <td className={cn(td, 'text-center font-mono text-[11px]')}>{s.score ?? '—'}</td>
+                <td className={cn(td, 'whitespace-nowrap font-mono text-[10px] text-muted')}>
+                  {s.entry_price != null ? `进 ${s.entry_price}` : '进 —'} · {s.stop_price != null ? `损 ${s.stop_price}` : '损 —'}
+                </td>
+                <HorizonCell label="1d" eval={s.eval_1d} />
+                <HorizonCell label="3d" eval={s.eval_3d} />
+                <HorizonCell label="5d" eval={s.eval_5d} />
+                <HorizonCell label="10d" eval={s.eval_10d} />
+                <td className={cn(td, 'text-center text-[10px] text-muted')}>{s.eval_status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="border-t border-border/60 px-3 py-1.5 text-[10px] text-muted">
+        权重 = Beta(1,1) 后验均值线性映射 ±20% 夹幅（0.8–1.2），随前向归因逐日自学习；
+        watch 无方向不参与命中统计。信号由 M5 报告编排抽取，盘后管道自动评估。
+      </div>
+    </SectionCard>
+  )
+}
+
 export function AiDailyPage() {
   const [page, setPage] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -230,6 +370,7 @@ export function AiDailyPage() {
       />
       <div className="px-5 py-4">
         <div className="mx-auto max-w-6xl space-y-4">
+          <DecisionSignalsSection />
           {listQ.isLoading ? (
             <div className="rounded-xl border border-dashed border-border px-6 py-12 text-center text-xs text-muted">加载中…</div>
           ) : listQ.isError ? (

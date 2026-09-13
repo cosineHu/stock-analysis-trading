@@ -1,0 +1,210 @@
+package com.cosine.stock;
+
+import com.cosine.stock.app.ai.AnalysisReport;
+import com.cosine.stock.app.decision.DecisionSignalExe;
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.indicator.LimitStreak;
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.testsupport.Api;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.net.http.HttpClient;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.data.Offset.offset;
+
+/**
+ * S1（候选票 03）：决策信号闭环 HTTP 面——抽取校验（非法 action 整卡丢弃、
+ * 越界 score/非法置信度/非正价位归 null 不夹幅造值）、前向归因（1/3/5 交易日
+ * hit 判定；watch 恒 null；视野未到保持 partial）、Beta 先验权重（±20% 夹幅、
+ * watch 零样本 = 1.0）。enriched 直写种子 hermetic。
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Testcontainers
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class DecisionSignalFlowTest {
+
+    static final Path dataDir = createTempDir();
+
+    static Path createTempDir() {
+        try {
+            return Files.createTempDirectory("decision-signal-s1-data");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry registry) {
+        registry.add("app.data.dir", () -> dataDir.toAbsolutePath().toString());
+        registry.add("app.pipeline.enabled", () -> "false");
+        registry.add("app.ai.report.enabled", () -> "false");
+        registry.add("app.data.fuyao.base-url", () -> "http://127.0.0.1:1");
+        registry.add("app.data.tickflow.base-url", () -> "http://127.0.0.1:1");
+    }
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("pgvector/pgvector:pg18-trixie")
+            .withUrlParam("stringtype", "unspecified");
+
+    @Container
+    @ServiceConnection(name = "redis")
+    static GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    ParquetEnrichedRepository enrichedRepository;
+
+    @Autowired
+    DecisionSignalExe signalExe;
+
+    static final LocalDate D1 = LocalDate.of(2026, 7, 1);
+    static final String BUY_SYM = "600001.SH";
+    static final String WATCH_SYM = "000001.SZ";
+
+    HttpClient alice;
+
+    @BeforeAll
+    void seed() throws Exception {
+        seedEnriched();
+        alice = Api.loginClient(port, "dsig");
+    }
+
+    /** 6 交易日 × 2 标的单调上行种子（buy 信号 1/3/5 日视野全命中）。 */
+    void seedEnriched() {
+        List<EnrichedRow> rows = new ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            LocalDate date = D1.plusDays(i - 1);
+            rows.add(row(BUY_SYM, date, 10.0 + i));
+            rows.add(row(WATCH_SYM, date, 8.0 + i * 0.5));
+        }
+        enrichedRepository.upsert(rows);
+    }
+
+    private static EnrichedRow row(String symbol, LocalDate date, double close) {
+        KlineRow raw = new KlineRow(symbol, date, close - 0.1, close + 0.1, close - 0.2,
+                close, 1_000_000.0, 5e8);
+        return EnrichedRow.builder(raw, raw).streaks(new LimitStreak(0, 0)).build();
+    }
+
+    @Test
+    @Order(1)
+    void emptyShapes() throws Exception {
+        JsonNode list = Api.call(port, alice, "GET", "/api/decision-signals");
+        assertThat(list.get("status").asInt()).isEqualTo(200);
+        assertThat(list.at("/body/signals").size()).isZero();
+        assertThat(list.at("/body/stats/actions").size()).isZero();
+
+        JsonNode eval = Api.call(port, alice, "POST", "/api/decision-signals/evaluate", "{}");
+        assertThat(eval.at("/body/evaluated").asInt()).isZero();
+    }
+
+    @Test
+    @Order(2)
+    void extractionValidationDropsHallucinatedAction() {
+        String period = "close";
+        // 非法 action 整卡丢弃
+        AnalysisReport bad = report(new AnalysisReport.DecisionSignalCard(
+                80, "strong_buy", "high", 11.0, 9.5, 13.0, 14.0));
+        assertThat(signalExe.extractFromReport("rpt-bad", BUY_SYM, D1, period, bad)).isFalse();
+        // 无信号卡跳过
+        assertThat(signalExe.extractFromReport("rpt-none", BUY_SYM, D1, period,
+                report(null))).isFalse();
+        // 合法卡落库：score 越界置 null、非法置信度置 null、非正价位置 null（不夹幅造值）
+        AnalysisReport good = report(new AnalysisReport.DecisionSignalCard(
+                120, "BUY", "certain", 11.0, -1.0, 13.0, null));
+        assertThat(signalExe.extractFromReport("rpt-good", BUY_SYM, D1, period, good)).isTrue();
+        // 同报告幂等
+        assertThat(signalExe.extractFromReport("rpt-good", BUY_SYM, D1, period, good)).isFalse();
+
+        AnalysisReport watch = report(new AnalysisReport.DecisionSignalCard(
+                55, "watch", "medium", null, null, null, null));
+        assertThat(signalExe.extractFromReport("rpt-watch", WATCH_SYM, D1, period, watch)).isTrue();
+    }
+
+    @Test
+    @Order(3)
+    void forwardAttributionAndBetaWeights() throws Exception {
+        JsonNode eval = Api.call(port, alice, "POST", "/api/decision-signals/evaluate", "{}");
+        assertThat(eval.get("status").asInt()).isEqualTo(200);
+        // 6 交易日覆盖 1/3/5 视野，10 日视野未到 → 有进展但不到 done
+        assertThat(eval.at("/body/evaluated").asInt()).isEqualTo(2);
+
+        JsonNode list = Api.call(port, alice, "GET", "/api/decision-signals?limit=10");
+        JsonNode buyRow = entryOf(list, BUY_SYM);
+        JsonNode watchRow = entryOf(list, WATCH_SYM);
+        // 基准收 = D1 前复权收；buy 全程上行 → 1/3/5 日视野全 hit
+        assertThat(buyRow.get("base_close").asDouble()).isEqualTo(11.0);
+        assertThat(buyRow.at("/eval_1d/hit").asBoolean()).isTrue();
+        assertThat(buyRow.at("/eval_1d/ret_pct").asDouble()).isCloseTo(
+                (12.0 - 11.0) / 11.0 * 100, offset(1e-3));
+        assertThat(buyRow.at("/eval_5d/hit").asBoolean()).isTrue();
+        assertThat(buyRow.get("eval_10d").isNull()).isTrue();   // 视野未到，不造值
+        assertThat(buyRow.get("eval_status").asText()).isEqualTo("partial");
+        // score 越界置 null / 非法置信度置 null / 非正止损置 null（抽取校验）
+        assertThat(buyRow.get("score").isNull()).isTrue();
+        assertThat(buyRow.get("confidence").isNull()).isTrue();
+        assertThat(buyRow.get("stop_price").isNull()).isTrue();
+        // watch：ret/close 如实回填，hit 恒 null（不参与统计）
+        assertThat(watchRow.at("/eval_1d/hit").isNull()).isTrue();
+        assertThat(watchRow.at("/eval_1d/close").asDouble()).isGreaterThan(0);
+
+        // Beta 统计：buy 3 视野（1d/3d/5d）全 hit → weight ∈ (1.0, 1.2]；watch 零样本 = 1.0
+        JsonNode stats = list.at("/body/stats");
+        JsonNode buyStat = statOf(stats, "buy");
+        assertThat(buyStat.get("hits").asInt()).isEqualTo(3);
+        assertThat(buyStat.get("misses").asInt()).isZero();
+        assertThat(buyStat.get("weight").asDouble()).isStrictlyBetween(1.0, 1.21);
+        JsonNode watchStat = statOf(stats, "watch");
+        assertThat(watchStat.get("sample").asInt()).isZero();
+        assertThat(watchStat.get("weight").asDouble()).isEqualTo(1.0);
+    }
+
+    private static JsonNode entryOf(JsonNode listResp, String symbol) {
+        for (JsonNode s : listResp.at("/body/signals")) {
+            if (symbol.equals(s.get("symbol").asText())) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private static JsonNode statOf(JsonNode stats, String action) {
+        for (JsonNode a : stats.at("/actions")) {
+            if (action.equals(a.get("action").asText())) {
+                return a;
+            }
+        }
+        return null;
+    }
+
+    private static AnalysisReport report(AnalysisReport.DecisionSignalCard signal) {
+        return new AnalysisReport("2026-07-01", "盘后", "s", null, null, signal, null);
+    }
+}

@@ -191,8 +191,12 @@ public final class ExpertPromptAssets {
             - core_conclusion：核心结论（一句话方向 + 仓位建议）；
             - battle_plan：作战计划（关键价位/进场/止损止盈/仓位与观察清单；只使用专家意见中
               出现过的价位，缺失处写「（缺失）」）；
-            - data_perspective：数据视角（趋势/价位/量能的数据面解读，只引用专家引用过的数据）；
+            - data_perspective：数据视角（趋势/价位/量能的数据面解读，只引用专家引用过的数据，
+              不编造）；
             - signalDistribution：按四份意见的方向分布如实统计（buy/watch/sell 三桶）；
+            - signal：结构化决策信号卡——score（0-100）/action（buy/watch/sell）/
+              confidence（high/medium/low）/狙击四价（entryPrice/stopPrice/targetPrice1/
+              targetPrice2，只允许引用专家意见中出现过的价位，无依据填 null，不编造）；
             - summary：综合总结，方向性分歧时必须包含「分歧点」；
             - tradeDate/period：原样回填用户消息给出的值。
             不要输出思考过程。

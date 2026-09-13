@@ -96,6 +96,62 @@ export const aiDailyApi = {
   list: (page = 0, size = 20) =>
     aiDailyRequest<ReportList>(`/api/ai/reports${buildQuery({ page, size })}`),
   detail: (id: string) => aiDailyRequest<ReportDetail>(`/api/ai/reports/${id}`),
+  /** 决策信号列表 + Beta 统计（候选票 03；TSP 原生 JSON，同 helper 可解） */
+  decisionSignals: (limit = 20) =>
+    aiDailyRequest<DecisionSignalList>(`/api/decision-signals${buildQuery({ limit })}`),
+}
+
+// ===== 决策信号（候选票 03，形状 = DecisionSignalTspController 投影） =====
+
+/** 单视野前向归因值（hit=null = watch 无方向不参与统计） */
+export interface DecisionHorizonEval {
+  close: number
+  ret_pct: number
+  hit: boolean | null
+}
+
+export interface DecisionSignalItem {
+  id: number
+  report_id: string
+  symbol: string
+  trade_date: string
+  /** 存储编码 morning/midday/close */
+  period: string
+  action: 'buy' | 'watch' | 'sell'
+  score: number | null
+  confidence: 'high' | 'medium' | 'low' | null
+  entry_price: number | null
+  stop_price: number | null
+  target_price_1: number | null
+  target_price_2: number | null
+  base_close: number | null
+  /** pending/partial/done/no_base */
+  eval_status: string
+  eval_1d: DecisionHorizonEval | null
+  eval_3d: DecisionHorizonEval | null
+  eval_5d: DecisionHorizonEval | null
+  eval_10d: DecisionHorizonEval | null
+}
+
+/** Beta(1,1) 后验权重（±20% 夹幅线性映射；watch 零样本 weight=1.0） */
+export interface DecisionActionStat {
+  action: 'buy' | 'watch' | 'sell'
+  hits: number
+  misses: number
+  sample: number
+  posterior_mean: number
+  weight: number
+}
+
+export interface DecisionSignalList {
+  signals: DecisionSignalItem[]
+  stats: {
+    actions: DecisionActionStat[]
+    prior_alpha: number
+    prior_beta: number
+    weight_floor: number
+    weight_ceil: number
+  }
 }
 
 // ===== 扩展私有查询键（前缀 'ai-daily' 独立于 lib/queryKeys.ts 的 QK） =====
@@ -105,4 +161,5 @@ export const aiDailyQK = {
   root: ['ai-daily'] as const,
   list: (page: number, size: number) => ['ai-daily', 'list', page, size] as const,
   detail: (id: string | null) => ['ai-daily', 'detail', id] as const,
+  decisionSignals: (limit: number) => ['ai-daily', 'decision-signals', limit] as const,
 }
