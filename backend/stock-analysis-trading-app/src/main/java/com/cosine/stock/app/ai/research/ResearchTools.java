@@ -114,26 +114,133 @@ public class ResearchTools {
         });
     }
 
-    /** 策略全文：instructions 分析框架 + core_rules 编号 + 评分调整建议。 */
+    /**
+     * 策略详情（吸收改进项 09 渐进披露）：缺省回<b>骨架</b>（元信息 + instructions
+     * 标题行结构 + 字节数），section=instructions 按节取全文——Agent 先 list 后
+     * 骨架定位、确需再取全文，控制上下文预算（VT skills 渐进披露语义）。
+     */
     @Tool(name = "get_strategy_detail",
-            description = "取单个策略的完整分析框架（instructions 中文原文：分析步骤/交易建议输出要求/"
-                    + "评分调整建议），及 core_rules 七条交易理念编号。按策略名或中文别名精确匹配。")
+            description = "取单个策略的详情。缺省返回骨架（元信息+分析框架标题结构+全文长度）；"
+                    + "section=instructions 返回完整中文分析框架（分析步骤/交易建议输出要求/评分调整建议）。"
+                    + "按策略名或中文别名精确匹配。建议先看骨架再按需取全文以节省上下文。")
     public String getStrategyDetail(
             @ToolParam(name = "key", description = "策略名或中文别名，如 bull_trend / 龙头 / 缩量回踩",
                     required = true)
-            String key) {
-        return guarded("get_strategy_detail", () -> strategies.byNameOrAlias(key)
-                .<Object>map(a -> java.util.Map.of(
-                        "name", a.name(),
-                        "display_name", a.displayName(),
-                        "description", a.description(),
-                        "category", a.category(),
-                        "core_rules", a.coreRules(),
-                        "market_regimes", a.marketRegimes(),
-                        "instructions", a.instructions()))
+            String key,
+            @ToolParam(name = "section", description = "可选：instructions=分析框架全文；缺省=骨架",
+                    required = false)
+            String section) {
+        return guarded("get_strategy_detail", () -> {
+            String requested = section == null || section.isBlank() ? null : section.trim();
+            return strategies.byNameOrAlias(key)
+                .<Object>map(a -> {
+                    if ("instructions".equals(requested)) {
+                        return java.util.Map.<String, Object>of(
+                                "name", a.name(),
+                                "display_name", a.displayName(),
+                                "instructions", a.instructions());
+                    }
+                    // 骨架：标题行（**xx** / N. / x. 开头）+ 每标题下首行，附全文长度
+                    java.util.List<String> outline = new java.util.ArrayList<>();
+                    String prevHeading = null;
+                    for (String line : a.instructions().split("\n")) {
+                        String t = line.strip();
+                        if (t.isEmpty()) {
+                            continue;
+                        }
+                        boolean heading = (t.startsWith("**") && t.endsWith("**"))
+                                || t.matches("\\d+\\.\\s.*");
+                        if (heading) {
+                            outline.add(t);
+                            prevHeading = t;
+                        } else if (prevHeading != null && outline.size() < 40) {
+                            outline.add("    " + (t.length() > 60 ? t.substring(0, 60) + "…" : t));
+                            prevHeading = null;   // 每标题只带首行
+                        }
+                    }
+                    return java.util.Map.<String, Object>of(
+                            "name", a.name(),
+                            "display_name", a.displayName(),
+                            "description", a.description(),
+                            "category", a.category(),
+                            "core_rules", a.coreRules(),
+                            "market_regimes", a.marketRegimes(),
+                            "instructions_outline", outline,
+                            "instructions_bytes", a.instructions().length(),
+                            "hint", "section=instructions 取全文");
+                })
                 .orElseGet(() -> java.util.Map.of(
                         "error", "策略不存在: " + key,
-                        "hint", "先调 list_strategies 查看可用策略")));
+                        "hint", "先调 list_strategies 查看可用策略"));
+            });
+    }
+
+    /**
+     * 协整/配对分析（吸收改进项 10，EG 两步法）：两标的价格对齐 → Pearson
+     * 对数收益相关（短期联动）+ OLS 对冲比率 β + 残差 DF 检验（协整显著性三档）
+     * + 价差 z-score（配对入场参考）。纯数学在 domain/quant/Cointegration。
+     */
+    @Tool(name = "correlation_analysis",
+            description = "两标的协整/配对分析（EG 两步法）：对数收益相关（短期联动）、OLS 对冲比率 beta、"
+                    + "残差平稳性检验（协整 1%/5%/10% 显著性）、价差 z-score。用于配对交易与相关性研究。"
+                    + "样本为两标的共同交易日的盘后收盘（enriched），不足 "
+                    + com.cosine.stock.domain.quant.Cointegration.MIN_SAMPLE + " 个交易日不可判定。")
+    public String correlationAnalysis(
+            @ToolParam(name = "symbol_a", description = "标的 A 代码（如 600519.SH）", required = true)
+            String symbolA,
+            @ToolParam(name = "symbol_b", description = "标的 B 代码", required = true)
+            String symbolB,
+            @ToolParam(name = "days", description = "回看交易日数，30-250，缺省 120", required = false)
+            Integer days) {
+        return guarded("correlation_analysis", () -> {
+            int n = clamp(days == null ? 120 : days, 30, 250);
+            String codeA = normalizeSymbol(symbolA);
+            String codeB = normalizeSymbol(symbolB);
+            // 共同交易日对齐（任一标的无行情的日期剔除）
+            Map<java.time.LocalDate, Double> seriesA = closeSeries(codeA, n);
+            Map<java.time.LocalDate, Double> seriesB = closeSeries(codeB, n);
+            List<java.time.LocalDate> common = new ArrayList<>(seriesA.keySet());
+            common.retainAll(seriesB.keySet());
+            List<java.time.LocalDate> dates = common.stream().sorted().toList();
+            if (dates.size() < com.cosine.stock.domain.quant.Cointegration.MIN_SAMPLE) {
+                return Map.of("symbol_a", codeA, "symbol_b", codeB,
+                        "common_days", dates.size(),
+                        "note", "共同交易日不足 " + com.cosine.stock.domain.quant.Cointegration.MIN_SAMPLE
+                                + "，不可判定（不臆造）");
+            }
+            double[] logA = new double[dates.size()];
+            double[] logB = new double[dates.size()];
+            for (int i = 0; i < dates.size(); i++) {
+                logA[i] = Math.log(seriesA.get(dates.get(i)));
+                logB[i] = Math.log(seriesB.get(dates.get(i)));
+            }
+            var r = com.cosine.stock.domain.quant.Cointegration.engleGranger(logA, logB);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("symbol_a", codeA);
+            out.put("symbol_b", codeB);
+            out.put("common_days", r.n());
+            out.put("log_return_correlation", round4(r.correlation()));
+            out.put("hedge_beta", round4(r.beta()));
+            out.put("adf_stat", round4(r.adfStat()));
+            out.put("cointegrated_10pct", r.coint10Pct());
+            out.put("cointegrated_5pct", r.coint5Pct());
+            out.put("cointegrated_1pct", r.coint1Pct());
+            out.put("spread_z_score", Double.isNaN(r.spreadZScore())
+                    ? null : round4(r.spreadZScore()));
+            out.put("note", "协整=残差平稳（ADF<EG 临界值）；小样本效力有限，z-score 为全窗口口径");
+            return out;
+        });
+    }
+
+    /** 收盘价序列（date→close，最近 n 交易日；enriched 缺行日期天然缺席）。 */
+    private Map<java.time.LocalDate, Double> closeSeries(String thscode, int n) {
+        Map<java.time.LocalDate, Double> out = new LinkedHashMap<>();
+        for (EnrichedRow row : enriched.readDaily(thscode, n)) {
+            if (row.close() > 0) {
+                out.put(row.date(), row.close());
+            }
+        }
+        return out;
     }
 
     @Tool(name = "get_indicators",
