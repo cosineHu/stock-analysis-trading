@@ -92,7 +92,7 @@ public class ResearchTools {
                 Thread.ofVirtual().name("research-tool-", 0).factory());
     }
 
-    // ── 工具（吸收矩阵 2026-09-13 起 ×4→×6：策略库两件，DSA strategies 资产） ──
+    // ── 工具（吸收矩阵 2026-09-13 起 ×4→×7：策略库两件，DSA strategies 资产，改进项10 相关性分析） ──
 
     /** 策略库一览（紧凑行）：名称/别名/类别/适配行情/一句话——Agent 先选后取全文。 */
     @Tool(name = "list_strategies",

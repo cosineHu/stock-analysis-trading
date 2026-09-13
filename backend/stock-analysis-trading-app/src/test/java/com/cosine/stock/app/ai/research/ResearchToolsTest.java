@@ -25,18 +25,19 @@ class ResearchToolsTest {
     }
 
     @Test
-    void registersExactlySixToolsWithSnakeCaseNames() {
+    void registersExactlySevenToolsWithSnakeCaseNames() {
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(tools(Duration.ofSeconds(1)));
         List<String> names = toolkit.getToolSchemas().stream()
                 .map(ToolSchema::getName)
                 .collect(Collectors.toList());
-        // 吸收矩阵 2026-09-13：×4→×6（+list_strategies/get_strategy_detail，DSA 策略资产）
-        assertThat(names).hasSize(6);
+        // 吸收矩阵 2026-09-13：×4→×7（+list_strategies/get_strategy_detail，DSA 策略资产；
+        // +correlation_analysis，改进项10 EG 协整相关性分析）
+        assertThat(names).hasSize(7);
         assertThat(names).allSatisfy(n -> assertThat(n).matches("[a-z][a-z0-9_]*"));
         assertThat(names).containsExactlyInAnyOrder(
                 "get_indicators", "run_screener", "run_backtest", "get_factor_ic",
-                "list_strategies", "get_strategy_detail");
+                "list_strategies", "get_strategy_detail", "correlation_analysis");
     }
 
     @Test
