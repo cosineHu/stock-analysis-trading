@@ -557,7 +557,12 @@ class WatchlistApiFlowTest {
         assertThat(streakRow.get("consecutive_limit_ups").asInt()).isEqualTo(2);
         assertThat(streakRow.has("ma5")).isTrue();          // screener 同源行形（M2 指标列）
         assertThat(streakRow.has("macd_dif")).isTrue();
-        assertThat(streakRow.get("name").isNull()).isTrue(); // 名称表未建，不臆造
+        // 名称面（用户反馈 2026-09-13）：instruments 目录真名优先；测试环境目录空 →
+        // 保持 symbol 兜底 null。注意本用例依赖 @Order 前置用例的 seedEnriched 播种，
+        // 单方法直跑会因无数据行而出空行——须整类运行。
+        assertThat(streakRow.get("name") == null
+                || (streakRow.get("name").isTextual() && !streakRow.get("name").asText().isBlank()))
+                .isTrue();
 
         // 自选为主表：不在 enriched 的标的照出行、指标 null（前端渲染 —）
         JsonNode missingRow = rows.get(1);

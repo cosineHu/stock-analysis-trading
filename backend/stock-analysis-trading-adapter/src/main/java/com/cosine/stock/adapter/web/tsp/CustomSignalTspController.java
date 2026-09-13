@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -24,8 +25,10 @@ import java.util.regex.Pattern;
 
 /**
  * 自定义信号（策略页 CustomSignalDialog 数据面，parity 清扫）。
- * 存储：{dataDir}/user_data/custom_signals/{id}.json（上游同目录布局；每信号一文件，
- * 契约体透传存取——形状演进由前端自治）。options 为 enriched 列静态枚举；
+ * 存储（用户体系 v2 隔离修正，用户反馈 2026-09-13）：{dataDir}/user_data/custom_signals/
+ * {@code {userId}/{id}.json}——策略页自定义信号属用户级数据，原全局目录会让所有用户
+ * 共享同一份信号集（与自选/监控规则同类的按用户边界）。历史全局目录为空、无需迁移。
+ * 每信号一文件，契约体透传存取——形状演进由前端自治。options 为 enriched 列静态枚举；
  * AI 生成依赖上游 DSL 提示词面，本部署未接入（点击时如实 400）。
  */
 @RestController
@@ -35,15 +38,24 @@ public class CustomSignalTspController {
     private static final Pattern VALID_ID = Pattern.compile("^[a-zA-Z0-9_-]+$");
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private final Path dir;
+    private final Path baseDir;
+    private final UserContextResolver userContext;
 
-    public CustomSignalTspController(@Value("${app.data.dir}") String dataDir) {
-        this.dir = Paths.get(dataDir, "user_data", "custom_signals");
+    public CustomSignalTspController(@Value("${app.data.dir}") String dataDir,
+                                     UserContextResolver userContext) {
+        this.baseDir = Paths.get(dataDir, "user_data", "custom_signals");
+        this.userContext = userContext;
+    }
+
+    /** 当前用户的信号目录（按 userId 隔离；目录按需创建）。 */
+    private Path dir() {
+        return baseDir.resolve(String.valueOf(userContext.currentUserId()));
     }
 
     @GetMapping
     public Map<String, Object> list() {
         List<Map<String, Object>> signals = new ArrayList<>();
+        Path dir = dir();
         if (Files.isDirectory(dir)) {
             try (var stream = Files.list(dir)) {
                 for (Path f : stream.filter(p -> p.getFileName().toString().endsWith(".json")).toList()) {
@@ -108,7 +120,7 @@ public class CustomSignalTspController {
             throw new BizException("SIGNAL-ID-001", "非法信号 id");
         }
         try {
-            Files.deleteIfExists(dir.resolve(id + ".json"));
+            Files.deleteIfExists(dir().resolve(id + ".json"));
         } catch (IOException e) {
             throw new BizException("SIGNAL-DEL-001", "删除失败: " + e.getMessage());
         }
@@ -122,6 +134,7 @@ public class CustomSignalTspController {
     }
 
     private void write(String id, Map<String, Object> signal) {
+        Path dir = dir();
         try {
             Files.createDirectories(dir);
             Path tmp = dir.resolve(id + ".json." + System.nanoTime() + ".tmp");
