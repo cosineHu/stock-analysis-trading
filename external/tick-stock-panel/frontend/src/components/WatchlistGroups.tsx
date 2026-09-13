@@ -19,13 +19,15 @@ import {
   resolveWatchlistGroupColor,
 } from '@/lib/watchlist-group-colors'
 
-export type WatchlistGroupFilter = 'all' | 'ungrouped' | string
+export type WatchlistGroupFilter = 'all' | 'position' | 'ungrouped' | string
 
 interface GroupBarProps {
   groups: WatchlistGroup[]
   counts: Record<string, number>
   selected: WatchlistGroupFilter
   total: number
+  /** 标记持仓的条目数（「持仓」固定页签计数，V32 布尔标记非分组） */
+  positionCount: number
   /** 分组等权平均涨跌幅 (key: 'all' | 'ungrouped' | 分组id); 缺省不显示 */
   pcts?: GroupPctMap
   onSelect: (group: WatchlistGroupFilter) => void
@@ -42,6 +44,7 @@ export function WatchlistGroupBar({
   counts,
   selected,
   total,
+  positionCount,
   pcts,
   onSelect,
   onCreate,
@@ -54,6 +57,8 @@ export function WatchlistGroupBar({
   const [confirmClear, setConfirmClear] = useState(false)
   const tabs = [
     { id: 'all', name: '全部', count: total, color: null },
+    // 标记持仓固定页签（用户需求：持仓分组固定在全部的右边）——布尔条目标记非真分组
+    { id: 'position', name: '持仓', count: positionCount, color: null },
     { id: 'ungrouped', name: '未分组', count: counts.ungrouped ?? 0, color: null },
     ...groups.map(group => ({ id: group.id, name: group.name, count: counts[group.id] ?? 0, color: group.color })),
   ]
@@ -101,9 +106,9 @@ export function WatchlistGroupBar({
           {tabs.map((tab, tabIndex) => {
             const active = selected === tab.id
             const color = tab.color ? resolveWatchlistGroupColor(tab.color) : null
-            // 前两个为固定标签 (全部/未分组), 其后对应 groups 数组 — 可拖拽排序
-            const groupIndex = tabIndex - 2
-            const draggable = reorderable && tabIndex >= 2
+            // 前三个为固定标签 (全部/持仓/未分组), 其后对应 groups 数组 — 可拖拽排序
+            const groupIndex = tabIndex - 3
+            const draggable = reorderable && tabIndex >= 3
             const dragging = draggable && dragIndex === groupIndex
             return (
               <button
@@ -178,8 +183,8 @@ export function WatchlistGroupBar({
         >
           <FolderCog className="h-4 w-4" />
         </button>
-        {/* 清空当前分组 — 仅选中具体分组时显示 */}
-        {onClearGroup && selected !== 'all' && selected !== 'ungrouped' && (
+        {/* 清空当前分组 — 仅选中具体分组时显示 (固定页签 全部/持仓/未分组 不适用) */}
+        {onClearGroup && selected !== 'all' && selected !== 'position' && selected !== 'ungrouped' && (
           <button
             type="button"
             onClick={() => setConfirmClear(true)}
@@ -193,7 +198,7 @@ export function WatchlistGroupBar({
       </div>
 
       {/* 清空分组确认弹窗 */}
-      {confirmClear && selected !== 'all' && selected !== 'ungrouped' && (
+      {confirmClear && selected !== 'all' && selected !== 'position' && selected !== 'ungrouped' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm"
@@ -279,7 +284,7 @@ function GroupManagerDialog({
   onRename,
   onDelete,
   onReorder,
-}: Omit<GroupBarProps, 'selected' | 'total' | 'onSelect' | 'onClearGroup'> & { onClose: () => void }) {
+}: Omit<GroupBarProps, 'selected' | 'total' | 'positionCount' | 'onSelect' | 'onClearGroup'> & { onClose: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState<WatchlistGroupColor>(DEFAULT_WATCHLIST_GROUP_COLOR)

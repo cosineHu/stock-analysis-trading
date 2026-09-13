@@ -594,4 +594,43 @@ class WatchlistApiFlowTest {
         assertThat(Api.call(port, alice, "GET", "/api/watchlist/groups", null).at("/body/groups").size())
                 .isEqualTo(2);
     }
+
+    @Test
+    @Order(13)
+    void positionFlagToggleAndIsolation() throws Exception {
+        // 自播种子（前置用例已清空）：两标的
+        JsonNode seeded = Api.call(port, alice, "POST", "/api/watchlist/batch",
+                "{\"symbols\":[\"" + STREAK + "\",\"" + PLAIN_A + "\"],\"note\":\"\",\"group_id\":null,\"group_ids\":null}");
+        assertThat(seeded.get("status").asInt()).isEqualTo(200);
+
+        // 默认 false；标记后回读 true（契约键 position_flag）
+        JsonNode entry0 = entryOf(Api.call(port, alice, "GET", "/api/watchlist", null), STREAK);
+        assertThat(entry0.get("position_flag").isBoolean()).isTrue();
+        assertThat(entry0.get("position_flag").asBoolean()).isFalse();
+
+        JsonNode mark = Api.call(port, alice, "PUT", "/api/watchlist/" + STREAK + "/position",
+                "{\"position\":true}");
+        assertThat(mark.get("status").asInt()).isEqualTo(200);
+        assertThat(entryOf(mark, STREAK).get("position_flag").asBoolean()).isTrue();
+        assertThat(entryOf(mark, PLAIN_A).get("position_flag").asBoolean()).isFalse();
+
+        // 取消标记 → false
+        JsonNode unmark = Api.call(port, alice, "PUT", "/api/watchlist/" + STREAK + "/position",
+                "{\"position\":false}");
+        assertThat(entryOf(unmark, STREAK).get("position_flag").asBoolean()).isFalse();
+
+        // 不存在标的 → 404（与 group 归属操作同口径）
+        JsonNode ghost = Api.call(port, alice, "PUT", "/api/watchlist/999999.SH/position",
+                "{\"position\":true}");
+        assertThat(ghost.get("status").asInt()).isEqualTo(404);
+
+        // B 用户不可见 A 的标记（条目级用户隔离）
+        Api.call(port, bob, "POST", "/api/watchlist",
+                "{\"symbol\":\"" + PLAIN_B + "\",\"note\":\"\",\"group_id\":null}");
+        JsonNode bobMark = Api.call(port, bob, "PUT", "/api/watchlist/" + PLAIN_B + "/position",
+                "{\"position\":true}");
+        assertThat(entryOf(bobMark, PLAIN_B).get("position_flag").asBoolean()).isTrue();
+        JsonNode aliceView = Api.call(port, alice, "GET", "/api/watchlist", null);
+        assertThat(entryOf(aliceView, PLAIN_B)).isNull();
+    }
 }

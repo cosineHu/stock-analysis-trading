@@ -148,7 +148,8 @@ public class WatchlistExe {
                     applyIds);
             arranged.add(0, new ItemRow(
                     existing.map(ItemRow::id).orElse(-1L), userId, symbol, normalizedNote,
-                    0, mergedGroupIds, existing.map(ItemRow::addedAt).orElse(null)));
+                    0, mergedGroupIds, existing.map(ItemRow::addedAt).orElse(null),
+                    existing.map(ItemRow::positionFlag).orElse(false)));
         }
         persistArrangement(userId, arranged, readdedIds);
         // DB 回读投影：新行 added_at=now()、重加行 added_at 已刷新——内存行缺这些值
@@ -183,6 +184,19 @@ public class WatchlistExe {
             return entries(arranged);
         }
         return entries(items);
+    }
+
+    /**
+     * PUT /api/watchlist/{symbol}/position：标记/取消持仓（V32 条目布尔位，非分组
+     * 语义——「持仓」页签由前端按 position_flag 谓词过滤；不存在标的 → 404，
+     * 与 group 归属操作同口径）。
+     */
+    public List<Map<String, Object>> setPosition(String symbol, boolean flag) {
+        long userId = userContext.currentUserId();
+        String normalized = requireSymbol(userId, symbol);
+        repository.item(userId, normalized)
+                .ifPresent(item -> repository.updateItemPositionFlag(item.id(), userId, flag));
+        return entries(userId);
     }
 
     // ------------------------------------------------------------ 分组归属
@@ -384,6 +398,7 @@ public class WatchlistExe {
         entry.put("note", item.note());
         entry.put("name", name == null || name.isBlank() ? null : name);
         entry.put("group_ids", item.groupIds().stream().map(String::valueOf).toList());
+        entry.put("position_flag", item.positionFlag());
         return entry;
     }
 

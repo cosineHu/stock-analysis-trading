@@ -14,7 +14,7 @@
 //  - WatchlistGroup（WatchlistExe#groupShape）：{ id, name, color }，id 为字符串数字。
 //  - K 线：后端仅原生 日线（/api/kline/daily）与 1 分钟（/api/kline/minute-range），
 //    无 15m/60m 聚合端点 → 前端由 minute-range 客户端重采样（见 WatchPage）。
-import { ApiError, apiGet, apiPost, loginPath } from './client'
+import { ApiError, apiGet, apiPost, apiPut, loginPath } from './client'
 import { getApiBase, isNative, joinApiBase } from './native'
 
 /** 行情快照轮询间隔（票面：15s，useQuery refetchInterval） */
@@ -31,6 +31,8 @@ export interface WatchlistEntry {
   name: string | null
   /** 所属分组 id（字符串数字）；空数组 = 未分组 */
   group_ids: string[]
+  /** 标记持仓布尔位（非分组语义；「持仓」分区按此过滤） */
+  position_flag?: boolean
 }
 
 export type WatchlistGroupColor =
@@ -185,6 +187,12 @@ export const watchApi = {
   /** DELETE /api/watchlist/{symbol}（不存在 → 静默 200 返回现状） */
   remove: (symbol: string) =>
     apiDelete<{ symbols: WatchlistEntry[] }>(`/watchlist/${encodeURIComponent(symbol)}`),
+  /** PUT /api/watchlist/{symbol}/position：标记/取消持仓（布尔条目标记；不存在 404） */
+  setPosition: (symbol: string, position: boolean) =>
+    apiPut<{ symbols: WatchlistEntry[] }>(
+      `/watchlist/${encodeURIComponent(symbol)}/position`,
+      { position },
+    ),
   /** GET /api/watchlist/groups → { groups: WatchlistGroup[] }（分组栏序） */
   groups: () => apiGet<{ groups: WatchlistGroup[] }>('/watchlist/groups'),
   /** GET /api/watchlist/quotes → { quotes: Quote[] }（缓存命中子集；空集 200 不报错） */

@@ -173,3 +173,12 @@ export function apiPost<T>(path: string, body?: unknown, init?: RequestInit): Pr
     body: body === undefined ? init?.body : typeof body === 'string' ? body : JSON.stringify(body),
   })
 }
+
+/** PUT 语义同 apiPost（body 序列化规则一致） */
+export function apiPut<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
+  return request<T>(path, {
+    ...init,
+    method: 'PUT',
+    body: body === undefined ? init?.body : typeof body === 'string' ? body : JSON.stringify(body),
+  })
+}

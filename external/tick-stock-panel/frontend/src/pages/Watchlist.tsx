@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Trash2, RefreshCw, Star, X, Search, LayoutGrid, List, Rows3, BarChart3, Settings2, Plus, Check, Filter, Eye, EyeOff, Minus, ChevronsUp, Clock, RotateCcw, FileUp, FolderOpen, FolderMinus, FolderPlus } from 'lucide-react'
+import { Trash2, RefreshCw, Star, X, Search, LayoutGrid, List, Rows3, BarChart3, Settings2, Plus, Check, Filter, Eye, EyeOff, Minus, ChevronsUp, Clock, RotateCcw, FileUp, FolderOpen, FolderMinus, FolderPlus, Flag } from 'lucide-react'
 import { api, type KlineRow, type MinuteKlineRow, type WatchlistGroup, type WatchlistGroupColor } from '@/lib/api'
 import { fetchMinuteBatchIncremental } from '@/lib/minuteBatchIncremental'
 import { QK } from '@/lib/queryKeys'
@@ -476,6 +476,8 @@ const StockCard = React.memo(function StockCard({
   groups,
   onToggleMember,
   groupChangePending,
+  onTogglePosition,
+  positionPending,
 }: {
   r: any
   candleRows: KlineRow[]
@@ -495,6 +497,8 @@ const StockCard = React.memo(function StockCard({
   groups: WatchlistGroup[]
   onToggleMember: (symbol: string, groupId: string, member: boolean) => void
   groupChangePending: boolean
+  onTogglePosition: (symbol: string, position: boolean) => void
+  positionPending: boolean
 }) {
   const board = boardTag(r.symbol)
   const price = r.rt_price ?? r.close
@@ -546,6 +550,20 @@ const StockCard = React.memo(function StockCard({
               disabled={groupChangePending}
               onToggleMember={onToggleMember}
             />
+            <button
+              onClick={() => onTogglePosition(r.symbol, !r.position_flag)}
+              disabled={positionPending}
+              className={`p-0.5 transition-colors duration-150 ease-smooth disabled:opacity-50 ${
+                r.position_flag ? 'text-warning' : 'text-muted hover:text-warning'
+              }`}
+              aria-label={r.position_flag ? '取消持仓标记' : '标记持仓'}
+              title={r.position_flag ? '取消持仓标记' : '标记持仓'}
+            >
+              <Flag
+                className="h-3.5 w-3.5"
+                style={r.position_flag ? { fill: 'currentColor' } : undefined}
+              />
+            </button>
             <button
               onClick={() => onRequestRemove(r.symbol)}
               className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger transition-all duration-150 p-0.5 rounded hover:bg-elevated"
@@ -791,13 +809,15 @@ export function Watchlist() {
     queryFn: api.watchlistGroups,
   })
   const groups = groupList.data?.groups ?? []
-  const activeGroupId = selectedGroup === 'all' || selectedGroup === 'ungrouped'
+  // 固定页签 (全部/持仓/未分组) 不对应真实分组 id, 快速加自选时视为未分组
+  const activeGroupId = selectedGroup === 'all' || selectedGroup === 'position' || selectedGroup === 'ungrouped'
     ? null
     : selectedGroup
 
   useEffect(() => {
     if (
       selectedGroup !== 'all'
+      && selectedGroup !== 'position'
       && selectedGroup !== 'ungrouped'
       && groupList.isSuccess
       && !groups.some(group => group.id === selectedGroup)
@@ -1033,6 +1053,13 @@ export function Watchlist() {
     onSuccess: data => qc.setQueryData(QK.watchlist, data),
   })
 
+  // 标记持仓 toggle (V32 条目布尔位, 非分组; 「持仓」页签按此过滤)
+  const setPosition = useMutation({
+    mutationFn: ({ symbol, position }: { symbol: string; position: boolean }) =>
+      api.watchlistSetPosition(symbol, position),
+    onSuccess: data => qc.setQueryData(QK.watchlist, data),
+  })
+
   // 二次确认状态
   const [confirmClear, setConfirmClear] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
@@ -1064,6 +1091,14 @@ export function Watchlist() {
     () => new Map(listEntries.map(entry => [entry.symbol, entry.group_ids ?? []])),
     [listEntries],
   )
+  // 标记持仓布尔位 (列表契约 position_flag; 行合并进 enriched 行供表格/卡片渲染)
+  const positionBySymbol = useMemo(
+    () => new Map(listEntries.map(entry => [entry.symbol, !!entry.position_flag])),
+    [listEntries],
+  )
+  const handleTogglePosition = useCallback((symbol: string, position: boolean) => {
+    setPosition.mutate({ symbol, position })
+  }, [setPosition])
   // 分组等权平均涨跌幅 (实时优先 rt_pct, 收盘兜底 change_pct; 与表格同源)
   const groupPcts = useMemo(
     () => computeGroupPcts(
@@ -1083,8 +1118,9 @@ export function Watchlist() {
   }, [])
   const groupCounts = useMemo(() => {
     // 多组并存: 一股计入每个所属分组的计数; 不属于任何分组才计未分组
-    const counts: Record<string, number> = { ungrouped: 0 }
+    const counts: Record<string, number> = { ungrouped: 0, position: 0 }
     for (const entry of listEntries) {
+      if (entry.position_flag) counts.position += 1
       const gids = entry.group_ids ?? []
       if (gids.length === 0) counts.ungrouped += 1
       else for (const gid of gids) counts[gid] = (counts[gid] ?? 0) + 1
@@ -1092,11 +1128,16 @@ export function Watchlist() {
     return counts
   }, [listEntries])
   const rowsInSelectedGroup = useMemo(() => {
-    const rowsWithGroup = rows.map(row => ({ ...row, group_ids: groupBySymbol.get(row.symbol) ?? [] }))
+    const rowsWithGroup = rows.map(row => ({
+      ...row,
+      group_ids: groupBySymbol.get(row.symbol) ?? [],
+      position_flag: positionBySymbol.get(row.symbol) ?? false,
+    }))
     if (selectedGroup === 'all') return rowsWithGroup
+    if (selectedGroup === 'position') return rowsWithGroup.filter(row => row.position_flag)
     if (selectedGroup === 'ungrouped') return rowsWithGroup.filter(row => row.group_ids.length === 0)
     return rowsWithGroup.filter(row => row.group_ids.includes(selectedGroup))
-  }, [groupBySymbol, rows, selectedGroup])
+  }, [groupBySymbol, positionBySymbol, rows, selectedGroup])
   const watchlistContentLoading = list.isLoading || (allSymbols.length > 0 && enriched.isLoading)
 
   // 实时监控圆点: 仅 Free/低档 "按自选股实时监控" 模式 (mode === 'watchlist') 下显示;
@@ -1340,6 +1381,8 @@ export function Watchlist() {
       groups={groups}
       onToggleMember={handleToggleMember}
       groupChangePending={addGroupMember.isPending || removeGroupMember.isPending}
+      onTogglePosition={handleTogglePosition}
+      positionPending={setPosition.isPending}
     />
   )
 
@@ -1517,6 +1560,7 @@ export function Watchlist() {
         counts={groupCounts}
         selected={selectedGroup}
         total={allSymbols.length}
+        positionCount={groupCounts.position ?? 0}
         pcts={groupPcts}
         onSelect={handleGroupSelect}
         onCreate={(name, color) => createGroup.mutateAsync({ name, color }).then(() => undefined)}
@@ -1792,6 +1836,20 @@ export function Watchlist() {
                                   <FolderMinus className="h-3.5 w-3.5" />
                                 </button>
                               )}
+                              <button
+                                onClick={() => handleTogglePosition(r.symbol, !r.position_flag)}
+                                disabled={setPosition.isPending}
+                                className={`p-0.5 transition-colors duration-150 ease-smooth disabled:opacity-50 ${
+                                  r.position_flag ? 'text-warning' : 'text-muted hover:text-warning'
+                                }`}
+                                aria-label={r.position_flag ? '取消持仓标记' : '标记持仓'}
+                                title={r.position_flag ? '取消持仓标记' : '标记持仓'}
+                              >
+                                <Flag
+                                  className="h-3.5 w-3.5"
+                                  style={r.position_flag ? { fill: 'currentColor' } : undefined}
+                                />
+                              </button>
                               <button
                                 onClick={() => setConfirmRemove(r.symbol)}
                                 className="p-0.5 text-muted hover:text-danger transition-colors duration-150 ease-smooth"

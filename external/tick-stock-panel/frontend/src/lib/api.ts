@@ -294,6 +294,8 @@ export interface WatchlistEntry {
   name?: string | null
   /** 所属分组 id 列表 (同一标的可属于多个分组; 空数组=未分组) */
   group_ids?: string[]
+  /** 标记持仓布尔位 (非分组语义; 「持仓」页签按此过滤) */
+  position_flag?: boolean
 }
 
 export type WatchlistGroupColor =
@@ -2446,6 +2448,11 @@ export const api = {
     request<{ symbols: WatchlistEntry[] }>(
       `/api/watchlist/${encodeURIComponent(symbol)}/group`,
       { method: 'PUT', body: JSON.stringify({ group_id: groupId }) },
+    ),
+  watchlistSetPosition: (symbol: string, position: boolean) =>
+    request<{ symbols: WatchlistEntry[] }>(
+      `/api/watchlist/${encodeURIComponent(symbol)}/position`,
+      { method: 'PUT', body: JSON.stringify({ position }) },
     ),
   watchlistGroupAddMember: (groupId: string, symbol: string) =>
     request<{ symbols: WatchlistEntry[] }>(

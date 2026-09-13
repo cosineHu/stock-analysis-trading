@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Flag, Plus, Search, X } from 'lucide-react'
 import { Dialog, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/watch'
@@ -40,6 +40,7 @@ interface Section {
 }
 
 const UNGROUPED_KEY = '__ungrouped'
+const POSITION_KEY = '__position'
 
 export default function WatchlistPage() {
   const queryClient = useQueryClient()
@@ -58,12 +59,15 @@ export default function WatchlistPage() {
   )
   const inList = useMemo(() => new Set(entries.map(e => e.symbol)), [entries])
 
-  // 分组分区：组序 = 分组栏序；未分组恒居末
+  // 分组分区：标记持仓固定分区居首（布尔条目标记非真分组，桌面「持仓」页签同语义）；
+  // 组序 = 分组栏序；未分组恒居末
   const sections = useMemo<Section[]>(() => {
     const groups = groupsQ.data?.groups ?? []
     const members = new Map<string, WatchlistEntry[]>()
     const ungrouped: WatchlistEntry[] = []
+    const position: WatchlistEntry[] = []
     for (const e of entries) {
+      if (e.position_flag) position.push(e)
       if ((e.group_ids ?? []).length === 0) {
         ungrouped.push(e)
         continue
@@ -75,6 +79,10 @@ export default function WatchlistPage() {
       }
     }
     return [
+      // 持仓分区空时整体隐藏（虚拟分区，非常驻）
+      ...(position.length > 0
+        ? [{ key: POSITION_KEY, name: '持仓', color: null, entries: position }]
+        : []),
       ...groups.map(g => ({
         key: g.id,
         name: g.name,
@@ -108,6 +116,24 @@ export default function WatchlistPage() {
       Toast.show({ content: e instanceof ApiError ? e.message : '移除失败，请稍后重试', position: 'top' })
     } finally {
       setRemoving(false)
+    }
+  }
+
+  // 标记持仓 toggle（布尔条目标记；「持仓」分区随之增减）
+  const [flagPending, setFlagPending] = useState(false)
+  const onTogglePosition = async (e: WatchlistEntry) => {
+    if (flagPending) return
+    setFlagPending(true)
+    try {
+      await watchApi.setPosition(e.symbol, !e.position_flag)
+      await queryClient.invalidateQueries({ queryKey: watchQK.all })
+    } catch (err) {
+      Toast.show({
+        content: err instanceof ApiError ? err.message : '操作失败，请稍后重试',
+        position: 'top',
+      })
+    } finally {
+      setFlagPending(false)
     }
   }
 
@@ -286,6 +312,17 @@ export default function WatchlistPage() {
                               {fmtPct(chg)}
                             </div>
                           </div>
+                          <button
+                            type="button"
+                            aria-label={e.position_flag ? `取消持仓 ${e.symbol}` : `标记持仓 ${e.symbol}`}
+                            disabled={flagPending}
+                            onClick={() => void onTogglePosition(e)}
+                            className={`shrink-0 rounded-lg p-1.5 active:bg-slate-800 disabled:opacity-50 ${
+                              e.position_flag ? 'text-amber-400' : 'text-slate-500'
+                            }`}
+                          >
+                            <Flag size={15} fill={e.position_flag ? 'currentColor' : 'none'} />
+                          </button>
                           <Link
                             to={`/stock-detail?symbol=${encodeURIComponent(e.symbol)}`}
                             className="shrink-0 rounded-lg px-1 py-1.5 text-[10px] text-sky-400"

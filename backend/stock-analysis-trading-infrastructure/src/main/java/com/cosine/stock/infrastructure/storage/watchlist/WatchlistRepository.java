@@ -35,9 +35,12 @@ public class WatchlistRepository {
         this.jdbc = jdbc;
     }
 
-    /** 自选条目（groupIds 为 BIGINT[] 的内存形态，数组序 = 归入顺序）。 */
+    /**
+     * 自选条目（groupIds 为 BIGINT[] 的内存形态，数组序 = 归入顺序；positionFlag =
+     * 标记持仓布尔位，V32——非分组语义，过滤由应用层条目谓词承担）。
+     */
     public record ItemRow(long id, long userId, String symbol, String note, int sort,
-                          List<Long> groupIds, Instant addedAt) {
+                          List<Long> groupIds, Instant addedAt, boolean positionFlag) {
     }
 
     /** 分组定义。 */
@@ -64,7 +67,7 @@ public class WatchlistRepository {
     /** 该用户全部自选条目（列表序 = sort ASC, id ASC）。 */
     public List<ItemRow> items(long userId) {
         return jdbc.query("""
-                SELECT id, user_id, symbol, note, sort, group_ids, added_at
+                SELECT id, user_id, symbol, note, sort, group_ids, added_at, position_flag
                 FROM watchlist_items
                 WHERE user_id = ?
                 ORDER BY sort ASC, id ASC
@@ -74,7 +77,7 @@ public class WatchlistRepository {
     /** 单条自选（用户隔离；无 → empty）。 */
     public Optional<ItemRow> item(long userId, String symbol) {
         List<ItemRow> hits = jdbc.query("""
-                SELECT id, user_id, symbol, note, sort, group_ids, added_at
+                SELECT id, user_id, symbol, note, sort, group_ids, added_at, position_flag
                 FROM watchlist_items
                 WHERE user_id = ? AND symbol = ?
                 """, (rs, i) -> item(rs), userId, symbol);
@@ -119,6 +122,12 @@ public class WatchlistRepository {
                     ps.setLong(2, itemId);
                     ps.setLong(3, userId);
                 });
+    }
+
+    /** 标记/取消持仓（V32 布尔位；非分组语义，标的须已存在由应用层校验）。 */
+    public void updateItemPositionFlag(long itemId, long userId, boolean flag) {
+        jdbc.update("UPDATE watchlist_items SET position_flag = ? WHERE id = ? AND user_id = ?",
+                flag, itemId, userId);
     }
 
     /** 删除单条自选（返回删除行数；不存在的 symbol → 0，TSP 静默同语义）。 */
@@ -211,7 +220,7 @@ public class WatchlistRepository {
         return new ItemRow(rs.getLong("id"), rs.getLong("user_id"), rs.getString("symbol"),
                 rs.getString("note"), rs.getInt("sort"),
                 Arrays.stream(groupIds).mapToLong(Long::longValue).boxed().toList(),
-                rs.getTimestamp("added_at").toInstant());
+                rs.getTimestamp("added_at").toInstant(), rs.getBoolean("position_flag"));
     }
 
     private static Array groupIdsArray(PreparedStatement ps, List<Long> groupIds)

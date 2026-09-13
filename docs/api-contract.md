@@ -305,6 +305,7 @@ interface WatchlistEntry {
   symbol: string; added_at: string
   note?: string; name?: string | null
   group_ids?: string[]   // 所属分组 id 列表; 空数组=未分组
+  position_flag?: boolean // 标记持仓布尔位; 「持仓」页签由前端按此谓词过滤(非分组语义)
 }
 type WatchlistGroupColor = 'sky'|'blue'|'indigo'|'violet'|'fuchsia'|'rose'|'orange'|'amber'|'lime'|'emerald'|'teal'|'cyan'
 interface WatchlistGroup { id: string; name: string; color: WatchlistGroupColor }
@@ -317,6 +318,7 @@ interface WatchlistGroup { id: string; name: string; color: WatchlistGroupColor 
 - `DELETE /api/watchlist/{symbol}` → `{ symbols: WatchlistEntry[] }` [M1]
 - `POST /api/watchlist/{symbol}/top` → `{ symbols: WatchlistEntry[] }` [M1]
 - `PUT /api/watchlist/{symbol}/group` — 体 `{ group_id: string | null }` → `{ symbols: WatchlistEntry[] }` [M1]
+- `PUT /api/watchlist/{symbol}/position` — 体 `{ position: boolean }` → `{ symbols: WatchlistEntry[] }`（标记持仓；不存在标的 404）
 - `GET /api/watchlist/groups` → `{ groups: WatchlistGroup[] }` [M1]
 - `POST /api/watchlist/groups` — 体 `{ name: string; color: WatchlistGroupColor }` → `{ groups: WatchlistGroup[]; group: WatchlistGroup }` [M1]
 - `PUT /api/watchlist/groups/{groupId}` — 体 `{ name: string; color: WatchlistGroupColor }` → `{ groups: WatchlistGroup[] }` [M1]

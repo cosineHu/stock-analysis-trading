@@ -29,6 +29,7 @@ import java.util.Map;
  * DELETE /api/watchlist/{symbol}                                     → {symbols:[…]}
  * POST   /api/watchlist/{symbol}/top                                 → {symbols:[…]}
  * PUT    /api/watchlist/{symbol}/group  体 {group_id|null}            → {symbols:[…]}
+ * PUT    /api/watchlist/{symbol}/position  体 {position}               → {symbols:[…]}
  * GET    /api/watchlist/groups                                       → {groups:[…]}
  * POST   /api/watchlist/groups     体 {name,color}                   → {groups:[…],group:{…}}
  * PUT    /api/watchlist/groups/reorder  体 {ordered_ids}              → {groups:[…]}
@@ -102,6 +103,12 @@ public class WatchlistTspController {
     public Map<String, Object> assignGroup(@PathVariable String symbol,
                                            @RequestBody GroupAssignCmd cmd) {
         return symbols(watchlistExe.setGroup(symbol, cmd.group_id()));
+    }
+
+    @PutMapping("/{symbol}/position")
+    public Map<String, Object> setPosition(@PathVariable String symbol,
+                                           @RequestBody PositionFlagCmd cmd) {
+        return symbols(watchlistExe.setPosition(symbol, Boolean.TRUE.equals(cmd.position())));
     }
 
     // ------------------------------------------------------------ 分组族
@@ -194,6 +201,10 @@ public class WatchlistTspController {
 
     /** PUT /{symbol}/group 请求体（互斥设定；null = 移出全部分组）。 */
     public record GroupAssignCmd(String group_id) {
+    }
+
+    /** PUT /{symbol}/position 请求体（标记持仓布尔位；缺省按 false 处理）。 */
+    public record PositionFlagCmd(Boolean position) {
     }
 
     /** 分组建/改请求体（§2.4 GroupNameRequest；color 缺省 = 保留现值——偏差记录：
