@@ -49,6 +49,55 @@ public class DecisionSignalExe {
     /** 止损占位回填的保守档（基准收 -3%；显式标注 stop_backfilled，非编造）。 */
     static final double STOP_BACKFILL_RATIO = 0.97;
 
+    // ── 候选票05：大盘上下文护栏（DSA daily_market_context_guardrail.py 移植） ──
+
+    /** 大盘保守判定阈值（温度计 0-100；<45 = 本仓 overview 情绪带偏冷/冰点区间）。 */
+    static final double CONSERVATIVE_TEMPERATURE = 45.0;
+
+    /** 保守上下文下的评分上限（DSA _GUARDRAIL_SENTIMENT_SCORE 同值）。 */
+    static final int CONSERVATIVE_SCORE_CAP = 52;
+
+    /**
+     * 保守文本标记（DSA _CONSERVATIVE_TEXT_MARKERS_ZH 裁剪版）：应用于报告
+     * summary/dashboard 文本的风语调副判。**剔除「观望」**——DSA 该标记用于大盘
+     * 日报自由文本，本仓报告中「观望」是合法动作高频词（signalDistribution watch
+     * 桶），保留会导致几乎全部报告误判保守（语义污染）。
+     */
+    static final List<String> CONSERVATIVE_TEXT_MARKERS = List.of(
+            "退潮", "高风险", "谨慎", "保守", "仓位上限", "仓位不超过", "轻仓");
+
+    /**
+     * 大盘上下文保守判定：①结构化主判——信号交易日 as-of 温度计 <45（本仓温度
+     * 计 0-100 复合分，盘后管道产物）；②文本副判——报告 summary/情报面/风险面
+     * 文本含保守标记。防注入围栏：标记表硬编码于代码侧、仅用于「判定」不执行
+     * 文本内容（DSA negation lookback 不移植——本仓信号卡 action 是结构化字段，
+     * 无「解析自由建议文本判断买入短语」的注入面）。
+     */
+    private boolean conservativeContext(String symbol, LocalDate tradeDate, AnalysisReport wire) {
+        try {
+            var asOf = marketIndicators.latestAsOf(tradeDate);
+            if (asOf.isPresent() && asOf.get().indicators().temperature().score() != null
+                    && asOf.get().indicators().temperature().score() < CONSERVATIVE_TEMPERATURE) {
+                return true;
+            }
+        } catch (RuntimeException e) {
+            // 温度计不可读 → 跳过结构化判据，文本副判照常
+        }
+        String haystack = (nz(wire.summary()) + " " + nz(wire.dashboard() == null
+                ? null : wire.dashboard().intelligence()) + " " + nz(wire.dashboard() == null
+                ? null : wire.dashboard().dataPerspective())).toLowerCase();
+        for (String marker : CONSERVATIVE_TEXT_MARKERS) {
+            if (haystack.contains(marker)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
     /**
      * score → 五档带 key（DSA CANONICAL_DECISION_SCALE）：80-100 strong_buy /
      * 60-79 buy / 40-59 watch / 20-39 reduce / 0-19 sell；score null → null。
@@ -69,11 +118,14 @@ public class DecisionSignalExe {
 
     private final DecisionSignalRepository repository;
     private final ParquetEnrichedRepository enriched;
+    private final com.cosine.stock.app.market.executor.MarketIndicatorsQryExe marketIndicators;
 
     public DecisionSignalExe(DecisionSignalRepository repository,
-                             ParquetEnrichedRepository enriched) {
+                             ParquetEnrichedRepository enriched,
+                             com.cosine.stock.app.market.executor.MarketIndicatorsQryExe marketIndicators) {
         this.repository = repository;
         this.enriched = enriched;
+        this.marketIndicators = marketIndicators;
     }
 
     // ------------------------------------------------------------ 抽取
@@ -145,7 +197,33 @@ public class DecisionSignalExe {
             }
         }
 
-        repository.insert(reportId, symbol, tradeDate, period, action, score, confidence,
+        // 护栏④（候选票05 大盘上下文）：保守上下文 + buy → 评分夹 ≤52、置信 high
+        // 降 medium（DSA daily_market_context_buy_softened + confidence_capped 同值
+        // 同语义；action 保留 buy 维持归因链——偏差同护栏②）。护栏链叠加取更严：
+        // 资金流夹 59 → 大盘夹 52。
+        String confidenceFinal = confidence;
+        if ("buy".equals(action) && score != null && score > CONSERVATIVE_SCORE_CAP
+                && conservativeContext(symbol, tradeDate, wire)) {
+            String contextDesc;
+            try {
+                var asOf = marketIndicators.latestAsOf(tradeDate);
+                contextDesc = asOf.isPresent() && asOf.get().indicators().temperature().score() != null
+                        && asOf.get().indicators().temperature().score() < CONSERVATIVE_TEMPERATURE
+                        ? String.format("温度计 %.1f", asOf.get().indicators().temperature().score())
+                        : "文本风险语调";
+            } catch (RuntimeException e) {
+                contextDesc = "文本风险语调";
+            }
+            reasons.add("大盘环境偏谨慎/高风险（" + contextDesc + "），已软化激进买入建议：评分 "
+                    + score + " 夹至 " + CONSERVATIVE_SCORE_CAP);
+            score = CONSERVATIVE_SCORE_CAP;
+            scale = decisionBandForScore(score);
+            if ("high".equals(confidenceFinal)) {
+                confidenceFinal = "medium";
+            }
+        }
+
+        repository.insert(reportId, symbol, tradeDate, period, action, score, confidenceFinal,
                 positiveOrNull(card.entryPrice()), stop,
                 positiveOrNull(card.targetPrice1()), positiveOrNull(card.targetPrice2()),
                 scale, rawScore,

@@ -5,7 +5,9 @@ import com.cosine.stock.app.decision.DecisionSignalExe;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.indicator.MarketIndicators;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeAll;
@@ -82,6 +84,9 @@ class DecisionSignalFlowTest {
     ParquetEnrichedRepository enrichedRepository;
 
     @Autowired
+    ParquetMarketIndicatorsRepository marketIndicatorsRepository;
+
+    @Autowired
     DecisionSignalExe signalExe;
 
     static final LocalDate D1 = LocalDate.of(2026, 7, 1);
@@ -93,6 +98,15 @@ class DecisionSignalFlowTest {
     @BeforeAll
     void seed() throws Exception {
         seedEnriched();
+        // 温度计：D1=30（<45 保守，触发大盘护栏④）；D1+1=60（非保守）
+        marketIndicatorsRepository.upsert(D1, new MarketIndicators(
+                new MarketIndicators.Breadth(5, 2, 1, 1, 0.4, 0.2, 0.2, 2, 4),
+                new MarketIndicators.Concentration(null, null),
+                new MarketIndicators.Temperature(30.0, 30.0, 30.0, 30.0, 30.0), 1000.0));
+        marketIndicatorsRepository.upsert(D1.plusDays(1), new MarketIndicators(
+                new MarketIndicators.Breadth(5, 4, 3, 2, 0.8, 0.6, 0.4, 3, 4),
+                new MarketIndicators.Concentration(null, null),
+                new MarketIndicators.Temperature(60.0, 60.0, 60.0, 60.0, 60.0), 1010.0));
         alice = Api.loginClient(port, "dsig");
     }
 
@@ -172,9 +186,11 @@ class DecisionSignalFlowTest {
         }
         JsonNode clamped = byReportInSignals(list, "rpt-clamp");
         assertThat(clamped.get("raw_score").asInt()).isEqualTo(85);
-        assertThat(clamped.get("score").asInt()).isEqualTo(59);       // 夹分上沿
+        // 护栏链叠加取更严：资金流夹 59 → 大盘保守（温度计 30<45）再夹 52
+        assertThat(clamped.get("score").asInt()).isEqualTo(52);
         assertThat(clamped.get("scale").asText()).isEqualTo("watch"); // 夹后落观望档
-        assertThat(clamped.get("guardrail_reason").asText()).contains("资金流不可用").contains("59");
+        assertThat(clamped.get("confidence").asText()).isEqualTo("medium"); // high 降级
+        assertThat(clamped.get("guardrail_reason").asText()).contains("资金流不可用").contains("大盘环境偏谨慎").contains("52");
         assertThat(clamped.get("stop_backfilled").asBoolean()).isTrue(); // 止损缺失已回填
         assertThat(clamped.get("stop_price").asDouble()).isEqualTo(12.0 * 0.97, offset(0.01)); // 锚=进场价
 
