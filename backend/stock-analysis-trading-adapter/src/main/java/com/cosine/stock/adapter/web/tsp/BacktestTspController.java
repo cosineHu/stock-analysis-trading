@@ -42,6 +42,7 @@ import java.util.concurrent.TimeUnit;
  * POST /api/backtest/strategy/run        体 → {ok, run_id, job_key, status[, result]}（异步发起）
  * GET  /api/backtest/strategy/stream     SSE（Query 全参数；progress/done/error 事件）
  * POST /api/backtest/strategy/cancel     体 {qs} → {ok[, message]}（qs 原样回传）
+ * GET  /api/backtest/strategy/evidence   Query 全参数 → run_card+五道门（吸收改进项07）
  * GET  /api/backtest/optimize/stream     → 501 {detail}（M4.5 未启用态空形占位）
  * POST /api/backtest/optimize/cancel     → {ok:false, message}
  * GET  /api/backtest/walkforward/stream  → 501 {detail}（同上）
@@ -82,18 +83,21 @@ public class BacktestTspController {
     private final BacktestMarketView marketView;
     private final BacktestQuotaService quota;
     private final UserContextResolver users;
+    private final com.cosine.stock.app.backtest.BacktestEvidenceExe evidenceExe;
     private final ExecutorService pumpExecutor;
     /** 单用户在开 SSE 流计数（连接关闭/出错/超时均递减）。 */
     private final Map<String, Integer> openStreams = new java.util.concurrent.ConcurrentHashMap<>();
 
     public BacktestTspController(BacktestJobExe jobExe, BacktestJobRegistry registry,
                                  BacktestMarketView marketView, BacktestQuotaService quota,
-                                 UserContextResolver users) {
+                                 UserContextResolver users,
+                                 com.cosine.stock.app.backtest.BacktestEvidenceExe evidenceExe) {
         this.jobExe = jobExe;
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
         this.users = users;
+        this.evidenceExe = evidenceExe;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-sse-", 0).factory();
         this.pumpExecutor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -193,6 +197,23 @@ public class BacktestTspController {
         emitter.onTimeout(dispose);
         emitter.onError(e -> dispose.run());
         return emitter;
+    }
+
+    /**
+     * 任务证据卡（吸收改进项 07，VT evidence_harness 五道 hard gates + run card）：
+     * Query 全参数与 stream 同链定位任务（不创建不代跑；无任务 404）。证据面
+     * fail-closed——任一门失败 validation.passed=false + failed_gate token，
+     * HTTP 仍 200（证据本身即产物）。
+     */
+    @GetMapping("/strategy/evidence")
+    public Map<String, Object> strategyEvidence(@RequestParam Map<String, String> query) {
+        BacktestRequests.StrategyParams params = BacktestRequests.fromQuery(query);
+        Map<String, Object> card = evidenceExe.evidence(params);
+        if (card == null) {
+            throw new BizException(BacktestErrors.PARAM_INVALID,
+                    "无此回测任务（证据面不代跑；先发起回测再取证据）");
+        }
+        return card;
     }
 
     /** 取消：体 {qs} 原样回传查询串，后端按参数重算 job key 定位（TSP 同款）。 */

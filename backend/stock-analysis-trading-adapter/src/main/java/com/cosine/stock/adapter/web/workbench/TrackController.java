@@ -49,13 +49,16 @@ public class TrackController {
 
     private final TrackRegistrationExe registrationExe;
     private final TrackObserveQryExe observeQryExe;
+    private final com.cosine.stock.app.track.StrategyDecayExe decayExe;
     private final UserContextResolver userContextResolver;
 
     public TrackController(TrackRegistrationExe registrationExe,
                            TrackObserveQryExe observeQryExe,
+                           com.cosine.stock.app.track.StrategyDecayExe decayExe,
                            UserContextResolver userContextResolver) {
         this.registrationExe = registrationExe;
         this.observeQryExe = observeQryExe;
+        this.decayExe = decayExe;
         this.userContextResolver = userContextResolver;
     }
 
@@ -101,6 +104,22 @@ public class TrackController {
     @GetMapping("/registrations/{id}/positions")
     public SingleResponse<Map<String, Object>> positions(@PathVariable long id) {
         return SingleResponse.of(observeQryExe.positions(userContextResolver.currentUserId(), id));
+    }
+
+    /** 单注册信号健康度（吸收改进项08 Decay 状态机：三阈值四态+降级链建议）。 */
+    @GetMapping("/registrations/{id}/health")
+    public SingleResponse<Map<String, Object>> health(@PathVariable long id) {
+        Map<String, Object> health = decayExe.health(userContextResolver.currentUserId(), id);
+        if (health == null) {
+            throw new BizException(TrackErrors.REGISTRATION_NOT_FOUND, "注册不存在");
+        }
+        return SingleResponse.of(health);
+    }
+
+    /** 当前用户全部注册的健康度概览（观察页列表徽章面）。 */
+    @GetMapping("/health")
+    public SingleResponse<List<Map<String, Object>>> healthOverview() {
+        return SingleResponse.of(decayExe.overview(userContextResolver.currentUserId()));
     }
 
     @GetMapping("/registrations/{id}/signals")
