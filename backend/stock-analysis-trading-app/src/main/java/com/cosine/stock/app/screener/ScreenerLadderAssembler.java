@@ -80,6 +80,21 @@ public final class ScreenerLadderAssembler {
      * continue_day_cnt 缺失以天梯同代码 board_num 兜底、再兜 1——池成员至少首板）。
      * consecutive_limit_ups=官方连板数、sealed_status=real、sealed_vol=封单额 seal_money。
      */
+    /**
+     * 官方池行缺价兜底（用户反馈 2026-09-13：/m/ 梯队部分行「——」）：官方池覆盖
+     * 成员（含停牌/池外续板成员）lastPrice/changePct 可为 null——本地当日 bar 在位
+     * 时回填 close/change_pct（bar.changePct 为小数 ×100 转百分数，四舍五入 2 位
+     * 与官方值同精度）；本地亦无 bar（真停牌无行情）→ 保持 null 如实。
+     */
+    private static Double fallbackClose(StrategyBar bar) {
+        return bar == null ? null : bar.close();
+    }
+
+    private static Double fallbackPct(StrategyBar bar) {
+        return bar == null || bar.changePct() == null
+                ? null : Math.round(bar.changePct() * 100_00.0) / 100.0;
+    }
+
     public static List<Map<String, Object>> limitUpRows(List<LimitUpPoolEntry> ups,
                                                         Map<String, Integer> ladderBoards,
                                                         Map<String, StrategyBar> bars) {
@@ -89,9 +104,12 @@ public final class ScreenerLadderAssembler {
                     ? e.continueDayCnt()
                     : ladderBoards.get(e.thscode());
             int resolved = boards != null && boards > 0 ? boards : 1;
-            rows.add(stockRow(e.thscode(), e.name(), e.lastPrice(), e.changePct(),
+            StrategyBar bar = bars.get(e.thscode());
+            rows.add(stockRow(e.thscode(), e.name(),
+                    e.lastPrice() != null ? e.lastPrice() : fallbackClose(bar),
+                    e.changePct() != null ? e.changePct() : fallbackPct(bar),
                     resolved, 0, "limit_up", "real", e.sealMoney(),
-                    isOneWord(bars.get(e.thscode())), resolved));
+                    isOneWord(bar), resolved));
         }
         return rows;
     }
@@ -107,8 +125,11 @@ public final class ScreenerLadderAssembler {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (LimitBreakPoolEntry e : breaks) {
             long prev = prevConsecUp.getOrDefault(e.thscode(), 0L);
-            rows.add(stockRow(e.thscode(), e.name(), e.lastPrice(), e.changePct(),
-                    0, 0, "broken", "fake", null, isOneWord(bars.get(e.thscode())),
+            StrategyBar bar = bars.get(e.thscode());
+            rows.add(stockRow(e.thscode(), e.name(),
+                    e.lastPrice() != null ? e.lastPrice() : fallbackClose(bar),
+                    e.changePct() != null ? e.changePct() : fallbackPct(bar),
+                    0, 0, "broken", "fake", null, isOneWord(bar),
                     (int) Math.min(prev + 1, Integer.MAX_VALUE)));
         }
         return rows;
@@ -160,7 +181,7 @@ public final class ScreenerLadderAssembler {
                 continue;
             }
             StrategyBar bar = bars.get(e.getKey());
-            rows.add(stockRow(e.getKey(), null, null, null,
+            rows.add(stockRow(e.getKey(), null, fallbackClose(bar), fallbackPct(bar),
                     0, 0, "failed", null, null, isOneWord(bar),
                     (int) Math.min(e.getValue() + 1, Integer.MAX_VALUE)));
         }
