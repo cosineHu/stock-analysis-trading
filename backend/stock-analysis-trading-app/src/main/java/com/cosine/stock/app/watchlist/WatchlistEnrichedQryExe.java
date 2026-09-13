@@ -38,15 +38,18 @@ public class WatchlistEnrichedQryExe {
 
     private final WatchlistRepository repository;
     private final UserContextResolver userContext;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
     private final ScreenerMarketView marketView;
     private final ValuationQueryExe valuationQuery;
 
     public WatchlistEnrichedQryExe(WatchlistRepository repository,
                                    UserContextResolver userContext,
                                    ScreenerMarketView marketView,
-                                   ValuationQueryExe valuationQuery) {
+                                   ValuationQueryExe valuationQuery,
+            com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
         this.repository = repository;
         this.userContext = userContext;
+        this.instruments = instruments;
         this.marketView = marketView;
         this.valuationQuery = valuationQuery;
     }
@@ -72,6 +75,15 @@ public class WatchlistEnrichedQryExe {
         } else {
             for (String symbol : symbols) {
                 rows.add(emptyRow(symbol));
+            }
+        }
+        // 名称面（用户反馈 2026-09-13：web 自选行 name 恒 null）：instruments 真名
+        // 覆盖 ScreenerRows 的 symbol 兜底；缺位保留 null（不臆造）
+        Map<String, String> names = instruments.namesBySymbol(symbols);
+        for (Map<String, Object> row : rows) {
+            String real = names.get(String.valueOf(row.get("symbol")));
+            if (real != null && !real.isBlank()) {
+                row.put("name", real);
             }
         }
         decorateValuation(rows, symbols, valuationRequested);

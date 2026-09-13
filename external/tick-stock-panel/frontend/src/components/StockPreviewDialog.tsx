@@ -9,6 +9,7 @@ import { cnSignal } from '@/lib/signals'
 import { fmtPct } from '@/lib/format'
 import { StockPanel, getDefaultRange } from '@/components/StockPanel'
 import { WatchlistAddMenu } from '@/components/WatchlistAddMenu'
+import { WatchlistGroupPicker } from '@/components/WatchlistGroups'
 import { StockMultiDayIntradayChart } from '@/components/StockMultiDayIntradayChart'
 import { DatePicker } from '@/components/DatePicker'
 import { RuleEditor } from '@/components/monitor/RuleEditor'
@@ -119,6 +120,11 @@ export function StockPreviewDialog({ symbol, name, onClose, triggerInfo, navList
   const qc = useQueryClient()
   const backdrop = useDialogBackdrop(onClose)
 
+  const groups = useQuery({
+    queryKey: QK.watchlistGroups,
+    queryFn: api.watchlistGroups,
+    staleTime: 60_000,
+  })
   const watchlist = useQuery({
     queryKey: QK.watchlist,
     queryFn: api.watchlistList,
@@ -457,18 +463,31 @@ export function StockPreviewDialog({ symbol, name, onClose, triggerInfo, navList
 
                 <span className="mx-0.5 h-4 w-px shrink-0 bg-border" />
 
-                {/* 自选 */}
+                {/* 自选（stock-detail-groups 票：已加自选后用多选分组 Picker——
+                    点勾选即加入/移出该分组且不关闭菜单；本组件属上游 subtree 文件，
+                    此 hunk 在 subtree pull 时需手工保留） */}
                 {inWatchlist ? (
-                  <button
-                    type="button"
-                    onClick={() => toggleWatchlist.mutate({ action: 'remove' })}
+                  <WatchlistGroupPicker
+                    groups={groups.data?.groups ?? []}
+                    groupIds={(() => {
+                      const entry = (watchlist.data?.symbols ?? []).find(
+                        (s: any) => s.symbol === symbol,
+                      )
+                      return (entry?.group_ids ?? []).map(String)
+                    })()}
+                    symbol={symbol ?? ''}
                     disabled={toggleWatchlist.isPending}
-                    className="rounded-btn p-1.5 text-[#FACC15] transition-colors cursor-pointer hover:bg-elevated disabled:opacity-50"
-                    title="移出自选"
-                    aria-label={`将 ${symbol} 移出自选`}
-                  >
-                    <Star className="h-4 w-4" />
-                  </button>
+                    onToggleMember={(sym, groupId, member) => {
+                      const mut = member
+                        ? api.watchlistGroupAddMember(groupId, sym)
+                        : api.watchlistGroupRemoveMember(groupId, sym)
+                      void mut.then(() => {
+                        void qc.invalidateQueries({ queryKey: QK.watchlistGroups })
+                        void qc.invalidateQueries({ queryKey: QK.watchlist })
+                        void qc.invalidateQueries({ queryKey: ['watchlist-enriched'] })
+                      })
+                    }}
+                  />
                 ) : (
                   <WatchlistAddMenu
                     onSelect={groupId => toggleWatchlist.mutate({ action: 'add', groupId })}

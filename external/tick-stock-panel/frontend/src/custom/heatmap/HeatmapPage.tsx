@@ -70,14 +70,16 @@ function useHeatmapChart(
   onPickSector: (code: string) => void,
   deps: unknown[] = [],
 ) {
-  const containerRef = useRef<HTMLDivElement>(null)
+  // 容器经回调 ref 就绪态驱动初始化（用户反馈 2026-09-13 修）：图表容器在数据
+  // 到达后才挂载（sectors 空时渲染空态），挂载时 ref 为 null 的初始化竞态会让
+  // ECharts 永不 init——改为 callback ref + [container] 依赖，容器出现即建实例。
+  const [container, setContainer] = useState<HTMLDivElement | null>(null)
   const instanceRef = useRef<ECharts | null>(null)
   const pickRef = useRef(onPickSector)
   pickRef.current = onPickSector
 
   useEffect(() => {
-    if (!containerRef.current) return
-    const container = containerRef.current
+    if (!container) return
     const instance = echarts.init(container, undefined, { renderer: 'canvas' })
     instanceRef.current = instance
     instance.on('click', (params: unknown) => {
@@ -92,7 +94,7 @@ function useHeatmapChart(
       instanceRef.current?.dispose()
       instanceRef.current = null
     }
-  }, [])
+  }, [container])
 
   useEffect(() => {
     if (!instanceRef.current || !option) return
@@ -100,7 +102,7 @@ function useHeatmapChart(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [option, ...deps])
 
-  return containerRef
+  return setContainer
 }
 
 /** 详情侧栏键值行 */
