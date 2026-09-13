@@ -1,0 +1,204 @@
+import { Link, useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { ChevronLeft, Loader2, TriangleAlert } from 'lucide-react'
+import { SpinLoading } from 'antd-mobile'
+import { ApiError } from '../api/client'
+import { stockDetailApi, type StockDetail } from '../api/stockdetail'
+import { fmtPct, fmtPrice, pctTone } from '../lib/format'
+
+// 股票详情页（stock-detail-groups 票，参考「行情小助手」/stock/detail 面）：
+// GET /api/stock/detail 单请求聚合——快照卡（价/涨跌/量/额/换手/高低/开收）+
+// 技术指标（MA5-60/量比/连板）+ 所属概念热度（fuyao THS 概念口径）；财务/资金
+// 流向/机构持仓/资讯四区块无已接数据源——available=false 如实"暂未接通"卡
+// （零编造，接通后自动点亮）。成交量/额万手/亿元人性化显示。
+
+function errText(e: unknown): string {
+  if (e instanceof ApiError) return e.code ? `${e.message}（${e.code}）` : e.message
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** 手 → 万手 / 元 → 亿元 人性化（缺料 —）。 */
+function fmtVolume(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  return `${(v / 1e4).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万手`
+}
+
+function fmtAmountYi(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  return `${(v / 1e8).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}亿`
+}
+
+function Grid({ items }: { items: [string, string, string?][] }) {
+  return (
+    <div className="grid grid-cols-3 gap-x-3 gap-y-1.5">
+      {items.map(([label, value, tone]) => (
+        <div key={label}>
+          <div className="text-[10px] text-slate-500">{label}</div>
+          <div className={`font-mono text-xs ${tone ?? 'text-slate-200'}`}>{value}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <h2 className="mb-2 text-[13px] font-medium text-slate-300">{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+function Pending({ note }: { note: string }) {
+  return (
+    <div className="rounded-lg bg-slate-800/40 px-3 py-2 text-[11px] text-slate-500">
+      {note}
+    </div>
+  )
+}
+
+function DetailBody({ d }: { d: StockDetail }) {
+  const q = d.quote
+  const ind = d.indicators
+  const concepts = [...(d.concepts ?? [])].sort(
+    (a, b) => (b.change_pct ?? -999) - (a.change_pct ?? -999),
+  )
+  return (
+    <div className="space-y-3">
+      {/* 快照卡 */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <div className="flex items-baseline justify-between">
+          <div>
+            <div className="text-sm font-medium text-slate-100">{d.name}</div>
+            <div className="font-mono text-[10px] text-slate-500">{d.symbol}</div>
+          </div>
+          <div className="text-right">
+            <div className={`font-mono text-2xl font-semibold ${pctTone(q?.change_pct)}`}>
+              {fmtPrice(q?.close)}
+            </div>
+            <div className={`font-mono text-[11px] ${pctTone(q?.change_pct)}`}>
+              {fmtPct(q?.change_pct)}
+            </div>
+          </div>
+        </div>
+        <div className="mt-2.5 border-t border-slate-800/60 pt-2.5">
+          <Grid
+            items={[
+              ['今开', fmtPrice(q?.open)],
+              ['最高', fmtPrice(q?.high)],
+              ['最低', fmtPrice(q?.low)],
+              ['成交量', fmtVolume(q?.volume)],
+              ['成交额', fmtAmountYi(q?.amount)],
+              ['换手率', q?.turnover_rate == null ? '—' : `${fmtPct(q.turnover_rate)}`],
+              ['昨收', fmtPrice(q?.prev_close)],
+              ['交易日期', q?.trade_date ?? '—', 'font-mono text-[10px] text-slate-400'],
+            ]}
+          />
+        </div>
+      </section>
+
+      {/* 技术指标 */}
+      <SectionCard title="技术指标">
+        <Grid
+          items={[
+            ['MA5', fmtPrice(ind?.ma5)],
+            ['MA10', fmtPrice(ind?.ma10)],
+            ['MA20', fmtPrice(ind?.ma20)],
+            ['MA30', fmtPrice(ind?.ma30)],
+            ['MA60', fmtPrice(ind?.ma60)],
+            ['量比(5d)', fmtPrice(ind?.vol_ratio_5d)],
+          ]}
+        />
+        <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+          {(ind?.limit_up_streak ?? 0) > 0 && (
+            <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-400">
+              连板 {ind?.limit_up_streak}
+            </span>
+          )}
+          {(ind?.limit_down_streak ?? 0) > 0 && (
+            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-400">
+              连跌 {ind?.limit_down_streak}
+            </span>
+          )}
+        </div>
+      </SectionCard>
+
+      {/* 所属概念热度 */}
+      <SectionCard title="所属概念热度">
+        {concepts.length === 0 ? (
+          <p className="py-1 text-[11px] text-slate-500">无概念标签数据</p>
+        ) : (
+          <div className="space-y-1">
+            {concepts.slice(0, 10).map(c => (
+              <div key={c.name} className="flex items-center gap-2 text-xs">
+                <span className="truncate text-slate-200">{c.name}</span>
+                <span
+                  className={`ml-auto shrink-0 font-mono ${pctTone(c.change_pct)}`}
+                >
+                  {fmtPct(c.change_pct)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
+
+      {/* 待接通区块（诚实注记；数据源接通后自动点亮） */}
+      <SectionCard title="更多数据">
+        <div className="space-y-1.5">
+          <Pending note={`资金流向：${d.fund_flow?.note ?? '暂未接通'}`} />
+          <Pending note={`机构持仓：${d.institution?.note ?? '暂未接通'}`} />
+          <Pending note={`最新资讯：${d.news?.note ?? '暂未接通'}`} />
+          <Pending note={`财务：${d.finance?.note ?? '暂未接通'}`} />
+        </div>
+      </SectionCard>
+    </div>
+  )
+}
+
+export default function StockDetailPage() {
+  const [params] = useSearchParams()
+  const symbol = params.get('symbol') ?? ''
+  const detailQ = useQuery({
+    queryKey: ['stock-detail', symbol],
+    queryFn: () => stockDetailApi.detail(symbol),
+    enabled: symbol !== '',
+    refetchInterval: 60_000,
+  })
+
+  return (
+    <div className="space-y-3">
+      <Link to="/watch" className="flex items-center gap-1 text-xs text-sky-400">
+        <ChevronLeft className="h-4 w-4" /> 返回自选
+      </Link>
+      {!symbol ? (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+          <TriangleAlert className="mr-1 inline h-3.5 w-3.5" />
+          缺少 symbol 参数
+        </div>
+      ) : detailQ.isPending ? (
+        <div className="flex justify-center py-14">
+          <SpinLoading color="default" />
+        </div>
+      ) : detailQ.isError ? (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+          <TriangleAlert className="mr-1 inline h-3.5 w-3.5" />
+          加载失败：{errText(detailQ.error)}
+          <button
+            onClick={() => detailQ.refetch()}
+            className="mt-2 flex items-center gap-1 text-sky-400"
+          >
+            <Loader2 className="h-3.5 w-3.5" /> 重试
+          </button>
+        </div>
+      ) : !detailQ.data.available ? (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+          {detailQ.data.note ?? '暂无数据'}
+        </div>
+      ) : (
+        <DetailBody d={detailQ.data} />
+      )}
+    </div>
+  )
+}

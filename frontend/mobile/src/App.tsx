@@ -16,13 +16,14 @@ import KnowledgePage from './pages/KnowledgePage'
 import FundPage from './pages/FundPage'
 import LadderPage from './pages/LadderPage'
 import ConceptPage from './pages/ConceptPage'
+import StockDetailPage from './pages/StockDetailPage'
 
 // 路由（mobile-capabilities 票）：/m/ basename 下——
 //  5 tab：/（市场全景）/watch（自选看盘）/alerts /daily /me；
 //  无壳：/login；
 //  有壳非 tab（入口在「市场」磁贴与「我的 → 更多功能」）：/watchlist（分组管理）
 //  /events /heatmap /research /track /settings /knowledge /fund /limit-ladder
-//  /concept-analysis。
+//  /concept-analysis /stock-detail（自选/看盘行点击进入）。
 export default function App() {
   return (
     <Routes>
@@ -42,6 +43,7 @@ export default function App() {
         <Route path="fund" element={<FundPage />} />
         <Route path="limit-ladder" element={<LadderPage />} />
         <Route path="concept-analysis" element={<ConceptPage />} />
+        <Route path="stock-detail" element={<StockDetailPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
       <Route path="login" element={<LoginPage />} />

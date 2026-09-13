@@ -42,6 +42,9 @@ export interface WatchlistGroup {
   id: string
   name: string
   color: WatchlistGroupColor | string
+  /** 分组统计（stock-detail-groups 票）：成员数 + 最近交易日均涨幅（enriched 口径） */
+  count?: number
+  avg_change_pct?: number | null
 }
 
 /** GET /api/watchlist/quotes 行（缓存命中子集，按自选列表序） */

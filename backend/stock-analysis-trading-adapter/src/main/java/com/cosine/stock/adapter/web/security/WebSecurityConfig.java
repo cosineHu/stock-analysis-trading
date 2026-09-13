@@ -72,6 +72,7 @@ public class WebSecurityConfig {
                             "/api/overview/**",
                             "/api/intraday/indices",
                             "/api/index/daily",
+                            "/api/stock/detail",
                             "/api/screener/limit-ladder",
                             "/api/heatmap/sectors",
                             "/api/ext-data/**",

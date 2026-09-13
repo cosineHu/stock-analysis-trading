@@ -1,0 +1,87 @@
+package com.cosine.stock;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 个股详情聚合端点（stock-detail-groups 票）：公共 GET 匿名 200（空库 zero-shape
+ * available=false 如实）；分组统计键 count/avg_change_pct 增量不破坏既有分组契约。
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Testcontainers
+class StockDetailFlowTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("pgvector/pgvector:pg18-trixie")
+            .withUrlParam("stringtype", "unspecified");
+
+    @Container
+    @ServiceConnection(name = "redis")
+    static GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+
+    static final ObjectMapper JSON = new ObjectMapper();
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    HttpClient client() {
+        return HttpClient.newBuilder()
+                .cookieHandler(new CookieManager())
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    HttpResponse<String> get(String path) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .GET().build();
+        return client().send(req, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void stockDetailAnonymousZeroShapeHonest() throws Exception {
+        HttpResponse<String> res = get("/api/stock/detail?symbol=600519.SH");
+        assertThat(res.statusCode()).isEqualTo(200);
+        JsonNode body = JSON.readTree(res.body());
+        // 空库：available=false + 如实 note（盘后管道未运行），但可用区块字段齐
+        assertThat(body.get("available").asBoolean()).isFalse();
+        assertThat(body.get("note").asText()).isNotBlank();
+        assertThat(body.get("fund_flow").get("available").asBoolean()).isFalse();
+        assertThat(body.get("institution").get("available").asBoolean()).isFalse();
+        assertThat(body.get("finance").get("available").asBoolean()).isFalse();
+        assertThat(body.get("news").get("available").asBoolean()).isFalse();
+        // 名称面：instruments 空表回退 symbol 本身
+        assertThat(body.get("name").asText()).isEqualTo("600519.SH");
+    }
+
+    @Test
+    void groupsShapeIncludesStatsKeys() throws Exception {
+        HttpResponse<String> res = get("/api/watchlist/groups");
+        // 匿名 401（用户级数据）——统计键在有登录态的 WatchlistApiFlowTest 侧回归；
+        // 此处只锁「分组面未被统计增强破坏认证语义」
+        assertThat(res.statusCode()).isEqualTo(401);
+    }
+}

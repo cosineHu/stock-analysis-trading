@@ -240,6 +240,12 @@ function KlinePanel({ symbol, onBack }: { symbol: string; onBack: () => void }) 
           <div className="truncate text-sm font-medium text-slate-100">{name ?? '—'}</div>
           <div className="font-mono text-xs text-slate-500">{symbol}</div>
         </div>
+        <Link
+          to={`/stock-detail?symbol=${encodeURIComponent(symbol)}`}
+          className="ml-auto shrink-0 rounded-lg border border-slate-800 px-2 py-1.5 text-[10px] text-sky-400"
+        >
+          详情
+        </Link>
       </div>
 
       <div className="mb-2 flex gap-1.5">

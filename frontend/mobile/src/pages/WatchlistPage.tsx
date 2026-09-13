@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react'
 import { Dialog, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
@@ -234,6 +235,26 @@ export default function WatchlistPage() {
                 />
                 <span className="text-sm font-medium text-slate-100">{sec.name}</span>
                 <span className="font-mono text-xs text-slate-500">{sec.entries.length}</span>
+                {/* 分组均涨幅（参考「行情小助手」groups avgChange；日线口径） */}
+                {(() => {
+                  const g = (groupsQ.data?.groups ?? []).find(
+                    x => String(x.id) === sec.key,
+                  )
+                  if (g?.avg_change_pct == null) return null
+                  return (
+                    <span
+                      className={`rounded px-1.5 py-px font-mono text-[10px] ${
+                        g.avg_change_pct > 0
+                          ? 'bg-red-500/15 text-red-400'
+                          : g.avg_change_pct < 0
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      均 {fmtPct(g.avg_change_pct)}
+                    </span>
+                  )
+                })()}
                 <span className="ml-auto text-slate-500">
                   {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                 </span>
@@ -265,6 +286,12 @@ export default function WatchlistPage() {
                               {fmtPct(chg)}
                             </div>
                           </div>
+                          <Link
+                            to={`/stock-detail?symbol=${encodeURIComponent(e.symbol)}`}
+                            className="shrink-0 rounded-lg px-1 py-1.5 text-[10px] text-sky-400"
+                          >
+                            详情
+                          </Link>
                           <button
                             type="button"
                             aria-label={`移除 ${e.symbol}`}

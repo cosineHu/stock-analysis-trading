@@ -1,0 +1,32 @@
+package com.cosine.stock.adapter.web.tsp;
+
+import com.cosine.stock.app.market.executor.StockDetailQryExe;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
+
+/**
+ * 个股详情聚合端点（参考「行情小助手」/stock/detail 面，用户目标 2026-09-13；
+ * 设计 .scratch/stock-detail-groups/design.md）：GET /api/stock/detail?symbol=——
+ * 快照/技术指标/所属概念热度单请求聚合（数据面与口径见
+ * {@link StockDetailQryExe} 类注释；无数据源区块诚实 available=false）。
+ * 公共只读市场面（用户体系 v2 矩阵：WebSecurityConfig 公共 GET 集）。
+ */
+@RestController
+@RequestMapping("/api/stock")
+public class StockDetailTspController {
+
+    private final StockDetailQryExe stockDetailQryExe;
+
+    public StockDetailTspController(StockDetailQryExe stockDetailQryExe) {
+        this.stockDetailQryExe = stockDetailQryExe;
+    }
+
+    @GetMapping("/detail")
+    public Map<String, Object> detail(@RequestParam String symbol) {
+        return stockDetailQryExe.detail(symbol);
+    }
+}

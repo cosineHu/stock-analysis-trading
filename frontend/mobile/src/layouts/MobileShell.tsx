@@ -39,6 +39,7 @@ const TITLES: Record<string, string> = {
   '/fund': '基金',
   '/limit-ladder': '连板梯队',
   '/concept-analysis': '概念·行业',
+  '/stock-detail': '股票详情',
 }
 
 export default function MobileShell() {

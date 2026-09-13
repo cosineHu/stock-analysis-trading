@@ -65,12 +65,15 @@ public class WatchlistExe {
     private final WatchlistRepository repository;
     private final UserContextResolver userContext;
     private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository;
 
     public WatchlistExe(WatchlistRepository repository, UserContextResolver userContext,
-                        com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
+                        com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
+                        com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository) {
         this.repository = repository;
         this.userContext = userContext;
         this.instruments = instruments;
+        this.enrichedRepository = enrichedRepository;
     }
 
     /** 批量添加结果（entries = 操作后的全量列表，added = 净新增数）。 */
@@ -231,7 +234,60 @@ public class WatchlistExe {
 
     /** GET /api/watchlist/groups：全部分组（分组栏序）。 */
     public List<Map<String, Object>> listGroups() {
-        return groupShapes(repository.groups(userContext.currentUserId()));
+        List<Map<String, Object>> groups = groupShapes(repository.groups(userContext.currentUserId()));
+        // 分组统计（参考「行情小助手」groups 面：count + avgChange——用户目标
+        // 2026-09-13）：组内成员最近交易日 change_pct 均值（enriched 口径）
+        try {
+            enrichGroupStats(groups);
+        } catch (RuntimeException e) {
+            // 统计失败不影响分组面本体：无 count/avg 字段照常返回
+        }
+        return groups;
+    }
+
+    /**
+     * 分组统计（参考「行情小助手」groups 面：count + avg_change_pct）：
+     * 组内成员最近交易日涨跌幅均值（enriched 最新分区对前日分区前复权收口径）。
+     */
+    private void enrichGroupStats(List<Map<String, Object>> groups) {
+        List<ItemRow> items = repository.items(userContext.currentUserId());
+        if (items.isEmpty() || groups.isEmpty()) {
+            return;
+        }
+        var partitions = enrichedRepository.partitionDatesDesc();
+        if (partitions.size() < 2) {
+            return;
+        }
+        Map<String, Double> prevClose = new java.util.HashMap<>();
+        for (var row : enrichedRepository.readPartitionAll(partitions.get(1))) {
+            prevClose.put(row.symbol(), row.close());
+        }
+        Map<String, Double> changeBySymbol = new java.util.HashMap<>();
+        for (var row : enrichedRepository.readPartitionAll(partitions.get(0))) {
+            Double pc = prevClose.get(row.symbol());
+            if (pc != null && pc != 0) {
+                changeBySymbol.put(row.symbol(), (row.close() - pc) / pc * 100);
+            }
+        }
+        for (Map<String, Object> g : groups) {
+            long gid = Long.parseLong(String.valueOf(g.get("id")));
+            double sum = 0;
+            int n = 0;
+            int count = 0;
+            for (ItemRow item : items) {
+                if (!item.groupIds().contains(gid)) {
+                    continue;
+                }
+                count++;
+                Double chg = changeBySymbol.get(item.symbol());
+                if (chg != null) {
+                    sum += chg;
+                    n++;
+                }
+            }
+            g.put("count", count);
+            g.put("avg_change_pct", n == 0 ? null : Math.round(sum / n * 100.0) / 100.0);
+        }
     }
 
     /** POST /api/watchlist/groups：新建（追加到末尾）。 */
