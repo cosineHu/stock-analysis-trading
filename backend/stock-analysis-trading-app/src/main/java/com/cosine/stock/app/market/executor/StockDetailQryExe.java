@@ -139,7 +139,9 @@ public class StockDetailQryExe {
     }
 
     /** 未接通区块（无真实数据源；available=false + 注记，绝不补零造数）。
-     *  财务区块已接 fuyao（endpoints-financials.md §4/§1），由 finance() 动态填充。 */
+     *  财务/估值/分红已接 fuyao（endpoints-financials.md §4/§1、endpoints-valuations.md
+     *  §1、endpoints-prices.md §3），由 finance()/valuation()/dividends() 动态填充；
+     *  资金流向/机构持仓/个股资讯全栈无源（fuyao 59 端点无此三能力），保持诚实占位。 */
     private void putUnavailableBlocks(Map<String, Object> body) {
         body.put("fund_flow", new Unavailable(false,
                 "个股资金流向暂无真实数据源——不臆造"));
@@ -148,6 +150,100 @@ public class StockDetailQryExe {
         body.put("news", new Unavailable(false,
                 "个股公告/资讯面未接通（东财公告端点候选票）"));
         body.put("finance", finance(body.get("symbol").toString()));
+        body.put("valuation", valuation(body.get("symbol").toString()));
+        body.put("dividends", dividends(body.get("symbol").toString()));
+    }
+
+    // ── 估值区块（fuyao endpoints-valuations.md §1 快照五项） ──
+
+    /**
+     * 估值区块：PE-TTM/PE-MRQ/PB/PS/PC 五项。允许 null/负数（契约避错要点：
+     * 不补零不取绝对值）；无 key/上游失败 → available=false 降级注记。
+     */
+    private Map<String, Object> valuation(String thscode) {
+        Optional<String> key = fuyaoKeys.resolveForCurrentUser().optional();
+        if (key.isEmpty()) {
+            return unavailableFinance("未配置 fuyao 密钥——估值区块降级");
+        }
+        try {
+            Optional<com.fasterxml.jackson.databind.JsonNode> data =
+                    fuyao.valuationsSnapshot(key.get(), List.of(thscode));
+            JsonNode item = data.map(n -> n.path("item")).orElse(null);
+            if (item == null || !item.isArray() || item.isEmpty()) {
+                return unavailableFinance("上游无估值快照行");
+            }
+            JsonNode first = item.get(0);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("available", true);
+            out.put("pe_ttm", numberOrNull(first, "pe_ttm"));
+            out.put("pe_mrq", numberOrNull(first, "pe_mrq"));
+            out.put("pb_mrq", numberOrNull(first, "pb_mrq"));
+            out.put("ps_ttm", numberOrNull(first, "ps_ttm"));
+            out.put("pcf_ttm", numberOrNull(first, "pcf_ttm"));
+            return out;
+        } catch (RuntimeException e) {
+            return unavailableFinance("上游估值调用失败——降级空态");
+        }
+    }
+
+    // ── 分红送股区块（fuyao endpoints-prices.md §3 复权因子事件流） ──
+
+    /** 详情页展示的事件条数（事件流降序取前 N）。 */
+    static final int DIVIDEND_LIMIT = 8;
+
+    /**
+     * 分红送股区块：复权因子事件流前 {@value DIVIDEND_LIMIT} 条（除权日降序）。
+     * 契约避错要点：响应无 event_type——dividend_per_share>0=现金分红、
+     * per_share_bonus>0=送股，按数值隐式判定不臆造第三类。
+     */
+    private Map<String, Object> dividends(String thscode) {
+        Optional<String> key = fuyaoKeys.resolveForCurrentUser().optional();
+        if (key.isEmpty()) {
+            return unavailableFinance("未配置 fuyao 密钥——分红区块降级");
+        }
+        try {
+            Optional<com.fasterxml.jackson.databind.JsonNode> data =
+                    fuyao.adjustmentFactors(key.get(), thscode, null, null);
+            JsonNode item = data.map(n -> n.path("item")).orElse(null);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("available", true);
+            List<Map<String, Object>> events = new ArrayList<>();
+            if (item != null && item.isArray()) {
+                for (JsonNode ev : item) {
+                    if (events.size() >= DIVIDEND_LIMIT) {
+                        break;
+                    }
+                    Double dps = ev.path("dividend_per_share").isNumber()
+                            ? ev.path("dividend_per_share").asDouble() : null;
+                    Double bonus = ev.path("per_share_bonus").isNumber()
+                            ? ev.path("per_share_bonus").asDouble() : null;
+                    if ((dps == null || dps <= 0) && (bonus == null || bonus <= 0)) {
+                        continue;   // 纯复权行（非分红/送股）不展示
+                    }
+                    long exMs = ev.path("ex_date_ms").asLong(0);
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("ex_date", exMs == 0 ? null
+                            : java.time.Instant.ofEpochMilli(exMs)
+                                    .atZone(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate()
+                                    .toString());
+                    if (dps != null && dps > 0) {
+                        row.put("dividend_per_share", dps);
+                    }
+                    if (bonus != null && bonus > 0) {
+                        row.put("per_share_bonus", bonus);
+                    }
+                    events.add(row);
+                }
+            }
+            out.put("events", events);
+            return out;
+        } catch (RuntimeException e) {
+            return unavailableFinance("上游分红事件调用失败——降级空态");
+        }
+    }
+
+    private static Double numberOrNull(JsonNode node, String field) {
+        return node.path(field).isNumber() ? node.path(field).asDouble() : null;
     }
 
     // ── 财务区块（fuyao endpoints-financials.md §4 指标 + §1 利润表摘要） ──

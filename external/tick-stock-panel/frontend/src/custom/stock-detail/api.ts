@@ -61,6 +61,24 @@ export interface StockDetailIncome {
   period_end_ms: number | null
 }
 
+/** 估值快照（fuyao endpoints-valuations.md §1；null/负数如实透传不补零） */
+export interface StockDetailValuation {
+  available: boolean
+  note?: string
+  pe_ttm?: number | null
+  pe_mrq?: number | null
+  pb_mrq?: number | null
+  ps_ttm?: number | null
+  pcf_ttm?: number | null
+}
+
+/** 分红送股事件（fuyao 复权因子事件流前 8 条，除权日降序） */
+export interface StockDetailDividendEvent {
+  ex_date: string | null
+  dividend_per_share?: number
+  per_share_bonus?: number
+}
+
 export interface StockDetail {
   symbol: string
   name: string
@@ -81,6 +99,12 @@ export interface StockDetail {
   fund_flow?: StockDetailUnavailable
   institution?: StockDetailUnavailable
   news?: StockDetailUnavailable
+  valuation?: StockDetailValuation
+  dividends?: {
+    available: boolean
+    note?: string
+    events?: StockDetailDividendEvent[]
+  }
 }
 
 export async function stockDetailRequest<T>(path: string): Promise<T> {

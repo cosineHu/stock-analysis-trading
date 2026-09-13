@@ -57,6 +57,26 @@ export interface StockDetail {
   fund_flow?: { available: boolean; note: string }
   institution?: { available: boolean; note: string }
   news?: { available: boolean; note: string }
+  /** 估值快照（fuyao endpoints-valuations.md §1；null/负数如实透传不补零） */
+  valuation?: {
+    available: boolean
+    note?: string
+    pe_ttm?: number | null
+    pe_mrq?: number | null
+    pb_mrq?: number | null
+    ps_ttm?: number | null
+    pcf_ttm?: number | null
+  }
+  /** 分红送股（fuyao 复权因子事件流前 8 条，除权日降序） */
+  dividends?: {
+    available: boolean
+    note?: string
+    events?: {
+      ex_date: string | null
+      dividend_per_share?: number
+      per_share_bonus?: number
+    }[]
+  }
 }
 
 export const stockDetailApi = {

@@ -150,6 +150,51 @@ function DetailBody({ d }: { d: StockDetail }) {
         )}
       </SectionCard>
 
+      {/* 估值（fuyao 估值快照五项；null/负数如实——亏损 PE 为负正常） */}
+      {d.valuation?.available ? (
+        <SectionCard title="估值">
+          <Grid
+            items={[
+              ['PE(TTM)', fmtPrice(d.valuation.pe_ttm)],
+              ['PE(MRQ)', fmtPrice(d.valuation.pe_mrq)],
+              ['PB', fmtPrice(d.valuation.pb_mrq)],
+              ['PS(TTM)', fmtPrice(d.valuation.ps_ttm)],
+              ['PC(TTM)', fmtPrice(d.valuation.pcf_ttm)],
+            ]}
+          />
+        </SectionCard>
+      ) : null}
+
+      {/* 分红送股（fuyao 复权因子事件流；除权日降序前 8 条） */}
+      {d.dividends?.available ? (
+        <SectionCard title="分红送股">
+          {(d.dividends.events ?? []).length === 0 ? (
+            <p className="py-1 text-[11px] text-slate-500">无分红送股记录</p>
+          ) : (
+            <div className="space-y-1">
+              {(d.dividends.events ?? []).map((ev, i) => (
+                <div
+                  key={`${ev.ex_date ?? i}-${i}`}
+                  className="flex items-center gap-2 text-xs"
+                >
+                  <span className="shrink-0 font-mono text-[11px] text-slate-500">
+                    {ev.ex_date ?? '—'}
+                  </span>
+                  <span className="ml-auto flex shrink-0 gap-2 font-mono text-slate-300">
+                    {ev.dividend_per_share != null && (
+                      <span>派 {ev.dividend_per_share.toFixed(2)} 元</span>
+                    )}
+                    {ev.per_share_bonus != null && (
+                      <span>送 {ev.per_share_bonus} 股</span>
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </SectionCard>
+      ) : null}
+
       {/* 待接通区块（诚实注记；数据源接通后自动点亮） */}
       <SectionCard title="更多数据">
         <div className="space-y-1.5">

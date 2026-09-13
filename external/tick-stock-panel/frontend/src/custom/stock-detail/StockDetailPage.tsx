@@ -167,6 +167,47 @@ function DetailBody({ d }: { d: StockDetail }) {
         )}
       </Card>
 
+      {/* 估值（fuyao 估值快照五项；null/负数如实——亏损 PE 为负正常） */}
+      {d.valuation?.available ? (
+        <Card title="估值">
+          <div className="grid grid-cols-3 gap-x-4 gap-y-1 lg:grid-cols-5">
+            {([
+              ['PE(TTM)', d.valuation.pe_ttm],
+              ['PE(MRQ)', d.valuation.pe_mrq],
+              ['PB', d.valuation.pb_mrq],
+              ['PS(TTM)', d.valuation.ps_ttm],
+              ['PC(TTM)', d.valuation.pcf_ttm],
+            ] as [string, number | null | undefined][]).map(([label, v]) => (
+              <div key={label}>
+                <div className="text-[10px] text-muted">{label}</div>
+                <div className="font-mono text-xs text-foreground">{fmtPrice(v, 2)}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
+
+      {/* 分红送股（fuyao 复权因子事件流；除权日降序前 8 条） */}
+      {d.dividends?.available ? (
+        <Card title="分红送股">
+          {(d.dividends.events ?? []).length === 0 ? (
+            <p className="py-1 text-[11px] text-muted">无分红送股记录</p>
+          ) : (
+            <div className="space-y-1">
+              {(d.dividends.events ?? []).map((ev, i) => (
+                <div key={`${ev.ex_date ?? i}-${i}`} className="flex items-center gap-3 text-[11px]">
+                  <span className="shrink-0 font-mono text-muted">{ev.ex_date ?? '—'}</span>
+                  <span className="ml-auto flex shrink-0 gap-3 font-mono text-foreground">
+                    {ev.dividend_per_share != null && <span>派 {ev.dividend_per_share.toFixed(2)} 元</span>}
+                    {ev.per_share_bonus != null && <span>送 {ev.per_share_bonus} 股</span>}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      ) : null}
+
       {/* 财务（fuyao 定期披露，接通后真实渲染） */}
       {d.finance && d.finance.available ? (
         <Card title={`财务（报告期 ${(d.finance as { report?: string }).report ?? '—'}）`}>
