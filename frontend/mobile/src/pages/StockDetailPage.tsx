@@ -4,6 +4,7 @@ import { ChevronLeft, Loader2, TriangleAlert } from 'lucide-react'
 import { SpinLoading } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { stockDetailApi, type StockDetail } from '../api/stockdetail'
+import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 
 // 股票详情页（stock-detail-groups 票，参考「行情小助手」/stock/detail 面）：
@@ -97,6 +98,11 @@ function DetailBody({ d }: { d: StockDetail }) {
           />
         </div>
       </section>
+
+      {/* K 线（日/60分/15分）——与详情同页（用户反馈 2026-09-13：合并去掉二层跳转） */}
+      <SectionCard title="K 线">
+        <KlinePanel symbol={d.symbol} />
+      </SectionCard>
 
       {/* 技术指标 */}
       <SectionCard title="技术指标">
