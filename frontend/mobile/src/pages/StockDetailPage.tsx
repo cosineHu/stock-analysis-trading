@@ -221,12 +221,105 @@ function DetailBody({ d }: { d: StockDetail }) {
         </SectionCard>
       ) : null}
 
-      {/* 待接通区块（诚实注记；数据源接通后自动点亮） */}
+      {/* 资金流向（东财 push2his；主力净额=超大单+大单，负=净流出） */}
+      {d.fund_flow?.available ? (
+        <SectionCard
+          title={`资金流向 · ${d.fund_flow.trade_date ?? ''}`}
+        >
+          <div className="flex items-baseline justify-between">
+            <span className="text-[11px] text-slate-500">主力净额</span>
+            <span
+              className={`font-mono text-lg font-semibold ${
+                (d.fund_flow.main_net ?? 0) > 0
+                  ? 'text-red-400'
+                  : (d.fund_flow.main_net ?? 0) < 0
+                    ? 'text-emerald-400'
+                    : 'text-slate-300'
+              }`}
+            >
+              {fmtAmountYi(d.fund_flow.main_net)}
+            </span>
+          </div>
+          <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px]">
+            <div className="flex justify-between">
+              <span className="text-slate-500">超大单</span>
+              <span className="font-mono text-slate-300">{fmtAmountYi(d.fund_flow.super_large_net)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">大单</span>
+              <span className="font-mono text-slate-300">{fmtAmountYi(d.fund_flow.large_net)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">中单</span>
+              <span className="font-mono text-slate-300">{fmtAmountYi(d.fund_flow.medium_net)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">小单</span>
+              <span className="font-mono text-slate-300">{fmtAmountYi(d.fund_flow.small_net)}</span>
+            </div>
+          </div>
+          <div className="mt-1 flex justify-between border-t border-slate-800/60 pt-1 text-[10px]">
+            <span className="text-slate-500">5 日主力合计</span>
+            <span className="font-mono text-slate-300">{fmtAmountYi(d.fund_flow.main_net_5d)}</span>
+          </div>
+        </SectionCard>
+      ) : null}
+
+      {/* 机构持仓（东财十大流通股东中的机构，最新报告期） */}
+      {d.institution?.available ? (
+        <SectionCard
+          title={`机构持仓（${d.institution.report_date ?? ''} 报告期）`}
+        >
+          <div className="mb-1.5 flex justify-between text-[10px] text-slate-500">
+            <span>机构 {d.institution.count ?? '—'} 家 · 合计占流通</span>
+            <span className="font-mono text-slate-300">
+              {d.institution.free_ratio_sum != null ? `${d.institution.free_ratio_sum.toFixed(2)}%` : '—'}
+            </span>
+          </div>
+          <div className="space-y-0.5">
+            {(d.institution.holders ?? []).slice(0, 8).map(h => (
+              <div key={h.name} className="flex items-center gap-2 text-[11px]">
+                <span className={`shrink-0 rounded px-1 text-[9px] ${
+                  h.org_type === '基金' ? 'bg-sky-500/15 text-sky-400' : 'bg-slate-800 text-slate-400'
+                }`}>
+                  {h.org_type}
+                </span>
+                <span className="truncate text-slate-300">{h.name}</span>
+                <span className="ml-auto shrink-0 font-mono text-slate-400">
+                  {h.free_ratio_pct != null ? `${h.free_ratio_pct.toFixed(2)}%` : '—'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+      ) : null}
+
+      {/* 最新资讯（东财个股公告 top 8） */}
+      {d.news?.available ? (
+        <SectionCard title="最新资讯（公告）">
+          <div className="space-y-1.5">
+            {(d.news.items ?? []).map((n, i) => (
+              <div key={`${n.art_code ?? i}`} className="text-[11px] leading-relaxed">
+                <div className="text-slate-300">{n.title}</div>
+                <div className="font-mono text-[9px] text-slate-600">{n.notice_date ?? ''}</div>
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+      ) : null}
+
+      {/* 降级注记（数据源失败时如实标注，不补零） */}
       <SectionCard title="更多数据">
         <div className="space-y-1.5">
-          <Pending note={`资金流向：${d.fund_flow?.note ?? '暂未接通'}`} />
-          <Pending note={`机构持仓：${d.institution?.note ?? '暂未接通'}`} />
-          <Pending note={`最新资讯：${d.news?.note ?? '暂未接通'}`} />
+          {!d.fund_flow?.available && (
+            <Pending note={`资金流向：${d.fund_flow?.note ?? '暂未接通'}`} />
+          )}
+          {!d.institution?.available && (
+            <Pending note={`机构持仓：${d.institution?.note ?? '暂未接通'}`} />
+          )}
+          {!d.news?.available && (
+            <Pending note={`最新资讯：${d.news?.note ?? '暂未接通'}`} />
+          )}
           {d.finance?.available ? (
             <div className="space-y-1.5">
               <div className="text-[10px] text-slate-500">

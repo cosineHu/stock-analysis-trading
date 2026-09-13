@@ -65,9 +65,43 @@ export interface StockDetail {
       period_end_ms: number | null
     } | null
   }
-  fund_flow?: { available: boolean; note: string }
-  institution?: { available: boolean; note: string }
-  news?: { available: boolean; note: string }
+  /** 资金流向（东财 push2his 日K，最新一日+5 日主力合计；元） */
+  fund_flow?: {
+    available: boolean
+    note?: string
+    trade_date?: string
+    main_net?: number | null
+    main_net_ratio?: number | null
+    super_large_net?: number | null
+    large_net?: number | null
+    medium_net?: number | null
+    small_net?: number | null
+    close?: number | null
+    change_pct?: number | null
+    main_net_5d?: number | null
+    days?: number
+  }
+  /** 机构持仓（东财 datacenter 十大流通股东中的机构，最新报告期；占比百分数） */
+  institution?: {
+    available: boolean
+    note?: string
+    report_date?: string
+    holders?: {
+      name: string
+      org_type: string
+      free_ratio_pct: number | null
+      hold_value: number | null
+      change_type: string | null
+    }[]
+    count?: number
+    free_ratio_sum?: number | null
+  }
+  /** 最新资讯（东财个股公告 top 8） */
+  news?: {
+    available: boolean
+    note?: string
+    items?: { title: string; notice_date: string | null; art_code: string | null }[]
+  }
   /** 估值快照（fuyao endpoints-valuations.md §1；null/负数如实透传不补零） */
   valuation?: {
     available: boolean

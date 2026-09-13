@@ -124,6 +124,187 @@ public class EastmoneyClient {
         }
     }
 
+    // ── 个股详情三区块数据源（用户目标 2026-09-14：资金流向/最新资讯/机构持仓） ──
+
+    public static final String PUSH2HIS_BASE = "https://push2his.eastmoney.com";
+    public static final String NP_ANOTICE_BASE = "https://np-anotice-stock.eastmoney.com";
+
+    /** 单日资金流（单位：元；占比百分数。null 字段=上游缺失原样透传不补零）。 */
+    public record FlowDay(String date, Double mainNet, Double superLargeNet, Double largeNet,
+                          Double mediumNet, Double smallNet, Double mainNetRatio,
+                          Double close, Double changePct) {
+    }
+
+    /**
+     * 个股资金流日线（实测留证 2026-09-14，端点契约快照）：{@code GET
+     * push2his.eastmoney.com/api/qt/stock/fflow/daykline/get?lmt=N&klt=101
+     * &fields1=f1,f2,f3,f7&fields2=f51..f65&secid={1|0}.{code}}——klines 为 CSV
+     * 串数组，fields2 序=f51 日期/f52 主力/f53 小单/f54 中单/f55 大单/f56 超大单
+     * /f57 主力占比/f58-f61 各单占比/f62 收盘/f63 涨跌。自洽校验通过：
+     * f52 = f55 + f56（主力=大单+超大单）。secid 前缀 SH=1 其余=0。
+     * 失败/无数据 → null（调用方降级 available=false 如实标注）。
+     */
+    public List<FlowDay> capitalFlow(String thscode, int days) {
+        String code = thscode.contains(".") ? thscode.substring(0, thscode.indexOf('.')) : thscode;
+        String prefix = thscode.endsWith(".SH") ? "1" : "0";
+        String url = PUSH2HIS_BASE + "/api/qt/stock/fflow/daykline/get?lmt=" + Math.max(1, days)
+                + "&klt=101&fields1=f1,f2,f3,f7"
+                + "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65"
+                + "&secid=" + prefix + "." + code;
+        try {
+            String body = fetchPage(url);
+            if (body == null) {
+                return null;
+            }
+            JsonNode root = JSON.readTree(body);
+            JsonNode klines = root.path("data").path("klines");
+            if (!klines.isArray() || klines.isEmpty()) {
+                return null;
+            }
+            List<FlowDay> out = new ArrayList<>();
+            for (JsonNode line : klines) {
+                String[] f = line.asText().split(",", -1);
+                if (f.length < 13) {
+                    continue;
+                }
+                out.add(new FlowDay(f[0], num(f[1]), num(f[5]), num(f[4]), num(f[3]),
+                        num(f[2]), num(f[6]), num(f[11]), num(f[12])));
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 单条公告/资讯（标题+公告日；art_code 供后续正文详情扩展）。 */
+    public record AnnItem(String title, String noticeDate, String artCode) {
+    }
+
+    /**
+     * 个股公告列表（实测留证 2026-09-14）：{@code GET np-anotice-stock.
+     * eastmoney.com/api/security/ann?sr=-1&page_size=N&page_index=1&ann_type=A
+     * &client_source=web&stock_list={6位代码}&f_node=0&s_node=0}——data.list[]
+     * 携 title/notice_date（"2026-08-15 00:00:00" 形态，取日期段）/art_code。
+     * 失败/空 → null（调用方降级）。
+     */
+    public List<AnnItem> announcements(String thscode, int size) {
+        String code = thscode.contains(".") ? thscode.substring(0, thscode.indexOf('.')) : thscode;
+        String url = NP_ANOTICE_BASE + "/api/security/ann?sr=-1&page_size=" + Math.max(1, size)
+                + "&page_index=1&ann_type=A&client_source=web&stock_list=" + code
+                + "&f_node=0&s_node=0";
+        try {
+            String body = fetchPage(url);
+            if (body == null) {
+                return null;
+            }
+            JsonNode list = JSON.readTree(body).path("data").path("list");
+            if (!list.isArray() || list.isEmpty()) {
+                return null;
+            }
+            List<AnnItem> out = new ArrayList<>();
+            for (JsonNode item : list) {
+                String title = text(item, "title");
+                if (title == null || title.isBlank()) {
+                    continue;
+                }
+                out.add(new AnnItem(title, text(item, "notice_date"), text(item, "art_code")));
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 单条机构持仓（十大流通股东中的机构；占比为占流通股百分数）。 */
+    public record OrgHolder(String name, String orgType, Double freeRatioPct,
+                            Double holdValue, String changeType, String reportDate) {
+    }
+
+    /**
+     * 机构持仓（十大流通股东中的机构明细，实测留证 2026-09-14）：
+     * datacenter RPT_MAIN_ORGHOLDDETAIL——filter=(SECURITY_CODE="600519")
+     * +sortColumns=REPORT_DATE&sortTypes=-1（END_DATE 列不存在实测 9501）。
+     * 每行携 HOLDER_NAME/F9_ORGTYPE_NAME（基金/一般法人/QFII…）/FREESHARES_RATIO
+     * （占流通股**百分数**）/HOLD_VALUE（持股市值元）/FSR_RATE_CHANGE（环比增减，
+     * 百分数）/REPORT_DATE。取最新报告期一行集合并滤除自然人（空类型亦滤）。
+     * 失败 → null；该股无机构持仓记录 → 空清单（非失败）。
+     */
+    public List<OrgHolder> orgHoldings(String thscode) {
+        String code = thscode.contains(".") ? thscode.substring(0, thscode.indexOf('.')) : thscode;
+        try {
+            // 第一步：按 REPORT_DATE 倒序取 1 行 → 最新报告期（大股东与基金同期；
+            // 不分期拉全会在 200 行分页处截掉占比头部的一般法人——实测教训）
+            String probeUrl = baseUrl + "/api/data/v1/get?reportName=RPT_MAIN_ORGHOLDDETAIL"
+                    + "&columns=REPORT_DATE&pageSize=1&pageNumber=1"
+                    + "&filter=" + java.net.URLEncoder.encode(
+                            "(SECURITY_CODE=\"" + code + "\")",
+                            java.nio.charset.StandardCharsets.UTF_8)
+                    + "&sortColumns=REPORT_DATE&sortTypes=-1";
+            String probe = fetchPage(probeUrl);
+            if (probe == null) {
+                return null;
+            }
+            JsonNode probeRoot = JSON.readTree(probe);
+            JsonNode probeData = probeRoot.path("result").path("data");
+            if (!probeRoot.path("success").asBoolean(false)
+                    || !probeData.isArray() || probeData.isEmpty()) {
+                return List.of();   // 无记录（非失败）
+            }
+            String latest = probeData.get(0).path("REPORT_DATE").asText("");
+            if (latest.isBlank()) {
+                return List.of();
+            }
+            // 第二步：带报告期 filter 拉该期全量（一页 500 行足够十大流通明细）
+            String url = baseUrl + "/api/data/v1/get?reportName=RPT_MAIN_ORGHOLDDETAIL"
+                    + "&columns=ALL&pageSize=500&pageNumber=1"
+                    + "&filter=" + java.net.URLEncoder.encode(
+                            "(SECURITY_CODE=\"" + code + "\")(REPORT_DATE='" + latest + "')",
+                            java.nio.charset.StandardCharsets.UTF_8);
+            String body = fetchPage(url);
+            if (body == null) {
+                return null;
+            }
+            JsonNode root = JSON.readTree(body);
+            if (!root.path("success").asBoolean(false)) {
+                return null;   // 9501 类（报表/列错）按降级处理
+            }
+            JsonNode data = root.path("result").path("data");
+            if (!data.isArray() || data.isEmpty()) {
+                return List.of();
+            }
+            String dateOnly = latest.substring(0, Math.min(10, latest.length()));
+            List<OrgHolder> out = new ArrayList<>();
+            for (JsonNode item : data) {
+                String orgType = text(item, "F9_ORGTYPE_NAME");
+                if (orgType == null || orgType.isBlank() || orgType.contains("自然")) {
+                    continue;   // 机构持仓口径：滤除自然人股东
+                }
+                out.add(new OrgHolder(
+                        text(item, "HOLDER_NAME"), orgType,
+                        item.path("FREESHARES_RATIO").isNumber()
+                                ? item.path("FREESHARES_RATIO").asDouble() : null,
+                        item.path("HOLD_VALUE").isNumber()
+                                ? item.path("HOLD_VALUE").asDouble() : null,
+                        text(item, "CHANGE_TYPE"), dateOnly));
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** CSV 字段 → Double（""/"-"/非数字 → null，不补零）。 */
+    private static Double num(String raw) {
+        if (raw == null || raw.isBlank() || "-".equals(raw)) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(raw);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private static String text(JsonNode item, String field) {
         JsonNode node = item.get(field);
         if (node == null || node.isNull()) {

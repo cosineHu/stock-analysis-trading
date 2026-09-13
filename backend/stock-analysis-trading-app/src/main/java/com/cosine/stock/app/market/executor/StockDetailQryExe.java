@@ -47,6 +47,7 @@ public class StockDetailQryExe {
     private final HeatmapQryExe heatmap;
     private final FuyaoClient fuyao;
     private final FuyaoKeyResolver fuyaoKeys;
+    private final com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient eastmoney;
     private final java.time.Clock clock;
 
     public StockDetailQryExe(ParquetEnrichedRepository enrichedRepository,
@@ -56,6 +57,7 @@ public class StockDetailQryExe {
                              HeatmapQryExe heatmap,
                              FuyaoClient fuyao,
                              FuyaoKeyResolver fuyaoKeys,
+                             com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient eastmoney,
                              java.time.Clock clock) {
         this.enrichedRepository = enrichedRepository;
         this.klineRepository = klineRepository;
@@ -64,6 +66,7 @@ public class StockDetailQryExe {
         this.heatmap = heatmap;
         this.fuyao = fuyao;
         this.fuyaoKeys = fuyaoKeys;
+        this.eastmoney = eastmoney;
         this.clock = clock;
     }
 
@@ -140,20 +143,118 @@ public class StockDetailQryExe {
         return body;
     }
 
-    /** 未接通区块（无真实数据源；available=false + 注记，绝不补零造数）。
-     *  财务/估值/分红已接 fuyao（endpoints-financials.md §4/§1、endpoints-valuations.md
-     *  §1、endpoints-prices.md §3），由 finance()/valuation()/dividends() 动态填充；
-     *  资金流向/机构持仓/个股资讯全栈无源（fuyao 59 端点无此三能力），保持诚实占位。 */
+    /** 区块装配：财务/估值/分红=fuyao（endpoints-financials.md §4/§1、
+     *  endpoints-valuations.md §1、endpoints-prices.md §3）；资金流向/机构持仓/
+     *  个股资讯=fuyao 全量 59 端点确认无源（2026-09-14 capabilities 权威复核）→
+     *  接东财公开端点（EastmoneyClient 实测留证，用户目标 2026-09-14），失败
+     *  降级 available=false 如实注记（同款零编造语义）。 */
     private void putUnavailableBlocks(Map<String, Object> body) {
-        body.put("fund_flow", new Unavailable(false,
-                "个股资金流向暂无真实数据源——不臆造"));
-        body.put("institution", new Unavailable(false,
-                "机构持仓暂无真实数据源——不臆造"));
-        body.put("news", new Unavailable(false,
-                "个股公告/资讯面未接通（东财公告端点候选票）"));
-        body.put("finance", finance(body.get("symbol").toString()));
-        body.put("valuation", valuation(body.get("symbol").toString()));
-        body.put("dividends", dividends(body.get("symbol").toString()));
+        String symbol = body.get("symbol").toString();
+        body.put("fund_flow", fundFlow(symbol));
+        body.put("institution", institution(symbol));
+        body.put("news", news(symbol));
+        body.put("finance", finance(symbol));
+        body.put("valuation", valuation(symbol));
+        body.put("dividends", dividends(symbol));
+    }
+
+    // ── 资金流向区块（东财 push2his fflow daykline，最新一日+5 日主力合计） ──
+
+    private Map<String, Object> fundFlow(String thscode) {
+        List<com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.FlowDay> days;
+        try {
+            days = eastmoney.capitalFlow(thscode, 5);
+        } catch (RuntimeException e) {
+            days = null;
+        }
+        if (days == null || days.isEmpty()) {
+            return unavailableFinance("东财资金流暂不可用（网络/上游失败）——不臆造");
+        }
+        var latest = days.get(days.size() - 1);
+        double mainSum = days.stream()
+                .map(FlowDay -> FlowDay.mainNet()).filter(java.util.Objects::nonNull)
+                .mapToDouble(Double::doubleValue).sum();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", true);
+        out.put("trade_date", latest.date());
+        out.put("main_net", latest.mainNet());
+        out.put("main_net_ratio", latest.mainNetRatio());
+        out.put("super_large_net", latest.superLargeNet());
+        out.put("large_net", latest.largeNet());
+        out.put("medium_net", latest.mediumNet());
+        out.put("small_net", latest.smallNet());
+        out.put("close", latest.close());
+        out.put("change_pct", latest.changePct());
+        out.put("main_net_5d", Math.round(mainSum * 100.0) / 100.0);
+        out.put("days", days.size());
+        return out;
+    }
+
+    // ── 机构持仓区块（东财 datacenter 十大流通股东中的机构，最新报告期） ──
+
+    private Map<String, Object> institution(String thscode) {
+        List<com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.OrgHolder> holders;
+        try {
+            holders = eastmoney.orgHoldings(thscode);
+        } catch (RuntimeException e) {
+            holders = null;
+        }
+        if (holders == null) {
+            return unavailableFinance("东财机构持仓暂不可用（网络/上游失败）——不臆造");
+        }
+        if (holders.isEmpty()) {
+            return unavailableFinance("最新报告期无机构持仓记录（十大流通股东全为个人）");
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        double ratioSum = 0;
+        for (var h : holders) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", h.name());
+            row.put("org_type", h.orgType());
+            row.put("free_ratio_pct", h.freeRatioPct());
+            row.put("hold_value", h.holdValue());
+            row.put("change_type", h.changeType());
+            rows.add(row);
+            if (h.freeRatioPct() != null) {
+                ratioSum += h.freeRatioPct();
+            }
+        }
+        rows.sort(java.util.Comparator.comparing(
+                (Map<String, Object> r) -> (Double) r.getOrDefault("free_ratio_pct", 0.0),
+                java.util.Comparator.reverseOrder()));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", true);
+        out.put("report_date", holders.get(0).reportDate());
+        out.put("holders", rows);
+        out.put("count", rows.size());
+        out.put("free_ratio_sum", Math.round(ratioSum * 10000.0) / 10000.0);
+        return out;
+    }
+
+    // ── 最新资讯区块（东财个股公告列表 top 8） ──
+
+    private Map<String, Object> news(String thscode) {
+        List<com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.AnnItem> items;
+        try {
+            items = eastmoney.announcements(thscode, 8);
+        } catch (RuntimeException e) {
+            items = null;
+        }
+        if (items == null || items.isEmpty()) {
+            return unavailableFinance("东财公告暂不可用（网络/上游失败/无公告）——不臆造");
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (var item : items) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("title", item.title());
+            row.put("notice_date", item.noticeDate());
+            row.put("art_code", item.artCode());
+            rows.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", true);
+        out.put("items", rows);
+        return out;
     }
 
     // ── 估值区块（fuyao endpoints-valuations.md §1 快照五项） ──

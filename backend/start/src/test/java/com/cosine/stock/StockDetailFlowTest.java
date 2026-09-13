@@ -6,6 +6,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.GenericContainer;
@@ -44,6 +47,9 @@ class StockDetailFlowTest {
 
     @LocalServerPort
     int port;
+
+    @MockitoBean
+    EastmoneyClient eastmoney;   // 挡真外呼（测试不出外网）；未打桩默认返回 null → 三区块降级路径
 
     @Autowired
     JdbcTemplate jdbc;

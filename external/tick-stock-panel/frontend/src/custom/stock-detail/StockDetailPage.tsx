@@ -194,6 +194,83 @@ function DetailBody({ d }: { d: StockDetail }) {
         )}
       </Card>
 
+      {/* 资金流向（东财 push2his；主力净额=超大单+大单，红涨绿跌口径） */}
+      {d.fund_flow?.available ? (
+        <Card title={`资金流向 · ${d.fund_flow.trade_date}`}>
+          <div className="flex items-baseline justify-between">
+            <span className="text-[11px] text-secondary">主力净额</span>
+            <span className="font-mono text-lg font-semibold" style={{ color: (d.fund_flow.main_net ?? 0) > 0 ? UP : (d.fund_flow.main_net ?? 0) < 0 ? DOWN : undefined }}>
+              {fmtAmountYi(d.fund_flow.main_net)}
+            </span>
+          </div>
+          <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px] lg:grid-cols-4">
+            {([
+              ['超大单', d.fund_flow.super_large_net],
+              ['大单', d.fund_flow.large_net],
+              ['中单', d.fund_flow.medium_net],
+              ['小单', d.fund_flow.small_net],
+            ] as [string, number | null | undefined][]).map(([label, v]) => (
+              <div key={label} className="flex justify-between gap-2">
+                <span className="text-secondary">{label}</span>
+                <span className="font-mono text-foreground">{fmtAmountYi(v)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="mt-1.5 flex justify-between border-t border-border pt-1.5 text-[11px]">
+            <span className="text-secondary">5 日主力合计（{d.fund_flow.days ?? '—'} 日样本）</span>
+            <span className="font-mono text-foreground">{fmtAmountYi(d.fund_flow.main_net_5d)}</span>
+          </div>
+        </Card>
+      ) : (
+        <Card title="资金流向">
+          <PendingNote note={(d.fund_flow as StockDetailUnavailable | undefined)?.note ?? '暂未接通'} />
+        </Card>
+      )}
+
+      {/* 机构持仓（东财十大流通股东中的机构，最新报告期） */}
+      {d.institution?.available ? (
+        <Card title={`机构持仓（${d.institution.report_date} 报告期 · ${d.institution.count} 家 · 合计占流通 ${d.institution.free_ratio_sum != null ? `${d.institution.free_ratio_sum.toFixed(2)}%` : '—'}）`}>
+          <div className="space-y-1">
+            {(d.institution.holders ?? []).slice(0, 8).map(h => (
+              <div key={h.name} className="flex items-center gap-2 text-[11px]">
+                <span className="shrink-0 rounded px-1 py-px text-[9px] text-accent" style={{ background: 'rgba(59,130,246,0.10)' }}>
+                  {h.org_type}
+                </span>
+                <span className="truncate text-foreground">{h.name}</span>
+                <span className="ml-auto shrink-0 font-mono text-muted">
+                  {h.free_ratio_pct != null ? `${h.free_ratio_pct.toFixed(2)}%` : '—'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
+
+      {/* 最新资讯（东财个股公告 top 8） */}
+      {d.news?.available ? (
+        <Card title="最新资讯（公告）">
+          <div className="space-y-1.5">
+            {(d.news.items ?? []).map((n, i) => (
+              <div key={n.art_code ?? i} className="text-[11px] leading-relaxed">
+                <div className="text-foreground">{n.title}</div>
+                <div className="font-mono text-[9px] text-muted">{n.notice_date ?? ''}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : (
+        <Card title="最新资讯">
+          <PendingNote note={(d.news as StockDetailUnavailable | undefined)?.note ?? '暂未接通'} />
+        </Card>
+      )}
+
+      {/* 机构持仓降级注记（数据源失败时如实标注） */}
+      {d.institution && !d.institution.available ? (
+        <Card title="机构持仓">
+          <PendingNote note={(d.institution as StockDetailUnavailable).note ?? '暂未接通'} />
+        </Card>
+      ) : null}
+
       {/* 估值（fuyao 估值快照五项；null/负数如实——亏损 PE 为负正常） */}
       {d.valuation?.available ? (
         <Card title="估值">
@@ -282,14 +359,6 @@ function DetailBody({ d }: { d: StockDetail }) {
         </Card>
       )}
 
-      {/* 待接通区块（诚实注记；数据源接通后自动点亮） */}
-      <Card title="更多数据">
-        <div className="space-y-1.5">
-          <PendingNote note={`资金流向：${d.fund_flow?.note ?? '暂未接通'}`} />
-          <PendingNote note={`机构持仓：${d.institution?.note ?? '暂未接通'}`} />
-          <PendingNote note={`最新资讯：${d.news?.note ?? '暂未接通'}`} />
-        </div>
-      </Card>
     </div>
   )
 }
