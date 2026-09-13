@@ -52,7 +52,8 @@ import java.util.TreeMap;
  *
  * <p>形状 = vendored api.ts L853-889 消费（AbnormalOverview/AbnormalRow/
  * AbnormalIntradayPayload）；未接线键如实 null/0：bench_rt_pct=0.0（指数
- * 实时面未接线）、name=null（enriched 无名称列，快照缺失时不造名）、
+ * 实时面未接线）、name=快照名 → instruments 目录名 → symbol 三级兜底
+ * （1033a9adc 起，目录缺失回退 symbol，不产出 null）、
  * turnover_rate=null（未接线列）。
  */
 @Component

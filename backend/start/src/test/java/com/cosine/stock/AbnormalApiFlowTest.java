@@ -4,6 +4,7 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -117,14 +118,24 @@ class AbnormalApiFlowTest {
     ParquetEnrichedRepository enrichedRepository;
 
     @Autowired
+    ParquetInstrumentsRepository instrumentsRepository;
+
+    @Autowired
     com.cosine.stock.app.realtime.executor.SnapshotCache snapshotCache;
 
     HttpClient alice;
 
     @BeforeAll
     void seedAndLogin() throws Exception {
+        seedInstruments();
         seedEnriched();
         alice = Api.loginClient(port, "abnview");
+    }
+
+    /** instruments 目录真名（1033a9adc 起 overview/intraday 名称兜底链的中间级）。 */
+    void seedInstruments() {
+        instrumentsRepository.upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                TRIG, "触发股", "600200", "SH", "stock")));
     }
 
     // ---------------- 种子 ----------------
@@ -300,6 +311,7 @@ class AbnormalApiFlowTest {
         // 行形状（AbnormalRow L840-851 逐键）+ 缺历史窗口不产出（10d/30d null 缺席）
         JsonNode trig = payload.get("rows").get(0);
         assertThat(trig.get("board").asText()).isEqualTo("主板");
+        assertThat(trig.get("name").asText()).isEqualTo("触发股");   // instruments 目录真名兜底（1033a9adc）
         assertThat(trig.get("st").asBoolean()).isFalse();
         assertThat(trig.get("close").asDouble()).isCloseTo(12.1, within(1e-9));
         // rt_pct = enriched 当日涨跌幅（末日 +6.14%，小数制）
@@ -313,7 +325,9 @@ class AbnormalApiFlowTest {
 
         JsonNode edge = payload.get("rows").get(1);
         assertThat(edge.get("status").asText()).isEqualTo("edge");
-        assertThat(edge.get("name").isNull()).isTrue();   // 无快照：名称不造（enriched 无名称列）
+        // 无快照且目录无条目：名称回退 symbol 本身（1033a9adc 起 name 走
+        // 快照名 → instruments 目录名 → symbol 三级兜底，不再产出 null）
+        assertThat(edge.get("name").asText()).isEqualTo(EDGE);
         assertThat(edge.at("/windows/3d/closeness").asDouble()).isCloseTo(0.75, within(1e-6));
         assertThat(edge.get("windows").has("10d")).isFalse();
 
