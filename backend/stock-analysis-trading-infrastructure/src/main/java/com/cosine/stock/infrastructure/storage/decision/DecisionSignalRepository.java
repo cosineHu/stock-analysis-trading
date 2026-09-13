@@ -30,12 +30,14 @@ public class DecisionSignalRepository {
         this.jdbc = jdbc;
     }
 
-    /** 信号行（eval 列为 JSON 原串，未评估为 null）。 */
+    /** 信号行（eval 列为 JSON 原串，未评估为 null；护栏四列 V34）。 */
     public record SignalRow(long id, String reportId, String symbol, LocalDate tradeDate,
                             String period, String action, Integer score, String confidence,
                             Double entryPrice, Double stopPrice, Double targetPrice1,
                             Double targetPrice2, Double baseClose, String evalStatus,
-                            String eval1d, String eval3d, String eval5d, String eval10d) {
+                            String eval1d, String eval3d, String eval5d, String eval10d,
+                            String scale, Integer rawScore, String guardrailReason,
+                            boolean stopBackfilled) {
     }
 
     /**
@@ -51,13 +53,16 @@ public class DecisionSignalRepository {
 
     public void insert(String reportId, String symbol, LocalDate tradeDate, String period,
                        String action, Integer score, String confidence, Double entryPrice,
-                       Double stopPrice, Double targetPrice1, Double targetPrice2) {
+                       Double stopPrice, Double targetPrice1, Double targetPrice2,
+                       String scale, Integer rawScore, String guardrailReason,
+                       boolean stopBackfilled) {
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("""
                     INSERT INTO decision_signals
                         (report_id, symbol, trade_date, period, action, score, confidence,
-                         entry_price, stop_price, target_price_1, target_price_2)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         entry_price, stop_price, target_price_1, target_price_2,
+                         scale, raw_score, guardrail_reason, stop_backfilled)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """);
             ps.setString(1, reportId);
             ps.setString(2, symbol);
@@ -70,6 +75,10 @@ public class DecisionSignalRepository {
             setDoubleIfPresent(ps, 9, stopPrice);
             setDoubleIfPresent(ps, 10, targetPrice1);
             setDoubleIfPresent(ps, 11, targetPrice2);
+            ps.setString(12, scale);
+            ps.setObject(13, rawScore);
+            ps.setString(14, guardrailReason);
+            ps.setBoolean(15, stopBackfilled);
             return ps;
         });
     }
@@ -80,7 +89,8 @@ public class DecisionSignalRepository {
         return jdbc.query("""
                 SELECT id, report_id, symbol, trade_date, period, action, score, confidence,
                        entry_price, stop_price, target_price_1, target_price_2, base_close,
-                       eval_status, eval_1d::text, eval_3d::text, eval_5d::text, eval_10d::text
+                       eval_status, eval_1d::text, eval_3d::text, eval_5d::text, eval_10d::text,
+                       scale, raw_score, guardrail_reason, stop_backfilled
                 FROM decision_signals
                 ORDER BY trade_date DESC, id DESC
                 LIMIT ?
@@ -92,7 +102,8 @@ public class DecisionSignalRepository {
         return jdbc.query("""
                 SELECT id, report_id, symbol, trade_date, period, action, score, confidence,
                        entry_price, stop_price, target_price_1, target_price_2, base_close,
-                       eval_status, eval_1d::text, eval_3d::text, eval_5d::text, eval_10d::text
+                       eval_status, eval_1d::text, eval_3d::text, eval_5d::text, eval_10d::text,
+                       scale, raw_score, guardrail_reason, stop_backfilled
                 FROM decision_signals
                 WHERE eval_status IN ('pending', 'partial')
                 ORDER BY trade_date ASC, id ASC
@@ -103,7 +114,8 @@ public class DecisionSignalRepository {
         List<SignalRow> hits = jdbc.query("""
                 SELECT id, report_id, symbol, trade_date, period, action, score, confidence,
                        entry_price, stop_price, target_price_1, target_price_2, base_close,
-                       eval_status, eval_1d::text, eval_3d::text, eval_5d::text, eval_10d::text
+                       eval_status, eval_1d::text, eval_3d::text, eval_5d::text, eval_10d::text,
+                       scale, raw_score, guardrail_reason, stop_backfilled
                 FROM decision_signals
                 WHERE report_id = ?
                 """, (rs, i) -> row(rs), reportId);
@@ -156,7 +168,9 @@ public class DecisionSignalRepository {
                 (Double) rs.getObject("stop_price"), (Double) rs.getObject("target_price_1"),
                 (Double) rs.getObject("target_price_2"), (Double) rs.getObject("base_close"),
                 rs.getString("eval_status"), rs.getString("eval_1d"),
-                rs.getString("eval_3d"), rs.getString("eval_5d"), rs.getString("eval_10d"));
+                rs.getString("eval_3d"), rs.getString("eval_5d"), rs.getString("eval_10d"),
+                rs.getString("scale"), (Integer) rs.getObject("raw_score"),
+                rs.getString("guardrail_reason"), rs.getBoolean("stop_backfilled"));
     }
 
     private String json(HorizonEval eval) {

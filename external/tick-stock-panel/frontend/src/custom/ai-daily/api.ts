@@ -131,6 +131,14 @@ export interface DecisionSignalItem {
   eval_3d: DecisionHorizonEval | null
   eval_5d: DecisionHorizonEval | null
   eval_10d: DecisionHorizonEval | null
+  /** decision-scale-v1 五档带 key（strong_buy/buy/watch/reduce/sell；夹分后口径） */
+  scale: string | null
+  /** 护栏前原始评分（夹分审计；无夹分 = score 同值） */
+  raw_score: number | null
+  /** 已施加护栏说明（矛盾/资金流夹分/止损回填；无护栏 null） */
+  guardrail_reason: string | null
+  /** 止损占位回填标记（锚定价 -3% 保守档，非模型给出） */
+  stop_backfilled: boolean
 }
 
 /** Beta(1,1) 后验权重（±20% 夹幅线性映射；watch 零样本 weight=1.0） */

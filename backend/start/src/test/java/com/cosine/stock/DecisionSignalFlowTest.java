@@ -150,15 +150,67 @@ class DecisionSignalFlowTest {
 
     @Test
     @Order(3)
+    void guardrailsScaleClampAndStopBackfill() {
+        // 护栏②：buy 85 分（strong_buy 档）→ 无资金流确认夹分 59（watch 档），raw 留痕
+        AnalysisReport strong = report(new AnalysisReport.DecisionSignalCard(
+                85, "buy", "high", 12.0, null, 15.0, 16.0));
+        assertThat(signalExe.extractFromReport("rpt-clamp", WATCH_SYM, D1, "close", strong)).isTrue();
+        // 护栏①：score 70 落 buy 档但 action=watch → 矛盾记录（不丢弃）
+        AnalysisReport conflict = report(new AnalysisReport.DecisionSignalCard(
+                70, "watch", "low", null, 9.0, null, null));
+        assertThat(signalExe.extractFromReport("rpt-conflict", BUY_SYM, D1, "close", conflict)).isTrue();
+        // 无护栏信号：watch 50（观望档自洽）→ 无 guardrail_reason
+        AnalysisReport clean = report(new AnalysisReport.DecisionSignalCard(
+                50, "watch", "medium", null, null, null, null));
+        assertThat(signalExe.extractFromReport("rpt-clean", WATCH_SYM, D1.plusDays(1), "close", clean)).isTrue();
+
+        JsonNode list;
+        try {
+            list = Api.call(port, alice, "GET", "/api/decision-signals?limit=50");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        JsonNode clamped = byReportInSignals(list, "rpt-clamp");
+        assertThat(clamped.get("raw_score").asInt()).isEqualTo(85);
+        assertThat(clamped.get("score").asInt()).isEqualTo(59);       // 夹分上沿
+        assertThat(clamped.get("scale").asText()).isEqualTo("watch"); // 夹后落观望档
+        assertThat(clamped.get("guardrail_reason").asText()).contains("资金流不可用").contains("59");
+        assertThat(clamped.get("stop_backfilled").asBoolean()).isTrue(); // 止损缺失已回填
+        assertThat(clamped.get("stop_price").asDouble()).isEqualTo(12.0 * 0.97, offset(0.01)); // 锚=进场价
+
+        JsonNode conflictRow = byReportInSignals(list, "rpt-conflict");
+        assertThat(conflictRow.get("score").asInt()).isEqualTo(70);      // watch 不夹分
+        assertThat(conflictRow.get("scale").asText()).isEqualTo("buy");
+        assertThat(conflictRow.get("guardrail_reason").asText()).contains("矛盾");
+        assertThat(conflictRow.get("stop_backfilled").asBoolean()).isFalse(); // 止损已给
+
+        JsonNode cleanRow = byReportInSignals(list, "rpt-clean");
+        // 无矛盾/夹分，但止损缺失 → 回填护栏原因如实留痕（矛盾与夹分两项不得出现）
+        assertThat(cleanRow.get("guardrail_reason").asText()).contains("回填").doesNotContain("矛盾").doesNotContain("资金流");
+        assertThat(cleanRow.get("scale").asText()).isEqualTo("watch");
+        assertThat(cleanRow.get("stop_backfilled").asBoolean()).isTrue();
+    }
+
+    private static JsonNode byReportInSignals(JsonNode listResp, String reportId) {
+        for (JsonNode s : listResp.at("/body/signals")) {
+            if (reportId.equals(s.get("report_id").asText())) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    @Order(4)
     void forwardAttributionAndBetaWeights() throws Exception {
         JsonNode eval = Api.call(port, alice, "POST", "/api/decision-signals/evaluate", "{}");
         assertThat(eval.get("status").asInt()).isEqualTo(200);
-        // 6 交易日覆盖 1/3/5 视野，10 日视野未到 → 有进展但不到 done
-        assertThat(eval.at("/body/evaluated").asInt()).isEqualTo(2);
+        // 6 交易日覆盖 1/3/5 视野，10 日视野未到 → 5 条 pending 全部有进展
+        assertThat(eval.at("/body/evaluated").asInt()).isEqualTo(5);
 
-        JsonNode list = Api.call(port, alice, "GET", "/api/decision-signals?limit=10");
-        JsonNode buyRow = entryOf(list, BUY_SYM);
-        JsonNode watchRow = entryOf(list, WATCH_SYM);
+        JsonNode list = Api.call(port, alice, "GET", "/api/decision-signals?limit=50");
+        JsonNode buyRow = byReportInSignals(list, "rpt-good");
+        JsonNode watchRow = byReportInSignals(list, "rpt-watch");
         // 基准收 = D1 前复权收；buy 全程上行 → 1/3/5 日视野全 hit
         assertThat(buyRow.get("base_close").asDouble()).isEqualTo(11.0);
         assertThat(buyRow.at("/eval_1d/hit").asBoolean()).isTrue();
@@ -167,18 +219,20 @@ class DecisionSignalFlowTest {
         assertThat(buyRow.at("/eval_5d/hit").asBoolean()).isTrue();
         assertThat(buyRow.get("eval_10d").isNull()).isTrue();   // 视野未到，不造值
         assertThat(buyRow.get("eval_status").asText()).isEqualTo("partial");
-        // score 越界置 null / 非法置信度置 null / 非正止损置 null（抽取校验）
+        // 抽取校验：score 越界置 null、非法置信度置 null；止损缺失被护栏回填（锚=进场价 11）
         assertThat(buyRow.get("score").isNull()).isTrue();
         assertThat(buyRow.get("confidence").isNull()).isTrue();
-        assertThat(buyRow.get("stop_price").isNull()).isTrue();
+        assertThat(buyRow.get("stop_backfilled").asBoolean()).isTrue();
+        assertThat(buyRow.get("stop_price").asDouble()).isEqualTo(11.0 * 0.97, offset(0.01));
         // watch：ret/close 如实回填，hit 恒 null（不参与统计）
         assertThat(watchRow.at("/eval_1d/hit").isNull()).isTrue();
         assertThat(watchRow.at("/eval_1d/close").asDouble()).isGreaterThan(0);
 
-        // Beta 统计：buy 3 视野（1d/3d/5d）全 hit → weight ∈ (1.0, 1.2]；watch 零样本 = 1.0
+        // Beta 统计：action=buy 的两条（rpt-good + 夹分后保留 buy 的 rpt-clamp）各 3 视野
+        // 全 hit → hits=6 misses=0 → weight ∈ (1.0, 1.2]；watch 信号 hit 恒 null → 零样本
         JsonNode stats = list.at("/body/stats");
         JsonNode buyStat = statOf(stats, "buy");
-        assertThat(buyStat.get("hits").asInt()).isEqualTo(3);
+        assertThat(buyStat.get("hits").asInt()).isEqualTo(6);
         assertThat(buyStat.get("misses").asInt()).isZero();
         assertThat(buyStat.get("weight").asDouble()).isStrictlyBetween(1.0, 1.21);
         JsonNode watchStat = statOf(stats, "watch");

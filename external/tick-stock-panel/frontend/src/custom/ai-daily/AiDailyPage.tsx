@@ -262,7 +262,17 @@ function DecisionSignalsSection() {
                 <td className={cn(td, 'whitespace-nowrap text-[11px] text-muted')}>{PERIOD_LABEL[s.period] ?? s.period}</td>
                 <td className={cn(td, 'whitespace-nowrap font-mono text-[11px] text-foreground')}>{s.symbol}</td>
                 <td className={td}><ActionBadge action={s.action} /></td>
-                <td className={cn(td, 'text-center font-mono text-[11px]')}>{s.score ?? '—'}</td>
+                <td className={cn(td, 'text-center font-mono text-[11px]')}>
+                  <span title={s.raw_score != null && s.raw_score !== s.score ? `护栏前原始评分 ${s.raw_score}` : undefined}>
+                    {s.score ?? '—'}
+                    {s.raw_score != null && s.raw_score !== s.score && (
+                      <span className="text-[9px] text-warning"> ↓{s.raw_score}</span>
+                    )}
+                  </span>
+                </td>
+                <td className={cn(td, 'max-w-[140px] truncate text-[10px]')} title={s.guardrail_reason ?? undefined}>
+                  {s.guardrail_reason ? <span className="text-warning">⚠ {s.guardrail_reason}</span> : <span className="text-muted">—</span>}
+                </td>
                 <td className={cn(td, 'whitespace-nowrap font-mono text-[10px] text-muted')}>
                   {s.entry_price != null ? `进 ${s.entry_price}` : '进 —'} · {s.stop_price != null ? `损 ${s.stop_price}` : '损 —'}
                 </td>

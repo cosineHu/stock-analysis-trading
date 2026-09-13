@@ -37,6 +37,33 @@ public class DecisionSignalExe {
     static final double WEIGHT_FLOOR = 0.8;
     static final double WEIGHT_CEIL = 1.2;
 
+    // ── 候选票04：decision-scale-v1 权威口径（DSA src/schemas/decision_scale.py 移植） ──
+
+    /** 五档带版本（落库不建列，护栏语义锚定）。 */
+    public static final String DECISION_SCALE_VERSION = "decision-scale-v1";
+
+    /** 无资金流确认的买入夹分带（DSA _bound_hold_watch_sentiment_score 同值）。 */
+    static final int CLAMP_FLOOR = 45;
+    static final int CLAMP_CEIL = 59;
+
+    /** 止损占位回填的保守档（基准收 -3%；显式标注 stop_backfilled，非编造）。 */
+    static final double STOP_BACKFILL_RATIO = 0.97;
+
+    /**
+     * score → 五档带 key（DSA CANONICAL_DECISION_SCALE）：80-100 strong_buy /
+     * 60-79 buy / 40-59 watch / 20-39 reduce / 0-19 sell；score null → null。
+     */
+    static String decisionBandForScore(Integer score) {
+        if (score == null) {
+            return null;
+        }
+        if (score >= 80) return "strong_buy";
+        if (score >= 60) return "buy";
+        if (score >= 40) return "watch";
+        if (score >= 20) return "reduce";
+        return "sell";
+    }
+
     private static final Set<String> VALID_ACTIONS = Set.of("buy", "watch", "sell");
     private static final Set<String> VALID_CONFIDENCE = Set.of("high", "medium", "low");
 
@@ -71,19 +98,80 @@ public class DecisionSignalExe {
         if (!VALID_ACTIONS.contains(action)) {
             return false;   // 幻觉 action 整卡丢弃
         }
-        Integer score = card.score();
-        if (score != null && (score < 0 || score > 100)) {
-            score = null;   // 越界不夹幅造值
+        Integer rawScore = card.score();
+        if (rawScore != null && (rawScore < 0 || rawScore > 100)) {
+            rawScore = null;   // 越界不夹幅造值
         }
+        Integer score = rawScore;
+        List<String> reasons = new ArrayList<>();
+
+        // 护栏①（DSA 矛盾规则）：score 落方向档但 action=watch，且无护栏说明 → 记录矛盾
+        String scale = decisionBandForScore(score);
+        if (score != null && "watch".equals(action)
+                && ("buy".equals(scale) || "strong_buy".equals(scale)
+                || "reduce".equals(scale) || "sell".equals(scale))) {
+            reasons.add("decision-scale-v1 矛盾：score 落 " + scale + " 档但 action=watch（降级原因未说明）");
+        }
+
+        // 护栏②（DSA _downgrade_buy_without_capital_flow 移植）：本仓个股资金流向全栈
+        // 无源（详情页 fund_flow 诚实占位同事实）→ 买入缺资金面确认，评分夹 [45,59]
+        // 保守化。偏差记录：DSA 同时把 action 降为 watch；本仓保留 buy 维持前向归因
+        // 链可用（action 归 hit 统计），保守化由夹分等价承担，guardrail 如实留痕。
+        if ("buy".equals(action) && score != null && score > CLAMP_CEIL) {
+            reasons.add("资金流不可用，买入结论缺少资金面确认，评分 " + score + " 夹分至 "
+                    + CLAMP_CEIL + "（decision-scale-v1 观望档）");
+            score = Math.min(CLAMP_CEIL, Math.max(CLAMP_FLOOR, score));
+            scale = decisionBandForScore(score);
+        }
+
         String confidence = card.confidence() == null ? null
                 : card.confidence().toLowerCase();
         if (confidence != null && !VALID_CONFIDENCE.contains(confidence)) {
             confidence = null;
         }
+
+        // 护栏③（spec「占位回填，止损价必填」）：止损缺失按基准收 -3% 保守档回填，
+        // stop_backfilled 显式标注——规则推导非模型编造。
+        Double stop = positiveOrNull(card.stopPrice());
+        boolean stopBackfilled = stop == null;
+        if (stopBackfilled) {
+            Double anchor = positiveOrNull(card.entryPrice());
+            if (anchor == null) {
+                anchor = baseCloseOf(symbol, tradeDate);
+            }
+            if (anchor != null) {
+                stop = Math.round(anchor * STOP_BACKFILL_RATIO * 100.0) / 100.0;
+                reasons.add(String.format("止损缺失，按锚定价 %.2f 的 -3%% 保守档回填（非模型给出）", anchor));
+            }
+        }
+
         repository.insert(reportId, symbol, tradeDate, period, action, score, confidence,
-                positiveOrNull(card.entryPrice()), positiveOrNull(card.stopPrice()),
-                positiveOrNull(card.targetPrice1()), positiveOrNull(card.targetPrice2()));
+                positiveOrNull(card.entryPrice()), stop,
+                positiveOrNull(card.targetPrice1()), positiveOrNull(card.targetPrice2()),
+                scale, rawScore,
+                reasons.isEmpty() ? null : String.join("；", reasons),
+                stopBackfilled);
         return true;
+    }
+
+    /** 基准交易日收盘（止损回填锚定用；无数据 → null 不回填）。 */
+    private Double baseCloseOf(String symbol, LocalDate tradeDate) {
+        List<LocalDate> datesAsc = enriched.partitionDatesDesc().stream().sorted().toList();
+        int idx = -1;
+        for (int i = 0; i < datesAsc.size(); i++) {
+            if (!datesAsc.get(i).isBefore(tradeDate)) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) {
+            return null;
+        }
+        return enriched.readPartitionAll(datesAsc.get(idx)).stream()
+                .filter(r -> r.symbol().equals(symbol))
+                .findFirst()
+                .map(r -> r.close())
+                .orElse(null);
     }
 
     // ------------------------------------------------------------ 前向归因
@@ -207,6 +295,10 @@ public class DecisionSignalExe {
             s.put("eval_3d", jsonOrNull(row.eval3d()));
             s.put("eval_5d", jsonOrNull(row.eval5d()));
             s.put("eval_10d", jsonOrNull(row.eval10d()));
+            s.put("scale", row.scale());
+            s.put("raw_score", row.rawScore());
+            s.put("guardrail_reason", row.guardrailReason());
+            s.put("stop_backfilled", row.stopBackfilled());
             out.add(s);
         }
         return out;
