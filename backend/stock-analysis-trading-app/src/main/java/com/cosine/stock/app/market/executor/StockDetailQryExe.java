@@ -131,7 +131,9 @@ public class StockDetailQryExe {
         body.put("indicators", indicators);
 
         // ── 所属概念热度：ext_data 概念 ∩ heatmap concept（THS 指数涨跌口径） ──
-        body.put("concepts", conceptsWithHeat(thscode, latest));
+        List<Map<String, Object>> concepts = conceptsWithHeat(thscode, latest);
+        body.put("concepts", concepts);
+        body.put("market_position", marketPosition(concepts));
 
         // ── 未接通区块（无真实数据源，诚实注记；候选票在案） ──
         putUnavailableBlocks(body);
@@ -442,12 +444,53 @@ public class StockDetailQryExe {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("name", c);
                 item.put("change_pct", heat);
+                item.put("phase", phaseFromChange(heat));
                 out.add(item);
             }
         }
         out.sort(Comparator.comparing(m -> (Double) m.getOrDefault("change_pct", Double.NEGATIVE_INFINITY),
                 Comparator.nullsLast(Comparator.reverseOrder())));
         return out;
+    }
+
+    /**
+     * 个股板块位置（吸收改进项 06，DSA market_structure_service 移植）：主题材 =
+     * 所属概念中热度榜第一个有涨跌者（rank=涨幅降序名次），phase 从涨幅推——
+     * ≥3 accelerating（加速）/ >0 warming（升温）/ ≤0 cooling（退潮）/ null unknown
+     * （DSA _phase_from_change 权威阈值）。stock_role（leader/follower）需热点成分
+     * 与龙头名单数据源（fuyao 59 端点无此能力）——诚实 unknown + 注记，不臆造。
+     */
+    private Map<String, Object> marketPosition(List<Map<String, Object>> concepts) {
+        Map<String, Object> primary = null;
+        int rank = 0;
+        for (Map<String, Object> c : concepts) {
+            rank++;
+            if (c.get("change_pct") != null) {
+                primary = new LinkedHashMap<>();
+                primary.put("name", c.get("name"));
+                primary.put("change_pct", c.get("change_pct"));
+                primary.put("phase", c.get("phase"));
+                primary.put("rank", rank);
+                break;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", primary != null);
+        out.put("primary_theme", primary);
+        out.put("stock_role", "unknown");
+        out.put("note", "龙头/热点成分名单无数据源（leader/follower 不臆造）");
+        return out;
+    }
+
+    /** DSA _phase_from_change 权威阈值：≥3 加速 / >0 升温 / ≤0 退潮 / null unknown。 */
+    static String phaseFromChange(Double changePct) {
+        if (changePct == null) {
+            return "unknown";
+        }
+        if (changePct >= 3) {
+            return "accelerating";
+        }
+        return changePct > 0 ? "warming" : "cooling";
     }
 
     private static String stripSuffix(String thscode) {

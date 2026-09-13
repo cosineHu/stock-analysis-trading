@@ -41,6 +41,16 @@ export interface StockDetailIndicators {
 export interface StockDetailConcept {
   name: string
   change_pct: number | null
+  /** 题材相位（DSA 口径）：≥3 accelerating / >0 warming / ≤0 cooling / null unknown */
+  phase?: string | null
+}
+
+/** 个股板块位置（主题材 + 相位；stock_role 无数据源恒 unknown 诚实注记） */
+export interface StockDetailMarketPosition {
+  available: boolean
+  primary_theme: { name: string; change_pct: number; phase: string; rank: number } | null
+  stock_role: string
+  note?: string
 }
 
 export interface StockDetailUnavailable {
@@ -88,6 +98,7 @@ export interface StockDetail {
   quote?: StockDetailQuote
   indicators?: StockDetailIndicators
   concepts?: StockDetailConcept[]
+  market_position?: StockDetailMarketPosition
   finance?:
     | (StockDetailUnavailable)
     | {

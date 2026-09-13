@@ -59,6 +59,19 @@ function Pending({ note }: { note: string }) {
   )
 }
 
+/** 题材相位中文与配色（红涨绿跌口径；红=加速、橙=升温、绿=退潮） */
+const PHASE_LABEL: Record<string, string> = {
+  accelerating: '加速',
+  warming: '升温',
+  cooling: '退潮',
+  unknown: '未知',
+}
+const PHASE_CLS: Record<string, string> = {
+  accelerating: 'bg-red-500/15 text-red-400',
+  warming: 'bg-orange-500/15 text-orange-400',
+  cooling: 'bg-emerald-500/15 text-emerald-400',
+}
+
 function DetailBody({ d }: { d: StockDetail }) {
   const q = d.quote
   const ind = d.indicators
@@ -130,8 +143,16 @@ function DetailBody({ d }: { d: StockDetail }) {
         </div>
       </SectionCard>
 
-      {/* 所属概念热度 */}
-      <SectionCard title="所属概念热度">
+      {/* 所属概念热度（含题材相位：≥3 加速 / >0 升温 / ≤0 退潮） */}
+      <SectionCard
+        title={
+          d.market_position?.primary_theme
+            ? `所属概念热度 · 主题材「${d.market_position.primary_theme.name}」${
+                PHASE_LABEL[d.market_position.primary_theme.phase] ?? ''
+              }`
+            : '所属概念热度'
+        }
+      >
         {concepts.length === 0 ? (
           <p className="py-1 text-[11px] text-slate-500">无概念标签数据</p>
         ) : (
@@ -139,6 +160,11 @@ function DetailBody({ d }: { d: StockDetail }) {
             {concepts.slice(0, 10).map(c => (
               <div key={c.name} className="flex items-center gap-2 text-xs">
                 <span className="truncate text-slate-200">{c.name}</span>
+                {c.phase != null && c.phase !== 'unknown' && (
+                  <span className={`shrink-0 rounded px-1 py-px text-[9px] ${PHASE_CLS[c.phase] ?? ''}`}>
+                    {PHASE_LABEL[c.phase] ?? c.phase}
+                  </span>
+                )}
                 <span
                   className={`ml-auto shrink-0 font-mono ${pctTone(c.change_pct)}`}
                 >

@@ -31,6 +31,14 @@ function fmtPct(v: number | null | undefined): string {
 // 红涨绿跌（A股语义）——hex 与 fund 页口径一致（vendor 无 success 语义色令牌）
 const UP = '#e05252'
 const DOWN = '#3ca37a'
+
+/** 题材相位中文（红=加速、橙=升温、绿=退潮；颜色在行内以 UP/DOWN 标注） */
+const PHASE_LABEL: Record<string, string> = {
+  accelerating: '加速',
+  warming: '升温',
+  cooling: '退潮',
+  unknown: '未知',
+}
 const FLAT = '#94a3b8'
 
 function pctColor(v: number | null | undefined): string {
@@ -149,8 +157,16 @@ function DetailBody({ d }: { d: StockDetail }) {
         </div>
       </Card>
 
-      {/* 所属概念热度 */}
-      <Card title="所属概念热度（THS 概念指数涨跌）">
+      {/* 所属概念热度（含题材相位：≥3 加速 / >0 升温 / ≤0 退潮） */}
+      <Card
+        title={
+          d.market_position?.primary_theme
+            ? `所属概念热度（THS 概念指数涨跌）· 主题材「${d.market_position.primary_theme.name}」${
+                PHASE_LABEL[d.market_position.primary_theme.phase] ?? ''
+              }`
+            : '所属概念热度（THS 概念指数涨跌）'
+        }
+      >
         {concepts.length === 0 ? (
           <p className="py-1 text-[11px] text-muted">无概念标签数据</p>
         ) : (
@@ -158,6 +174,17 @@ function DetailBody({ d }: { d: StockDetail }) {
             {concepts.slice(0, 12).map(c => (
               <div key={c.name} className="flex items-center gap-2 text-xs">
                 <span className="truncate text-foreground">{c.name}</span>
+                {c.phase != null && c.phase !== 'unknown' && (
+                  <span
+                    className="shrink-0 rounded px-1 py-px text-[9px]"
+                    style={{
+                      background: c.phase === 'cooling' ? 'rgba(60,163,122,0.12)' : 'rgba(224,82,82,0.12)',
+                      color: c.phase === 'cooling' ? DOWN : UP,
+                    }}
+                  >
+                    {PHASE_LABEL[c.phase] ?? c.phase}
+                  </span>
+                )}
                 <span className="ml-auto shrink-0 font-mono" style={{ color: pctColor(c.change_pct) }}>
                   {fmtPct(c.change_pct)}
                 </span>
