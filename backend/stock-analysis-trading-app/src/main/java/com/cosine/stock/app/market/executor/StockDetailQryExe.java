@@ -1,6 +1,9 @@
 package com.cosine.stock.app.market.executor;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.app.heatmap.HeatmapQryExe;
+import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
@@ -42,17 +45,26 @@ public class StockDetailQryExe {
     private final ParquetInstrumentsRepository instruments;
     private final ExtDataStore extDataStore;
     private final HeatmapQryExe heatmap;
+    private final FuyaoClient fuyao;
+    private final FuyaoKeyResolver fuyaoKeys;
+    private final java.time.Clock clock;
 
     public StockDetailQryExe(ParquetEnrichedRepository enrichedRepository,
                              ParquetKlineRepository klineRepository,
                              ParquetInstrumentsRepository instruments,
                              ExtDataStore extDataStore,
-                             HeatmapQryExe heatmap) {
+                             HeatmapQryExe heatmap,
+                             FuyaoClient fuyao,
+                             FuyaoKeyResolver fuyaoKeys,
+                             java.time.Clock clock) {
         this.enrichedRepository = enrichedRepository;
         this.klineRepository = klineRepository;
         this.instruments = instruments;
         this.extDataStore = extDataStore;
         this.heatmap = heatmap;
+        this.fuyao = fuyao;
+        this.fuyaoKeys = fuyaoKeys;
+        this.clock = clock;
     }
 
     /** 未接通区块的诚实占位（available=false + 原因注记；绝不补零）。 */
@@ -126,16 +138,170 @@ public class StockDetailQryExe {
         return body;
     }
 
-    /** 四个未接通区块（无真实数据源；available=false + 注记，绝不补零造数）。 */
-    private static void putUnavailableBlocks(Map<String, Object> body) {
-        body.put("finance", new Unavailable(false,
-                "财务数据源未接通（fuyao 财务指标端点候选票，接通后自动点亮）"));
+    /** 未接通区块（无真实数据源；available=false + 注记，绝不补零造数）。
+     *  财务区块已接 fuyao（endpoints-financials.md §4/§1），由 finance() 动态填充。 */
+    private void putUnavailableBlocks(Map<String, Object> body) {
         body.put("fund_flow", new Unavailable(false,
                 "个股资金流向暂无真实数据源——不臆造"));
         body.put("institution", new Unavailable(false,
                 "机构持仓暂无真实数据源——不臆造"));
         body.put("news", new Unavailable(false,
                 "个股公告/资讯面未接通（东财公告端点候选票）"));
+        body.put("finance", finance(body.get("symbol").toString()));
+    }
+
+    // ── 财务区块（fuyao endpoints-financials.md §4 指标 + §1 利润表摘要） ──
+
+    /** 五维能力中文标签（abilities[] 固定序，契约避错要点：按数组遍历）。 */
+    private static final Map<String, String> ABILITY_LABELS = Map.of(
+            "growth", "成长能力",
+            "profitability", "盈利能力",
+            "solvency", "偿债能力",
+            "operation", "运营能力",
+            "cash-flow", "现金流");
+
+    /** 常用指标 id 中文标签（实探 2026-2 全集；未收录 id 回退原文）。 */
+    private static final Map<String, String> INDICATOR_LABELS = Map.ofEntries(
+            Map.entry("calculate_operating_income_yoy_growth_ratio", "营收同比"),
+            Map.entry("calculate_operating_profit_yoy_growth_ratio", "营业利润同比"),
+            Map.entry("total_assets_growth_ratio", "总资产同比"),
+            Map.entry("fixed_asset_invest_expansion_ratio", "固定资产投资扩张"),
+            Map.entry("calculate_parent_holder_net_profit_yoy_growth_ratio", "归母净利同比"),
+            Map.entry("total_assets_net_ratio", "总资产净利率"),
+            Map.entry("index_deduct_weighted_avg_roe", "扣非加权ROE"),
+            Map.entry("sale_gross_margin", "销售毛利率"),
+            Map.entry("sale_net_interest_ratio", "销售净利率"),
+            Map.entry("index_weighted_avg_roe", "加权ROE"),
+            Map.entry("current_ratio", "流动比率"),
+            Map.entry("cash_ratio", "现金比率"),
+            Map.entry("quick_ratio", "速动比率"),
+            Map.entry("earned_interest_multiple", "利息保障倍数"),
+            Map.entry("assets_debt_ratio", "资产负债率"),
+            Map.entry("total_assets_turnover_ratio", "总资产周转率"),
+            Map.entry("inventory_turnover_ratio", "存货周转率"),
+            Map.entry("long_term_debt_equity_ratio", "长期负债权益比"),
+            Map.entry("current_assets_turnover_ratio", "流动资产周转率"),
+            Map.entry("receive_account_turnover_ratio", "应收账款周转率"),
+            Map.entry("net_profit_cash_content", "净利润现金含量"),
+            Map.entry("cash_operating_index", "经营现金指数"),
+            Map.entry("operating_cash_flow_net_divide_income", "经营净现金流/营收"),
+            Map.entry("cash_meet_invest_ratio", "现金满足投资比"));
+
+    /**
+     * 财务区块：fuyao 财务指标（五维）+ 利润表摘要（最新一期营收/归母/EPS）。
+     * 报告期从当季往前最多回溯 8 季（N=当前季→1→4→3 循环），全空 = available=false
+     * 如实；无 key（匿名公共面走系统通道）/上游失败 → degraded 注记。
+     */
+    private Map<String, Object> finance(String thscode) {
+        Optional<String> key = fuyaoKeys.resolveForCurrentUser().optional();
+        if (key.isEmpty()) {
+            return unavailableFinance("未配置 fuyao 密钥（用户/系统通道均无）——财务区块降级");
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode abilities = null;
+            String report = null;
+            for (String candidate : recentDisclosedReports(8)) {
+                Optional<com.fasterxml.jackson.databind.JsonNode> data =
+                        fuyao.financialIndicators(key.get(), thscode, candidate);
+                if (data.isPresent() && data.get().path("abilities").isArray()
+                        && data.get().path("abilities").size() > 0) {
+                    abilities = data.get().path("abilities");
+                    report = candidate;
+                    break;
+                }
+            }
+            if (abilities == null) {
+                return unavailableFinance("上游无可用报告期财务指标（近 8 季均未披露）");
+            }
+            List<Map<String, Object>> groups = new ArrayList<>();
+            for (JsonNode ab : abilities) {
+                String ability = ab.path("ability").asText("");
+                List<Map<String, Object>> items = new ArrayList<>();
+                for (JsonNode ind : ab.path("indicators")) {
+                    String id = ind.path("index_id").asText("");
+                    String value = ind.path("value").isMissingNode() || ind.path("value").isNull()
+                            ? null : ind.path("value").asText();
+                    if (value != null) {
+                        items.add(Map.of(
+                                "label", INDICATOR_LABELS.getOrDefault(id, id),
+                                "value", value));
+                    }
+                }
+                if (!items.isEmpty()) {
+                    groups.add(Map.of(
+                            "key", ability,
+                            "label", ABILITY_LABELS.getOrDefault(ability, ability),
+                            "items", items));
+                }
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("available", true);
+            out.put("report", report);
+            out.put("groups", groups);
+            // 利润表摘要（最新一期；失败容错——指标为主体）
+            try {
+                Optional<com.fasterxml.jackson.databind.JsonNode> inc =
+                        fuyao.incomeStatements(key.get(), thscode, "annual", 1);
+                JsonNode item = inc.map(n -> n.path("item")).orElse(null);
+                if (item != null && item.isArray() && item.size() > 0) {
+                    JsonNode first = item.get(0);
+                    Map<String, Object> income = new LinkedHashMap<>();
+                    income.put("operating_income", first.path("operating_income").isNumber()
+                            ? first.path("operating_income").asDouble() : null);
+                    income.put("parent_holder_net_profit", first.path("parent_holder_net_profit")
+                            .isNumber() ? first.path("parent_holder_net_profit").asDouble() : null);
+                    income.put("basic_eps", first.path("basic_eps").isNumber()
+                            ? first.path("basic_eps").asDouble() : null);
+                    income.put("period_end_ms", first.path("period_end_ms").asLong(0) == 0
+                            ? null : first.path("period_end_ms").asLong());
+                    out.put("income", income);
+                }
+            } catch (RuntimeException incError) {
+                out.put("income", null);   // 利润表摘要失败不影响指标主体
+            }
+            return out;
+        } catch (RuntimeException e) {
+            return unavailableFinance("上游财务调用失败——降级空态");
+        }
+    }
+
+    /**
+     * 已过披露窗口的报告期候选（YYYY-N 降序，最多 count 个）：报告期末 + 约 135 天
+     * 披露期（季报 4/30、中报 8/31、三季报 10/31、年报次年 4/30 的包络）已过才算
+     * 候选——未来期探测会命中上游 5003 可重试错误，白耗退避重试还遮蔽真实数据。
+     */
+    private static List<String> recentDisclosedReports(int count) {
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        List<String> out = new ArrayList<>();
+        int year = today.getYear();
+        int quarter = (today.getMonthValue() + 2) / 3;   // 当季（9月→3）
+        while (out.size() < count && year > 2000) {
+            java.time.LocalDate periodEnd = java.time.LocalDate.of(year, quarter * 3, 1)
+                    .plusMonths(1).minusDays(1);
+            // 披露截止（真实法规口径）：一季报 4/30、中报 8/31、三季报 10/31、年报次年 4/30
+            java.time.LocalDate deadline = switch (quarter) {
+                case 1 -> java.time.LocalDate.of(year, 4, 30);
+                case 2 -> java.time.LocalDate.of(year, 8, 31);
+                case 3 -> java.time.LocalDate.of(year, 10, 31);
+                default -> java.time.LocalDate.of(year + 1, 4, 30);
+            };
+            if (!today.isBefore(deadline)) {
+                out.add(year + "-" + quarter);
+            }
+            quarter--;
+            if (quarter == 0) {
+                quarter = 4;
+                year--;
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, Object> unavailableFinance(String note) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", false);
+        out.put("note", note);
+        return out;
     }
 
     /**

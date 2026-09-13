@@ -156,7 +156,50 @@ function DetailBody({ d }: { d: StockDetail }) {
           <Pending note={`资金流向：${d.fund_flow?.note ?? '暂未接通'}`} />
           <Pending note={`机构持仓：${d.institution?.note ?? '暂未接通'}`} />
           <Pending note={`最新资讯：${d.news?.note ?? '暂未接通'}`} />
-          <Pending note={`财务：${d.finance?.note ?? '暂未接通'}`} />
+          {d.finance?.available ? (
+            <div className="space-y-1.5">
+              <div className="text-[10px] text-slate-500">
+                报告期 {d.finance.report} · 定期披露口径
+              </div>
+              {(d.finance.groups ?? []).map(g => (
+                <div key={g.key}>
+                  <div className="mt-1 text-[10px] text-slate-400">{g.label}</div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+                    {g.items.slice(0, 5).map(i => (
+                      <div key={i.label} className="flex justify-between gap-1 text-[10px]">
+                        <span className="truncate text-slate-500">{i.label}</span>
+                        <span className="font-mono text-slate-300">{i.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {d.finance.income && (
+                <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 pt-1">
+                  <div className="flex justify-between gap-1 text-[10px]">
+                    <span className="text-slate-500">营业收入</span>
+                    <span className="font-mono text-slate-300">
+                      {fmtAmountYi(d.finance.income.operating_income)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-1 text-[10px]">
+                    <span className="text-slate-500">归母净利</span>
+                    <span className="font-mono text-slate-300">
+                      {fmtAmountYi(d.finance.income.parent_holder_net_profit)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-1 text-[10px]">
+                    <span className="text-slate-500">基本EPS</span>
+                    <span className="font-mono text-slate-300">
+                      {fmtPrice(d.finance.income.basic_eps)}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <Pending note={`财务：${d.finance?.note ?? '暂未接通'}`} />
+          )}
         </div>
       </SectionCard>
     </div>

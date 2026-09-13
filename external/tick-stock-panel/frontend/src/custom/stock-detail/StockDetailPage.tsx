@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Loader2, RefreshCw, Search, TriangleAlert } from 'lucide-react'
 import { StockPanel } from '@/components/StockPanel'
-import { stockDetailApi, type StockDetail } from './api'
+import { stockDetailApi, type StockDetail, type StockDetailFinanceGroup, type StockDetailIncome, type StockDetailUnavailable } from './api'
 
 // 个股详情扩展页（用户目标 2026-09-13，参考「行情小助手」/stock/detail 面；
 // 设计 .scratch/stock-detail-groups/design.md）—— src/custom/ 自动发现挂载
@@ -167,13 +167,59 @@ function DetailBody({ d }: { d: StockDetail }) {
         )}
       </Card>
 
+      {/* 财务（fuyao 定期披露，接通后真实渲染） */}
+      {d.finance && d.finance.available ? (
+        <Card title={`财务（报告期 ${(d.finance as { report?: string }).report ?? '—'}）`}>
+          <div className="space-y-2">
+            {(d.finance as { groups?: StockDetailFinanceGroup[] }).groups?.map(g => (
+              <div key={g.key}>
+                <div className="mb-0.5 text-[10px] text-muted">{g.label}</div>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 lg:grid-cols-3">
+                  {g.items.slice(0, 5).map(i => (
+                    <div key={i.label} className="flex justify-between gap-2 text-[11px]">
+                      <span className="truncate text-secondary">{i.label}</span>
+                      <span className="shrink-0 font-mono text-foreground">{i.value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {(d.finance as { income?: StockDetailIncome | null }).income && (
+              <div className="flex flex-wrap gap-x-4 gap-y-0.5 border-t border-border pt-1.5 text-[11px]">
+                <span className="text-secondary">
+                  营业收入{' '}
+                  <span className="font-mono text-foreground">
+                    {fmtAmountYi((d.finance as { income?: StockDetailIncome | null }).income?.operating_income)}
+                  </span>
+                </span>
+                <span className="text-secondary">
+                  归母净利{' '}
+                  <span className="font-mono text-foreground">
+                    {fmtAmountYi((d.finance as { income?: StockDetailIncome | null }).income?.parent_holder_net_profit)}
+                  </span>
+                </span>
+                <span className="text-secondary">
+                  基本EPS{' '}
+                  <span className="font-mono text-foreground">
+                    {fmtPrice((d.finance as { income?: StockDetailIncome | null }).income?.basic_eps, 2)}
+                  </span>
+                </span>
+              </div>
+            )}
+          </div>
+        </Card>
+      ) : (
+        <Card title="财务">
+          <PendingNote note={(d.finance as StockDetailUnavailable | undefined)?.note ?? '暂未接通'} />
+        </Card>
+      )}
+
       {/* 待接通区块（诚实注记；数据源接通后自动点亮） */}
       <Card title="更多数据">
         <div className="space-y-1.5">
           <PendingNote note={`资金流向：${d.fund_flow?.note ?? '暂未接通'}`} />
           <PendingNote note={`机构持仓：${d.institution?.note ?? '暂未接通'}`} />
           <PendingNote note={`最新资讯：${d.news?.note ?? '暂未接通'}`} />
-          <PendingNote note={`财务：${d.finance?.note ?? '暂未接通'}`} />
         </div>
       </Card>
     </div>

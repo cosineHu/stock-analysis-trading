@@ -42,7 +42,18 @@ export interface StockDetail {
   quote?: DetailQuote
   indicators?: DetailIndicators
   concepts?: DetailConcept[]
-  finance?: { available: boolean; note: string }
+  finance?: {
+    available: boolean
+    note?: string
+    report?: string
+    groups?: { key: string; label: string; items: { label: string; value: string }[] }[]
+    income?: {
+      operating_income: number | null
+      parent_holder_net_profit: number | null
+      basic_eps: number | null
+      period_end_ms: number | null
+    } | null
+  }
   fund_flow?: { available: boolean; note: string }
   institution?: { available: boolean; note: string }
   news?: { available: boolean; note: string }

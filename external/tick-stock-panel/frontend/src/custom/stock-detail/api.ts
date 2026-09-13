@@ -48,6 +48,19 @@ export interface StockDetailUnavailable {
   note: string
 }
 
+export interface StockDetailFinanceGroup {
+  key: string
+  label: string
+  items: { label: string; value: string }[]
+}
+
+export interface StockDetailIncome {
+  operating_income: number | null
+  parent_holder_net_profit: number | null
+  basic_eps: number | null
+  period_end_ms: number | null
+}
+
 export interface StockDetail {
   symbol: string
   name: string
@@ -57,7 +70,14 @@ export interface StockDetail {
   quote?: StockDetailQuote
   indicators?: StockDetailIndicators
   concepts?: StockDetailConcept[]
-  finance?: StockDetailUnavailable
+  finance?:
+    | (StockDetailUnavailable)
+    | {
+        available: true
+        report: string
+        groups: StockDetailFinanceGroup[]
+        income: StockDetailIncome | null
+      }
   fund_flow?: StockDetailUnavailable
   institution?: StockDetailUnavailable
   news?: StockDetailUnavailable

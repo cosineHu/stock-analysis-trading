@@ -353,6 +353,32 @@ public class FuyaoClient {
 
     // ------------------------------------------------------------------
 
+    /**
+     * A 股财务指标（endpoints-financials.md §4）：GET /api/a-share/financials/indicators，
+     * thscode+report（YYYY-[1-4]）必填。data={thscode, report, abilities[]}——abilities
+     * 为<b>数组</b>（growth/profitability/solvency/operation/cash-flow 固定序；契约避错
+     * 要点：禁止按对象键访问），每元素 {ability, indicators:[{index_id, value:string|null}]}。
+     * 该报告期未披露 → 上游空集，empty 语义交调用方。
+     */
+    public Optional<JsonNode> financialIndicators(String apiKey, String thscode, String report) {
+        return get(apiKey, uri -> uri.path("/api/a-share/financials/indicators")
+                .queryParam("thscode", thscode)
+                .queryParam("report", report));
+    }
+
+    /**
+     * 利润表多期（endpoints-financials.md §1）：GET /api/a-share/financials/
+     * income-statements，period=annual/quarterly，limit 1-20（最近 N 期模式）。
+     * data={timestamp, item[]} 按 period_end_ms 降序（最新在前）；null 字段=
+     * 该期未披露不补零。
+     */
+    public Optional<JsonNode> incomeStatements(String apiKey, String thscode, String period, int limit) {
+        return get(apiKey, uri -> uri.path("/api/a-share/financials/income-statements")
+                .queryParam("thscode", thscode)
+                .queryParam("period", period)
+                .queryParam("limit", Math.max(1, Math.min(20, limit))));
+    }
+
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {
         WebClient.RequestHeadersSpec<?> spec = webClient.get()
                 .uri(uriBuilder -> {
