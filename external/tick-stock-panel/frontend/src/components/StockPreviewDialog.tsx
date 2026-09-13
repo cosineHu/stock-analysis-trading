@@ -488,6 +488,16 @@ export function StockPreviewDialog({ symbol, name, onClose, triggerInfo, navList
                   <RadioTower className="h-4 w-4" />
                 </button>
 
+                {/* 聚合详情（stock-detail-groups 票；用户体系 v2 起公共面）——
+                    本组件属上游 subtree 文件，此 hunk 需在 subtree pull 时手工保留 */}
+                <button
+                  onClick={() => window.open(`/stock-detail?symbol=${encodeURIComponent(symbol ?? '')}`, '_blank')}
+                  className="p-1.5 rounded-btn text-secondary hover:text-foreground hover:bg-elevated transition-colors"
+                  title="聚合详情（指标/概念热度/财务）"
+                >
+                  <Activity className="h-4 w-4" />
+                </button>
+
                 {/* 刷新 */}
                 <button
                   onClick={handleRefresh}

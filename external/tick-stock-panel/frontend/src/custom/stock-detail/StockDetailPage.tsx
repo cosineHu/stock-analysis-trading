@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Loader2, RefreshCw, Search, TriangleAlert } from 'lucide-react'
+import { StockPanel } from '@/components/StockPanel'
 import { stockDetailApi, type StockDetail } from './api'
 
 // 个股详情扩展页（用户目标 2026-09-13，参考「行情小助手」/stock/detail 面；
@@ -111,6 +112,11 @@ function DetailBody({ d }: { d: StockDetail }) {
             <Metric key={label} label={label} value={value} tone={tone} />
           ))}
         </div>
+      </section>
+
+      {/* K 线（对齐 /m/ 合并逻辑：详情+K线同页；StockPanel 供应商组件直接复用） */}
+      <section className="rounded-card border border-border bg-surface p-4 lg:col-span-2">
+        <StockPanel symbol={d.symbol} height={420} showIntraday />
       </section>
 
       {/* 技术指标 */}
