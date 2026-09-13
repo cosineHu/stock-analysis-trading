@@ -64,10 +64,13 @@ public class WatchlistExe {
 
     private final WatchlistRepository repository;
     private final UserContextResolver userContext;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
 
-    public WatchlistExe(WatchlistRepository repository, UserContextResolver userContext) {
+    public WatchlistExe(WatchlistRepository repository, UserContextResolver userContext,
+                        com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
         this.repository = repository;
         this.userContext = userContext;
+        this.instruments = instruments;
     }
 
     /** 批量添加结果（entries = 操作后的全量列表，added = 净新增数）。 */
@@ -304,22 +307,26 @@ public class WatchlistExe {
         return entries(repository.items(userId));
     }
 
-    private static List<Map<String, Object>> entries(List<ItemRow> items) {
+    private List<Map<String, Object>> entries(List<ItemRow> items) {
+        // 名称面（用户反馈 2026-09-13：web 自选页无名称）：instruments 真名接入，
+        // 缺位如实 null（不臆造）——rt_name 不可用时段桌面自选页有名称可显
+        Map<String, String> names = instruments.namesBySymbol(
+                items.stream().map(ItemRow::symbol).toList());
         List<Map<String, Object>> out = new ArrayList<>(items.size());
         for (ItemRow item : items) {
-            out.add(entryShape(item));
+            out.add(entryShape(item, names.get(item.symbol())));
         }
         return out;
     }
 
-    /** WatchlistEntry 契约形状（§2.4；name 恒 null——名称表未建，不臆造）。 */
-    public static Map<String, Object> entryShape(ItemRow item) {
+    /** WatchlistEntry 契约形状（§2.4；name=instruments 真名，缺位 null 不臆造）。 */
+    public static Map<String, Object> entryShape(ItemRow item, String name) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("symbol", item.symbol());
         entry.put("added_at", item.addedAt() == null
                 ? null : item.addedAt().truncatedTo(ChronoUnit.SECONDS).toString());
         entry.put("note", item.note());
-        entry.put("name", null);
+        entry.put("name", name == null || name.isBlank() ? null : name);
         entry.put("group_ids", item.groupIds().stream().map(String::valueOf).toList());
         return entry;
     }

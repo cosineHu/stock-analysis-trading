@@ -34,6 +34,9 @@ public class MinuteKlineQryExe {
     /** 单日 A 股分钟K上限（4 小时 × 60）。 */
     static final int MAX_MINUTES_PER_DAY = 240;
 
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(MinuteKlineQryExe.class);
+
     private final TickFlowClient tickFlow;
     private final ParquetMinuteKlineRepository repository;
     private final UserSecretProvider userSecrets;
@@ -92,6 +95,13 @@ public class MinuteKlineQryExe {
 
     /** 回源单标的当日分钟K → Parquet 落盘 → 读回（按 (symbol,ts_ms) 去重合并）。 */
     private List<MinuteKlineRow> fetchAndPersist(String thscode, LocalDate date) {
+        // 档位预检（用户反馈 2026-09-13）：none/free 档无 kline.minute.batch 能力，
+        // 诚实空面（source=none）而非 fail-closed 500——分钟K为付费档能力
+        if (!tickFlow.hasCapability(TickFlowClient.CAP_KLINE_MINUTE_BATCH)) {
+            log.info("minute kline unavailable: tier lacks {}（免费档诚实空面）",
+                    TickFlowClient.CAP_KLINE_MINUTE_BATCH);
+            return List.of();
+        }
         ZoneId cn = ZoneId.of("Asia/Shanghai");
         long startMs = date.atStartOfDay(cn).toInstant().toEpochMilli();
         long endMs = date.plusDays(1).atStartOfDay(cn).toInstant().toEpochMilli() - 1;

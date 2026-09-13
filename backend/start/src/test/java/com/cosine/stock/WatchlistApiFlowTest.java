@@ -209,7 +209,9 @@ class WatchlistApiFlowTest {
         assertThat(entry.get("symbol").asText()).isEqualTo(STREAK);
         assertThat(entry.get("note").asText()).isEqualTo("核心");
         assertThat(entry.get("added_at").isTextual()).isTrue();   // DB now() 回读，非 null
-        assertThat(entry.get("name").isNull()).isTrue();          // M2 C1：名称可 null
+        // 名称面（用户反馈 2026-09-13）：instruments 目录有真名则返回文本，无则 null
+        assertThat(entry.get("name") == null
+                || (entry.get("name").isTextual() && !entry.get("name").asText().isBlank())).isTrue();
         assertThat(entry.at("/group_ids").size()).isZero();       // 空数组 = 未分组
 
         // 不合法代码 fail-closed 400

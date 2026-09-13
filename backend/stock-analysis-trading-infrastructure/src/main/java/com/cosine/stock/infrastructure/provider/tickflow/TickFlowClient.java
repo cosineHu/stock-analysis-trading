@@ -45,6 +45,15 @@ public class TickFlowClient {
     }
 
     /**
+     * 档位能力预检（用户反馈 2026-09-13：none/free 档点自选股分钟K 500）——
+     * UI 触达面在调 batch 前先探档位是否登记该能力，缺失即诚实降级空面，
+     * 不进 require 的 fail-closed 抛错（同步管道面仍用 require 大声失败）。
+     */
+    public boolean hasCapability(String capability) {
+        return tierTable.tryResolve(tier, capability).isPresent();
+    }
+
+    /**
      * 批量拉日K（不复权原始 OHLCV）。
      * 返回原始响应的 data 节点：{symbol: {timestamp[], open[], high[], low[], close[], volume[], amount[]}}。
      *
