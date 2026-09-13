@@ -1781,6 +1781,8 @@ export interface WecomBotStatus {
 }
 
 export interface Preferences {
+  /** 当前登录用户名（settings() 注入；匿名 null） */
+  username?: string | null
   realtime_quotes_enabled: boolean
   watchlist_groups_in_nav: boolean
   minute_sync_enabled: boolean

@@ -73,6 +73,10 @@ public class SystemTspController {
         body.put("ai_configured", ModelFactory.isConfigured(aiKey, aiBaseUrl, aiModel));
         body.put("ai_model", aiModel);
         body.put("ai_user_agent", "");
+        var auth = org.springframework.security.core.context.SecurityContextHolder
+                .getContext().getAuthentication();
+        body.put("username", auth == null || !auth.isAuthenticated()
+                || "anonymousUser".equals(auth.getName()) ? null : auth.getName());
         return body;
     }
 
@@ -135,8 +139,10 @@ public class SystemTspController {
 
 
     /** GET /api/settings/capability-matrix：能力×源路由矩阵（parity 清扫）。
-     *  本仓数据源=tickflow(none 档)+fuyao：日K/复权因子由 fuyao 真实提供，
-     *  实时全推/分钟/五档/财务上游为 TickFlow/本地管道面 → usable=false 如实。 */
+     *  本仓数据源=tickflow(none 档)+fuyao：fuyao 真实提供 日K/复权因子/财务
+     *  （financial=个股详情财务区块已消费 fuyao financials，2026-09-14 点亮）；
+     *  实时全推/分钟/五档为 TickFlow/本地管道面 → usable=false 如实（fuyao
+     *  snapshot 是快照非推送，不虚报 realtime）。 */
     @GetMapping("/api/settings/capability-matrix")
     public Map<String, Object> capabilityMatrix() {
         boolean fuyaoReady = !env.getProperty("FUYAO_API_KEY", "").isBlank();
@@ -154,7 +160,7 @@ public class SystemTspController {
         caps.add(cap("adj_factor_provider", "复权因子", "前/后复权因子", "adj_factor",
                 "tickflow", false, fuyaoReady));
         caps.add(cap("financial_data_provider", "财务数据", "财报三表与指标", "financial",
-                "tickflow", false, false));
+                "tickflow", false, fuyaoReady));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("tickflow_tier", "none");
         body.put("capabilities", caps);
@@ -319,7 +325,12 @@ public class SystemTspController {
      */
     @GetMapping("/api/settings/preferences")
     public Map<String, Object> preferences() {
-        return preferenceDefaults();
+        Map<String, Object> body = preferenceDefaults();
+        var auth = org.springframework.security.core.context.SecurityContextHolder
+                .getContext().getAuthentication();
+        body.put("username", auth == null || !auth.isAuthenticated()
+                || "anonymousUser".equals(auth.getName()) ? null : auth.getName());
+        return body;
     }
 
     /** GET /api/settings/preferences/{name}：按名取单项（parity 清扫：PUT-only 路径的

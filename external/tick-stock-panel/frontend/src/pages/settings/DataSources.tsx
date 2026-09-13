@@ -772,10 +772,12 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             const installing = installMut.isPending && installMut.variables === item.name
             const uninstalling = uninstallMut.isPending && uninstallMut.variables === item.name
             const declared = new Set(item.datasets)
-            // TickFlow 展示注册表全量能力 (含档位锁定态); 其余源按声明过滤
+            // TickFlow 展示注册表全量能力 (含档位锁定态); 其余源按声明过滤。
+            // 命名空间映射: datasets 用短名 (daily/adj_factor/financial…), 矩阵 id
+            // 是 *_data_provider 长名 — 去后缀对齐 (修 Fuyao 卡「未声明能力」)
             const chipCaps = isTf
               ? matrixCaps
-              : matrixCaps.filter(c => declared.has(c.id))
+              : matrixCaps.filter(c => declared.has(c.id.replace('_data_provider', '')))
             return (
               <div
                 key={item.name}

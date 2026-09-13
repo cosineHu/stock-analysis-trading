@@ -7,6 +7,10 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { BarChart3, Database, Radio, SlidersHorizontal, Sparkles, Settings2, PanelLeftClose, PanelLeftOpen, Clock3 } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { LogOut } from 'lucide-react'
+import { api } from '@/lib/api'
+import { usePreferences } from '@/lib/useSharedQueries'
 import { SettingsAIPanel } from './settings/AI'
 import { SettingsMonitoringPanel } from './settings/Monitoring'
 import { SettingsExtPagesPanel } from './settings/ExtPages'
@@ -64,6 +68,7 @@ export function Settings() {
       <PageHeader
         title="设置"
         subtitle="管理账户、数据刷新策略和高级功能配置。"
+        right={<AccountLogoutCard />}
       />
 
       <div className="px-8 py-6">
@@ -128,5 +133,41 @@ export function Settings() {
         </div>
       </div>
     </>
+  )
+}
+
+/** 账户卡：当前登录用户 + 登出（设置页此前无登出入口——用户反馈 2026-09-14） */
+function AccountLogoutCard() {
+  const qc = useQueryClient()
+  const prefs = usePreferences()
+  const username = prefs.data?.username ?? null
+  const logout = useMutation({
+    mutationFn: () => api.authLogout(),
+    onSuccess: () => {
+      qc.clear()
+      window.location.href = '/login'
+    },
+    onError: () => {
+      // 后端登出失败（会话已过期等）也照常回登录页，前端态已清
+      qc.clear()
+      window.location.href = '/login'
+    },
+  })
+  return (
+    <div className="flex items-center gap-3 rounded-btn border border-border bg-surface px-3.5 py-2">
+      <div className="min-w-0">
+        <div className="text-[10px] text-muted">当前用户</div>
+        <div className="truncate text-sm font-medium text-foreground">{username ?? '—'}</div>
+      </div>
+      <button
+        onClick={() => { if (!logout.isPending) logout.mutate() }}
+        disabled={logout.isPending}
+        className="inline-flex items-center gap-1.5 rounded-btn border border-danger/30 bg-danger/10 px-3 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger/20 disabled:opacity-50"
+        title="退出当前登录会话"
+      >
+        <LogOut className="h-3.5 w-3.5" />
+        {logout.isPending ? '登出中…' : '登出'}
+      </button>
+    </div>
   )
 }
