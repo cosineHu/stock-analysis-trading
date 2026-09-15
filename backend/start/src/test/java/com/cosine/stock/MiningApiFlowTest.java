@@ -300,6 +300,65 @@ class MiningApiFlowTest {
                 HttpResponse.BodyHandlers.ofString());
     }
 
+    @Test
+    @Order(4)
+    @Timeout(300)
+    void availabilityPreflightRejectsIneligibleProfileBeforeRunCreation() throws Exception {
+        HttpClient client = Api.loginClient(port, "admin");
+        String base = base();
+
+        // 夹具 225 bars：balanced 需 786（3 外折）→ 请求级 400（TSP require_
+        // mining_availability 同语义），而非 200 创建注定失败的 run
+        HttpResponse<String> autoResp = client.send(post(base + "/api/backtest/mining/auto",
+                "{\"budget_profile\":\"balanced\"}"), HttpResponse.BodyHandlers.ofString());
+        assertThat(autoResp.statusCode()).as("auto 档位 bar 不足 400").isEqualTo(400);
+        JsonNode autoBody = JSON.readTree(autoResp.body());
+        assertThat(autoBody.get("errCode").asText()).isEqualTo("MINING-DATA");
+        assertThat(autoBody.get("errMessage").asText())
+                .as("上游 require_mining_availability 同款措辞")
+                .contains("balanced mining requires at least 786 enriched trading bars")
+                .contains("3 outer folds");
+
+        // 手动 /runs 同一 fail-closed（上游 start_run line211 同款前置校验）
+        HttpResponse<String> manualResp = client.send(post(base + "/api/backtest/mining/runs",
+                "{\"factor_names\":[\"momentum_20d\"],\"strategy_ids\":[\"ma_golden_cross\"],"
+                        + "\"budget_profile\":\"balanced\"}"),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(manualResp.statusCode()).as("手动 balanced 400").isEqualTo(400);
+        assertThat(JSON.readTree(manualResp.body()).get("errCode").asText())
+                .isEqualTo("MINING-DATA");
+
+        // 400 均为提交前拒绝（run 创建只在 200 路径）→ 列表无新增必败 run
+        JsonNode runs = JSON.readTree(client.send(get(base + "/api/backtest/mining/runs?limit=50"),
+                HttpResponse.BodyHandlers.ofString()).body());
+        runs.get("items").forEach(item -> assertThat(item.get("source").asText())
+                .as("无 auto 来源 run 落库").isNotEqualTo("auto"));
+    }
+
+    @Test
+    @Order(5)
+    @Timeout(300)
+    void autoScreeningPassesSelectedBudgetProfileIntoRun() throws Exception {
+        HttpClient client = Api.loginClient(port, "admin");
+        String base = base();
+
+        // exploratory 筛选达标 → 创建 run 的 request 必须透传所选档位
+        //（回归：auto 组装曾静默丢 budget_profile——run 恒按缺省 balanced 执行）
+        HttpResponse<String> resp = client.send(post(base + "/api/backtest/mining/auto",
+                "{\"budget_profile\":\"exploratory\"}"), HttpResponse.BodyHandlers.ofString());
+        assertThat(resp.statusCode()).as("exploratory 筛选+创建 200").isEqualTo(200);
+        JsonNode body = JSON.readTree(resp.body());
+        assertThat(body.get("started").asBoolean())
+                .as("夹具应筛出达标因子（否则 profile 透传回归未触达）").isTrue();
+        assertThat(body.get("run").get("request").get("budget_profile").asText())
+                .as("auto 透传所选档位进 run").isEqualTo("exploratory");
+
+        // 收尾：取消真跑 run，不占全局槽
+        String runId = body.get("run").get("run_id").asText();
+        client.send(post(base + "/api/backtest/mining/runs/" + runId + "/cancel", "{}"),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
     // ─────────────────────────────────────────────── HTTP 小工具
 
     private String base() {

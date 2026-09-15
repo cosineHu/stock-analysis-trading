@@ -128,6 +128,29 @@ public class MiningAvailabilityExe {
     // ─────────────────────────────────────────────── 折需求纯逻辑（可测面）
 
     /**
+     * 提交前 fail-closed 预检（TSP {@code require_mining_availability} 同款）：
+     * 档位折需求不足 → 400 {@link MiningErrors#DATA_UNAVAILABLE} + 上游同款
+     * 英文措辞（请求级拒绝，不创建注定失败的 run）。
+     */
+    public void requireEligible(String assetType, String budgetProfile,
+                                LocalDate start, LocalDate end) {
+        Map<String, Object> availability = availability(assetType, budgetProfile, start, end);
+        if (Boolean.TRUE.equals(availability.get("eligible"))) {
+            return;
+        }
+        String effectiveRange = availability.get("effective_start") == null
+                ? "contains no enriched data"
+                : availability.get("effective_start") + " to " + availability.get("effective_end");
+        int requiredOuterFolds = (Integer) availability.get("required_outer_folds");
+        String foldLabel = requiredOuterFolds == 1 ? "outer fold" : "outer folds";
+        throw new BizException(MiningErrors.DATA_UNAVAILABLE,
+                budgetProfile + " mining requires at least " + availability.get("required_bars")
+                        + " enriched trading bars for " + requiredOuterFolds + " " + foldLabel
+                        + "; effective range " + effectiveRange + " has "
+                        + availability.get("trading_bars"));
+    }
+
+    /**
      * 单档折配置（TSP NestedValidationConfig 的 outer 面子集 + 档位需求折数）。
      */
     record ValidationSpec(int outerTrainBars, int outerTestBars, int outerStepBars,

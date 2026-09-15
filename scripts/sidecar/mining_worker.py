@@ -61,11 +61,43 @@ def _bootstrap_vendored() -> None:
         sys.path.insert(0, text)
 
 
+def _patch_enriched_scan_compat() -> None:
+    """混合分区扫描兼容（app.parquet 目标 schema 放宽，vendored 零修改）。
+
+    上游 python 历史分区 consecutive_limit_ups/downs 带 UINT_32 注解，本仓
+    Java Avro 写入为 plain INT32——vendored ENRICHED_STORAGE_SCHEMA 固定
+    UInt32 目标，Int32→UInt32 严格 cast 拒绝 → 面板加载失败被吞成 "mining
+    date range contains no enriched data"。两列目标放宽 Int64 + integer_cast
+    =upcast：Int32/UInt32 均无损加宽；浮点/日期列精确匹配不受影响。必须先于
+    engine 等 app 模块的 `from app.parquet import ...` 绑定执行。
+    """
+    import polars as pl
+
+    from app import parquet as app_parquet
+
+    app_parquet.ENRICHED_STORAGE_SCHEMA["consecutive_limit_ups"] = pl.Int64
+    app_parquet.ENRICHED_STORAGE_SCHEMA["consecutive_limit_downs"] = pl.Int64
+    original_scan = app_parquet.scan_enriched_parquet
+
+    def scan_enriched_int64_compat(source: Any, **kwargs: Any) -> Any:
+        kwargs["cast_options"] = pl.ScanCastOptions(integer_cast="upcast")
+        return original_scan(source, **kwargs)
+
+    app_parquet.scan_enriched_parquet = scan_enriched_int64_compat
+    _stderr_log("enriched scan compat: limit-streak columns widened to Int64 "
+                "(mixed UINT_32/INT32 partitions)")
+
+
 _bootstrap_vendored()
 
 
 def _stderr_log(message: str) -> None:
     print(f"[mining_worker] {message}", file=sys.stderr, flush=True)
+
+
+# vendored app.parquet 目标 schema 放宽——先于 main 内任何 engine/runtime
+# 的 `from app.parquet import ...` 绑定（导入即生效，stderr 日志函数已就绪）
+_patch_enriched_scan_compat()
 
 
 def emit(event: dict[str, Any]) -> None:

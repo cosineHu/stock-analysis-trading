@@ -2769,6 +2769,8 @@ export const api = {
     request<MiningAutoStartResponse>('/api/backtest/mining/auto', {
       method: 'POST',
       body: JSON.stringify(payload),
+      // L1 全量筛选同步跑数十秒到几分钟, 30s 默认超时必然误杀
+      timeoutMs: COMPUTE_REQUEST_TIMEOUT_MS,
     }),
 
   miningStart: (payload: MiningRequestV1) =>

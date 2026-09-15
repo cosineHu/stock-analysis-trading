@@ -602,6 +602,9 @@ public class MiningTspController {
                 ? "stock" : String.valueOf(body.get("asset_type"));
         LocalDate start = parseDate(body.get("start") == null ? null
                 : String.valueOf(body.get("start")), "start");
+        // 上游 start_auto_run 同序：筛选前 require_mining_availability——bar 不足
+        // 快速 400，不白付全量 L1 筛选成本、不落必败 run
+        availabilityExe.requireEligible(assetType, profile, start, effectiveEnd);
         Map<String, Object> screening = autoScreen.screen(assetType, start, effectiveEnd, profile);
         @SuppressWarnings("unchecked")
         List<String> pool = (List<String>) screening.get("pool");
@@ -616,6 +619,9 @@ public class MiningTspController {
         request.put("factor_names", pool);
         request.put("strategy_ids", List.of());
         request.put("asset_type", assetType);
+        // 所选档位必须透传进 run（上游 worker_request.budget_profile 同款；
+        // 缺失会落 validated 缺省 balanced——筛选用 exploratory、run 跑 balanced 的暗分叉）
+        request.put("budget_profile", profile);
         copyIfPresent(body, request, "start");
         copyIfPresent(body, request, "end");
         copyIfPresent(body, request, "commission_pct");

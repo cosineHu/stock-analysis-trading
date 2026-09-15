@@ -70,11 +70,13 @@ public class MiningRunExe {
     private final FactorRegistry factors;
     private final StrategyRegistry strategies;
     private final MiningCustomFactorExporter customFactors;
+    private final MiningAvailabilityExe availability;
 
     public MiningRunExe(MiningRunRegistry registry, MiningSidecarLauncher launcher,
                         MiningQuotaService quota, MiningDataPlane dataPlane,
                         FactorRegistry factors, StrategyRegistry strategies,
-                        MiningCustomFactorExporter customFactors) {
+                        MiningCustomFactorExporter customFactors,
+                        MiningAvailabilityExe availability) {
         this.registry = registry;
         this.launcher = launcher;
         this.quota = quota;
@@ -82,6 +84,7 @@ public class MiningRunExe {
         this.factors = factors;
         this.strategies = strategies;
         this.customFactors = customFactors;
+        this.availability = availability;
     }
 
     /**
@@ -218,6 +221,10 @@ public class MiningRunExe {
         if (start != null && end != null && start.isAfter(end)) {
             throw new BizException(MiningErrors.PARAM_INVALID, "start 必须不晚于 end");
         }
+        // 数据面预检（TSP require_mining_availability 前置同款）：bar 不足请求级
+        // 400 拒绝，不创建注定失败的 run（手动/auto/定时三路 submit 同归口）
+        availability.requireEligible(String.valueOf(clean.get("asset_type")),
+                String.valueOf(clean.get("budget_profile")), start, end);
         // 数值键（TSP 范围，缺省填充后校验；worker 侧同源兜底）
         double commission = optDouble(clean, "commission_pct", DEFAULT_COMMISSION_PCT);
         checkRange("commission_pct", commission, 0.0, 0.05);

@@ -96,7 +96,8 @@ class MiningSidecarOrchestrationTest {
             "PROCESSOR_IDENTIFIER", "PROCESSOR_ARCHITECTURE",
             "NUMBER_OF_PROCESSORS", "OS", "LC_CTYPE");
 
-    static final String LATEST_DATE = "2026-09-01";
+    /** 225 个 2025-01-06 起的 weekdays 的最后一天（seedEnrichedMinimal 分区尾）。 */
+    static final String LATEST_DATE = "2025-11-14";
 
     static final long USER_SUCCEED = 9101;
     static final long USER_CANCEL = 9102;
@@ -420,6 +421,9 @@ class MiningSidecarOrchestrationTest {
         request.put("factor_names", List.of("momentum_20d"));
         request.put("strategy_ids", List.of("ma_golden_cross"));
         request.put("symbols", List.of("600001.SH"));
+        // balanced 需 786 bar、夹具 225 → 提交预检（require_mining_availability
+        // 同款）会 400 拒绝，桩测一律走 exploratory
+        request.put("budget_profile", "exploratory");
         request.put("behavior", behavior);
         return request;
     }
@@ -465,14 +469,21 @@ class MiningSidecarOrchestrationTest {
         }
     }
 
-    /** 一分区两行（分区枚举取 latest_enriched_date 用；桩 run 不消费数据内容）。 */
+    /** 225 分区（exploratory 单折 219 bar 提交预检过关；桩 run 不消费数据内容）。 */
     static void seedEnrichedMinimal() {
         ParquetEnrichedRepository repository =
                 new ParquetEnrichedRepository(dataDir.toAbsolutePath().toString());
-        List<LocalDate> days = List.of(LocalDate.of(2026, 8, 31), LocalDate.of(2026, 9, 1));
+        List<LocalDate> days = new ArrayList<>();
+        LocalDate day = LocalDate.of(2025, 1, 6);
+        while (days.size() < 225) {
+            if (day.getDayOfWeek().getValue() <= 5) {
+                days.add(day);
+            }
+            day = day.plusDays(1);
+        }
         List<EnrichedRow> rows = new ArrayList<>();
-        for (LocalDate day : days) {
-            KlineRow raw = new KlineRow("600001.SH", day,
+        for (LocalDate d : days) {
+            KlineRow raw = new KlineRow("600001.SH", d,
                     9.9, 10.1, 9.8, 10.0, 1_000_000.0, 5e8);
             rows.add(EnrichedRow.builder(raw, raw)
                     .streaks(new LimitStreak(0, 0))
