@@ -6,7 +6,10 @@
 #   backend 619 文件变更）：下方全部 repo: tick-stock-panel 条目的 baseline 保持
 #   升级前锚——stale 信号有意保留，回移植复查归后续逐条工单（重点面：mining
 #   runtime v3/策略去内置化/数据源与 minute 流式化/矩阵缓存）。financial-api 条目
-#   已前滚至 0a629aba2（消费面三端点契约零变更）。
+#   已前滚至 0a629aba2（消费面三端点契约零变更）。GitHub 仓库停维护后，
+#   financial-api 契约权威源迁移至在线文档站 https://fuyao.aicubes.cn/docs/
+#   （llms-full.txt 全量聚合快照落库 financial-api-llms-full-2026-11-09.txt，
+#   在线版消费面核对零漂移——2026-11-09）。
 
 traces:
   - java_class: com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient

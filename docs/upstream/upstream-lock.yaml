@@ -34,7 +34,8 @@ frameworks:                      # 构建期依赖
     cadence: 跟随使用者分支
   financial-api:                 # Tier C 文档契约快照（docs 唯一源）
     repo: https://github.com/HiThink-Tech/Financial-API
+    docs_url: https://fuyao.aicubes.cn/docs/   # ⚠ 2026-11-09 起权威源（GitHub 仓库停止维护 404；Docusaurus 站 + /llms.txt + /llms-full.txt 全站机器可读聚合）
     version: docs@2026-09-15.1
-    pinned_commit: 0a629aba2  # docs/api 契约快照基线（FuyaoClient port-trace 指向此）
-    note: Java 按契约手写 REST 客户端; 官方 MCP 直挂; 10 个契约文件为唯一源; 2026-11-09 前滚——快照 2026.09.15.1（消费面三端点 profile/nav/snapshot 零变更；新增 fund profile-detail/quota-list/quota-summary 等纯文档能力仅记录）。⚠ 上游 GitHub 远端已 404（2026-11-09 fetch 实证），本地克隆 D:/MyCode/PycharmProjects/Financial-API 止于此——后续快照无法获取，如上游恢复再续
+    pinned_commit: 0a629aba2  # docs/api 契约快照基线（FuyaoClient port-trace 指向此；GitHub 侧最后锚）
+    note: Java 按契约手写 REST 客户端; 官方 MCP 直挂; 10 个契约文件为唯一源; 2026-11-09 前滚——快照 2026.09.15.1（消费面三端点 profile/nav/snapshot 零变更）。GitHub 远端 404 后权威源迁移至在线文档站 fuyao.aicubes.cn/docs（用户指认），全量聚合快照落库 docs/upstream/financial-api-llms-full-2026-11-09.txt（554KB，抓取日 2026-11-09）；在线版消费面逐项核对零漂移：prices snapshot/historical 字段（thscode/ticker/last_price/price_change_ratio_pct/date_ms…）、financials-indicators（thscode+report 必填、abilities[] 按 ability=index_id 组装）、special-data 涨停四族（seal_money/continue_day_cnt 在案）、auction stage 枚举 final、基金四端点 profile-detail/market-snapshot/performance-nav/portfolio-holdings 路径不变。后续契约演进从 docs_url 续取
     cadence: 每 checkpoint

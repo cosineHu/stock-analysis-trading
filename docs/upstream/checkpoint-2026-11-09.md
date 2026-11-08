@@ -8,7 +8,7 @@
 | 上游 | 基线→新头 | 决议 |
 |---|---|---|
 | tick-stock-panel | cf137e01d→b8303417f | **subtree pull 执行**（1299 commits；我方 41 处 subtree 直改中 24 个 custom/ 插槽 0 碰撞、9 文件交集 4 真冲突全部合流）；vendor pnpm install + tsc + vite build 全绿 |
-| financial-api | 402574a6→0a629aba2（docs@2026-09-15.1） | **pin 前滚**：消费面三端点 profile/nav/snapshot 契约零变更；新增 fund profile-detail/quota-list/quota-summary 等纯文档能力仅记录。⚠ 上游 GitHub 远端已 404（fetch 实证），本地克隆止于此——后续快照无法获取 |
+| financial-api | 402574a6→0a629aba2（docs@2026-09-15.1） | **pin 前滚 + 权威源迁移**：GitHub 仓库停止维护（404），用户指认权威文档源迁移至在线站 https://fuyao.aicubes.cn/docs/（Docusaurus + /llms.txt + /llms-full.txt 机器可读全量聚合）；全量快照落库 docs/upstream/financial-api-llms-full-2026-11-09.txt（554KB）；在线版消费面逐项核对**零漂移**（prices 快照/历史K字段、financials-indicators abilities 面、涨停四族 seal_money/continue_day_cnt、auction stage 枚举、基金四端点路径） |
 | vibe-trading / daily_stock_analysis / cola / agentscope-java | 无漂移 | 保持（VT 未挂载、DSA 已退役、cola 跟使用者分支、agentscope 2.0.3 月度节奏未到） |
 
 ## TSP 升级要点（1299 commits 主要面）
