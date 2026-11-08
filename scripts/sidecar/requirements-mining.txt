@@ -17,3 +17,13 @@ psutil>=5.9
 # 在 import 期引用——工件声明与 issue 六包清单的偏差，见票01 汇报）。
 pydantic>=2.7
 pydantic-settings>=2.4
+
+# b8303417f 起 mining 延迟导入链触及 app.services.ext_data（factor.py →
+# ext_factors → ext_data），其模块导入期构造 anyio.CapacityLimiter——上游
+# FastAPI 主进程由 httpx 传递带入 anyio，纯 worker 依赖面须显式声明
+#（sniffio 随 anyio 传递安装；缺失时 worker 启动即 ImportError，
+# 2026-11-09 CI #42501170619 实证）。
+anyio>=4
+# zoneinfo 的 Asia/Shanghai 时区数据——Windows 无系统 zoneinfo（Linux CI 有
+# /usr/share/zoneinfo，pip tzdata 在 Linux 为 fallback 无害）；跨平台显式声明。
+tzdata
