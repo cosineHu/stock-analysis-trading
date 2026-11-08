@@ -376,6 +376,25 @@ class MiningApiFlowTest {
                 HttpResponse.BodyHandlers.ofString());
     }
 
+    @Test
+    @Order(6)
+    void startupSeederPopulatedCustomStrategiesFromVendoredSeeds() throws Exception {
+        // 启动补种（MiningStrategySeeder @EventListener(ApplicationReadyEvent)）：
+        // 本上下文 dataDir 的 custom/ 必须补入 vendored seeds 全集 + 幂等标记。
+        // fixture 手工补种只写 ma_golden_cross 一个文件——全集在场只能来自启动面
+        //（同时闭合「Java 提交面放行 builtin id、worker 端 unknown strategy」缺口）。
+        Path custom = dataDir.resolve("strategies").resolve("custom");
+        Path marker = custom.resolve(".seeded_v1");
+        assertThat(marker).as("幂等标记（ApplicationReadyEvent 已跑）").isRegularFile();
+        assertThat(Files.readString(marker, StandardCharsets.UTF_8))
+                .as("标记内容与上游同款格式").startsWith("seeded: ");
+        List<String> vendored = com.cosine.stock.testsupport.MiningStrategySeed.vendoredSeedNames();
+        assertThat(vendored).as("vendored 种子面非空").isNotEmpty();
+        for (String name : vendored) {
+            assertThat(custom.resolve(name)).as("启动补种 " + name).isRegularFile();
+        }
+    }
+
     // ─────────────────────────────────────────────── HTTP 小工具
 
     private String base() {

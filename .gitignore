@@ -41,3 +41,8 @@ build/
 
 ### Runtime logs ###
 *.log
+
+### Runtime data（app.data.dir 缺省 ./data：按 cwd 落盘，绝不入库）###
+/data/
+backend/data/
+backend/start/data/
