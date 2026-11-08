@@ -1,7 +1,10 @@
 """因子注册表 API — 因子库 (P1) + 公式校验/试算 (P2) + 自定义/复合因子 CRUD (P3)。"""
 from __future__ import annotations
 
-from datetime import date, timedelta
+import contextlib
+import json
+from collections.abc import Iterator
+from datetime import timedelta
 
 import polars as pl
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -9,15 +12,29 @@ from pydantic import BaseModel, Field
 
 from app.factors import store
 from app.factors.dsl import FACTOR_COLUMN, compile_formula
+from app.factors.py_expr import compile_python_expression
 from app.factors.registry import all_factors, unregister_factor
+from app.market_time import cn_today
 
 router = APIRouter(prefix="/api/factors", tags=["factors"])
 
 
 @router.get("")
-def list_factors(asset_type: str | None = Query(default=None, pattern="^(stock|etf)$")) -> dict:
-    """注册表因子列表; asset_type 过滤适用资产 (财务因子仅股票)。"""
+def list_factors(request: Request, asset_type: str | None = Query(default=None, pattern="^(stock|etf)$")) -> dict:
+    """注册表因子列表; asset_type 过滤适用资产 (财务因子仅股票)。
+
+    附带生命周期 status (draft/active/watch/retired, 仅盘上定义的自定义/复合
+    因子有): registry 的 stability 是 status 的二元投影 (active→stable, 其余
+    →experimental), 管理界面需要完整状态, 在此按 id 合并下发。
+    """
     specs = all_factors(asset_type=asset_type)
+    status_by_id: dict[str, str] = {}
+    # 数据目录不可用时退化为不带 status — 内置因子列表不因此不可用
+    with contextlib.suppress(HTTPException):
+        status_by_id = {
+            str(definition.get("id")): str(definition.get("status", "draft"))
+            for definition in store.load_all(_data_dir(request))
+        }
     return {
         "factors": [
             {
@@ -33,6 +50,7 @@ def list_factors(asset_type: str | None = Query(default=None, pattern="^(stock|e
                 "pit": spec.pit,
                 "asset_types": sorted(spec.asset_types),
                 "stability": spec.stability,
+                "status": status_by_id.get(spec.id),
                 "scale_free": spec.scale_free,
                 "dependencies": sorted(spec.dependencies),
             }
@@ -43,6 +61,7 @@ def list_factors(asset_type: str | None = Query(default=None, pattern="^(stock|e
 
 class FormulaValidateRequest(BaseModel):
     formula: str = Field(..., min_length=1, max_length=2000)
+    lang: str = Field(default="dsl", pattern="^(dsl|python)$")
 
 
 def _compiled_payload(compiled) -> dict:
@@ -58,7 +77,11 @@ def _compiled_payload(compiled) -> dict:
 
 @router.post("/validate")
 def validate_formula(req: FormulaValidateRequest) -> dict:
-    """公式校验: 语法/语义/窗口纪律/依赖推导, 编译期 fail-closed。"""
+    """公式校验: 语法/语义/窗口纪律/依赖推导, 编译期 fail-closed。
+
+    lang=dsl → 受限公式; lang=python → T2 表达式级 Python (P3)。"""
+    if req.lang == "python":
+        return _compiled_payload(compile_python_expression(req.formula))
     return _compiled_payload(compile_formula(req.formula))
 
 
@@ -70,7 +93,9 @@ class FormulaTrialRequest(FormulaValidateRequest):
 @router.post("/trial")
 def trial_formula(req: FormulaTrialRequest, request: Request) -> dict:
     """公式试算: 最近 N 个交易日截面 Rank IC 快照 (复用回测面板与虚拟因子物化路径)。"""
-    compiled = compile_formula(req.formula)
+    compiled = (
+        compile_python_expression(req.formula) if req.lang == "python" else compile_formula(req.formula)
+    )
     if not compiled.ok:
         raise HTTPException(status_code=400, detail={"errors": [error.to_dict() for error in compiled.errors]})
 
@@ -78,13 +103,13 @@ def trial_formula(req: FormulaTrialRequest, request: Request) -> dict:
 
     # 交易日 → 自然日换算 (A股年均 243 交易日 ≈ 1.48 自然日/交易日), 留 buffer
     calendar_days = int((compiled.warmup_bars + req.days) * 1.6) + 15
-    start = date.today() - timedelta(days=calendar_days)
+    start = cn_today() - timedelta(days=calendar_days)
     # 面板基础物理列 (load_panel 只返回 parquet 物理列, 因子列由补算路径生成)
     base_columns = ["symbol", "date", "open", "high", "low", "close", "volume", "amount", "turnover_rate"]
     if "consecutive_limit_ups" in compiled.dependencies:
         base_columns.append("consecutive_limit_ups")
     engine = _get_engine(request)
-    panel = engine.load_panel(None, start, date.today(), columns=base_columns, asset_type=req.asset_type)
+    panel = engine.load_panel(None, start, cn_today(), columns=base_columns, asset_type=req.asset_type)
     if panel.is_empty():
         raise HTTPException(status_code=400, detail="当前数据目录无可用历史数据, 无法试算")
 
@@ -136,7 +161,8 @@ def trial_formula(req: FormulaTrialRequest, request: Request) -> dict:
             pl.corr(pl.col(FACTOR_COLUMN).rank(method="average"), pl.col("_next_return").rank(method="average")).alias("ic"),
             pl.len().alias("n_symbols"),
         )
-        .filter(pl.col("ic").is_not_null())
+        # 截面值全相同时 pl.corr 返回 NaN (非 null), 与 FactorBacktestService 同口径剔除
+        .filter(pl.col("ic").is_not_null() & pl.col("ic").is_finite())
         .sort("date")
         .tail(req.days)
     )
@@ -240,7 +266,7 @@ def _trial_nonempty(request: Request, formula: str, asset_type: str = "stock") -
     calendar_days = int((compiled.warmup_bars + 40) * 1.6) + 15
     base_columns = ["symbol", "date", "open", "high", "low", "close", "volume", "amount", "turnover_rate"]
     engine = _get_engine(request)
-    panel = engine.load_panel(None, date.today() - timedelta(days=calendar_days), date.today(), columns=base_columns, asset_type=asset_type)
+    panel = engine.load_panel(None, cn_today() - timedelta(days=calendar_days), cn_today(), columns=base_columns, asset_type=asset_type)
     if panel.is_empty():
         raise HTTPException(status_code=400, detail="当前无历史数据, 无法完成保存前试算 (fail-closed)")
     physical = set(panel.columns)
@@ -354,6 +380,33 @@ def update_custom_factor(factor_id: str, req: CustomFactorUpdateRequest, request
     return {"ok": True, "id": factor_id, "version": target["version"], "status": target["status"]}
 
 
+def _iter_json_strings(node) -> Iterator[str]:
+    """递归产出 JSON 树中的所有字符串键与值 (用于精确等值匹配)。"""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield key
+            yield from _iter_json_strings(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _iter_json_strings(item)
+
+
+def _strategy_references_factor(text: str, factor_id: str) -> bool:
+    """策略 JSON 是否引用该因子 — 解析后对字符串键值精确等值匹配。
+
+    历史实现为子串包含 (`factor_id in text`), id 互为前缀时误报
+    (删 uf_a 被 uf_ab 的引用挡住), 把无害删除逼成危险的强删路径。
+    JSON 损坏时回退子串匹配 (fail-closed: 宁可误拒不可漏放)。
+    """
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return factor_id in text
+    return any(value == factor_id for value in _iter_json_strings(parsed))
+
+
 def _find_references(data_dir, factor_id: str) -> list[str]:
     """扫描策略与复合因子定义中的引用 (删除前 fail-closed 检查)。"""
     references: list[str] = []
@@ -362,10 +415,10 @@ def _find_references(data_dir, factor_id: str) -> list[str]:
         for file in strategies_dir.glob("*.json"):
             try:
                 text = file.read_text(encoding="utf-8")
-                if factor_id in text:
-                    references.append(f"strategies/{file.name}")
             except OSError:
                 continue
+            if _strategy_references_factor(text, factor_id):
+                references.append(f"strategies/{file.name}")
     for definition in store.load_all(data_dir):
         if str(definition.get("id")) == factor_id:
             continue
