@@ -88,6 +88,66 @@ def _patch_enriched_scan_compat() -> None:
                 "(mixed UINT_32/INT32 partitions)")
 
 
+def _patch_anyio_sync_import_compat() -> None:
+    """同步进程导入 vendored ext_data 兼容（anyio.CapacityLimiter 惰性桩）。
+
+    上游 app/services/ext_data.py 在模块导入期构造 anyio.CapacityLimiter(1)
+    （anyio 4.x async-only 对象，构造要求事件循环上下文）——FastAPI 主进程
+    在 asyncio 上下文导入无事；本 worker 纯同步进程，factor.py 延迟导入
+    ext_data 时抛 AsyncLibraryNotFoundError。该 limiter 仅 async 面
+    （to_thread.run_sync limiter=）消费，worker 永不触及——启动面包一层
+    惰性代理：事件循环内走原实现，同步上下文退化为线程锁桩（vendored
+    零修改协议不变）。
+    """
+    import threading
+
+    import anyio
+
+    real_limiter = anyio.CapacityLimiter
+
+    class _SyncCapacityLimiter:
+        """无事件循环上下文时的最小同步替身（anyio CapacityLimiter 同名面）。"""
+
+        def __init__(self, total_tokens: int) -> None:
+            self._lock = threading.Lock()
+            self.total_tokens = total_tokens
+            self.borrowed_tokens = 0
+
+        @property
+        def available_tokens(self) -> int:
+            return self.total_tokens - self.borrowed_tokens
+
+        def acquire_nowait(self) -> None:
+            self._lock.acquire()
+            self.borrowed_tokens += 1
+
+        def release(self) -> None:
+            self.borrowed_tokens = max(0, self.borrowed_tokens - 1)
+            self._lock.release()
+
+        def set_total_tokens(self, value: int) -> None:
+            self.total_tokens = value
+
+        async def acquire(self) -> None:   # pragma: no cover - async 面走原实现
+            raise RuntimeError("sync shim has no event loop")
+
+    class _LazyCapacityLimiter:
+        """按上下文分流：事件循环内原装，同步上下文惰性桩。"""
+
+        def __new__(cls, total_tokens: int):  # noqa: D102
+            try:
+                import sniffio
+
+                sniffio.current_async_library()
+                return real_limiter(total_tokens)
+            except Exception:
+                return _SyncCapacityLimiter(total_tokens)
+
+    anyio.CapacityLimiter = _LazyCapacityLimiter
+    _stderr_log("anyio compat: CapacityLimiter wrapped for sync import context "
+                "(vendored ext_data module-level limiter)")
+
+
 _bootstrap_vendored()
 
 
@@ -95,9 +155,10 @@ def _stderr_log(message: str) -> None:
     print(f"[mining_worker] {message}", file=sys.stderr, flush=True)
 
 
-# vendored app.parquet 目标 schema 放宽——先于 main 内任何 engine/runtime
-# 的 `from app.parquet import ...` 绑定（导入即生效，stderr 日志函数已就绪）
+# 启动面补丁——先于 main 内任何 engine/runtime/factor 的 from-import 绑定
+#（导入即生效；stderr 日志函数已就绪）
 _patch_enriched_scan_compat()
+_patch_anyio_sync_import_compat()
 
 
 def emit(event: dict[str, Any]) -> None:
@@ -206,9 +267,12 @@ class CancelFileWatch:
 
 
 def _strategy_dirs(data_dir: Path) -> list[Path]:
-    """worker.py:85-92 同款目录面：vendored builtin + DATA_DIR 三个自定义族。"""
+    """worker.py 同款目录面（b8303417f 起内置策略去内置化 → research 目录面）：
+    vendored strategy/research（挖掘运行时硬依赖 factor_rank_research 基准策略）
+    + DATA_DIR 三个自定义族。旧 builtin/ 仅剩兼容转发壳（import sys 被策略安全
+    扫描拒绝），不再扫描。"""
     return [
-        VENDORED_BACKEND / "app" / "strategy" / "builtin",
+        VENDORED_BACKEND / "app" / "strategy" / "research",
         *(data_dir / sub for sub in STRATEGY_CUSTOM_SUBDIRS),
     ]
 

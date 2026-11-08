@@ -68,7 +68,14 @@ class MiningApiFlowTest {
             System.getenv().getOrDefault("MINING_PYTHON", "python"));
 
     static final int TRADING_DAYS = 225;
-    static final List<String> SYMBOLS = List.of("600001.SH", "000002.SZ");
+    /**
+     * 8 标的：L1 初筛需要可检出的截面动量结构——2 标的正弦夹具在 b8303417f
+     * 新筛选链下 0 达标（样本不足/预测力弱），8 标的强斜率梯度让 momentum
+     * 族 IC/IR 显著（斜率随 si 递增 → 截面排序稳定）。
+     */
+    static final List<String> SYMBOLS = List.of(
+            "600001.SH", "000002.SZ", "600003.SH", "000004.SZ",
+            "600005.SH", "000006.SZ", "600007.SH", "000008.SZ");
 
     static final Path dataDir;
 
@@ -108,11 +115,21 @@ class MiningApiFlowTest {
         generation = UUID.randomUUID().toString().replace("-", "");
         seedEnriched();
         seedInstruments();
+        seedStrategy();
         writeMarker();
         for (String sub : List.of("user_data/strategies", "strategies/custom",
                 "strategies/ai", "strategies/composite")) {
             Files.createDirectories(dataDir.resolve(sub));
         }
+    }
+
+    /**
+     * 上游「策略去内置化」后 worker 策略面只扫 data_dir/strategies/{custom,ai,
+     * composite}（seeds/ 仅为老用户升级迁移面，worker 不读）——夹具按上游新契约
+     * 把请求引用的 ma_golden_cross 种子补入 strategies/custom。
+     */
+    static void seedStrategy() throws Exception {
+        com.cosine.stock.testsupport.MiningStrategySeed.seedGoldenCross(dataDir);
     }
 
     // ─────────────────────────────────────────────── AC: 全流程
@@ -454,7 +471,8 @@ class MiningApiFlowTest {
     static double closeAt(int dayIndex, int symbolIndex) {
         double wave = 1.0 + 0.18 * Math.sin(dayIndex / 5.0 + symbolIndex * 1.7)
                 + 0.08 * Math.sin(dayIndex / 2.1 + symbolIndex);
-        return (10.0 + symbolIndex * 3.0 + dayIndex * 0.01) * wave;
+        // 斜率随 symbolIndex 递增：截面动量排序跨日稳定（IC 显著）
+        return (10.0 + symbolIndex * 3.0 + dayIndex * (0.02 + symbolIndex * 0.06)) * wave;
     }
 
     static void seedEnriched() {

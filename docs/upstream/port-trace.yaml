@@ -1,6 +1,12 @@
 # 移植追溯（ADR-0002 Tier C）
 # 记录 Java 类 ↔ 上游源文件 + 基线 commit；scripts/upstream-sync 依此计算待回移植清单
 # 状态: planned(规划) / ported(已移植) / adapted(改造移植) / retired(退役)
+#
+# ⚠ 2026-11-09 TSP 大升级（cf137e01d→b8303417f，1299 commits v0.3.25→v0.3.34+，
+#   backend 619 文件变更）：下方全部 repo: tick-stock-panel 条目的 baseline 保持
+#   升级前锚——stale 信号有意保留，回移植复查归后续逐条工单（重点面：mining
+#   runtime v3/策略去内置化/数据源与 minute 流式化/矩阵缓存）。financial-api 条目
+#   已前滚至 0a629aba2（消费面三端点契约零变更）。
 
 traces:
   - java_class: com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient
@@ -8,7 +14,7 @@ traces:
       repo: financial-api
       path: docs/api/            # 契约快照目录（endpoints-* + README + capability-map 为唯一源）
       files: [README.md, endpoints-prices.md, capability-map.md]  # 通用协议/错误码 + 日K与快照端点 + 能力路由
-    baseline_commit: 402574a6221d5e255dba47166df8e5abb7149938   # docs@2026-09-11.1
+    baseline_commit: 0a629aba2   # docs@2026-09-15.1（2026-11-09 前滚：消费面契约零变更；上游远端 404 止于此）
     status: adapted
     milestone: M1                  # 11 号票（fuyao provider + 能力路由）
     notes: >
@@ -31,7 +37,7 @@ traces:
       repo: financial-api
       path: docs/api/            # 契约快照目录（endpoints-special-data.md + endpoints-auction.md）
       files: [endpoints-special-data.md, endpoints-auction.md]   # §1 涨停池/§2 连板天梯/§11 炸板池 + §1 竞价快照
-    baseline_commit: 402574a6221d5e255dba47166df8e5abb7149938   # docs@2026-09-11.1
+    baseline_commit: 0a629aba2   # docs@2026-09-15.1（2026-11-09 前滚：消费面契约零变更；上游远端 404 止于此）
     status: adapted
     milestone: M3                  # 票 M3-02（fuyao 涨停官方口径数据面 + limit-ladder [M3] 位）
     notes: >
@@ -59,7 +65,7 @@ traces:
       repo: financial-api
       path: docs/api/            # 契约快照目录（endpoints-special-data.md）
       files: [endpoints-special-data.md]   # §5 飙升榜 / §6 热股榜 / §8 热股排名趋势
-    baseline_commit: 402574a6221d5e255dba47166df8e5abb7149938   # docs@2026-09-11.1
+    baseline_commit: 0a629aba2   # docs@2026-09-15.1（2026-11-09 前滚：消费面契约零变更；上游远端 404 止于此）
     status: adapted
     milestone: M4                  # 票 M4-08（热度因子——fuyao 热榜数据面 + 排名因子族）
     notes: >
@@ -940,7 +946,7 @@ traces:
       repo: financial-api
       path: docs/api/            # 契约快照目录（endpoints-special-data.md）
       files: [endpoints-special-data.md]   # §3 anomaly-analysis-list / §4 anomaly-analysis-stock
-    baseline_commit: 402574a6221d5e255dba47166df8e5abb7149938   # docs@2026-09-11.1
+    baseline_commit: 0a629aba2   # docs@2026-09-15.1（2026-11-09 前滚：消费面契约零变更；上游远端 404 止于此）
     status: adapted
     milestone: M3                  # 票 M3-07（异动解释层数据面）
     notes: >
@@ -961,7 +967,7 @@ traces:
       repo: financial-api
       path: docs/api/endpoints-special-data.md   # §3/§4 item[] 归一形
       files: [endpoints-special-data.md]
-    baseline_commit: 402574a6221d5e255dba47166df8e5abb7149938
+    baseline_commit: 0a629aba2   # docs@2026-09-15.1（2026-11-09 前滚）
     status: ported
     milestone: M3                  # 票 M3-07（异动原因域模型：解读文本/标签/关键词）
     notes: >
@@ -976,7 +982,7 @@ traces:
       repo: financial-api
       path: docs/INTEGRATION-PLAN.md   # §10.10 异动解释层（TSP 无对应实现——上游无此面）
       files: [endpoints-special-data.md]
-    baseline_commit: 402574a6221d5e255dba47166df8e5abb7149938
+    baseline_commit: 0a629aba2   # docs@2026-09-15.1（2026-11-09 前滚）
     status: adapted
     milestone: M3                  # 票 M3-07（告警原因注入：AlertReasonEnricher 实现）
     notes: >
@@ -1594,7 +1600,7 @@ traces:
       repo: financial-api
       path: src/api/index/       # 指数目录/成分/快照端点实现目录（契约快照 docs/api/endpoints-index.md）
       files: [endpoints-index.md]   # §1 目录 / §2 成分 / §3 快照（docs@2026-08-27）
-    baseline_commit: 402574a6221d5e255dba47166df8e5abb7149938   # docs@2026-09-11.1
+    baseline_commit: 0a629aba2   # docs@2026-09-15.1（2026-11-09 前滚：消费面契约零变更；上游远端 404 止于此）
     status: adapted
     milestone: M8                  # 票 M8-03（板块热度热力图全链）
     notes: >

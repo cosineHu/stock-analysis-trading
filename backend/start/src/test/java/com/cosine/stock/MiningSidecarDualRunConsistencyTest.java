@@ -118,6 +118,7 @@ class MiningSidecarDualRunConsistencyTest {
         generation = UUID.randomUUID().toString().replace("-", "");
         seedEnriched();
         seedInstruments();
+        com.cosine.stock.testsupport.MiningStrategySeed.seedGoldenCross(dataDir);
         writeMarker();
         for (String sub : List.of("user_data/strategies", "strategies/custom",
                 "strategies/ai", "strategies/composite")) {

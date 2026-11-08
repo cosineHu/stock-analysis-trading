@@ -16,7 +16,7 @@ sidecars:                        # 运行时容器（本地构建/镜像）
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
     repo: https://github.com/shy3130/tick-stock-panel
-    pinned_commit: cf137e01d  # subtree squash 基线（2026-09-13 pull：分钟分区合并修复〔Java 未移植分钟面，惰性〕+维度详情股票标签位置 UI 修复 #306〔概念/行业维度页直接受益】+维度详情结构测试；traced 指标面零变更、custom/ 插槽 0 diff、vendor tsc 绿）
+    pinned_commit: b8303417f  # subtree squash 基线（2026-11-09 pull cf137e01d→b8303417f，1299 commits v0.3.25→v0.3.34+：统一图表引擎/分钟策略全链/插件管理面/策略去内置化〔builtin→seeds 迁移+worker 策略面 research/〕/设置页面板重构+新五 tab/数据面大量修复；我方 4 文件冲突合流〔StockPreviewDialog 懒加载壳重构→分组 Picker 重施加至新 StockPreviewDialogContent/Settings lazy+登出卡双保留/Watchlist 行合并缓存含持仓位/MenuSettings 扩展导航上游同款超集〕+24 插槽 0 碰撞；vendor tsc+vite 绿；worker 三集成修复＝策略种子按新契约补入/anyio CapacityLimiter 同步桩/目录面 research；MiningApiFlowTest 5/5+sidecar 7/2/1 回归绿）
     verify: [vendor 前端 tsc（CI PR 探测）]
     cadence: 每 checkpoint
   agentscope-java:
@@ -34,7 +34,7 @@ frameworks:                      # 构建期依赖
     cadence: 跟随使用者分支
   financial-api:                 # Tier C 文档契约快照（docs 唯一源）
     repo: https://github.com/HiThink-Tech/Financial-API
-    version: docs@2026-09-11.1
-    pinned_commit: 402574a6221d5e255dba47166df8e5abb7149938  # docs/api 契约快照基线（FuyaoClient port-trace 指向此）
-    note: Java 按契约手写 REST 客户端; 官方 MCP 直挂; 10 个契约文件为唯一源; 2026-09-12 前滚——快照 2026.09.11.1（消费面三端点 profile/nav/snapshot 零变更；新增 fund 回测×2+指标×2+QDII×2 与衍生品域 17 能力均未消费，仅记录；ETF 历史日线标注固定前复权口径——后续接入时注意）
+    version: docs@2026-09-15.1
+    pinned_commit: 0a629aba2  # docs/api 契约快照基线（FuyaoClient port-trace 指向此）
+    note: Java 按契约手写 REST 客户端; 官方 MCP 直挂; 10 个契约文件为唯一源; 2026-11-09 前滚——快照 2026.09.15.1（消费面三端点 profile/nav/snapshot 零变更；新增 fund profile-detail/quota-list/quota-summary 等纯文档能力仅记录）。⚠ 上游 GitHub 远端已 404（2026-11-09 fetch 实证），本地克隆 D:/MyCode/PycharmProjects/Financial-API 止于此——后续快照无法获取，如上游恢复再续
     cadence: 每 checkpoint
