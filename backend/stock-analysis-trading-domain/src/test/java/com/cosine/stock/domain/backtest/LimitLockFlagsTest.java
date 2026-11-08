@@ -166,25 +166,27 @@ class LimitLockFlagsTest {
     @Test
     void tinyAdjustmentRatioDriftDoesNotSwitchReference() {
         // 复权比微漂（|Δ| ≤ 1e-6）不触发参考价切换（TSP 阈值语义）：
-        //   D1: raw=10.0, close=5.0（比 0.5）；D2: raw=9.0（真实 -10%）,
-        //   close=4.5+4.5e-6（比 0.5+5e-7，微漂）
-        //   → 参考价仍取未复权昨收 10.0 → 跌停价 9.0 → 9.0 ≤ 9.005 触跌停
-        //   （若误切前复权昨收 5.0 → 跌停价 4.5 → 不触——两口径可区分）
+        //   D1: raw=10.0, close=5.0（比 0.5）；D2: raw=10.95（真实 +9.5%）,
+        //   close=10.95×0.5000005（比 0.5+5e-7，微漂）
+        //   → 参考价仍取未复权昨收 10.0 → 涨停价 11.0 → 10.95 不触
+        //   （若误切参考价 5.0/0.5 → 涨停价 5.5 → 10.95 触——两口径可区分）
         LimitLockFlags drift = LimitLockFlags.compute(
                 List.of("A.SZ", "A.SZ"),
                 List.of(D1, D2),
-                new double[] {5.0, 4.5 + 4.5e-6},
-                new double[] {10.0, 9.0},
+                new double[] {5.0, 10.95 * 0.5000005},
+                new double[] {10.0, 10.95},
                 List.of("甲", "甲"));
-        assertThat(drift.limitDown()[1]).isTrue();
-        // 对照：跳变口径（>1e-6）→ 参考价切前复权昨收 5.0 → 跌停价 4.5 → 9.0 不触
+        assertThat(drift.limitUp()[1]).isFalse();
+        // 对照：跳变口径（>1e-6）→ 参考价 = 前复权昨收 ÷ 当日复权比
+        //   = 5.0/0.51 = 9.8039 → 涨停价 10.78 → 10.95 ≥ 10.775 触涨停
+        //   （除权日真实 +9.5% 按交易所参考价正确判触——修复「真触板漏检」）
         LimitLockFlags jump = LimitLockFlags.compute(
                 List.of("A.SZ", "A.SZ"),
                 List.of(D1, D2),
-                new double[] {5.0, 4.5 + 4.5e-4},
-                new double[] {10.0, 9.0},
+                new double[] {5.0, 10.95 * 0.51},
+                new double[] {10.0, 10.95},
                 List.of("甲", "甲"));
-        assertThat(jump.limitDown()[1]).isFalse();
+        assertThat(jump.limitUp()[1]).isTrue();
     }
 
     @Test
@@ -208,13 +210,55 @@ class LimitLockFlagsTest {
         LimitLockFlags flags = LimitLockFlags.compute(
                 List.of("A.SZ", "A.SZ", "A.SZ"),
                 List.of(D1, D2, D2.plusDays(1)),
-                new double[] {10.0, Double.NaN, 9.0},
+                new double[] {10.0, Double.NaN, 11.0},
                 new double[] {10.0, 0.0, 11.0},
                 List.of("甲", "甲", "甲"));
         assertThat(flags.limitDown()[1]).isFalse();
-        // NaN 行不占位 → D3 参考 = D1（复权比 1.0→0.818 跳变 → 切前复权昨收 10.0，
-        // 与未复权同值）→ 涨停价 11.0 恰触
+        // NaN 行不占位 → D3 参考 = D1 未复权昨收 10.0（复权比恒 1 无跳变）
+        // → 涨停价 11.0 恰触
         assertThat(flags.limitUp()[2]).isTrue();
+    }
+
+    @Test
+    void laterAdjustmentJumpRestoresExchangeReferencePrice() {
+        // 窗口后还有更晚除权事件（TSP 修复的误判场景）：两次复权比跳变。
+        //   D1: raw=10.0, close=2.5（比 0.25）；D2: raw=5.0, close=2.5（比 0.5 跳变）
+        //     → 参考价 = 2.5/0.5 = 5.0（交易所除权参考价）→ 平盘 raw 5.0 不触板。
+        //     旧口径直接取前复权昨收 2.5 → 涨停价 2.75 → raw 5.0 被误判涨停锁死。
+        //   D3: raw=2.75, close=2.75（比 1.0 跳变）→ 参考价 = 2.5/1.0 = 2.5
+        //     → 涨停价 2.75 恰触（正对照）。
+        LimitLockFlags flags = LimitLockFlags.compute(
+                List.of("A.SZ", "A.SZ", "A.SZ"),
+                List.of(D1, D2, D2.plusDays(1)),
+                new double[] {2.5, 2.5, 2.75},
+                new double[] {10.0, 5.0, 2.75},
+                List.of("甲", "甲", "甲"));
+        assertThat(flags.limitUp()[1]).isFalse();   // 旧口径此处误 true（虚假涨停锁）
+        assertThat(flags.limitDown()[1]).isFalse();
+        assertThat(flags.limitUp()[2]).isTrue();
+    }
+
+    @Test
+    void gemPreRegistrationAnd302PrefixUseRetroLimits() {
+        // 创业板 2020-08-24 前回溯 10%：prev=10 → 涨停价 11.0 恰触
+        //（旧口径 20% → 涨停价 12.0 → 11.0 不触）
+        LimitLockFlags pre = LimitLockFlags.compute(
+                List.of("300001.SZ", "300001.SZ"),
+                List.of(LocalDate.of(2020, 8, 21), LocalDate.of(2020, 8, 24).minusDays(1)),
+                new double[] {10.0, 11.0}, List.of("创", "创"));
+        assertThat(pre.limitUp()[1]).isTrue();
+        // 改革日后 20%：prev=10 → 涨停价 12.0 恰触
+        LimitLockFlags post = LimitLockFlags.compute(
+                List.of("300001.SZ", "300001.SZ"),
+                List.of(LocalDate.of(2020, 8, 21), LocalDate.of(2020, 8, 25)),
+                new double[] {10.0, 12.0}, List.of("创", "创"));
+        assertThat(post.limitUp()[1]).isTrue();
+        // 302 前缀 = 创业板 20%（旧口径落主板 10%）
+        LimitLockFlags gem302 = LimitLockFlags.compute(
+                List.of("302001.SZ", "302001.SZ"),
+                List.of(D1, D2),
+                new double[] {100.0, 120.0}, List.of("创", "创"));
+        assertThat(gem302.limitUp()[1]).isTrue();
     }
 
     @Test

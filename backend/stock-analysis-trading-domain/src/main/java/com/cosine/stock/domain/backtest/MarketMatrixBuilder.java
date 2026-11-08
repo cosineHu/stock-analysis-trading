@@ -25,7 +25,9 @@ import java.util.TreeSet;
  *   <li><b>信号编码</b>：按信号 id 注入顺序 first-true-wins 记列码（{@code _signal_code_matrix}）；</li>
  *   <li><b>信号右移</b>：{@code _delay_signal_matrix}——open_t+1 口径 delay=1，
  *       信号自信号行右移到<b>下一根有行情的行</b>（停牌缺口不丢信号），
- *       signal_time/code 记信号源行。</li>
+ *       signal_time/code 记信号源行；</li>
+ *   <li><b>均线参考价剔除当根</b>：ma5/ma10/ma20 参考列代数剔除当根收盘
+ *       （stripped = (window×maN − close)/(window−1)，TSP #388 fallback 路径同口径）。</li>
  * </ul>
  */
 public final class MarketMatrixBuilder {
@@ -112,14 +114,29 @@ public final class MarketMatrixBuilder {
             }
         }
 
-        // reference_price：按参考列注入顺序解析首个有限正值（TSP ma5→ma10→ma20 同序口径）
+        // reference_price：按参考列注入顺序解析首个有限正值（TSP ma5→ma10→ma20 同序口径）。
+        // enriched maN 含当根收盘；盘中成交不可能知道当日收盘，代数剔除当根
+        //（stripped = (window×maN − close)/(window−1)，TSP build_market_matrix_from_signals
+        //  的 fallback 路径 #388 修复口径——只对 ma5/ma10/ma20 三命名列生效）
         for (int c = 0; c < panel.referenceColumnCount(); c++) {
+            String columnName = panel.referenceName(c);
             double[] column = panel.referenceColumnRaw(c);
+            int window = strippedWindow(columnName);
             for (int row = 0; row < panel.rowCount(); row++) {
                 int idx = timeIndex.get(panel.date(row)) * assetCount
                         + assetIndex.get(panel.symbol(row));
                 float value = toFloat32(column[row]);
-                if (Float.isNaN(reference[idx]) && Float.isFinite(value) && value > 0f) {
+                if (!Float.isNaN(reference[idx]) || !Float.isFinite(value) || value <= 0f) {
+                    continue;
+                }
+                if (window > 0) {
+                    // 剔除当根收盘：float32 域运算（上游 values/close 均 float32 矩阵）
+                    double stripped = ((double) window * (double) value - (double) close[idx])
+                            / (double) (window - 1);
+                    if (Double.isFinite(stripped) && stripped > 0) {
+                        reference[idx] = (float) stripped;
+                    }
+                } else {
                     reference[idx] = value;
                 }
             }
@@ -170,6 +187,16 @@ public final class MarketMatrixBuilder {
             }
         }
         return -1;
+    }
+
+    /** 均线参考列窗口（TSP (5,ma5)/(10,ma10)/(20,ma20)；其余命名列不剔除当根）。 */
+    private static int strippedWindow(String columnName) {
+        return switch (columnName) {
+            case "ma5" -> 5;
+            case "ma10" -> 10;
+            case "ma20" -> 20;
+            default -> 0;
+        };
     }
 
     /** tradable = 有行情且 OHLC 任一 &gt; 0，且非「零量 + 四价同价」（_tradable_matrix，float32）。 */

@@ -8,11 +8,14 @@ import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
+import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,8 +33,10 @@ import java.util.Map;
  * 丢继承段（golden 票01 注），故每标的自首行起重算后按 (symbol,date) upsert——
  * 同键覆盖、无修订信息场景下天然幂等（重跑安全，管道 job 幂等键沿用票15）。
  *
- * <p><b>ST 口径</b>：M2 本地无标的名称表（TSP 目录同样以 symbol 兜底），
- * riskWarning 恒 false；名称源接入后（M3）经构造注入替换。
+ * <p><b>ST / 无涨跌幅窗口口径</b>（TSP 批管道 instruments join 镜像）：
+ * riskWarning 取 instruments.name 的 ST 标记（{@link PriceLimits#isRiskWarningName}），
+ * listing_date 传 {@link LimitStreakCalculator#streaks} 做注册制新股窗口判定；
+ * 维表缺行/缺列时按上游 null listing_date 语义退化为不判定。
  */
 @Component
 public class EnrichedUpdateExe {
@@ -39,13 +44,16 @@ public class EnrichedUpdateExe {
     private final ParquetKlineRepository klineRepository;
     private final ParquetAdjFactorRepository adjFactorRepository;
     private final ParquetEnrichedRepository enrichedRepository;
+    private final ParquetInstrumentsRepository instrumentsRepository;
 
     public EnrichedUpdateExe(ParquetKlineRepository klineRepository,
                              ParquetAdjFactorRepository adjFactorRepository,
-                             ParquetEnrichedRepository enrichedRepository) {
+                             ParquetEnrichedRepository enrichedRepository,
+                             ParquetInstrumentsRepository instrumentsRepository) {
         this.klineRepository = klineRepository;
         this.adjFactorRepository = adjFactorRepository;
         this.enrichedRepository = enrichedRepository;
+        this.instrumentsRepository = instrumentsRepository;
     }
 
     /**
@@ -65,6 +73,8 @@ public class EnrichedUpdateExe {
                 klineRepository.readAllGroupedBySymbol(thsCodes);
         Map<String, List<AdjustmentFactor>> factorsBySymbol =
                 adjFactorRepository.readAllGroupedBySymbol();
+        Map<String, ParquetInstrumentsRepository.InstrumentRow> instruments =
+                instrumentsRepository.all();
         List<EnrichedRow> rows = new ArrayList<>();
         for (String symbol : symbols) {
             String thscode = Thscode.normalize(symbol);
@@ -76,8 +86,13 @@ public class EnrichedUpdateExe {
             List<AdjustmentFactor> factors =
                     factorsBySymbol.getOrDefault(thscode, List.of());
             List<KlineRow> adjusted = ForwardAdjustmentCalculator.forwardAdjust(raw, factors);
+            ParquetInstrumentsRepository.InstrumentRow instrument = instruments.get(thscode);
+            boolean riskWarning = instrument != null
+                    && PriceLimits.isRiskWarningName(instrument.name());
+            LocalDate listingDate = parseListingDate(
+                    instrument == null ? null : instrument.listingDate());
             List<LimitStreak> streaks =
-                    LimitStreakCalculator.streaks(raw, factors, false);
+                    LimitStreakCalculator.streaks(raw, factors, riskWarning, listingDate);
             for (int i = 0; i < raw.size(); i++) {
                 rows.add(EnrichedRow.builder(raw.get(i), adjusted.get(i))
                         .streaks(streaks.get(i))
@@ -85,5 +100,17 @@ public class EnrichedUpdateExe {
             }
         }
         return rows.isEmpty() ? 0 : enrichedRepository.upsert(rows);
+    }
+
+    /** instruments listing_date 列值 → date（ISO 前 10 位；上游 parse_listing_date 同容错）。 */
+    private static LocalDate parseListingDate(String value) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.substring(0, 10));
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 }

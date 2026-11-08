@@ -12,6 +12,7 @@ import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,7 +53,8 @@ class KlineDailyQryExeTest {
         enrichedRepo = new ParquetEnrichedRepository(dataDir.toString());
         adjRepo = new ParquetAdjFactorRepository(dataDir.toString());
         exe = new KlineDailyQryExe(klineRepo, enrichedRepo, adjRepo);
-        enrichedUpdate = new EnrichedUpdateExe(klineRepo, adjRepo, enrichedRepo);
+        enrichedUpdate = new EnrichedUpdateExe(klineRepo, adjRepo, enrichedRepo,
+                new ParquetInstrumentsRepository(dataDir.toString()));
     }
 
     static LocalDate day(int i) {

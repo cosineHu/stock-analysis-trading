@@ -39,7 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ul>
  *   <li>builtin 策略产完整 SimResult（曲线/逐笔/per-symbol）；</li>
  *   <li>掩码 OR 合并：双策略矩阵 entry/exit 逐格 = 单策略矩阵之并；</li>
- *   <li>ma 参考价物化：全格 referencePrice = ma5→ma10→ma20 首个有限正值（float32）；</li>
+ *   <li>ma 参考价物化：全格 referencePrice = ma5→ma10→ma20 首个有限正值剔除当根收盘
+ *       （float32；#388 口径）；</li>
  *   <li>score 降序买入：逐日候选按 (score 降序、asset 升序) 稳定序的前缀可从矩阵+配置
  *       独立复算，与实际成交一致（槽位/同日回买/停牌/一字板闸门全部计入）。</li>
  * </ul>
@@ -190,7 +191,7 @@ final class StrategyBacktestEndToEndTest {
                 if (bar == null) {
                     continue; // 停牌缺口格无行情
                 }
-                Double expected = firstFinitePositive(bar.ma5(), bar.ma10(), bar.ma20());
+                Double expected = strippedMaReference(bar, (float) matrix.close(t, a));
                 if (expected == null) {
                     assertThat(matrix.referencePrice(t, a)).as("无参考列 → NaN")
                             .isNaN();
@@ -285,10 +286,24 @@ final class StrategyBacktestEndToEndTest {
         return matrix.limitUpLocked(t, a) && max - min <= Math.max(Math.abs(close) * 1e-4, 0.01);
     }
 
-    private static Double firstFinitePositive(Double... values) {
-        for (Double v : values) {
-            if (v != null && Double.isFinite(v) && v > 0) {
-                return v;
+    /**
+     * 矩阵参考价期望（与 MarketMatrixBuilder 同口径）：ma 列按 ma5→ma10→ma20
+     * 顺序取首个有限正值并<b>代数剔除当根收盘</b>（stripped = (window×maN − close)/
+     * (window−1)，#388 口径）；剔除后非有限/非正则顺延下一列；全列无效 → null（NaN）。
+     */
+    private static Double strippedMaReference(StrategyBar bar, float closeF32) {
+        Double[] values = {bar.ma5(), bar.ma10(), bar.ma20()};
+        int[] windows = {5, 10, 20};
+        for (int i = 0; i < values.length; i++) {
+            Double v = values[i];
+            if (v == null || !Double.isFinite(v) || v <= 0) {
+                continue;
+            }
+            float valueF32 = (float) v.doubleValue();
+            double stripped = ((double) windows[i] * (double) valueF32 - (double) closeF32)
+                    / (double) (windows[i] - 1);
+            if (Double.isFinite(stripped) && stripped > 0) {
+                return (double) (float) stripped;
             }
         }
         return null;

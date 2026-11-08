@@ -5,6 +5,7 @@ import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -12,13 +13,17 @@ import java.util.List;
  * 连板/连跌计数器（票 M2-02 上收为 domain 纯类；testfix 票01 golden 测试原推导去重至此）。
  *
  * <p>口径 = TSP pipeline.compute_limit_signals 的读取侧镜像
- * （external/tick-stock-panel/backend/app/indicators/pipeline.py，baseline e9359c4fa77e）：
+ * （external/tick-stock-panel/backend/app/indicators/pipeline.py，baseline b8303417f）：
  * <ul>
  *   <li>昨参考价：复权比（前复权因子）相对前日变化 &gt; {@value #ADJ_RATIO_CHANGE_EPS}
- *       即除权日，用「前复权昨收」（交易所除权参考价语义），否则用原始昨收
+ *       即除权日，用<b>除权参考价 = 前复权昨收 ÷ 当日复权比</b>
+ *       （= prev_raw × F(prev)/F(today)，交易所口径还原），否则用原始昨收
  *       （避免复权浮点噪声误判触板）；</li>
  *   <li>生效涨跌幅：{@link PriceLimits#priceLimitPct}（主板 10% / 创业板+科创板 20% /
- *       北交所 30%；主板 ST 2026-07-06 前 5% 历史口径）；</li>
+ *       北交所 30%；主板 ST 2026-07-06 前 5% 历史口径；创业板 2020-08-24 前回溯 10%）；</li>
+ *   <li>无涨跌幅日：注册制新股上市初期窗口（{@link PriceLimits#isNoLimitDay}，
+ *       listing_date + symbol 内日期序号精确门控）——信号一律不成立且计数清零
+ *       （上游 _is_limit_up 中间 null → 中断连板组 + 落列终值 0）；</li>
  *   <li>触板判定：close ≥ 涨停价 − {@value #TOUCH_TOLERANCE}
  *       （或 ≤ 跌停价 + 容差），整数分半进位涨停价（{@link PriceLimits#limitPrice}）；</li>
  *   <li>计数推进：触板 +1，未触板清零（TSP cum_sum 分组技巧的标量等价形式）；
@@ -39,14 +44,32 @@ public final class LimitStreakCalculator {
     private LimitStreakCalculator() {
     }
 
-    /** 全量推导（单 symbol，行序即推进序；调用方保证按 date 升序）。 */
+    /** 全量推导（单 symbol，行序即推进序；调用方保证按 date 升序；无上市日 → 无涨跌幅窗口不适用）。 */
     public static List<LimitStreak> streaks(List<KlineRow> rawRows,
                                             List<AdjustmentFactor> factors,
                                             boolean riskWarning) {
+        return streaks(rawRows, factors, riskWarning, null);
+    }
+
+    /**
+     * 全量推导（含注册制新股无涨跌幅窗口判定）。
+     *
+     * @param listingDate 上市日（instruments 维表；null = 不适用，窗口判定全跳过——
+     *                    上游 no_limit_window_days(None) = 0 同语义）
+     */
+    public static List<LimitStreak> streaks(List<KlineRow> rawRows,
+                                            List<AdjustmentFactor> factors,
+                                            boolean riskWarning,
+                                            LocalDate listingDate) {
         List<LimitStreak> out = new ArrayList<>(rawRows.size());
         State state = newState();
-        for (KlineRow row : rawRows) {
-            out.add(append(state, row, factors, riskWarning));
+        for (int i = 0; i < rawRows.size(); i++) {
+            KlineRow row = rawRows.get(i);
+            // day_rank = symbol 内日期升序序号（上市首日 = 1；上游 _day_rank 同语义）
+            Integer dayRank = listingDate == null ? null : i + 1;
+            boolean noPriceLimit = PriceLimits.isNoLimitDay(row.symbol(), listingDate,
+                    row.date(), dayRank);
+            out.add(append(state, row, factors, riskWarning, noPriceLimit));
         }
         return out;
     }
@@ -67,13 +90,34 @@ public final class LimitStreakCalculator {
     /** 追加一行未复权行情，推进计数并产出该日连板/连跌。 */
     public static LimitStreak append(State state, KlineRow rawRow,
                                      List<AdjustmentFactor> factors, boolean riskWarning) {
+        return append(state, rawRow, factors, riskWarning, false);
+    }
+
+    /**
+     * 追加一行未复权行情（无涨跌幅窗口判定由调用方先行完成）。
+     *
+     * @param noPriceLimit 该日处于上市初期无涨跌幅窗口 → 两侧信号一律不成立，
+     *                     计数产出 null 并中断连板组（上游 {@code .then(None)} 语义）
+     */
+    public static LimitStreak append(State state, KlineRow rawRow,
+                                     List<AdjustmentFactor> factors, boolean riskWarning,
+                                     boolean noPriceLimit) {
         double kToday = ForwardAdjustmentCalculator.forwardFactor(factors, rawRow.date());
         boolean signalUp = false;
         boolean signalDown = false;
-        if (state.prevRawClose != null) {
-            // 除权日（复权比跳变）用前复权昨收作参考价，否则原始昨收
+        if (noPriceLimit) {
+            // 无涨跌幅日：信号一律不成立且计数清零（上游 _is_limit_up 中间 null →
+            // fill_null(False) 中断连板组 + 落列终值 otherwise(0)）
+            state.upStreak = 0;
+            state.downStreak = 0;
+        } else if (state.prevRawClose != null) {
+            // 除权日（复权比跳变）参考价 = 前复权昨收还原到当日口径
+            //（prev_qfq / 当日复权比 = prev_raw × F(prev)/F(today) = 交易所除权参考价）；
+            // 常态取原始昨收。直接拿前复权昨收当参考价会把限价压低
+            // F(prev)/F(today) 倍——窗口后还有更晚除权事件时误判触板（TSP 修复口径）。
+            double safeK = Double.isFinite(kToday) && kToday > 0 ? kToday : 1.0;
             double prevRef = Math.abs(kToday - state.prevFactor) > ADJ_RATIO_CHANGE_EPS
-                    ? state.prevRawClose * state.prevFactor
+                    ? state.prevRawClose * state.prevFactor / safeK
                     : state.prevRawClose;
             if (prevRef > 0 && rawRow.close() > 0) {
                 double pct = PriceLimits.priceLimitPct(rawRow.symbol(), rawRow.date(), riskWarning);
@@ -82,9 +126,12 @@ public final class LimitStreakCalculator {
                 signalUp = rawRow.close() >= limitUp - TOUCH_TOLERANCE;
                 signalDown = rawRow.close() <= limitDown + TOUCH_TOLERANCE;
             }
+            state.upStreak = signalUp ? state.upStreak + 1 : 0;
+            state.downStreak = signalDown ? state.downStreak + 1 : 0;
+        } else {
+            state.upStreak = 0;
+            state.downStreak = 0;
         }
-        state.upStreak = signalUp ? state.upStreak + 1 : 0;
-        state.downStreak = signalDown ? state.downStreak + 1 : 0;
         state.prevRawClose = rawRow.close();
         state.prevFactor = kToday;
         return new LimitStreak(state.upStreak, state.downStreak);

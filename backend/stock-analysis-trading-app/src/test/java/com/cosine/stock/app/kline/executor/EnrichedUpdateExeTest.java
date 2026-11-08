@@ -4,6 +4,7 @@ import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,7 +40,8 @@ class EnrichedUpdateExeTest {
         klineRepo = new ParquetKlineRepository(dataDir.toString());
         adjRepo = new ParquetAdjFactorRepository(dataDir.toString());
         enrichedRepo = new ParquetEnrichedRepository(dataDir.toString());
-        exe = new EnrichedUpdateExe(klineRepo, adjRepo, enrichedRepo);
+        exe = new EnrichedUpdateExe(klineRepo, adjRepo, enrichedRepo,
+                new ParquetInstrumentsRepository(dataDir.toString()));
     }
 
     static KlineRow kline(String symbol, LocalDate date, double prev, double close) {
@@ -98,5 +100,29 @@ class EnrichedUpdateExeTest {
     void unknownSymbolsAreSkipped() {
         assertThat(exe.sync(List.of("600519.SH", "000001.SZ"))).isZero();
         assertThat(enrichedRepo.partitionDatesDesc()).isEmpty();
+    }
+
+    @Test
+    void instrumentsListingDateGatesNoLimitWindow() {
+        // 注册制创业板新股（listing_date 2020-08-25）：上市初期 5 个交易日无涨跌幅
+        // → +20% 不计连板；窗口外恢复 20% 口径计板。instruments 维表经 upsert 注入。
+        ParquetInstrumentsRepository instrumentsRepo =
+                new ParquetInstrumentsRepository(dataDir.toString());
+        instrumentsRepo.upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                "301001.SZ", "新股份", "301001", "SZ", "stock", "2020-08-25")));
+        exe = new EnrichedUpdateExe(klineRepo, adjRepo, enrichedRepo, instrumentsRepo);
+        LocalDate d0 = LocalDate.of(2020, 8, 25);
+        klineRepo.upsert(List.of(
+                kline("301001.SZ", d0, 10.0, 10.0),
+                kline("301001.SZ", d0.plusDays(1), 10.0, 12.0),       // 窗口内 +20%：不计
+                kline("301001.SZ", d0.plusDays(2), 12.0, 11.0),
+                kline("301001.SZ", d0.plusDays(3), 11.0, 10.5),
+                kline("301001.SZ", d0.plusDays(4), 10.5, 11.55),
+                kline("301001.SZ", d0.plusDays(5), 11.55, 13.86)));   // 窗口外（rank 6）：恰触
+
+        assertThat(exe.sync(List.of("301001.SZ"))).isEqualTo(6);
+        assertThat(enrichedRepo.readDaily("301001.SZ", 10))
+                .extracting(r -> r.consecutiveLimitUps())
+                .containsExactly(0L, 0L, 0L, 0L, 0L, 1L);
     }
 }

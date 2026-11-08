@@ -126,11 +126,49 @@ class MarketMatrixBuilderTest {
         BacktestPanel panel = BacktestPanel.builder()
                 .addRow("A.SZ", D1, 10.0, 10.2, 9.8, 10.0, 100.0, null, null, false, false, false, false)
                 .referenceColumn("ma5", new double[] {Double.NaN})
-                .referenceColumn("ma10", new double[] {9.9})
+                .referenceColumn("ma10", new double[] {19.0})
                 .referenceColumn("ma20", new double[] {8.8})
                 .build();
         MarketMatrix matrix = MarketMatrixBuilder.build(panel, 0, 0);
+        // ma10 剔除当根收盘：stripped = (10×19.0 − 10.0)/9 = 20.0（#388 口径）
+        assertThat(matrix.referencePrice(0, 0)).isEqualTo(20.0);
+    }
+
+    @Test
+    void maReferenceColumnsStripCurrentBarClose() {
+        // maN 含当根收盘 → 代数剔除：stripped = (window×maN − close)/(window−1)
+        BacktestPanel panel = BacktestPanel.builder()
+                .addRow("A.SZ", D1, 10.0, 10.2, 9.8, 10.0, 100.0, null, null, false, false, false, false)
+                .addRow("A.SZ", D2, 20.0, 20.4, 19.6, 20.0, 100.0, null, null, false, false, false, false)
+                .referenceColumn("ma5", new double[] {10.0, 14.0})
+                .build();
+        MarketMatrix matrix = MarketMatrixBuilder.build(panel, 0, 0);
+        assertThat(matrix.referencePrice(0, 0)).isEqualTo(10.0);   // (5×10 − 10)/4 = 10.0
+        assertThat(matrix.referencePrice(1, 0)).isEqualTo(12.5);   // (5×14 − 20)/4 = 12.5
+    }
+
+    @Test
+    void nonMaReferenceColumnPassesThroughUnstripped() {
+        // 非 ma5/ma10/ma20 命名列不剔除当根（上游只对三均线列代数剔除）
+        BacktestPanel panel = BacktestPanel.builder()
+                .addRow("A.SZ", D1, 10.0, 10.2, 9.8, 10.0, 100.0, null, null, false, false, false, false)
+                .referenceColumn("vwap_ref", new double[] {9.9})
+                .build();
+        MarketMatrix matrix = MarketMatrixBuilder.build(panel, 0, 0);
         assertThat(matrix.referencePrice(0, 0)).isEqualTo((double) (float) 9.9);
+    }
+
+    @Test
+    void maStrippedNonPositiveOrNonFiniteIsSkipped() {
+        // 剔除后 ≤ 0 / NaN（close 缺失）不注入参考价（TSP use 掩码同条件）
+        BacktestPanel panel = BacktestPanel.builder()
+                .addRow("A.SZ", D1, 10.0, 10.2, 9.8, 10.0, 100.0, null, null, false, false, false, false)
+                .addRow("A.SZ", D2, 0.0, 0.0, 0.0, Double.NaN, 100.0, null, null, false, false, false, false)
+                .referenceColumn("ma5", new double[] {2.0, 5.0})   // D1 stripped=(10−10)/4=0；D2 close NaN
+                .build();
+        MarketMatrix matrix = MarketMatrixBuilder.build(panel, 0, 0);
+        assertThat(matrix.referencePrice(0, 0)).isNaN();
+        assertThat(matrix.referencePrice(1, 0)).isNaN();
     }
 
     @Test

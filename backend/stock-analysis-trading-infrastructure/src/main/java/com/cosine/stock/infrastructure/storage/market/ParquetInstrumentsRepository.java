@@ -31,13 +31,20 @@ import java.util.Optional;
  */
 public class ParquetInstrumentsRepository {
 
-    /** 证券目录行（名称面最小投影；其余列按需后补）。 */
+    /** 证券目录行（名称面最小投影 + listing_date；其余列按需后补）。 */
     public record InstrumentRow(
             String symbol,
             String name,
             String code,
             String exchange,
-            String type) {
+            String type,
+            String listingDate) {
+
+        /** 既有五参形态（listing_date 缺省 null——老股/未同步 维表行）。 */
+        public InstrumentRow(String symbol, String name, String code,
+                             String exchange, String type) {
+            this(symbol, name, code, exchange, type, null);
+        }
     }
 
     /** TSP instruments 契约 schema（与本仓读取的上游 polars 文件列同名同型）。 */
@@ -106,7 +113,7 @@ public class ParquetInstrumentsRepository {
                     rec.put("exchange", r.exchange());
                     rec.put("region", null);
                     rec.put("type", r.type());
-                    rec.put("listing_date", null);
+                    rec.put("listing_date", r.listingDate());
                     rec.put("total_shares", null);
                     rec.put("float_shares", null);
                     rec.put("tick_size", null);
@@ -163,7 +170,8 @@ public class ParquetInstrumentsRepository {
                         str(rec, "name"),
                         str(rec, "code"),
                         str(rec, "exchange"),
-                        str(rec, "type")));
+                        str(rec, "type"),
+                        str(rec, "listing_date")));
             }
         } catch (IOException e) {
             // 名称面属展示增强：损坏/半写文件不阻断业务，回退空（调用方用 symbol 兜底）

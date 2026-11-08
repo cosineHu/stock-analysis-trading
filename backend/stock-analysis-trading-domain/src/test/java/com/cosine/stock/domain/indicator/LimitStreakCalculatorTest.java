@@ -103,8 +103,9 @@ class LimitStreakCalculatorTest {
     void exRightsDayUsesForwardAdjustedPrevCloseAsReference() {
         String sym = "600000.SH";
         LocalDate exDate = D0.plusDays(1);
-        // 除权事件 exFactor=2 在 D1：D1 复权比跳变 → 参考价 = 前复权昨收 = 10×0.5 = 5
-        // 前复权口径涨停价 = 5×1.10 = 5.50 → 5.495+ 触板
+        // 除权事件 exFactor=2 在 D1（此后无更晚事件 → kToday=1，参考价 = 前复权昨收
+        // = 10×0.5 = 5，与交易所除权参考价一致）；前复权口径涨停价 = 5×1.10 = 5.50
+        // → 5.495+ 触板
         List<KlineRow> rows = List.of(
                 row(sym, D0, 10.00),
                 row(sym, exDate, 5.495));
@@ -115,6 +116,57 @@ class LimitStreakCalculatorTest {
         // 未触板（5.40 < 5.495）不计数
         List<KlineRow> missRows = List.of(row(sym, D0, 10.00), row(sym, exDate, 5.40));
         assertThat(LimitStreakCalculator.streaks(missRows, factors, false).get(1).ups()).isZero();
+    }
+
+    @Test
+    void laterExDivEventRestoresExchangeReferencePrice() {
+        // 窗口后还有更晚除权事件（TSP 修复的误判场景）：e1=2 在 D1，e2=2 在 D3。
+        // k(D0) = 1/4 = 0.25、k(D1) = 1/2 = 0.5 → 复权比跳变，除权参考价
+        // = prev_raw × F(prev)/F(today) = 10 × 0.25/0.5 = 5.0（交易所口径）。
+        // 旧口径直接取前复权昨收 10×0.25 = 2.5 → 涨停价 2.75 → 平盘 raw 5.0 被误判触板。
+        String sym = "600000.SH";
+        List<KlineRow> rows = List.of(
+                row(sym, D0, 10.00),
+                row(sym, D0.plusDays(1), 5.00),   // 除权日平盘：参考价 5.0 → 涨停价 5.5 不触
+                row(sym, D0.plusDays(2), 5.20));  // 常态日：参考价 = 昨 raw 5.0 → 涨停 5.5 不触
+        List<AdjustmentFactor> factors = List.of(
+                new AdjustmentFactor(sym, D0.plusDays(1), 2.0),
+                new AdjustmentFactor(sym, D0.plusDays(3), 2.0));
+        List<LimitStreak> out = LimitStreakCalculator.streaks(rows, factors, false);
+        assertThat(out.get(1).ups()).isZero();   // 旧口径此处误 +1（2.5×1.1=2.75 ≤ 5.0）
+        assertThat(out.get(1).downs()).isZero();
+        assertThat(out.get(2).ups()).isZero();
+
+        // 触板对照：除权日 raw 5.5 = 参考价 5.0 × 1.1 → 涨停价 5.50 恰触
+        List<KlineRow> touch = List.of(row(sym, D0, 10.00), row(sym, D0.plusDays(1), 5.50));
+        assertThat(LimitStreakCalculator.streaks(touch, factors, false).get(1).ups()).isEqualTo(1);
+    }
+
+    @Test
+    void noLimitListingWindowNeverSignalsAndResetsStreak() {
+        // 注册制新股上市初期 5 个交易日无涨跌幅：窗口内 +20% 不判触板（计数清零），
+        // 窗口外恢复板块口径（创业板 20%）
+        String sym = "301001.SZ";
+        LocalDate listing = LocalDate.of(2020, 8, 25);
+        List<KlineRow> rows = List.of(
+                row(sym, listing, 10.00),
+                row(sym, listing.plusDays(1), 12.00),       // 窗口内 +20%：不判触板
+                row(sym, listing.plusDays(2), 11.00),       // 窗口内回落清零
+                row(sym, listing.plusDays(3), 10.50),
+                row(sym, listing.plusDays(4), 11.55),       // 窗口内 +10%：不判触板
+                row(sym, listing.plusDays(5), 13.86));      // 窗口外（rank 6）：11.55×1.2 恰触
+        List<LimitStreak> out = LimitStreakCalculator.streaks(rows, List.of(), false, listing);
+        assertThat(out.get(0).ups()).isZero();
+        assertThat(out.get(1).ups()).isZero();   // 旧口径（无窗口判定）此处误 +1
+        assertThat(out.get(2).ups()).isZero();
+        assertThat(out.get(3).ups()).isZero();
+        assertThat(out.get(4).ups()).isZero();
+        assertThat(out.get(5).ups()).isEqualTo(1);
+
+        // 无上市日（null）→ 窗口不适用：+20% 正常判触板
+        List<LimitStreak> noListing = LimitStreakCalculator.streaks(rows, List.of(), false, null);
+        assertThat(noListing.get(1).ups()).isEqualTo(1);
+        assertThat(noListing.get(5).ups()).isEqualTo(1);
     }
 
     @Test

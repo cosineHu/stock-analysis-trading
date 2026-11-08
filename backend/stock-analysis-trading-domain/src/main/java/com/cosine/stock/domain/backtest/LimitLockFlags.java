@@ -16,14 +16,17 @@ import java.util.TreeMap;
  *   <li><b>参考价（除权双序列，票 03 接线）</b>：同一标的<b>上一根有行情行</b>的收盘，
  *       常态取<b>未复权昨收</b>（previous_raw）；close/raw_close 复权比（current_adjustment
  *       = close/raw_close，raw 非有限或 0 → NaN）较上一有行情行跳变 &gt; 1e-6 时
- *       （adjustment_changed = 双端 finite 且 |Δ| &gt; 1e-6）切换为<b>前复权昨收</b>
- *       （previous_close）——TSP matrix.py L2185-2210 逐行镜像。除权日参考价若仍取
- *       未复权昨收会产生虚假触跌停锁 → 引擎误挂 pending_exit；</li>
+ *       （adjustment_changed = 双端 finite 且 |Δ| &gt; 1e-6）切换为<b>前复权昨收 ÷ 当日
+ *       复权比</b>（previous_close / safe_adjustment——还原到当日未复权口径 = 交易所
+ *       除权参考价；safe_adjustment = 复权比 finite 且 &gt; 0 否则 1.0）——TSP matrix.py
+ *       L2222-2237 逐行镜像。除权日参考价若仍取前复权昨收（旧口径）或未复权昨收，
+ *       会分别漏检真封死跌停 / 产生虚假触跌停锁 → 引擎误挂 pending_exit；</li>
  *   <li><b>触板价</b>：当日 <b>未复权收盘</b>（current_raw）对涨跌停价判定——
  *       交易所触板口径；</li>
  *   <li><b>生效涨跌幅</b>：{@link PriceLimits#priceLimitPct}（主板 10% / 创业板+科创板
  *       20% / 北交所 30%；主板 ST 名称 {@link PriceLimits#isRiskWarningName} 在
- *       2026-07-06 前取 5% 历史口径）；</li>
+ *       2026-07-06 前取 5% 历史口径；创业板 2020-08-24 前回溯 10%——上游
+ *       pre_gem_pct / numpy_limit_pct_for_date 按日期选向量的标量等价形式）；</li>
  *   <li><b>涨跌停价</b>：{@link PriceLimits#limitPrice}（整数分半进位，与 TSP
  *       numpy_limit_price 同式）；</li>
  *   <li><b>触板判定</b>：raw ≥ 涨停价 − {@value #TOUCH_TOLERANCE}（或 ≤ 跌停价 +
@@ -117,8 +120,13 @@ public record LimitLockFlags(boolean[] limitUp, boolean[] limitDown) {
                 if (prevAdjustment != null && present) {
                     boolean adjustmentChanged = Double.isFinite(adjustment)
                             && Math.abs(adjustment - prevAdjustment) > ADJUSTMENT_CHANGE_EPS;
-                    // 除权日（复权比跳变）参考价切前复权昨收，常态取未复权昨收
-                    Double reference = adjustmentChanged ? prevClose : prevRaw;
+                    // 除权日（复权比跳变）参考价 = 前复权昨收 ÷ 当日复权比（还原到当日
+                    // 未复权口径 = 交易所除权参考价），常态取未复权昨收。直接拿前复权
+                    // 昨收当参考价会把限价压低 F(prev)/F(today) 倍——窗口后还有更晚
+                    // 除权事件时，除权日被误标涨停锁死、真封死跌停漏检（TSP 修复口径）。
+                    double safeAdjustment = Double.isFinite(adjustment) && adjustment > 0
+                            ? adjustment : 1.0;
+                    Double reference = adjustmentChanged ? prevClose / safeAdjustment : prevRaw;
                     if (reference != null && Double.isFinite(reference) && reference > 0 && raw > 0) {
                         double pct = PriceLimits.priceLimitPct(symbols.get(row), dates.get(row),
                                 PriceLimits.isRiskWarningName(names.get(row)));

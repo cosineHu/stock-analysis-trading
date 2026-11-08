@@ -36,12 +36,15 @@ import java.util.function.Function;
  *   <li><b>掩码合并</b>：{@link SignalMaskBuilder#merge}——多策略 entry/exit 列逐列 OR
  *       （{@code signal_}/{@code csg_} 前缀规则）；</li>
  *   <li><b>锁标志现算</b>：{@link LimitLockFlags#compute}（PriceLimits + ST 名称口径 +
- *       close/raw_close <b>除权双序列</b>参考价，矩阵构建期行为——非 enriched 落盘列）；
+ *       创业板 2020-08-24 前回溯 10% + close/raw_close <b>除权双序列</b>参考价——除权日
+ *       参考价 = 前复权昨收 ÷ 当日复权比（交易所除权参考价还原，TSP matrix.py
+ *       L2222-2237 修复口径），矩阵构建期行为——非 enriched 落盘列）；
  *       票 03 接线：StrategyBar 携带 close（前复权）+ rawClose()（未复权）双序列，
- *       除权日（复权比跳变 &gt; 1e-6）参考价切前复权昨收；</li>
+ *       除权日（复权比跳变 &gt; 1e-6）参考价按上述公式还原；</li>
  *   <li><b>score/参考列物化</b>：score 缺省 0（TSP {@code nan_to_num} 口径）、
  *       ma5/ma10/ma20 参考列（{@code build_market_matrix} 固定请求 field_columns
- *       {@code {"score","ma5","ma10","ma20"}}）；</li>
+ *       {@code {"score","ma5","ma10","ma20"}}；矩阵构建期代数剔除当根收盘
+ *       {@code (window×maN − close)/(window−1)}，#388 口径）；</li>
  *   <li><b>矩阵 + 引擎</b>：{@link MarketMatrixBuilder#build}（信号右移根数由成交口径
  *       推导：open_t+1 → 1、close_t → 0）→ {@link BacktestEngine} portfolio /
  *       independent 双路径 → {@link SimResult}（曲线/逐笔/per-symbol 由
