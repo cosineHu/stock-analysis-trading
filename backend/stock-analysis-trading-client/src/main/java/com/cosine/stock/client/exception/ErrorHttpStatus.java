@@ -61,6 +61,9 @@ public final class ErrorHttpStatus {
         register(MiningErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
         register(ReportErrors.REPORT_NOT_FOUND, Status.NOT_FOUND);
         register(AgentErrors.SESSION_NOT_FOUND, Status.NOT_FOUND);
+        // ── 设置页新五页签 parity 面（api-tokens/import/definitions/pages）：
+        //    空集页面按 id 定位不存在 → 404（SettingsTabsTspController）──
+        register(SettingsPanelErrors.PANEL_NOT_FOUND, Status.NOT_FOUND);
         // ── 事件域（架构巡检 C4 归一：analyze 入口此前借 AGENT 码、detail 裸串
         //    EVT-NF 未登记退化 400——同语义两码两状态）──
         register(EventErrors.EVENT_NOT_FOUND, Status.NOT_FOUND);
