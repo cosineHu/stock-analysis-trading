@@ -48,6 +48,17 @@
 
 ## 遗留工单（候选）
 
-1. TSP 79 条 port-trace 回移植复查（stale 面）
-2. 生产面手动挖掘选策略时 worker 端需 DATA_DIR 有策略文件——Java 启动补种（对齐上游 seed_missing_builtins 语义）或 UI 提示，评估后定
-3. 上游新五设置 tab（ApiTokens/ImportCenter/Definitions/PageAdmin/About）Java 端点面零移植——UI 可进但功能 404/空形，按用户反馈择要移植
+1. ✅ **已完成 2026-11-09**——TSP 79 条 port-trace 回移植复查（stale 面）→ 见下「复查结果 2026-11-09」与 `backport-review-2026-11-09.md`
+2. ✅ **已完成 2026-11-09**（commit `af256dfaf`）——生产面手动挖掘选策略时 worker 端需 DATA_DIR 有策略文件——Java 启动补种（对齐上游 seed_missing_builtins 语义）或 UI 提示，评估后定 → 见下「复查结果 2026-11-09」
+3. ✅ **已完成 2026-11-09**（commit `6d62df638`）——上游新五设置 tab（ApiTokens/ImportCenter/Definitions/PageAdmin/About）Java 端点面零移植——UI 可进但功能 404/空形，按用户反馈择要移植 → 见下「复查结果 2026-11-09」
+
+## 复查结果 2026-11-09
+
+三项工单全部完成，逐项收口如下（复核运行标识 `dwfrun-2467e356-0151-4103-8eb3-e89af662e793`）。
+
+**工单 1：TSP 79 条回移植复查（审计结论）**。审计对 79 条 DriftFinding 产出分类 none 25 / compatible 30 / needs_backport 24；汇总编辑以独立复核人身份对全部 24 条 needs_backport 逐条重跑 git diff（54ef03ac7 基线用 blob-to-blob diff——该上游提交非本仓祖先；9e91bd6c97d3 基线为本仓历史提交含旧 subtree 树、用路径式 diff）并逐一 grep Java 镜像面负向核实：**24/24 verified，0 unconfirmed，0 改判**。两处明细措辞校正不改分类：BacktestEngine 封板闸实为 2 处买入路径（明细原文写「三条」）、MonitorOptionsExe 为 M5/M6 前置的潜在契约面（当前空集输出不受影响）。回移排期按五主题分组：A 涨跌停/除权参考价口径族（7 条，直接改回测成交判定与连板数）、B 回测撮合与任务契约族（6 条）、C 因子 lang=python 族（4 条）、D 监控与自选契约族（5 条）、E sidecar ensure_synced 单点（1 条）。明细见 `backport-review-2026-11-09.md`；工单 1 收口 = 复查交付，24 条回移本身转为后续逐条工单。
+
+**工单 2：Java 启动补种 vendored seeds（commit `af256dfaf`，已收口）**。新增 `MiningStrategySeeder`（挂 ApplicationReadyEvent，把 vendored `external/tick-stock-panel/backend/app/strategy/seeds/*.py` 只补缺失拷入 `DATA_DIR/strategies/custom/`），上游 seed_missing_builtins 三件语义逐字对齐（只补缺失 / `.seeded_v1` 幂等标记 / 已有零写入），三处显式偏差登记于 javadoc（去 fresh-install 跳过分支、目标 dir 用 MiningDataPlane.dataDir() 与 worker 信封同源、无 _validate_safety）。测试：TDD 红→绿，`MiningStrategySeederTest` 6/6；回归 `MiningApiFlowTest`（6，含新增 @Order(6) 真 Spring 上下文启动补种集成断言）+ sidecar 三件套（Orchestration 7 / ProcessBoundary 2 / DualRunConsistency 1）合计 16/16 全绿；`git status external/` 干净，vendored 零修改。「去内置化后生产 DATA_DIR custom/ 缺策略文件 → worker 端 unknown strategy」缺口闭合。
+
+**工单 3：设置页新五页签 parity 面（commit `6d62df638`，已收口）**。新 `SettingsTabsTspController`（adapter，33 端点）+ `SettingsPanelErrors`（client，PANEL-001 缺省 400 / PANEL-NF 登记 404）补齐 api-tokens/definitions/pages/import 四页签全部缺口：无存储/运行时的端点给诚实空形（如 `{tokens:[]}`、`{items:[]}`）或语义拒绝（400/404），不编造数据；`POST /api/analysis-menus/reorder` 新增（上游 api.ts 契约为 POST，原 PUT 保留不破坏既有测试）；about 页签无缺口（version 走既有端点）。测试：`SettingsTabsParityFlowTest` 6/6（Testcontainers PG+Redis：空形键在位 / 9 条空集定位 404 / 26 条机制写 400 / reorder 幂等 / 游客 401 / version 回归）+ 回归 `SystemSettingsMirrorFlowTest` 4/4、`ParitySweepFlowTest` 5/5 无回归。真实化空间（token 存储、页面插件运行时、定义目录等）登记为后续候选工单。
+
