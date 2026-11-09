@@ -77,6 +77,15 @@ public class BacktestMarketView {
                 () -> doLoad(symbols, start, end));
     }
 
+    /** 区间前缀缓存身份（#517 对偶）：数据世代 = 「截至 end 的分区面」快照身份。 */
+    private String dataGeneration(LocalDate end) {
+        List<LocalDate> partitions = enrichedRepository.partitionDatesDesc();
+        long throughCount = partitions.stream().filter(d -> !d.isAfter(end)).count();
+        LocalDate throughLatest = partitions.stream()
+                .filter(d -> !d.isAfter(end)).findFirst().orElse(null);
+        return (throughLatest == null ? "empty" : throughLatest.toString()) + "#" + throughCount;
+    }
+
     /** 面板缓存遥测（/api/backtest/status 消费）。 */
     public PanelCache.Stats cacheStats() {
         return cache.stats();
@@ -133,10 +142,16 @@ public class BacktestMarketView {
         return new StrategyBacktestService.PanelData(barsBySymbol, Map.of());
     }
 
-    /** 缓存键 = symbols+区间+预热窗摘要（md5 前 16 位足防碰撞，键短好排障）。 */
-    private static String cacheKey(List<String> symbols, LocalDate start, LocalDate end) {
+    /**
+     * 缓存键 = symbols+区间+预热窗+<b>数据世代</b>摘要（md5 前 16 位足防碰撞，键短好排障）。
+     * 世代入键（TSP #517 区间前缀缓存身份对偶）：数据面刷新（新分区落盘）即换键，
+     * 陈旧面板不再靠 TTL 过期——新鲜构建即时生效（上游以「世代重试 2 次」达成，
+     * 本仓以键含世代结构性规避同问题，登记实现偏差）。
+     */
+    private String cacheKey(List<String> symbols, LocalDate start, LocalDate end) {
         List<String> normalized = symbols == null ? List.of() : symbols;
         String raw = "bt|" + start + "|" + end + "|" + LOOKBACK_DAYS + "|"
+                + dataGeneration(end) + "|"
                 + String.join(",", normalized);
         try {
             MessageDigest digest = MessageDigest.getInstance("MD5");

@@ -86,11 +86,19 @@ public class BacktestJobExe {
      * 重复提交同参任务：命中既有 job（不重复计数不重复执行，TSP 订阅语义）。
      */
     public Launch launchStrategy(BacktestRequests.StrategyParams params) {
+        return launchStrategy(params, false);
+    }
+
+    /**
+     * 发起（{@code force} 强制重跑：同 key 已完成任务丢弃重建，TSP force 语义）；
+     * 等待队列满（注册表 {@code _MAX_ACTIVE_JOBS}）抛 WorkBusy → controller 429。
+     */
+    public Launch launchStrategy(BacktestRequests.StrategyParams params, boolean force) {
         String user = users.currentUsername();
         long userId = quota.currentUserId();
         String key = BacktestJobRegistry.jobKey(user,
                 BacktestRequests.canonicalKeyPayload(params));
-        BacktestJobRegistry.Entry entry = registry.getOrCreateEntry(key, user);
+        BacktestJobRegistry.Entry entry = registry.getOrCreateEntry(key, user, force);
         if (!entry.created()) {
             return new Launch(entry.job(), false);
         }
@@ -129,7 +137,8 @@ public class BacktestJobExe {
                     matching == null ? "close_t" : matching, null, null,
                     feesPct == null ? 0.0002 : feesPct, null, null,
                     slippageBps == null ? 5.0 : slippageBps,
-                    10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null);
+                    10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null,
+                    null, null, false);
             return executeBasic(normalized, entries == null ? List.of() : entries,
                     exits == null ? List.of() : exits,
                     stopLossPct, maxHoldDays);
@@ -147,7 +156,8 @@ public class BacktestJobExe {
                     (day, total, date, equity) ->
                             job.addProgress(new BacktestJobRegistry.Progress(day, total, date, equity)),
                     job::cancelled);
-            job.complete(payload, job.cancelled() ? "回测已取消" : null);
+            job.complete(payload, job.cancelled() ? "回测已取消" : null,
+                    registry.currentRevisions());
         } catch (RuntimeException | Error e) {
             log.error("backtest job {} failed", job.key(), e);
             job.complete(null, job.cancelled() ? "回测已取消"
@@ -343,6 +353,9 @@ public class BacktestJobExe {
         config.put("holding_days", params.holdingDays());
         config.put("minute_fill", params.minuteFill());
         config.put("regime_filter", params.regimeJson() == null ? null : params.regimeJson());
+        // 上游 strategy.py config map 新增键（B 组 #16）：asset_type / position_policy
+        config.put("asset_type", params.assetType());
+        config.put("position_policy", params.positionPolicy());
         return config;
     }
 

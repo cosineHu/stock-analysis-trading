@@ -1,5 +1,6 @@
 package com.cosine.stock.app.backtest;
 
+import com.cosine.stock.client.exception.BacktestErrors;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +48,24 @@ public class BacktestJobRegistry {
     /** 完成后留存时长（TSP _JOB_TTL = 300s 同值）。 */
     public static final long TTL_MILLIS = 300_000L;
 
+    /** 运行中任务全局上限（TSP _MAX_ACTIVE_JOBS = 32 同值；超出拒绝新任务）。 */
+    public static final int MAX_ACTIVE_JOBS = 32;
+    /** 已完成任务留存上限（TSP _MAX_FINISHED_JOBS = 16 同值；超出按完成时间淘汰最旧）。 */
+    public static final int MAX_FINISHED_JOBS = 16;
+
+    /** 日K数据世代来源（TSP _daily_data_revisions 对偶；null = 不启用世代失效）。 */
+    public interface RevisionSource {
+        Map<String, String> revisions();
+    }
+
+    /** 等待队列已满（TSP WorkBusyError 对偶；QUOTA_EXCEEDED 码 → 全局 429）。 */
+    public static final class WorkBusyException
+            extends com.alibaba.cola.exception.BizException {
+        public WorkBusyException(String message) {
+            super(BacktestErrors.QUOTA_EXCEEDED, message);
+        }
+    }
+
     /** 单条 SSE progress 事件（引擎 ProgressListener 的载体）。 */
     public record Progress(int day, int total, String date, double equity) {
     }
@@ -55,6 +74,7 @@ public class BacktestJobRegistry {
     public static final class Job {
         private final String key;
         private final String user;
+        private final Map<String, String> revisions;
         private final long createdAt = System.currentTimeMillis();
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private final Deque<Progress> progress = new ArrayDeque<>();
@@ -63,9 +83,15 @@ public class BacktestJobRegistry {
         private volatile boolean done;
         private volatile long finishTs;
 
-        Job(String key, String user) {
+        Job(String key, String user, Map<String, String> revisions) {
             this.key = key;
             this.user = user;
+            this.revisions = revisions == null ? Map.of() : Map.copyOf(revisions);
+        }
+
+        /** 创建时日K数据世代戳（TSP job.daily_data_revisions；空表 = 未启用）。 */
+        public Map<String, String> revisions() {
+            return revisions;
         }
 
         public String key() {
@@ -110,8 +136,22 @@ public class BacktestJobRegistry {
 
         /** 终态发布（结果或错误；幂等——首写胜）。 */
         synchronized void complete(Object resultPayload, String errorMessage) {
+            complete(resultPayload, errorMessage, null);
+        }
+
+        /**
+         * 终态发布（换代失效语义，TSP _finish_job 同款）：执行期间日K数据被修正
+         * （当前世代 ≠ 创建时世代）→ 结果作废置错误，强制客户端重跑。
+         */
+        synchronized void complete(Object resultPayload, String errorMessage,
+                                   Map<String, String> currentRevisions) {
             if (done) {
                 return;
+            }
+            if (resultPayload != null && currentRevisions != null
+                    && !currentRevisions.equals(revisions)) {
+                resultPayload = null;
+                errorMessage = "日K数据已修正, 请重新运行计算";
             }
             this.result = resultPayload;
             this.error = errorMessage;
@@ -122,18 +162,33 @@ public class BacktestJobRegistry {
         boolean expired(long now) {
             return done && now - finishTs > TTL_MILLIS;
         }
+
+        /** 换代过期（TSP _cleanup_stale_jobs 同款：世代戳不匹配即清，不等 TTL）。 */
+        boolean generationStale(Map<String, String> current) {
+            return done && current != null && !current.equals(revisions);
+        }
     }
 
     private final Map<String, Job> jobs = new LinkedHashMap<>();
-    private final ScheduledExecutorService sweeper;
+    private ScheduledExecutorService sweeper;
+    private final RevisionSource revisionSource;
 
+    /** 生产构造（世代失效启用）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public BacktestJobRegistry(RevisionSource revisionSource) {
+        this.revisionSource = revisionSource;
+        startSweeper();
+    }
+
+    /** 测试构造（无世代来源——世代失效语义关闭，TTL 行为不变）。 */
     public BacktestJobRegistry() {
+        this.revisionSource = null;
+        startSweeper();
+    }
+
+    private void startSweeper() {
         // 自管清扫线程（PipelineScheduler 惯例：不依赖全局 @EnableScheduling）
-        this.sweeper = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "backtest-job-sweeper");
-            t.setDaemon(true);
-            return t;
-        });
+        this.sweeper = createSweeper();
         // scheduleWithFixedDelay 任务抛异常会永久抑制后续执行——清扫失败必须吞掉留痕
         this.sweeper.scheduleWithFixedDelay(() -> {
             try {
@@ -142,6 +197,14 @@ public class BacktestJobRegistry {
                 log.warn("backtest job sweep failed", e);
             }
         }, 60, 60, TimeUnit.SECONDS);
+    }
+
+    private static ScheduledExecutorService createSweeper() {
+        return Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "backtest-job-sweeper");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     /**
@@ -163,6 +226,11 @@ public class BacktestJobRegistry {
         }
     }
 
+    /** 当前日K数据世代戳（未启用世代来源 → null；job 创建/完成时对账用）。 */
+    public synchronized Map<String, String> currentRevisions() {
+        return revisionSource == null ? null : revisionSource.revisions();
+    }
+
     /** 查找任务（不创建；跨用户由 key 的 user 维度天然隔离）。 */
     public synchronized Job find(String key) {
         evictExpired();
@@ -175,12 +243,36 @@ public class BacktestJobRegistry {
 
     /** 查找或创建（新任务 {@code created=true} 供调用方启动执行；TSP 获取或创建段同语义）。 */
     public synchronized Entry getOrCreateEntry(String key, String user) {
+        return getOrCreateEntry(key, user, false);
+    }
+
+    /**
+     * 查找或创建（{@code force} 强制重跑语义，TSP _acquire_or_evict_job 对偶）：
+     * 同 key 已完成任务直接丢弃重建，不回放旧结果/旧报错；运行中任务仍允许订阅
+     * （重连/取消按同 key 对齐）。等待队列满（运行中 &ge; {@value #MAX_ACTIVE_JOBS}）
+     * 抛 {@link WorkBusyException}。
+     */
+    public synchronized Entry getOrCreateEntry(String key, String user, boolean force) {
         evictExpired();
         Job existing = jobs.get(key);
+        if (existing != null && force && existing.done()) {
+            jobs.remove(key);
+            existing = null;
+        }
         if (existing != null) {
             return new Entry(existing, false);
         }
-        Job job = new Job(key, user);
+        int active = 0;
+        for (Job job : jobs.values()) {
+            if (!job.done()) {
+                active++;
+            }
+        }
+        if (active >= MAX_ACTIVE_JOBS) {
+            throw new WorkBusyException("回测与优化等待队列已满，请稍后重试");
+        }
+        Job job = new Job(key, user,
+                revisionSource == null ? null : revisionSource.revisions());
         jobs.put(key, job);
         return new Entry(job, true);
     }
@@ -236,6 +328,21 @@ public class BacktestJobRegistry {
 
     private void evictExpired() {
         long now = System.currentTimeMillis();
-        jobs.values().removeIf(job -> job.expired(now));
+        Map<String, String> current = revisionSource == null ? null
+                : revisionSource.revisions();
+        jobs.values().removeIf(job -> job.expired(now) || job.generationStale(current));
+        // 已完成任务留存上限（TSP _MAX_FINISHED_JOBS：按完成时间淘汰最旧）
+        List<Job> finished = new ArrayList<>();
+        for (Job job : jobs.values()) {
+            if (job.done()) {
+                finished.add(job);
+            }
+        }
+        if (finished.size() > MAX_FINISHED_JOBS) {
+            finished.sort((a, b) -> Long.compare(a.finishTs, b.finishTs));
+            for (int i = 0; i < finished.size() - MAX_FINISHED_JOBS; i++) {
+                jobs.remove(finished.get(i).key);
+            }
+        }
     }
 }

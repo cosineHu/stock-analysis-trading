@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 回测任务注册表单元证据（票 M4-03）：job key 全参数摘要（user 维度前置）、
@@ -103,5 +104,92 @@ class BacktestJobRegistryTest {
         job.complete(null, "回测已取消");
         assertThat(job.done()).isTrue();
         assertThat(job.error()).isEqualTo("回测已取消");
+    }
+
+    // ── B 组 #14（TSP _acquire_or_evict_job / _cleanup_stale_jobs / _finish_job 对偶） ── */
+
+    @Test
+    void forceRebuildDiscardsCompletedJob() {
+        BacktestJobRegistry registry = new BacktestJobRegistry();
+        BacktestJobRegistry.Entry first = registry.getOrCreateEntry("k1", "u");
+        first.job().complete(Map.of("r", 1), null);
+        assertThat(first.job().done()).isTrue();
+
+        // 非 force：复用已完成任务（缓存回放语义）
+        BacktestJobRegistry.Entry reuse = registry.getOrCreateEntry("k1", "u");
+        assertThat(reuse.created()).isFalse();
+        assertThat(reuse.job()).isSameAs(first.job());
+
+        // force：已完成任务丢弃重建（新 job 对象，不回放旧结果）
+        BacktestJobRegistry.Entry forced = registry.getOrCreateEntry("k1", "u", true);
+        assertThat(forced.created()).isTrue();
+        assertThat(forced.job()).isNotSameAs(first.job());
+        assertThat(forced.job().done()).isFalse();
+    }
+
+    @Test
+    void workBusyWhenActiveJobsReachCap() {
+        BacktestJobRegistry registry = new BacktestJobRegistry();
+        for (int i = 0; i < BacktestJobRegistry.MAX_ACTIVE_JOBS; i++) {
+            registry.getOrCreateEntry("active-" + i, "u");
+        }
+        assertThatThrownBy(() -> registry.getOrCreateEntry("overflow", "u"))
+                .isInstanceOf(BacktestJobRegistry.WorkBusyException.class)
+                .hasMessageContaining("等待队列已满");
+        // 完成一个后可再建（active 只计未完成）
+        registry.find("active-0").complete(Map.of(), null);
+        assertThat(registry.getOrCreateEntry("overflow", "u").created()).isTrue();
+    }
+
+    @Test
+    void finishedJobsCappedByOldestEviction() {
+        BacktestJobRegistry registry = new BacktestJobRegistry();
+        for (int i = 0; i <= BacktestJobRegistry.MAX_FINISHED_JOBS; i++) {
+            BacktestJobRegistry.Entry e = registry.getOrCreateEntry("fin" + i, "u");
+            e.job().complete(Map.of("i", i), null);
+        }
+        // 完成 17 个 → 最旧的 1 个被淘汰，其余留存
+        assertThat(registry.find("fin0")).isNull();
+        assertThat(registry.find("fin1")).isNotNull();
+        assertThat(registry.totalJobs()).isEqualTo(BacktestJobRegistry.MAX_FINISHED_JOBS);
+    }
+
+    @Test
+    void generationStaleEvictsDoneJobsAndInvalidatesResult() {
+        java.util.concurrent.atomic.AtomicReference<Map<String, String>> current =
+                new java.util.concurrent.atomic.AtomicReference<>(Map.of(
+                        "stock", "2026-07-20#36", "etf", "2026-07-20#36", "index", "2026-07-20#36"));
+        BacktestJobRegistry registry = new BacktestJobRegistry(current::get);
+
+        BacktestJobRegistry.Entry e = registry.getOrCreateEntry("gen1", "u");
+        assertThat(e.job().revisions()).isEqualTo(current.get());
+
+        // 数据世代前进后完成 → 结果作废置「日K数据已修正」（TSP _finish_job 同款）
+        current.set(Map.of("stock", "2026-07-21#37", "etf", "2026-07-21#37",
+                "index", "2026-07-21#37"));
+        e.job().complete(Map.of("r", 1), null, registry.currentRevisions());
+        assertThat(e.job().done()).isTrue();
+        assertThat(e.job().result()).isNull();
+        assertThat(e.job().error()).contains("日K数据已修正");
+
+        // 世代失配的完成任务在懒清理中被逐出（不等 TTL）
+        assertThat(registry.find("gen1")).isNull();
+
+        // 同世代完成 → 结果保留
+        BacktestJobRegistry.Entry e2 = registry.getOrCreateEntry("gen2", "u");
+        e2.job().complete(Map.of("r", 2), null, registry.currentRevisions());
+        assertThat(e2.job().result()).isNotNull();
+        assertThat(registry.find("gen2")).isNotNull();
+    }
+
+    @Test
+    void noRevisionSourceKeepsLegacyBehavior() {
+        BacktestJobRegistry registry = new BacktestJobRegistry();
+        BacktestJobRegistry.Entry e = registry.getOrCreateEntry("norev", "u");
+        assertThat(e.job().revisions()).isEmpty();
+        e.job().complete(Map.of("r", 1), null);
+        assertThat(e.job().result()).isNotNull();
+        assertThat(registry.find("norev")).isNotNull();
+        assertThat(registry.currentRevisions()).isNull();
     }
 }

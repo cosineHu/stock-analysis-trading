@@ -43,10 +43,13 @@ import java.util.concurrent.TimeUnit;
  * GET  /api/backtest/strategy/stream     SSE（Query 全参数；progress/done/error 事件）
  * POST /api/backtest/strategy/cancel     体 {qs} → {ok[, message]}（qs 原样回传）
  * GET  /api/backtest/strategy/evidence   Query 全参数 → run_card+五道门（吸收改进项07）
- * GET  /api/backtest/optimize/stream     → 501 {detail}（M4.5 未启用态空形占位）
- * POST /api/backtest/optimize/cancel     → {ok:false, message}
+ * GET  /api/backtest/optimize-robust/preview → 501 {detail}（未启用态空形占位；上游更名）
+ * GET  /api/backtest/optimize-robust/stream  → 501 {detail}（同上，B 组 #18 端点更名）
+ * POST /api/backtest/optimize-robust/cancel  → {ok:false, message}
+ * GET  /api/backtest/walkforward/preview  → 501 {detail}（上游新增 preview 端点占位）
  * GET  /api/backtest/walkforward/stream  → 501 {detail}（同上）
  * POST /api/backtest/walkforward/cancel  → {ok:false, message}
+ * GET  /api/backtest/strategy/runs/{run_id}/evidence → 404 {detail}（本仓无版本记录面，诚实占位）
  * </pre>
  *
  * <p>SSE 语义（TSP strategy_stream 同构）：相同参数（+user 维度）的任务只启动一次，
@@ -131,10 +134,20 @@ public class BacktestTspController {
         }
         LocalDate start = parseDate(body.get("start"));
         LocalDate end = parseDate(body.get("end"));
-        return jobExe.runBasic(symbols, entries, exits, start, end,
+        Map<String, Object> payload = jobExe.runBasic(symbols, entries, exits, start, end,
                 optDouble(body.get("stop_loss_pct")), optInt(body.get("max_hold_days")),
                 optDouble(body.get("fees_pct")), optDouble(body.get("slippage_bps")),
                 str(body.get("matching")));
+        return stampDailyDataRevisions(payload, null);
+    }
+
+    /** 响应戳 daily_data_revisions（TSP _stamp_daily_data；revisions 显式传 job 已捕获戳）。 */
+    private Map<String, Object> stampDailyDataRevisions(Map<String, Object> payload,
+                                                        Map<String, String> revisions) {
+        Map<String, Object> out = new LinkedHashMap<>(payload);
+        out.put("daily_data_revisions",
+                revisions != null ? revisions : registry.currentRevisions());
+        return out;
     }
 
     // ── 策略回测（异步发起 + SSE + cancel） ─────────────────────────── */
@@ -143,7 +156,7 @@ public class BacktestTspController {
     @PostMapping("/strategy/run")
     public Map<String, Object> strategyRun(@RequestBody Map<String, Object> body) {
         BacktestRequests.StrategyParams params = BacktestRequests.fromBody(body);
-        BacktestJobExe.Launch launch = jobExe.launchStrategy(params);
+        BacktestJobExe.Launch launch = jobExe.launchStrategy(params, params.force());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("ok", true);
         payload.put("run_id", launch.job().key());
@@ -156,8 +169,9 @@ public class BacktestTspController {
         if (launch.job().done() && launch.job().error() != null) {
             payload.put("error", launch.job().error());
         }
-        return payload;
+        return stampDailyDataRevisions(payload, launch.job().revisions());
     }
+
 
     /** SSE 流式策略回测（TSP strategy_stream 同构；详见类注）。 */
     @GetMapping("/strategy/stream")
@@ -173,7 +187,7 @@ public class BacktestTspController {
         BacktestRequests.StrategyParams params = BacktestRequests.fromQuery(query);
         BacktestJobExe.Launch launch;
         try {
-            launch = jobExe.launchStrategy(params);
+            launch = jobExe.launchStrategy(params, params.force());
         } catch (RuntimeException | Error e) {
             openStreams.computeIfPresent(user,
                     (k, open) -> open <= 1 ? null : open - 1);
@@ -235,14 +249,26 @@ public class BacktestTspController {
 
     // ── 未启用态占位（M4.5：optimize / walk-forward） ───────────────── */
 
-    @GetMapping("/optimize/stream")
-    public org.springframework.http.ResponseEntity<Map<String, Object>> optimizeStream() {
+    // 上游更名（B 组 #18）：/optimize/stream → /optimize-robust/{preview,stream}
+    @GetMapping("/optimize-robust/preview")
+    public org.springframework.http.ResponseEntity<Map<String, Object>> optimizeRobustPreview() {
         return notEnabled(NOT_ENABLED_DETAIL);
     }
 
-    @PostMapping("/optimize/cancel")
-    public Map<String, Object> optimizeCancel() {
+    @GetMapping("/optimize-robust/stream")
+    public org.springframework.http.ResponseEntity<Map<String, Object>> optimizeRobustStream() {
+        return notEnabled(NOT_ENABLED_DETAIL);
+    }
+
+    @PostMapping("/optimize-robust/cancel")
+    public Map<String, Object> optimizeRobustCancel() {
         return notEnabledCancel();
+    }
+
+    /** 上游新增 preview 端点（B 组 #18 占位；未启用态同款 501 空形）。 */
+    @GetMapping("/walkforward/preview")
+    public org.springframework.http.ResponseEntity<Map<String, Object>> walkforwardPreview() {
+        return notEnabled(WF_NOT_ENABLED_DETAIL);
     }
 
     @GetMapping("/walkforward/stream")
@@ -253,6 +279,18 @@ public class BacktestTspController {
     @PostMapping("/walkforward/cancel")
     public Map<String, Object> walkforwardCancel() {
         return notEnabledCancel();
+    }
+
+    /**
+     * 按 run_id 取回测版本记录（上游 /strategy/runs/{run_id}/evidence 路径 parity）。
+     * 本仓证据面为 /strategy/evidence（按参数定位任务，吸收改进项 07）；无版本
+     * 记录存储面 → 诚实 404（上游无记录时同 detail 文案）。
+     */
+    @GetMapping("/strategy/runs/{runId}/evidence")
+    public Map<String, Object> strategyRunEvidence(@org.springframework.web.bind.annotation.PathVariable
+                                                   String runId) {
+        throw new BizException(BacktestErrors.RUN_NOT_FOUND,
+                "该回测没有版本记录，旧结果可重新回测生成（run_id=" + runId + "）");
     }
 
     // （票 M4-07：/candidates CRUD 迁出至 CandidateTspController 真实现，占位空形移除）
@@ -280,7 +318,10 @@ public class BacktestTspController {
                         send(emitter, "error", JSON.writeValueAsString(
                                 Map.of("message", job.error())));
                     } else {
-                        send(emitter, "done", JSON.writeValueAsString(job.result()));
+                        Map<String, Object> stamped = new LinkedHashMap<>(
+                                (Map<String, Object>) job.result());
+                        stamped.put("daily_data_revisions", job.revisions());
+                        send(emitter, "done", JSON.writeValueAsString(stamped));
                     }
                     emitter.complete();
                     return;

@@ -193,6 +193,14 @@ public record MatcherConfig(
         }
 
         public MatcherConfig build() {
+            // 移动止盈「回撤 > 激活涨幅」显式报错（TSP strategy.py L1395-1407 同款）：
+            // 旧实现静默钳制会把用户填的回撤改写成激活值，配置不生效却无提示
+            if (trailingTakeProfitActivatePct != null && trailingTakeProfitDrawdownPct != null
+                    && trailingTakeProfitDrawdownPct > trailingTakeProfitActivatePct) {
+                throw new IllegalArgumentException(String.format(
+                        "移动止盈回撤(%.0f%%)不能大于激活涨幅(%.0f%%), 请调整后再试",
+                        trailingTakeProfitDrawdownPct * 100, trailingTakeProfitActivatePct * 100));
+            }
             FillPolicy entry = entryFill != null ? entryFill : matching;
             FillPolicy exit = exitFill != null ? exitFill : matching;
             return new MatcherConfig(matching, entry, exit, feesPct, commissionPct, stampTaxPct,

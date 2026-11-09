@@ -28,8 +28,10 @@ import java.util.function.BooleanSupplier;
  *
  * <p>T+1 成交口径（CONTEXT.md，TSP 逐字镜像）：open_t+1 由矩阵构建期信号右移表达；
  * 当日卖出禁当日回买（sold_today）；卖出受阻（一字跌停/停牌/无有效价）挂
- * pending_exit 次日续卖；一字涨停禁买/一字跌停禁卖（锁标志 + OHLC 四价一致，
- * 容差 max(|close|×1e-4, 0.01 元)）；停牌（tradable=false）拒单。
+ * pending_exit 次日续卖；close_t 收盘封板/一字涨停禁买、一字跌停禁卖（锁标志 +
+ * OHLC 四价一致，容差 max(|close|×1e-4, 0.01 元)）；期末对递延持仓强制按末日价格
+ * 落账（force 跳过可卖性闸门）；Sharpe 用样本标准差（ddof=1）；停牌（tradable=false）
+ * 拒单。
  * 无显式「当日买不可当日卖」检查——由成交口径表达（TSP 语义）。
  *
  * <p>分钟级精确成交（minute_fill / signal_next_minute）属 out-of-scope 不移植；
@@ -131,9 +133,14 @@ public final class BacktestEngine {
             pos.entryPrice = entryPrice;
             pos.entryScore = score;
             pos.holdDays = 0;
-            // Python max(entry_price, high)：high 为 NaN 时比较为假、取 entry_price
-            pos.maxHigh = Double.isFinite(highAtEntry) && highAtEntry > entryPrice
-                    ? highAtEntry : entryPrice;
+            // close_t 收盘成交：当日 high 发生在建仓之前，不得进入移动止损峰值
+            // （峰值虚高会把风控线整体上移、退出提前——时间口径错误）；open 成交
+            // 建仓后冲高合法仍计入（Python max(entry_price, high)：high 为 NaN 时
+            // 比较为假、取 entry_price）。分钟级盘中成交（_intraday_entry）不移植。
+            pos.maxHigh = config.entryFill() == MatcherConfig.FillPolicy.CLOSE_T
+                    ? entryPrice
+                    : (Double.isFinite(highAtEntry) && highAtEntry > entryPrice
+                            ? highAtEntry : entryPrice);
             pos.pendingExitReason = null;
             pos.pendingExitSignalDate = null;
             pos.pendingExitSignalId = null;
@@ -148,7 +155,7 @@ public final class BacktestEngine {
                         pos.pendingExitReason != null, future, assetId);
                 if (risk != null && tryCloseIndependent(matrix, config, pos, future, assetId,
                         risk.reason(), risk.override(), dateText, trades, execution,
-                        buyCostPct, sellCostPct)) {
+                        buyCostPct, sellCostPct, false)) {
                     closed = true;
                     break;
                 }
@@ -167,7 +174,8 @@ public final class BacktestEngine {
                     reason = "end";
                 }
                 if (reason != null && tryCloseIndependent(matrix, config, pos, future, assetId,
-                        reason, null, exitSignalDate, trades, execution, buyCostPct, sellCostPct)) {
+                        reason, null, exitSignalDate, trades, execution, buyCostPct, sellCostPct,
+                        false)) {
                     closed = true;
                     break;
                 }
@@ -176,26 +184,31 @@ public final class BacktestEngine {
                     pos.maxHigh = highPrice;
                 }
             }
-            // 兜底：候选期走完仍持仓且从未受阻 → 末日 end 平仓（TSP 同款防御分支）
-            if (!closed && pos.pendingExitReason == null) {
+            // 尾部仍被递延（封板/停牌）的持仓不再静默丢弃：期末已无未来数据可等，
+            // 按末日价格强制记录平仓（force 跳过可卖性闸门），blocked_exit_days>0
+            // 保留「曾受阻」；未受阻则按末日 end 平仓（TSP 同款防御分支）
+            if (!closed && !futureTimes.isEmpty()) {
                 int lastTime = futureTimes.get(futureTimes.size() - 1);
-                tryCloseIndependent(matrix, config, pos, lastTime, assetId, "end", null,
-                        matrix.timestampLabel(lastTime), trades, execution, buyCostPct, sellCostPct);
+                tryCloseIndependent(matrix, config, pos, lastTime, assetId,
+                        pos.pendingExitReason != null ? pos.pendingExitReason : "end", null,
+                        matrix.timestampLabel(lastTime), trades, execution, buyCostPct,
+                        sellCostPct, true);
             }
         }
 
         return calcIndependentCandidateResult(trades, rawCandidates, execution, matrix, options);
     }
 
-    /** _try_close（independent）：受阻挂 pending，成功记逐笔；minute 分支不移植。 */
+    /** _try_close（independent）：受阻挂 pending，成功记逐笔；minute 分支不移植。
+     * force=true 期末强制落账——已无未来数据可等，跳过可卖性闸门按末日价格记录。 */
     private boolean tryCloseIndependent(MarketMatrix matrix, MatcherConfig config,
                                         IndependentPosition pos, int timeId, int assetId,
                                         String reason, Double overridePrice, String signalDate,
                                         List<TradeRecord> trades, Map<String, Long> execution,
-                                        double buyCostPct, double sellCostPct) {
+                                        double buyCostPct, double sellCostPct, boolean force) {
         String signalId = "signal".equals(reason)
                 ? matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)) : null;
-        String blocked = canSell(matrix, config, timeId, assetId, overridePrice);
+        String blocked = force ? null : canSell(matrix, config, timeId, assetId, overridePrice);
         if (blocked != null) {
             if (pos.pendingExitReason == null) {
                 pos.pendingExitReason = reason;
@@ -292,7 +305,9 @@ public final class BacktestEngine {
             runningPeak = Math.max(runningPeak, v);
             maxDrawdown = Math.min(maxDrawdown, v / runningPeak - 1);
         }
-        double std = NumericCompat.std(dailyAvg);
+        // 样本标准差（ddof=1）：与主流回测库惯例一致（TSP L3460 同口径）；
+        // 单样本 std=nan → 守卫为 0
+        double std = NumericCompat.stdSample(dailyAvg);
         double sharpe = dailyAvg.length > 1 && std > 0
                 ? NumericCompat.mean(dailyAvg) / std * SQRT_252 : 0.0;
         Double sortino = sortinoRatio(dailyAvg);
@@ -869,8 +884,11 @@ public final class BacktestEngine {
             peak = Math.max(peak, equity);
             maxDd = Math.min(maxDd, (equity - peak) / peak);
         }
-        double std = NumericCompat.std(pnls);
-        double sharpe = std > 0 ? NumericCompat.mean(pnls) / std * SQRT_252 : 0.0;
+        // 样本标准差（ddof=1）：与主流回测库惯例一致（TSP L3327 同口径）；
+        // 单样本 std=nan → 守卫为 0
+        double std = NumericCompat.stdSample(pnls);
+        double sharpe = pnls.length > 1 && std > 0
+                ? NumericCompat.mean(pnls) / std * SQRT_252 : 0.0;
         Double sortino = sortinoRatio(pnls);
         double calmar = Math.abs(maxDd) > 0.001 ? annualReturn / Math.abs(maxDd) : 0.0;
         double[] block = perTradeBlock(pnls, durations);
@@ -925,8 +943,9 @@ public final class BacktestEngine {
             runningPeak = Math.max(runningPeak, v);
             maxDrawdown = Math.min(maxDrawdown, v / runningPeak - 1);
         }
-        double std = NumericCompat.std(daily);
-        double sharpe = daily.length > 0 && std > 0
+        // 样本标准差（ddof=1）：与主流回测库惯例一致（TSP L3553 同口径）
+        double std = NumericCompat.stdSample(daily);
+        double sharpe = daily.length > 1 && std > 0
                 ? NumericCompat.mean(daily) / std * SQRT_252 : 0.0;
         Double sortino = sortinoRatio(daily);
         double[] pnls = new double[trades.size()];
@@ -1013,13 +1032,21 @@ public final class BacktestEngine {
         return locked && same;
     }
 
-    /** _can_buy：停牌拒单 → 无效价 → 一字涨停禁买；可买返回 null，否则返回拒绝计数键。 */
+    /** _can_buy：停牌拒单 → 无效价 → close_t 收盘封板禁买 → 一字涨停禁买；
+     * 可买返回 null，否则返回拒绝计数键。 */
     private static String canBuy(MarketMatrix matrix, MatcherConfig config, int timeId, int assetId) {
         if (!matrix.tradable(timeId, assetId)) {
             return "buy_suspended";
         }
         if (!validPrice(entryPrice(matrix, config, timeId, assetId))) {
             return "buy_invalid_price";
+        }
+        if (config.entryFill() == MatcherConfig.FillPolicy.CLOSE_T
+                && matrix.limitUpLocked(timeId, assetId)) {
+            // close_t 按信号日收盘价成交：收盘封板（含一字）在收盘价的买队排队
+            // 现实中排不进，一律拦截——旧实现只拦一字板，尾盘封板股按涨停价
+            // 「成交」导致回测收益虚高。open_t+1 按次日开盘成交，不受此限。
+            return "buy_limit_up";
         }
         if (onePriceLimit(matrix, timeId, assetId, true)) {
             return "buy_limit_up";

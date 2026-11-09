@@ -56,12 +56,27 @@ public final class NumericCompat {
         if (values.length == 0) {
             return Double.NaN;
         }
+        return Math.sqrt(sumSquaredDeviations(values) / values.length);
+    }
+
+    /**
+     * np.std(ddof=1) 样本标准差（TSP 引擎/因子分组 Sharpe 口径：与主流回测库惯例
+     * 一致）；单样本 std=nan → 调用方守卫（{@code len > 1}）落 0。
+     */
+    public static double stdSample(double[] values) {
+        if (values.length == 0) {
+            return Double.NaN;
+        }
+        return Math.sqrt(sumSquaredDeviations(values) / (values.length - 1));
+    }
+
+    private static double sumSquaredDeviations(double[] values) {
         double mu = mean(values);
         double sum = 0.0;
         for (double v : values) {
             sum += Math.abs(v - mu) * Math.abs(v - mu);
         }
-        return Math.sqrt(sum / values.length);
+        return sum;
     }
 
     /** np.median：排序后偶数样本取中间两值均值；空数组返回 NaN。 */

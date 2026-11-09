@@ -67,7 +67,10 @@ public final class BacktestRequests {
             int holdingDays,
             String assetType,
             boolean minuteFill,
-            String regimeJson) {
+            String regimeJson,
+            String positionPolicy,
+            String positionPolicyParams,
+            boolean force) {
 
         /** 生效入场口径：显式 entryFill 优先，否则回退 matching（TSP MatcherConfig 同式）。 */
         public String effectiveEntryFill() {
@@ -227,13 +230,44 @@ public final class BacktestRequests {
         int holdingDays = (int) parseDouble(raw.get("holding_days"), 5, "holding_days");
         String assetType = raw.get("asset_type", "stock");
         boolean minuteFill = Boolean.parseBoolean(raw.get("minute_fill", "false"));
+        String positionPolicy = raw.get("position_policy");
+        String positionPolicyParams = raw.get("position_policy_params");
+        boolean force = optBool(raw, "force");
 
+        // policy 档（策略化仓位）Java 引擎未实现——显式拒绝而非静默按 equal
+        //（先于通用 position_sizing 校验，给出专属 detail）
+        if ("policy".equals(positionSizing)) {
+            throw new BizException(ERR_PARAM,
+                    "position_sizing=policy（策略化仓位）不在本仓支持范围（M4 未实现，显式拒绝）");
+        }
+        if (positionPolicy != null) {
+            throw new BizException(ERR_PARAM,
+                    "position_policy（策略化仓位）不在本仓支持范围（M4 未实现，显式拒绝）");
+        }
         validate(strategyId, matching, entryFill, exitFill, positionSizing, mode,
                 maxPositions, minuteFill, regimeJson);
+        // 布尔解析容错（TSP _get_opt_bool 注释同因：stream/cancel 两端解析不一致
+        // 会导致 job key 失配、cancel 停止按钮失效——严格解析保证两端同形）
+        parseJsonObject(positionPolicyParams);
         return new StrategyParams(strategyId, symbols, start, end, paramsJson, overridesJson,
                 matching, entryFill, exitFill, feesPct, commissionPct, stampTaxPct, slippageBps,
                 maxPositions, maxExposurePct, initialCapital, positionSizing, mode, holdingDays,
-                assetType, minuteFill, regimeJson);
+                assetType, minuteFill, regimeJson, positionPolicy, positionPolicyParams, force);
+    }
+
+    /** TSP _get_opt_bool：严格布尔解析（true/1/false/0），坏值 400 保证两端 key 同形。 */
+    private static boolean optBool(RawQuery raw, String key) {
+        String value = raw.get(key);
+        if (value == null) {
+            return false;
+        }
+        if ("true".equalsIgnoreCase(value) || "1".equals(value)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value) || "0".equals(value)) {
+            return false;
+        }
+        throw new BizException(ERR_PARAM, key + " must be a boolean: " + value);
     }
 
     private static void validate(String strategyId, String matching, String entryFill,
@@ -304,7 +338,10 @@ public final class BacktestRequests {
                 p.stampTaxPct() == null ? "" : Double.toString(p.stampTaxPct()),
                 nvl(p.assetType()),
                 Boolean.toString(p.minuteFill()),
-                nvl(p.regimeJson()));
+                nvl(p.regimeJson()),
+                nvl(p.positionPolicy()),
+                nvl(p.positionPolicyParams()),
+                "force=" + p.force());
     }
 
     // ── 小工具 ────────────────────────────────────────────────────────
@@ -368,6 +405,6 @@ public final class BacktestRequests {
     public static StrategyParams minimal(String strategyId) {
         return new StrategyParams(strategyId, new ArrayList<>(), null, null, null, null,
                 "open_t+1", null, null, 0.0002, null, null, 5.0, 10, 1.0, 1_000_000.0,
-                "equal", "position", 5, "stock", false, null);
+                "equal", "position", 5, "stock", false, null, null, null, false);
     }
 }

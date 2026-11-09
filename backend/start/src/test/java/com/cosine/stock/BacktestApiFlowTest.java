@@ -293,19 +293,25 @@ class BacktestApiFlowTest {
     }
 
     void seedStreakPanel() {
-        // 连板序列股（末 3 日 1/2/3 板，涨停日 high=close 锁板形态）+ 普通标的
+        // 连板序列股（末 4 日 1/2/3/4 板，涨停日 high=close 锁板形态）+ 普通标的。
+        // 4 板而非 3 板：open_t+1 右移一根后（B 组 #11 close_t 封板闸语义下对拍
+        // 改 open_t+1），默认 min_boards=2 的入场仍落在倒数第 2/3 根而非末日
+        //（末日入场被 liquidateAtEnd 跳过）
         seed(STREAK, DAYS.size(), i -> {
-            if (i == 34) {
+            if (i == 33) {
                 return 11.0;
             }
-            if (i == 35) {
+            if (i == 34) {
                 return 12.1;
             }
-            if (i == 36) {
+            if (i == 35) {
                 return 13.31;
             }
+            if (i == 36) {
+                return 14.64;
+            }
             return 10.0;
-        }, i -> i >= 34 ? i - 33 : 0, 8e8);
+        }, i -> i >= 33 ? i - 32 : 0, 8e8);
         seed(PLAIN, DAYS.size(), i -> 8.0 + i * 0.02, i -> 0, 3e8);
     }
 
@@ -594,11 +600,13 @@ class BacktestApiFlowTest {
     @Timeout(120)
     void basicRunParityWithStrategyPath() throws Exception {
         // /run（entries/exits 布尔掩码直入 matrix 引擎）与策略路径同引擎同口径对拍：
-        // 同标的/同区间/同口径 close_t → stats 与逐笔等价
+        // 同标的/同区间/同口径 open_t+1 → stats 与逐笔等价。
+        // （close_t 下连板策略信号日全部收盘封板被禁买——B 组 #11 封板闸语义，
+        // 对拍改用 open_t+1 保留「同引擎等价」验证目标）
         HttpClient c = loginClient("btparity");
         JsonNode runResp = call(c, "POST", "/api/backtest/run", """
                 {"symbols":["%s","%s"],"entries":["consecutive_limit_ups"],
-                 "exits":["consecutive_limit_ups"],"matching":"close_t",
+                 "exits":["consecutive_limit_ups"],"matching":"open_t+1",
                  "start":"%s","end":"%s"}""".formatted(STREAK, PLAIN, FIRST, LAST));
         assertThat(runResp.get("status").asInt()).isEqualTo(200);
         JsonNode basic = runResp.get("body");
@@ -606,11 +614,13 @@ class BacktestApiFlowTest {
         assertThat(basic.get("stats").has("total_return")).isTrue();
         assertThat(basic.get("equity_curve").size()).isEqualTo(DAYS.size());
         assertThat(basic.get("trades").size()).isGreaterThanOrEqualTo(1);
+        // B 组 #18：响应戳 daily_data_revisions（stock/etf/index 三键世代戳）
+        assertThat(basic.get("daily_data_revisions").get("stock").asText()).isNotBlank();
 
-        // 策略路径（同参同区间 close_t）
+        // 策略路径（同参同区间 open_t+1）
         String qs = "?strategy_id=" + enc("consecutive_limit_ups")
                 + "&symbols=" + enc(STREAK + "," + PLAIN)
-                + "&matching=" + enc("close_t")
+                + "&matching=" + enc("open_t+1")
                 + "&start=" + FIRST + "&end=" + LAST;
         SseConnect connect = openStream(c, qs);
         awaitDoneWithPayload(connect.body(), Duration.ofSeconds(60));
@@ -682,12 +692,20 @@ class BacktestApiFlowTest {
     @Timeout(30)
     void notEnabledPlaceholdersReturnContractShapes() throws Exception {
         HttpClient c = loginClient("btplaceholder");
-        JsonNode optimize = call(c, "GET", "/api/backtest/optimize/stream", null);
+        // 上游端点更名（B 组 #18）：/optimize/stream → /optimize-robust/{preview,stream}
+        JsonNode optimize = call(c, "GET", "/api/backtest/optimize-robust/preview", null);
         assertThat(optimize.get("status").asInt()).isEqualTo(501);
         assertThat(optimize.at("/body/detail").asText()).contains("未启用");
+        JsonNode optimizeStream = call(c, "GET", "/api/backtest/optimize-robust/stream", null);
+        assertThat(optimizeStream.get("status").asInt()).isEqualTo(501);
         JsonNode wf = call(c, "GET", "/api/backtest/walkforward/stream", null);
         assertThat(wf.get("status").asInt()).isEqualTo(501);
-        JsonNode optimizeCancel = call(c, "POST", "/api/backtest/optimize/cancel",
+        JsonNode wfPreview = call(c, "GET", "/api/backtest/walkforward/preview", null);
+        assertThat(wfPreview.get("status").asInt()).isEqualTo(501);
+        // 上游新增按 run_id 证据端点（本仓无版本记录面 → 诚实 404）
+        JsonNode runEvidence = call(c, "GET", "/api/backtest/strategy/runs/abc123/evidence", null);
+        assertThat(runEvidence.get("status").asInt()).isEqualTo(404);
+        JsonNode optimizeCancel = call(c, "POST", "/api/backtest/optimize-robust/cancel",
                 "{\"job_key\":\"x\"}");
         assertThat(optimizeCancel.at("/body/ok").asBoolean()).isFalse();
         JsonNode wfCancel = call(c, "POST", "/api/backtest/walkforward/cancel",

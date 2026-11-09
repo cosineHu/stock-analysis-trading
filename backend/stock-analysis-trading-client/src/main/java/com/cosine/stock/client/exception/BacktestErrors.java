@@ -13,6 +13,8 @@ public final class BacktestErrors {
     public static final String PARAM_INVALID = "BACKTEST-001";
     /** 配额触达：日配额（quota.backtest.daily）用尽或单用户并发回测超上限（429）。 */
     public static final String QUOTA_EXCEEDED = "BACKTEST-QUOTA";
+    /** 回测版本记录不存在（/strategy/runs/{run_id}/evidence 占位面，404）。 */
+    public static final String RUN_NOT_FOUND = "BACKTEST-404";
 
     private BacktestErrors() {
     }

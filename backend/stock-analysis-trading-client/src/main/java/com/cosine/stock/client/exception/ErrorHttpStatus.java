@@ -80,6 +80,7 @@ public final class ErrorHttpStatus {
         // ── 配额触达 → 429（票 M4-03 回测 per-user 日配额/并发上限；
         //    票 M4.5-03 挖掘日配额/单用户并发 1）──
         register(BacktestErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
+        register(BacktestErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
         register(MiningErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
         // Llm/DataSource/Track/Notify/Lot 全家族码均为 400 缺省面，无需登记
         //（各域 not-found 契约偏离 TSP 回 400，票 M3-08/M4-09 javadoc 已述）。

@@ -88,10 +88,12 @@ class StrategyBacktestServiceTest {
         assertThat(matrix.limitUpLocked(3, 1)).isFalse();
         assertThat(matrix.limitUpLocked(2, 0)).isFalse();
         assertThat(matrix.limitDownLocked(2, 0)).isFalse();
-        // score 缺省 0；ma 参考列 = ma5（首个有限正值，float32 收敛）
+        // score 缺省 0；ma 参考列 = ma5 剔除当根收盘（#388 口径，float32 收敛）
         assertThat(matrix.score(2, 0)).isEqualTo(0.0);
-        assertThat(matrix.referencePrice(2, 0)).isEqualTo((double) (float) 11.5);
-        assertThat(matrix.referencePrice(0, 0)).isEqualTo((double) (float) 9.5);
+        // D3: (5×11.5 − 11.0)/4 = 11.625
+        assertThat(matrix.referencePrice(2, 0)).isEqualTo((double) (float) 11.625);
+        // D1: (5×9.5 − 10.0)/4 = 9.375
+        assertThat(matrix.referencePrice(0, 0)).isEqualTo((double) (float) 9.375);
         // 名称透传（矩阵名列 = instruments 名称表）
         assertThat(matrix.name(0)).isEqualTo("模拟A");
         assertThat(matrix.name(1)).isEqualTo("ST乙");

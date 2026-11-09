@@ -38,6 +38,16 @@ class BacktestEngineTest {
                 .build();
     }
 
+    /** open_t+1 口径（配合 delay=1 矩阵）：不触发 close_t 封板禁买闸。 */
+    private MatcherConfig zeroCostOpenNextConfig() {
+        return MatcherConfig.builder()
+                .feesPct(0.0).slippageBps(0.0)
+                .matching(MatcherConfig.FillPolicy.OPEN_T_PLUS_1)
+                .maxPositions(1).maxExposurePct(1.0)
+                .initialCapital(1_000_000.0)
+                .build();
+    }
+
     // ── 成交口径（T+1 要素一：close_t / open_t+1） ───────────────────
 
     @Test
@@ -104,7 +114,7 @@ class BacktestEngineTest {
         addBar(builder, D2, 12.0, false, true);
         addBar(builder, D3, 12.0, false, false);
         MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 1, 1);
-        SimResult result = engine.simulateMarketMatrix(matrix, zeroCostConfig(),
+        SimResult result = engine.simulateMarketMatrix(matrix, zeroCostOpenNextConfig(),
                 SimulationOptions.DEFAULT);
         assertThat(result.trades()).isEmpty();
         assertThat(result.stats().execution()).containsEntry("buy_limit_up", 1L);
@@ -116,7 +126,7 @@ class BacktestEngineTest {
         addBar(builder2, D2, 12.0, false, true);
         addBar(builder2, D3, 12.0, false, false);
         MarketMatrix matrix2 = MarketMatrixBuilder.build(builder2.build(), 1, 1);
-        SimResult result2 = engine.simulateMarketMatrix(matrix2, zeroCostConfig(),
+        SimResult result2 = engine.simulateMarketMatrix(matrix2, zeroCostOpenNextConfig(),
                 SimulationOptions.DEFAULT);
         assertThat(result2.trades()).hasSize(1);
         assertThat(result2.stats().execution()).containsEntry("buy_limit_up", 0L);
@@ -159,6 +169,53 @@ class BacktestEngineTest {
         assertThat(trade.exitSignalDate()).isEqualTo(D1);
         assertThat(result.stats().execution()).containsEntry("sell_limit_down", 1L);
         assertThat(result.stats().pendingExitPositions()).isEqualTo(0L);
+    }
+
+    @Test
+    void closeTLimitLockBlocksTailSealBuy() {
+        // close_t 收盘封板（锁标志在但 OHLC 不一致——尾盘封板形态）禁买：
+        // 旧实现只拦一字板，此处按涨停价「成交」虚增收益（TSP #388 修复口径）
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        addBar(builder, D0, 10.0, false, false);
+        builder.addRow("A.SZ", D1, 11.0, 11.05, 10.95, 11.0, 1000.0, null, "甲",
+                true, false, true, false);
+        addBar(builder, D2, 12.0, false, false);
+        addBar(builder, D3, 12.0, false, false);
+        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 0, 0);
+        SimResult result = engine.simulateMarketMatrix(matrix, zeroCostConfig(),
+                SimulationOptions.DEFAULT);
+        assertThat(result.trades()).isEmpty();
+        assertThat(result.stats().execution()).containsEntry("buy_limit_up", 1L);
+
+        // 对照：open_t+1 按次日开盘成交，不受 close_t 封板闸限制
+        MarketMatrix shifted = MarketMatrixBuilder.build(builder.build(), 1, 1);
+        SimResult openNext = engine.simulateMarketMatrix(shifted, zeroCostConfig(),
+                SimulationOptions.DEFAULT);
+        assertThat(openNext.trades()).hasSize(1);
+        assertThat(openNext.trades().get(0).entryDate()).isEqualTo(D2);
+        assertThat(openNext.trades().get(0).entryPrice()).isEqualTo(12.0);
+    }
+
+    @Test
+    void pendingExitForceClosedAtEndOfCandidates() {
+        // independent 路径：卖出信号连续撞一字跌停至候选期末 → 旧实现静默丢弃，
+        // 新口径期末按末日价格强制落账（force 跳过可卖性闸门，blocked_exit_days 保留）
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        addBar(builder, D0, 10.0, true, false);
+        builder.addRow("A.SZ", D1, 9.0, 9.0, 9.0, 9.0, 1000.0, null, "甲",
+                false, true, false, true);
+        builder.addRow("A.SZ", D2, 8.1, 8.1, 8.1, 8.1, 1000.0, null, "甲",
+                false, true, false, false);
+        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 0, 0);
+        SimResult result = engine.simulateIndependentMarketMatrix(matrix, 1, zeroCostConfig(),
+                SimulationOptions.DEFAULT);
+        assertThat(result.trades()).hasSize(1);
+        TradeRecord trade = result.trades().get(0);
+        assertThat(trade.exitDate()).isEqualTo(D2);
+        assertThat(trade.exitPrice()).isEqualTo(8.1);
+        assertThat(trade.exitReason()).isEqualTo("signal");
+        assertThat(trade.blockedExitDays()).isEqualTo(2);
+        assertThat(result.stats().execution()).containsEntry("sell_limit_down", 2L);
     }
 
     // ── 停牌拒单（T+1 要素四） ───────────────────────────────────────
@@ -448,7 +505,9 @@ class BacktestEngineTest {
         assertThat(stats.avgWin()).isCloseTo(0.2, within(1e-12));
         assertThat(stats.avgLoss()).isCloseTo(0.1, within(1e-12));
         assertThat(stats.profitFactor()).isCloseTo(2.0, within(1e-12));
-        assertThat(stats.sharpe()).isCloseTo(5.29, within(1e-9));
+        // Sharpe = mean/stdSample×√252（ddof=1 样本口径，TSP L3460）：
+        // 3.7416573867739413 → pyRound 2 位 = 3.74（ddof=0 旧值 5.29）
+        assertThat(stats.sharpe()).isCloseTo(3.74, within(1e-9));
         assertThat(stats.sortino()).isCloseTo(11.22, within(1e-9));
         // 年化 = (1+0.08)^(365.25/2)-1（两日窗口），calmar = 年化 / |max_dd|
         double annualExpected = Math.pow(1.08, 365.25 / 2.0) - 1;
