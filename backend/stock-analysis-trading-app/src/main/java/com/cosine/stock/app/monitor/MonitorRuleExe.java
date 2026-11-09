@@ -18,6 +18,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -92,6 +93,7 @@ public class MonitorRuleExe {
     private final UserContextResolver userContext;
     private final int maxRulesPerUser;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public MonitorRuleExe(MonitorRuleRepository repository,
                           LotRepository lotRepository,
                           WatchlistRepository watchlistRepository,
@@ -101,6 +103,20 @@ public class MonitorRuleExe {
                           UserContextResolver userContext,
                           @Value("${app.monitor.max-rules-per-user:" + DEFAULT_MAX_RULES_PER_USER + "}")
                           int maxRulesPerUser) {
+        this(repository, lotRepository, watchlistRepository, strategyRegistry,
+                enrichedRepository, marketIndicatorRepository, userContext, maxRulesPerUser, null);
+    }
+
+    /** 全参构造（instruments 可空——空则 ETF 纠偏退化不启用，列表/保存语义不变）。 */
+    public MonitorRuleExe(MonitorRuleRepository repository,
+                          LotRepository lotRepository,
+                          WatchlistRepository watchlistRepository,
+                          StrategyRegistry strategyRegistry,
+                          ParquetEnrichedRepository enrichedRepository,
+                          ParquetMarketIndicatorsRepository marketIndicatorRepository,
+                          UserContextResolver userContext,
+                          int maxRulesPerUser,
+                          com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
         this.repository = repository;
         this.lotRepository = lotRepository;
         this.watchlistRepository = watchlistRepository;
@@ -109,7 +125,10 @@ public class MonitorRuleExe {
         this.marketIndicatorRepository = marketIndicatorRepository;
         this.userContext = userContext;
         this.maxRulesPerUser = Math.max(1, maxRulesPerUser);
+        this.instruments = instruments;
     }
+
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
 
     // ------------------------------------------------------------ 查询
 
@@ -121,7 +140,46 @@ public class MonitorRuleExe {
         for (MonitorRuleRow row : repository.rules(userId)) {
             out.add(shape(row, userId, marketReady));
         }
+        // ETF 纠偏读面应用（上游 _reconcile_index_asset_type 对偶）：纠正误存为
+        // stock 的指数/ETF 规则（监控中心显示「个股」、引擎在股票轮评估永不命中）
+        for (Map<String, Object> rule : out) {
+            reconcileAssetType(rule);
+        }
         return out;
+    }
+
+    /**
+     * ETF/指数资产类型纠偏（上游 _reconcile_index_asset_type 逐条语义）：仅当规则
+     * 存值 asset_type=stock、scope=symbols、symbols 非空且全部解析为同一非 stock
+     * 类型（index/etf）时纠正；混合池/解析异常不动。解析源 = instruments 维表
+     * type 列（本仓无 etf/index 独立集合缓存面）。
+     */
+    private void reconcileAssetType(Map<String, Object> rule) {
+        if (instruments == null) {
+            return;
+        }
+        if (!"stock".equals(rule.get("asset_type")) || !"symbols".equals(rule.get("scope"))) {
+            return;
+        }
+        Object raw = rule.get("symbols");
+        if (!(raw instanceof List<?> symbols) || symbols.isEmpty()) {
+            return;
+        }
+        Set<String> types = new java.util.LinkedHashSet<>();
+        for (Object item : symbols) {
+            String symbol = item == null ? "" : String.valueOf(item);
+            com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository
+                    .InstrumentRow row = instruments.bySymbol(symbol).orElse(null);
+            String type = row == null || row.type() == null || row.type().isBlank()
+                    ? "stock" : row.type().strip().toLowerCase();
+            types.add(type);
+        }
+        if (types.size() == 1) {
+            String only = types.iterator().next();
+            if ("index".equals(only) || "etf".equals(only)) {
+                rule.put("asset_type", only);
+            }
+        }
     }
 
     /** 规则序列化体积护栏（单条 jsonb ≤ 64KB，防存储与响应放大）。 */
@@ -139,6 +197,7 @@ public class MonitorRuleExe {
         rule.put("id", id);
         requireNotLotCustodied(userContext.currentUserId(), id, false);
         MonitorRules.validate(rule);
+        reconcileAssetType(rule);   // ETF 纠偏存面应用（引擎读库内 json）
 
         long userId = userContext.currentUserId();
         // TSP 保存面校验：策略存在性（strategy_engine.get → 400）
@@ -203,7 +262,15 @@ public class MonitorRuleExe {
      * （volume_delta，票06 引擎接入）均真实可评估，sector/truth 条件规则按
      * domain runtime_warning 语义如实声明）。返回写入条数（恒为模板数 9）。
      */
-    public int seed() {
+    public record SeedResult(int generated, List<String> ids, List<String> skipped) {
+    }
+
+    /**
+     * POST /api/monitor-rules/seed：生成演示规则。返回 {generated, ids, skipped}
+     * （上游 #490 死规则防护对偶）：策略型规则的 strategy_id 经注册表存在性检查，
+     * 不存在的跳过并记入 skipped——不生成「列表显示已启用、运行时永不触发」的死规则。
+     */
+    public SeedResult seed() {
         long userId = userContext.currentUserId();
         List<Map<String, Object>> templates = seedTemplates();
         // 幂等 + 容量整批校验：已存在的演示 id 不重复计数，剩余容量不足整批拒绝
@@ -213,14 +280,24 @@ public class MonitorRuleExe {
         if (repository.count(userId) + templates.size() - existingDemo > maxRulesPerUser) {
             throw MonitorErrors.limitExceeded(maxRulesPerUser);
         }
+        List<String> ids = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
         for (Map<String, Object> template : templates) {
             Map<String, Object> rule = MonitorRules.normalize(template);
             String id = seedId(rule);
+            // 策略可用性（#490）：strategy_id 不在注册表 → 跳过（不生成死规则）
+            if ("strategy".equals(rule.get("type"))
+                    && strategyRegistry.find(String.valueOf(rule.get("strategy_id"))).isEmpty()) {
+                skipped.add(String.valueOf(rule.get("strategy_id")));
+                continue;
+            }
             rule.put("id", id);
             MonitorRules.validate(rule);
+            reconcileAssetType(rule);
             repository.upsert(userId, id, writeJson(rule), true);
+            ids.add(id);
         }
-        return templates.size();
+        return new SeedResult(ids.size(), ids, skipped);
     }
 
     /** 演示模板（normalize 前的骨架；id 由 {@link #seedId} 统一解析）。 */

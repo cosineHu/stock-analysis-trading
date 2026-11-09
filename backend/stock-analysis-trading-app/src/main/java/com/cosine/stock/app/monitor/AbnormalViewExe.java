@@ -82,17 +82,20 @@ public class AbnormalViewExe {
     private final SnapshotCache snapshotCache;
     private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
     private final Clock clock;
+    private final com.cosine.stock.domain.market.TradingCalendar tradingCalendar;
 
     public AbnormalViewExe(ParquetEnrichedRepository enrichedRepository,
                            ScreenerMarketView marketView,
                            SnapshotCache snapshotCache,
                            com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
-                           Clock clock) {
+                           Clock clock,
+                           com.cosine.stock.domain.market.TradingCalendar tradingCalendar) {
         this.enrichedRepository = enrichedRepository;
         this.marketView = marketView;
         this.snapshotCache = snapshotCache;
         this.instruments = instruments;
         this.clock = clock;
+        this.tradingCalendar = tradingCalendar;
     }
 
     // ─────────────────────────────────────────────── overview
@@ -105,7 +108,7 @@ public class AbnormalViewExe {
     public Map<String, Object> overview(double minCloseness, int limit) {
         List<Map<String, Object>> rows = new ArrayList<>();
         LocalDate asOf = enrichedRepository.latestPartitionDate();
-        boolean includesToday = asOf != null && !asOf.isBefore(cnToday());
+        boolean includesToday = includesTodayGate(asOf);
         Map<String, SnapshotQuote> snapshots = snapshotIndex();
         int triggered = 0;
         int edge = 0;
@@ -437,6 +440,28 @@ public class AbnormalViewExe {
             index.put(quote.symbol(), quote);
         }
         return index;
+    }
+
+    /**
+     * includesToday 周末/休市闸（上游 _is_closed_session + weekday>=5 对偶）：
+     * 非交易日不把 stale 当日涨跌重复叠进偏离窗口——enriched as_of 停在休市日
+     * 时 live 快照涨跌已反映当日，再叠 ±change_pct 会双计。日历探针可用时按
+     * 交易日判定（休市日含节假日），不可用退化为周末短路（登记差异）。
+     */
+    private boolean includesTodayGate(LocalDate asOf) {
+        if (asOf == null) {
+            return false;
+        }
+        LocalDate today = cnToday();
+        if (asOf.isBefore(today)) {
+            return false;
+        }
+        String weekday = today.getDayOfWeek().name();
+        if ("SATURDAY".equals(weekday) || "SUNDAY".equals(weekday)) {
+            return false;
+        }
+        return tradingCalendar == null
+                || tradingCalendar.tradingDays().map(days -> days.contains(today)).orElse(true);
     }
 
     private LocalDate cnToday() {

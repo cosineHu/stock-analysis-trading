@@ -623,6 +623,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             if (!MonitorEvaluate.conditionsMet(conditions, logic, row)) {
                 continue;
             }
+            List<String> hitSignals = hitTruthSignals(conditions, row);
             String cooldownKey = cooldownKey(budget.userId, rule, symbol, type);
             long now = clock.millis();
             if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
@@ -631,7 +632,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             }
             // 预算受理后才登记冷却（审查收口：被预算截断的事件不得进入冷却窗，
             // 否则条件持续满足时整个 cooldown 窗内零补发）
-            if (budget.accept(thresholdEvent(rule, type, symbol, bar, overlay, snapshots, asOf))) {
+            if (budget.accept(thresholdEvent(rule, type, symbol, bar, overlay, snapshots,
+                    asOf, hitSignals))) {
                 lastFireMs.put(cooldownKey, now);
             }
         }
@@ -642,7 +644,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                                                String symbol, StrategyBarLike bar,
                                                Overlay overlay,
                                                Map<String, SnapshotQuote> snapshots,
-                                               LocalDate asOf) {
+                                               LocalDate asOf, List<String> hitSignals) {
         Double price = overlay != null && overlay.price() != null
                 ? overlay.price() : nanToNull(bar, "close");
         Double changePct = overlay != null && overlay.changePct() != null
@@ -650,7 +652,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         SnapshotQuote snapshot = snapshots.get(symbol);
         String message = text(rule.get("message"), "");
         if (message.isEmpty()) {
-            message = defaultThresholdMessage(rule, price, changePct);
+            message = defaultThresholdMessage(rule, price, changePct, hitSignals);
         }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("ts", clock.millis());
@@ -665,7 +667,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         event.put("message", message);
         event.put("price", price);
         event.put("change_pct", changePct);
-        event.put("signals", new ArrayList<>());
+        event.put("signals", hitSignals == null ? new ArrayList<>() : hitSignals);
         event.put("severity", rule.get("severity"));
         event.put("conditions", conditionsOf(rule));
         event.put("logic", text(rule.get("logic"), "and"));
@@ -673,8 +675,119 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         return event;
     }
 
+    /**
+     * 命中 truth 信号集（上游 hit_sigs 对偶）：op=truth 且行上为真的条件字段。
+     */
+    private static List<String> hitTruthSignals(List<Map<String, Object>> conditions,
+                                                MonitorEvaluate.NumberLookup row) {
+        List<String> hits = new ArrayList<>();
+        if (conditions == null) {
+            return hits;
+        }
+        for (Map<String, Object> condition : conditions) {
+            if (!"truth".equals(text(condition.get("op"), ""))) {
+                continue;
+            }
+            double value = toDouble(row.get(text(condition.get("field"), "")));
+            if (Double.isFinite(value) && value != 0.0) {
+                hits.add(text(condition.get("field"), ""));
+            }
+        }
+        return hits;
+    }
+
+    private static double toDouble(Object value) {
+        return value instanceof Number n ? n.doubleValue() : Double.NaN;
+    }
+
     /** 默认消息（TSP _default_message 镜像）：条件摘要 + 现价/涨跌幅尾串。 */
     static String defaultThresholdMessage(Map<String, Object> rule, Double price, Double changePct) {
+        return defaultThresholdMessage(rule, price, changePct, null);
+    }
+
+    /**
+     * 命中信号前置格式（上游 monitor.py L1776-1790 同语义）：有 truth 命中时以
+     * 「命中 信号1、信号2」开头（AND 规则补比较条件摘要保持信息完整），全量
+     * 条件仍在 event.conditions 供前端展示——OR 规则条件多时不再全文复读。
+     */
+    static String defaultThresholdMessage(Map<String, Object> rule, Double price,
+                                          Double changePct, List<String> hitSignals) {
+        String tail = thresholdTail(price, changePct);
+        if (hitSignals != null && !hitSignals.isEmpty()) {
+            List<String> labels = new ArrayList<>();
+            for (String signal : hitSignals) {
+                labels.add(MonitorRuleFields.labelOf(signal));
+            }
+            String hitText = "命中 " + String.join("、", labels);
+            if ("and".equalsIgnoreCase(text(rule.get("logic"), "and"))) {
+                String compText = comparisonConditionsText(rule);
+                if (!compText.isEmpty()) {
+                    hitText += " 且 " + compText;
+                }
+            }
+            return tail.isEmpty() ? hitText : hitText + " · " + tail;
+        }
+        String conditionText = conditionSummaryText(rule);
+        if (!conditionText.isEmpty() && !tail.isEmpty()) {
+            return conditionText + " · " + tail;
+        }
+        return conditionText.isEmpty() ? (tail.isEmpty() ? "监控触发" : tail) : conditionText;
+    }
+
+    /** 现价/涨跌幅尾串（「现价 12.3 · +1.5%」；双缺 → 空串）。 */
+    private static String thresholdTail(Double price, Double changePct) {
+        List<String> tail = new ArrayList<>();
+        if (price != null) {
+            tail.add("现价 " + price);
+        }
+        if (changePct != null) {
+            tail.add(String.format(Locale.ROOT, "%+.1f%%", changePct * 100));
+        }
+        return String.join(" · ", tail);
+    }
+
+    /** 比较条件（op≠truth）摘要串（AND 规则命中前置的补尾）。 */
+    private static String comparisonConditionsText(Map<String, Object> rule) {
+        List<String> parts = new ArrayList<>();
+        Object raw = rule.get("conditions");
+        if (raw instanceof List<?> conditions) {
+            for (Object item : conditions) {
+                if (!(item instanceof Map<?, ?> condition)
+                        || "truth".equals(text(condition.get("op"), ""))) {
+                    continue;
+                }
+                String label = MonitorRuleFields.labelOf(text(condition.get("field"), ""));
+                parts.add(label + text(condition.get("op"), "") + condition.get("value"));
+            }
+        }
+        return String.join(" 且 ", parts);
+    }
+
+    /** 全量条件摘要串（无 truth 命中时的回退；旧 defaultThresholdMessage 主体）。 */
+    private static String conditionSummaryText(Map<String, Object> rule) {
+        String logicWord = "or".equalsIgnoreCase(text(rule.get("logic"), "and")) ? "或" : "且";
+        List<String> parts = new ArrayList<>();
+        Object raw = rule.get("conditions");
+        if (raw instanceof List<?> conditions) {
+            for (Object item : conditions) {
+                if (!(item instanceof Map<?, ?> condition)) {
+                    continue;
+                }
+                String field = text(condition.get("field"), "");
+                String label = MonitorRuleFields.labelOf(field);
+                String op = text(condition.get("op"), "");
+                if ("truth".equals(op)) {
+                    parts.add(label);
+                } else {
+                    parts.add(label + op + condition.get("value"));
+                }
+            }
+        }
+        return String.join(" " + logicWord + " ", parts);
+    }
+
+    /** 旧三参形状主体（告警解释层语义保留位）。 */
+    static String legacyThresholdMessage(Map<String, Object> rule, Double price, Double changePct) {
         String logicWord = "or".equalsIgnoreCase(text(rule.get("logic"), "and")) ? "或" : "且";
         List<String> parts = new ArrayList<>();
         Object raw = rule.get("conditions");
@@ -862,7 +975,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         String action = switch (eventType) {
             case EVT_BUY_SIGNAL -> "买入信号";
             case EVT_SELL_SIGNAL -> "卖出信号";
-            case EVT_POOL_ENTRY -> "进入选股结果";
+            case EVT_POOL_ENTRY -> "进入策略结果";
             case EVT_POOL_EXIT -> "移出选股结果";
             default -> "事件";
         };

@@ -658,7 +658,8 @@ class MonitorEngineFlowTest {
         assertThat(buy.path("symbol").asText()).isEqualTo(NEW_STREAK);
         assertThat(buy.path("strategy_id").asText()).isEqualTo("consecutive_limit_ups");
         assertThat(buy.path("price").asDouble()).isEqualTo(24.2);   // 无快照 → enriched close
-        assertThat(buy.path("message").asText()).containsAnyOf("买入信号", "进入选股结果");
+        // 上游 #9 文案：pool_entry → 「进入策略结果」（含 new_entry）
+        assertThat(buy.path("message").asText()).containsAnyOf("买入信号", "进入策略结果");
 
         // exit 门规则：direction=exit 只放行出场侧 → 入场事件不产生
         assertThat(alertsByRule(alertsOf(alice), "eng_strategy_exit_gate")).isEmpty();

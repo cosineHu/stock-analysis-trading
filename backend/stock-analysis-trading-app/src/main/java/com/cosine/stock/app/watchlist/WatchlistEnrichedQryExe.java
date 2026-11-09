@@ -54,10 +54,11 @@ public class WatchlistEnrichedQryExe {
         this.valuationQuery = valuationQuery;
     }
 
-    /** {rows, as_of, elapsed_ms}（api-contract §2.4）。 */
+    /** {rows, as_of, dates, elapsed_ms}（api-contract §2.4 + 上游 dates/added_at 契约）。 */
     public Map<String, Object> enriched(String extColumns) {
         long t0 = System.nanoTime();
-        List<String> symbols = repository.items(userContext.currentUserId()).stream()
+        List<WatchlistRepository.ItemRow> items = repository.items(userContext.currentUserId());
+        List<String> symbols = items.stream()
                 .map(WatchlistRepository.ItemRow::symbol)
                 .toList();
         List<String> ext = parseExtColumns(extColumns);
@@ -86,13 +87,66 @@ public class WatchlistEnrichedQryExe {
                 row.put("name", real);
             }
         }
+        // 行级 added_at / pct_since_added（上游 watchlist.py 读时现算对偶）：
+        // added_at 原样透传 ISO 串；pct_since_added 以「加入日（北京日）或之前最近
+        // 交易日」的前复权收盘为基准——窗口（预热回看）外的标的整列降级 null
+        //（上游超窗降级同语义），无观测不造数
+        Map<String, java.time.Instant> addedAtBySymbol = new LinkedHashMap<>();
+        for (WatchlistRepository.ItemRow item : items) {
+            addedAtBySymbol.put(item.symbol(), item.addedAt());
+        }
+        Map<String, List<StrategyBar>> windows = day == null ? Map.of()
+                : marketView.loadWindows(symbols, day);
+        for (Map<String, Object> row : rows) {
+            String symbol = String.valueOf(row.get("symbol"));
+            java.time.Instant addedAt = addedAtBySymbol.get(symbol);
+            row.put("added_at", addedAt == null ? null : addedAt.toString());
+            row.put("pct_since_added", pctSinceAdded(row, addedAt,
+                    windows.get(symbol), day));
+        }
         decorateValuation(rows, symbols, valuationRequested);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("rows", rows);
         body.put("as_of", day == null ? null : day.toString());
+        // 按资产类型的行情日期（上游 quote_dates 契约）：本仓 enriched 为统一
+        // 存储面（不按资产分面），三类同源同 as_of；无数据日 → 全 null
+        Map<String, Object> dates = new LinkedHashMap<>();
+        dates.put("stock", day == null ? null : day.toString());
+        dates.put("etf", day == null ? null : day.toString());
+        dates.put("index", day == null ? null : day.toString());
+        body.put("dates", dates);
         body.put("elapsed_ms", (System.nanoTime() - t0) / 1_000_000L);
         return body;
+    }
+
+    /**
+     * 加入以来涨跌幅（小数口径，与 momentum_* 一致）：当日 close / 基准 close − 1。
+     * 基准 = 加入日（added_at UTC → 北京日）或之前最近一个有行情日的收盘；基准缺失
+     * （无 added_at / 窗口外加入 / 当日无行情）→ null。
+     */
+    private static Double pctSinceAdded(Map<String, Object> row, java.time.Instant addedAt,
+                                        List<StrategyBar> bars, LocalDate day) {
+        if (addedAt == null || bars == null || bars.isEmpty() || day == null) {
+            return null;
+        }
+        LocalDate addedDate = addedAt.atZone(
+                com.cosine.stock.domain.market.MarketSessions.CN_TZ).toLocalDate();
+        Double baseClose = null;
+        for (StrategyBar bar : bars) {
+            if (bar.date().isAfter(addedDate)) {
+                break;   // 窗口按日期升序——越过加入日即无更近基准
+            }
+            if (Double.isFinite(bar.close()) && bar.close() > 0) {
+                baseClose = bar.close();
+            }
+        }
+        Object closeRaw = row.get("close");
+        double close = closeRaw instanceof Number n ? n.doubleValue() : Double.NaN;
+        if (baseClose == null || !Double.isFinite(close) || close <= 0) {
+            return null;
+        }
+        return close / baseClose - 1.0;
     }
 
     /** as-of 日行：窗口末日对齐 as_of → screener 同源行形；否则空行（null 保留）。 */

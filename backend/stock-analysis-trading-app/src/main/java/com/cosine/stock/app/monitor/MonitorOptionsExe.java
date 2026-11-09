@@ -48,7 +48,16 @@ public class MonitorOptionsExe {
         return List.copyOf(out);
     }
 
-    /** options 出参（MonitorRuleOptions 全形状，键序对齐 api.ts 接口声明序）。 */
+    /**
+     * options 出参（MonitorRuleOptions 全形状，键序对齐 api.ts 接口声明序）。
+     *
+     * <p><b>M5/M6 前置标注（C 组 #8 复核在案）</b>：上游 builtin/custom signals
+     * 分支已删除，自定义信号选项键名口径为
+     * {@code intraday_column_name(cs.id) if timeframe=="intraday" else resolve_column(cs)}
+     * （csg_/csgi_ 前缀规则）；本仓信号选项空集（键保留）当前输出不受影响，
+     * 接线自定义信号时<b>必须</b>对齐该键名口径，避免监控条件列名与 enriched
+     * 运行时列失配。
+     */
     public Map<String, Object> options() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("threshold_fields", MonitorRuleFields.labeledThresholdFields());

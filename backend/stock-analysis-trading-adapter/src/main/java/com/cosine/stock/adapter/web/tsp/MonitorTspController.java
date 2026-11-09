@@ -85,9 +85,12 @@ public class MonitorTspController {
 
     @PostMapping("/seed")
     public Map<String, Object> seed() {
+        MonitorRuleExe.SeedResult result = ruleExe.seed();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
-        body.put("generated", ruleExe.seed());
+        body.put("generated", result.generated());
+        body.put("ids", result.ids());
+        body.put("skipped", result.skipped());   // #490 死规则防护：不可用策略 id 清单
         return body;
     }
 
