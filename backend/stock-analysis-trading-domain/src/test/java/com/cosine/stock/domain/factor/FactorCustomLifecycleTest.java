@@ -3,6 +3,7 @@ package com.cosine.stock.domain.factor;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -73,6 +74,62 @@ class FactorCustomLifecycleTest {
     }
 
     // ── composite 成员/spec 装配 ─────────────────────────────────────────
+
+    // ── C 组 #22 lang 契约（store.py to_spec lang 校验对偶） ─────────── */
+
+    @Test
+    void unknownLangRejected() {
+        FactorRegistry registry = FactorRegistry.withBuiltinDefaults();
+        CustomFactorRecord record = new CustomFactorRecord(0, 1, "custom", "uf_lang_x",
+                "坏语言", "自定义", "rank(close)", null, "", "none", "draft", 1, "sql",
+                null, null);
+        assertThatThrownBy(() -> CustomFactorSpecs.toSpec(record, registry))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("未知 lang");
+    }
+
+    @Test
+    void pythonLangFailClosed() {
+        FactorRegistry registry = FactorRegistry.withBuiltinDefaults();
+        CustomFactorRecord record = new CustomFactorRecord(0, 1, "custom", "uf_lang_py",
+                "py定义", "自定义", "rank(close)", null, "", "none", "draft", 1, "python",
+                null, null);
+        assertThatThrownBy(() -> CustomFactorSpecs.toSpec(record, registry))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("lang=python");
+        // 大小写/空白归一后同样拒绝
+        CustomFactorRecord padded = new CustomFactorRecord(0, 1, "custom", "uf_lang_py2",
+                "py定义", "自定义", "rank(close)", null, "", "none", "draft", 1, " Python ",
+                null, null);
+        assertThatThrownBy(() -> CustomFactorSpecs.toSpec(padded, registry))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("lang=python");
+    }
+
+    @Test
+    void registerRejectsPythonLangSpec() {
+        // 注册面二道门禁（#20）：绕过 toSpec 动态注册 lang=python spec 被拦
+        FactorRegistry registry = FactorRegistry.withBuiltinDefaults();
+        FactorSpec base = FactorSpec.virtual("uf_gate_test", "门禁", "自定义", "描述",
+                Set.of("close"), "close");
+        FactorSpec python = new FactorSpec(base.id(), base.label(), base.group(),
+                base.formulaText(), base.kind(), base.version(), base.dependencies(),
+                base.warmupBars(), base.pit(), base.pitSource(), base.assetTypes(),
+                base.scaleFree(), base.direction(), base.unit(), base.stability(),
+                base.expression(), FactorSpec.LANG_PYTHON);
+        assertThatThrownBy(() -> registry.register(python))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("lang=python");
+    }
+
+    @Test
+    void allBuiltinSpecsAreDslLang() {
+        // 目录 77 条 + 热度族全为 dsl（lang 契约引入后行为零变化锚）
+        FactorRegistry registry = FactorRegistry.withBuiltinDefaults();
+        for (FactorSpec spec : registry.all(null, false)) {
+            assertThat(spec.lang()).as(spec.id()).isEqualTo(FactorSpec.LANG_DSL);
+        }
+    }
 
     @Test
     void customSpecFromFormula() {

@@ -34,7 +34,9 @@ import java.util.TreeSet;
  * （最高组逐日归一权重平均绝对变动×0.5）→ 理论多空组合（最高组−最低组 50/50
  * 两腿，executable_short=false）。
  *
- * <p><b>数值口径</b>：全部 round 走 {@link NumericCompat#pyRound}（Python
+ * <p><b>数值口径</b>：分组/多空 sharpe 用<b>样本标准差</b>（ddof=1，与
+ * engine/上游口径一致）；IC 统计（ic_std/年度 IC）保持总体口径 ddof=0 不随动
+ * （TSP factor.py:638/:787 同为 ddof=0）。全部 round 走 {@link NumericCompat#pyRound}（Python
  * round-half-even，对拍纪律）；舍入位置与 TSP 逐一一致（group_stats sharpe 2 位、
  * long_short sharpe 4 位、其余 4 位）——分组统计/多空由<b>未舍入</b>净值序列驱动，
  * 舍入只发生在对外 NavPoint 装配（factor.py L611-616：group_nav 未舍入直接喂
@@ -601,14 +603,14 @@ public final class FactorBacktestService {
 
             // 周期收益：nav[t]/nav[t-1] − 1，仅保留 prev > 0 样本
             double sum = 0;
-            double sse = 0;
             int wins = 0;
             int n = 0;
+            double[] rets = new double[arr.length];
             for (int k = 1; k < arr.length; k++) {
                 if (arr[k - 1] > 0) {
                     double ret = arr[k] / arr[k - 1] - 1.0;
                     sum += ret;
-                    n++;
+                    rets[n++] = ret;
                     wins += ret > 0 ? 1 : 0;
                 }
             }
@@ -616,13 +618,10 @@ public final class FactorBacktestService {
             double winRate = 0.0;
             if (n > 0) {
                 double mean = sum / n;
-                for (int k = 1; k < arr.length; k++) {
-                    if (arr[k - 1] > 0) {
-                        double ret = arr[k] / arr[k - 1] - 1.0;
-                        sse += (ret - mean) * (ret - mean);
-                    }
-                }
-                double std = Math.sqrt(sse / n);   // np.std ddof=0
+                // 样本标准差（ddof=1，与 engine 的 Sharpe 口径一致——TSP factor.py
+                // L1234-1239；单样本 NaN → 守卫落 0）
+                double[] sample = java.util.Arrays.copyOf(rets, n);
+                double std = NumericCompat.stdSample(sample);
                 sharpe = std > 0 ? mean / std * Math.sqrt(ann) : 0.0;
                 winRate = wins / (double) n;
             }
@@ -754,7 +753,8 @@ public final class FactorBacktestService {
         };
         double[] rets = lsRet;
         double mean = NumericCompat.mean(rets);
-        double std = NumericCompat.std(rets);   // ddof=0
+        // 样本标准差（ddof=1，与 engine 口径一致——TSP factor.py L1305-1311）
+        double std = NumericCompat.stdSample(rets);
         double sharpe = std > IR_EPSILON ? mean / std * Math.sqrt(ann) : 0.0;
 
         List<LongShortNavPoint> nav = new ArrayList<>(groupNav.raw().size());

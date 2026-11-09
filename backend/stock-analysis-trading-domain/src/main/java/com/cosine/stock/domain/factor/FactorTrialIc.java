@@ -128,7 +128,9 @@ public final class FactorTrialIc {
                 r[i] = nextReturn[rows.get(i)];
             }
             double ic = pearson(averageRanks(f), averageRanks(r));
-            if (Double.isNaN(ic)) {
+            // 非有限剔除（上游 pl.col("ic").is_not_null() & is_finite() 对偶）：
+            // 零方差截面 pearson 产 NaN，防御性扩到 ±Infinity
+            if (!Double.isFinite(ic)) {
                 continue;
             }
             points.add(new IcPoint(e.getKey(), ic, rows.size()));   // 原始值入列，展示层才舍入

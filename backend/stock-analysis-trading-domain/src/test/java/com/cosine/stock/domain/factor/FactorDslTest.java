@@ -495,7 +495,7 @@ class FactorDslTest {
             local.register(new FactorSpec("uf_test", "测试因子", "自定义", "close + 1",
                     FactorSpec.Kind.CUSTOM, 1, Set.of("close"), 1, false,
                     FactorSpec.PitSource.NONE, FactorSpec.ALL_ASSETS, true,
-                    "none", "none", "stable", "close + 1"));
+                    "none", "none", "stable", "close + 1", FactorSpec.LANG_DSL));
             CompiledFormula compiled = FactorDsl.compile("uf_test * 2", local);
             assertThat(compiled.ok()).isTrue();
             assertThat(compiled.referencedFactors()).containsExactly("uf_test");

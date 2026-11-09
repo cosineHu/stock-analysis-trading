@@ -57,6 +57,36 @@ public class FactorTspController {
         this.users = users;
     }
 
+    // --------------------------------------------------------------- helpers
+
+    /** 目录条目 status（上游 status_by_id 同语义）：本用户 custom/composite 行的生命周期，其余 null。 */
+    private String lifecycleStatusOf(FactorSpec spec) {
+        java.util.Optional<String> ownFactorId =
+                CustomFactorSpecs.ownFactorId(spec.id(), users.currentUserId());
+        if (ownFactorId.isEmpty()) {
+            return null;
+        }
+        return customExe.list(users.currentUserId()).stream()
+                .filter(r -> ownFactorId.get().equals(r.factorId()))
+                .map(CustomFactorRecord::status)
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * lang 契约校验（FormulaValidateRequest lang pattern 对偶）：缺省 dsl；
+     * 非 dsl|python → 400；python → 400 fail-closed（本仓未实现 Python 求值）。
+     */
+    private ResponseEntity<Map<String, Object>> rejectUnsupportedLang(Object lang) {
+        String value = lang == null ? FactorSpec.LANG_DSL : lang.toString().strip().toLowerCase();
+        if (!value.equals(FactorSpec.LANG_DSL) && !value.equals(FactorSpec.LANG_PYTHON)) {
+            return badRequest("lang 必须为 dsl|python: " + value);
+        }
+        if (value.equals(FactorSpec.LANG_PYTHON)) {
+            return badRequest("lang=python 公式本仓暂不支持 (T2 表达式级 Python 未移植), 仅接受 dsl");
+        }
+        return null;
+    }
+
     // --------------------------------------------------------------- 目录
 
     /**
@@ -101,6 +131,10 @@ public class FactorTspController {
             item.put("available", availability == null || availability.available());
             item.put("missing_dependencies", availability == null ? Set.of()
                     : new TreeSet<>(availability.missingDependencies()));
+            item.put("lang", spec.lang());
+            // status 下发（上游 api/factors.py list_factors status_by_id 同语义）：
+            // 本用户自定义/复合因子取生命周期 status，其余（内置/他用户）→ null
+            item.put("status", lifecycleStatusOf(spec));
             factors.add(item);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -110,13 +144,22 @@ public class FactorTspController {
 
     // ------------------------------------------------------------ 公式校验
 
-    /** 公式校验：语法/语义/窗口纪律/依赖推导，编译期 fail-closed（TSP 同形状）。 */
+    /**
+     * 公式校验：语法/语义/窗口纪律/依赖推导，编译期 fail-closed（TSP 同形状）。
+     * lang 契约（FormulaValidateRequest lang pattern 对偶）：缺省 dsl，
+     * 非 dsl|python → 400，python → 400（本仓未实现 Python 求值，fail-closed）。
+     */
     @PostMapping("/validate")
     public ResponseEntity<Map<String, Object>> validate(@RequestBody Map<String, Object> request) {
         Object formula = request == null ? null : request.get("formula");
         ResponseEntity<Map<String, Object>> invalid = requireFormula(formula);
         if (invalid != null) {
             return invalid;
+        }
+        ResponseEntity<Map<String, Object>> langError = rejectUnsupportedLang(
+                request.get("lang"));
+        if (langError != null) {
+            return langError;
         }
         CompiledFormula compiled = FactorDsl.compile(formula.toString(), registry);
         ResponseEntity<Map<String, Object>> foreign = rejectForeignRefs(compiled);
@@ -138,6 +181,11 @@ public class FactorTspController {
         ResponseEntity<Map<String, Object>> invalid = requireFormula(formula);
         if (invalid != null) {
             return invalid;
+        }
+        ResponseEntity<Map<String, Object>> langError = rejectUnsupportedLang(
+                request == null ? null : request.get("lang"));
+        if (langError != null) {
+            return langError;
         }
         Object assetType = request.getOrDefault("asset_type", "stock");
         if (!"stock".equals(assetType) && !"etf".equals(assetType)) {

@@ -56,13 +56,13 @@ public class HotnessFactorRegistrar {
                         FactorSpec.Kind.VIRTUAL, 1, Set.of(HeatColumns.RANK), 1,
                         false, FactorSpec.PitSource.NONE, FactorSpec.STOCK_ONLY, true,
                         FactorSpec.DIRECTION_NONE, FactorSpec.UNIT_NONE,
-                        FactorSpec.STABILITY_STABLE, null),
+                        FactorSpec.STABILITY_STABLE, null, FactorSpec.LANG_DSL),
                 new FactorSpec("heat_rank_change", "热度排名变化率", GROUP_HEAT,
                         "(前一日名次 - 当日名次) / 前一日名次, 正值代表排名提升; "
                                 + "窗口=相邻交易日面板行, 快照稀疏日如实 null(降级点亮)",
                         FactorSpec.Kind.VIRTUAL, 1, Set.of(HeatColumns.RANK), 2,
                         false, FactorSpec.PitSource.NONE, FactorSpec.STOCK_ONLY, true,
                         FactorSpec.DIRECTION_NONE, FactorSpec.UNIT_NONE,
-                        FactorSpec.STABILITY_STABLE, null));
+                        FactorSpec.STABILITY_STABLE, null, FactorSpec.LANG_DSL));
     }
 }

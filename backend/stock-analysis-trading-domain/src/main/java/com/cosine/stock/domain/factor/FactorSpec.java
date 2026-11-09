@@ -23,6 +23,9 @@ import java.util.Set;
  * @param stability    stable / experimental / deprecated
  * @param expression   可执行 DSL 值表达式（virtual 专用；base 为 null；少数无法以
  *                     DSL 精确表达 null 语义的因子为 null，走原生计算器）
+ * @param lang         公式语言契约（registry.py:54：「dsl」受限公式 |「python」
+ *                     T2 表达式级 Python——本仓未实现 Python 求值，lang=python
+ *                     定义在注册/规格转换面 fail-closed 拒绝）
  */
 public record FactorSpec(
         String id,
@@ -40,12 +43,15 @@ public record FactorSpec(
         String direction,
         String unit,
         String stability,
-        String expression) {
+        String expression,
+        String lang) {
 
     public enum Kind { BASE, VIRTUAL, COMPOSITE, CUSTOM }
 
     public enum PitSource { NONE, FINANCIAL_ANNOUNCE, SHARE_CAPITAL_ANNOUNCE }
 
+    public static final String LANG_DSL = "dsl";
+    public static final String LANG_PYTHON = "python";
     public static final String DIRECTION_NONE = "none";
     public static final String UNIT_NONE = "none";
     public static final String STABILITY_STABLE = "stable";
@@ -56,14 +62,14 @@ public record FactorSpec(
     public static FactorSpec base(String id, String label, String group, String formulaText) {
         return new FactorSpec(id, label, group, formulaText, Kind.BASE, 1, Set.of(), 1,
                 false, PitSource.NONE, ALL_ASSETS, true, DIRECTION_NONE, UNIT_NONE,
-                STABILITY_STABLE, null);
+                STABILITY_STABLE, null, LANG_DSL);
     }
 
     /** 财务因子便捷构造（pit + 仅股票）。 */
     public static FactorSpec financial(String id, String label, String formulaText) {
         return new FactorSpec(id, label, "财务", formulaText, Kind.BASE, 1, Set.of(), 1,
                 true, PitSource.FINANCIAL_ANNOUNCE, STOCK_ONLY, true, DIRECTION_NONE,
-                UNIT_NONE, STABILITY_STABLE, null);
+                UNIT_NONE, STABILITY_STABLE, null, LANG_DSL);
     }
 
     /** virtual 因子便捷构造（携带可执行 DSL 表达式；scaleFree 默认 true）。 */
@@ -71,14 +77,14 @@ public record FactorSpec(
                                      Set<String> dependencies, String expression) {
         return new FactorSpec(id, label, group, formulaText, Kind.VIRTUAL, 1, dependencies, 1,
                 false, PitSource.NONE, ALL_ASSETS, true, DIRECTION_NONE, UNIT_NONE,
-                STABILITY_STABLE, expression);
+                STABILITY_STABLE, expression, LANG_DSL);
     }
 
     /** 版本提升副本（动态注册覆盖：同 id 须 version+1，fail-closed 门禁）。 */
     public FactorSpec bumped() {
         return new FactorSpec(id, label, group, formulaText, kind, version + 1, dependencies,
                 warmupBars, pit, pitSource, assetTypes, scaleFree, direction, unit,
-                stability, expression);
+                stability, expression, lang);
     }
 
     /** TSP column_view() 兼容视图（历史 FACTOR_COLUMNS 条目：键与顺序一致）。 */
@@ -90,13 +96,13 @@ public record FactorSpec(
     public FactorSpec withWarmup(int bars) {
         return new FactorSpec(id, label, group, formulaText, kind, version, dependencies,
                 bars, pit, pitSource, assetTypes, scaleFree, direction, unit,
-                stability, expression);
+                stability, expression, lang);
     }
 
     /** 尺度无关改写副本（scale_free=false：跨标的不可比的原值量纲因子）。 */
     public FactorSpec scaleFree(boolean value) {
         return new FactorSpec(id, label, group, formulaText, kind, version, dependencies,
                 warmupBars, pit, pitSource, assetTypes, value, direction, unit,
-                stability, expression);
+                stability, expression, lang);
     }
 }

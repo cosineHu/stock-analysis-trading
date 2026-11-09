@@ -1,5 +1,6 @@
 package com.cosine.stock.app.factor;
 
+import com.cosine.stock.app.backtest.BacktestJobRegistry;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.backtest.NumericCompat;
 import com.cosine.stock.domain.factor.FactorBacktestService;
@@ -61,13 +62,21 @@ public class FactorBacktestExe {
     private final FactorRegistry registry;
     private final HotnessColumnLoader hotnessColumns;
     private final UserContextResolver users;
+    private final BacktestJobRegistry.RevisionSource revisionSource;
 
     public FactorBacktestExe(FactorPanelLoader panelLoader, FactorRegistry registry,
-                             HotnessColumnLoader hotnessColumns, UserContextResolver users) {
+                             HotnessColumnLoader hotnessColumns, UserContextResolver users,
+                             BacktestJobRegistry.RevisionSource revisionSource) {
         this.panelLoader = panelLoader;
         this.registry = registry;
         this.hotnessColumns = hotnessColumns;
         this.users = users;
+        this.revisionSource = revisionSource;
+    }
+
+    /** daily_data_revisions 响应戳（B 组 #14 世代来源；未启用 → 空表）。 */
+    private Map<String, String> dailyDataRevisions() {
+        return revisionSource == null ? Map.of() : revisionSource.revisions();
     }
 
     /** 单因子检验 → FactorResult 形状（error 字段承载业务失败，恒 200 形状）。 */
@@ -129,6 +138,7 @@ public class FactorBacktestExe {
             body.put("n_symbols", 0);
             body.put("n_dates", 0);
             body.put("error", "无数据, 请检查日期范围或先运行盘后管道");
+            body.put("daily_data_revisions", dailyDataRevisions());
             return body;
         }
 
@@ -181,13 +191,14 @@ public class FactorBacktestExe {
         body.put("n_symbols", maxSymbols);
         body.put("n_dates", maxDates);
         body.put("error", null);
+        body.put("daily_data_revisions", dailyDataRevisions());
         return body;
     }
 
     // ── 装配 ─────────────────────────────────────────────────────────────
 
     /** FactorResult asdict 形状（键序 = factor.py @dataclass 字段序）。 */
-    private static Map<String, Object> runPayload(String runId,
+    private Map<String, Object> runPayload(String runId,
                                                   FactorBacktestService.EvalConfig config,
                                                   FactorBacktestService.FactorEvalResult r,
                                                   double elapsedMs) {
@@ -214,6 +225,7 @@ public class FactorBacktestExe {
         body.put("yearly_ic", yearlyIcPayload(r));
         body.put("ic_decay", icDecayPayload(r));
         body.put("regime_stats", List.of());   // 环境管线未接线（TSP 生产 api 层同形：恒空）
+        body.put("daily_data_revisions", dailyDataRevisions());   // B 组 #23 响应戳
         return body;
     }
 

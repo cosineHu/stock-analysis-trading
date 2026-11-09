@@ -108,6 +108,14 @@ public final class FactorRegistry {
      * 版本门禁（unregister 对内置 fail-closed，覆盖仅限显式提升版本）。
      */
     public synchronized void register(FactorSpec spec) {
+        // lang 契约 fail-closed（registry.py 消费点门禁对偶）：lang=python 的定义
+        // 仅在携带可执行表达式时可注册——本仓未实现 Python 求值，动态注册绕过
+        // toSpec 门禁的路径在此拦截
+        if (FactorSpec.LANG_PYTHON.equals(spec.lang())) {
+            throw new IllegalArgumentException(
+                    "lang=python 因子本仓暂不支持 (T2 表达式级 Python 未移植), 仅接受 dsl: "
+                            + spec.id());
+        }
         FactorSpec existing = registry.get(spec.id());
         if (existing != null && existing.version() >= spec.version()) {
             throw new IllegalArgumentException("factor id 已注册且版本未提升: " + spec.id());

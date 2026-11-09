@@ -111,6 +111,17 @@ public final class CustomFactorSpecs {
      * {@link IllegalArgumentException}，调用方 fail-closed 映射 400）。
      */
     public static FactorSpec toSpec(CustomFactorRecord record, FactorRegistry registry) {
+        // lang 解析校验（store.py to_spec 前置语义）：非法值拒绝、python 定义
+        // fail-closed（本仓未实现表达式级 Python 求值，静默按 DSL 编译会误拒）
+        String lang = record.lang() == null ? FactorSpec.LANG_DSL
+                : record.lang().strip().toLowerCase();
+        if (!FactorSpec.LANG_DSL.equals(lang) && !FactorSpec.LANG_PYTHON.equals(lang)) {
+            throw new IllegalArgumentException("未知 lang: " + lang + " (可选 dsl / python)");
+        }
+        if (FactorSpec.LANG_PYTHON.equals(lang)) {
+            throw new IllegalArgumentException(
+                    "lang=python 因子本仓暂不支持 (T2 表达式级 Python 未移植), 仅接受 dsl");
+        }
         String label = record.label() == null ? "" : record.label().strip();
         if (label.isEmpty() || label.length() > 32) {
             throw new IllegalArgumentException("label 不能为空且不超过 32 字符");
@@ -136,7 +147,7 @@ public final class CustomFactorSpecs {
                     FactorSpec.Kind.COMPOSITE, record.version(), compiled.dependencies(),
                     compiled.warmupBars(), false, FactorSpec.PitSource.NONE,
                     FactorSpec.ALL_ASSETS, true, record.direction(), FactorSpec.UNIT_NONE,
-                    stability, expression);
+                    stability, expression, FactorSpec.LANG_DSL);
         }
 
         CompiledFormula compiled = FactorDsl.compile(record.formula(), registry);
@@ -151,7 +162,7 @@ public final class CustomFactorSpecs {
                 FactorSpec.Kind.CUSTOM, record.version(), compiled.dependencies(),
                 compiled.warmupBars(), false, FactorSpec.PitSource.NONE,
                 FactorSpec.ALL_ASSETS, true, record.direction(), FactorSpec.UNIT_NONE,
-                stability, record.formula());
+                stability, record.formula(), FactorSpec.LANG_DSL);
     }
 
     /**
