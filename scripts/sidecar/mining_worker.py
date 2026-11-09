@@ -297,6 +297,15 @@ def build_runtime(data_dir: Path):
     loaded = load_into_registry(data_dir)
     if loaded:
         _stderr_log(f"custom factors loaded into registry: {loaded}")
+    # 扩展数据因子 (ext_) 与 uf_/cf_ 同理只在主进程注册（上游 worker.py:239-241
+    # 对偶）：不同步时挖掘请求携带的 ext 因子会因注册表缺失被拒
+    # (unknown mining factors)。幂等（按配置目录签名跳过），失败仅告警不阻塞。
+    try:
+        from app.factors.ext_factors import ensure_synced
+
+        ensure_synced(data_dir)
+    except Exception as exc:   # noqa: BLE001——ext 因子缺席不应阻塞基础挖掘面
+        _stderr_log(f"ext factors ensure_synced skipped: {exc}")
     strategy_engine = StrategyEngine(
         strategy_dirs=_strategy_dirs(data_dir),
         override_loader=lambda sid: strategy_config.load_override(data_dir, sid),
