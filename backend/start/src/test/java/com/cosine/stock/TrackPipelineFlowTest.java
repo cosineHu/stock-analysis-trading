@@ -160,8 +160,10 @@ class TrackPipelineFlowTest {
     /** 85 交易日 enriched 序列：平台期（MA 汇聚无交叉）→ 跳升金叉 → 回落死叉。 */
     void seedEnriched() {
         List<LocalDate> days = tradingDays(LocalDate.of(2026, 6, 1), TOTAL_DAYS);
-        seed(FLAT_SYMBOL, days, 10.0, 11.0, 9.0, 61, 71, 3_000_000.0);
-        seed(HELD_SYMBOL, days, 20.0, 22.0, 22.0, 65, TOTAL_DAYS + 1, 3_000_000.0);
+        // jump 幅度取 +9%（B 组 #11 封板闸语义：+10% 整构成真实涨停，close_t 买入
+        // 会被正确拦截——合成夹具不模拟触板形态，跳升段 +9% 保持 MA 交叉时点不变）
+        seed(FLAT_SYMBOL, days, 10.0, 10.9, 9.0, 61, 71, 3_000_000.0);
+        seed(HELD_SYMBOL, days, 20.0, 21.8, 22.0, 65, TOTAL_DAYS + 1, 3_000_000.0);
     }
 
     /**
