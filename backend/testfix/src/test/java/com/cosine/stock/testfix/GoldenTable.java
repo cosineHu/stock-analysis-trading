@@ -81,6 +81,31 @@ public final class GoldenTable {
         return new GoldenTable(columns, out);
     }
 
+    /** 列剔除（B 组 #11 close_t 封板闸权威/现算口径分叉列豁免用）；缺失列忽略。 */
+    public GoldenTable withoutColumn(String column) {
+        if (!columns.contains(column)) {
+            return this;
+        }
+        List<String> kept = columns.stream().filter(c -> !c.equals(column)).toList();
+        Map<String, Map<String, Object>> out = new TreeMap<>();
+        rows.forEach((k, row) -> {
+            Map<String, Object> projected = new LinkedHashMap<>();
+            for (String c : kept) {
+                projected.put(c, row.get(c));
+            }
+            out.put(k, projected);
+        });
+        return new GoldenTable(kept, out);
+    }
+
+    /** 单列值（stats 计数差值断言用）；多行表取首行，空表抛错。 */
+    public Object singleValue(String column) {
+        if (rows.isEmpty()) {
+            throw new IllegalStateException("no rows");
+        }
+        return rows.values().iterator().next().get(column);
+    }
+
     public static final class Builder {
         private final List<String> columns;
         private final Map<String, Map<String, Object>> rows = new TreeMap<>();
