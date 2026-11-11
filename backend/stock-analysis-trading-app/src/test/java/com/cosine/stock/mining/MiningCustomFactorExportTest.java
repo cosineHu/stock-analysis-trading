@@ -41,9 +41,10 @@ class MiningCustomFactorExportTest {
                                                               String formula, String membersJson,
                                                               String status) {
         Instant created = Instant.parse("2026-01-02T03:04:05Z");
+        // archived/archivedAt（V35 归档族）缺省未归档——挖掘导出与归档位无关
         return new CustomFactorRepository.CustomFactorRow(1, USER, kind, factorId,
                 "动量因子", "自定义", formula, membersJson, "备注", "high", status, 3,
-                created, created.plusSeconds(60));
+                false, null, created, created.plusSeconds(60));
     }
 
     // ───────────────────────────── 定义 JSON 逐键（store.py save_one 可回读形状）
