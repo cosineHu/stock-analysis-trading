@@ -1,0 +1,56 @@
+# 上游 checkpoint 2026-11-11（增量同步 + AgentScope 升级）
+
+> 距上次同步 2026-11-09 两天：tick-stock-panel **+20 commits**（v0.3.34+→v0.3.35+）；
+> agentscope-java 2.0.3→**2.0.4**（月度节奏）。本 checkpoint 为执行记录，增量漂移
+> 15 条判定见 `drift-review-2026-11-11.md`，锁定前滚注记见 `upstream-lock.yaml`。
+
+## 决议
+
+| 上游 | 基线→新头 | 决议 |
+|---|---|---|
+| tick-stock-panel | b8303417f→5f18fa9c1 | **subtree pull 执行**（20 commits / 178 files；我方 41 处 vendor 直改与上游交集 5 文件，2 真冲突均为「双方同点新增」两侧全保留）；vendored tsc 绿；四族增量回移（见下） |
+| agentscope-java | 2.0.3→2.0.4 | **BOM 升级**（73 commit；直接受益 #3214 明文请求改 HTTP/1.1——JDK HTTP_2 h2c upgrade 会让 vLLM/uvicorn 类服务丢 POST 请求体；#3156 模块化 core、#3236/#3220 JDBC 版本原子写；编译零破坏，#2796 schema 锁仍在 main，app 层预热模式保留） |
+| vibe-trading | +1671 commits | **保持**：sidecar 消费面为 MCP/REST 契约（M5/M6 挂载），无源码移植面；大版本漂移待下次挂载评估 |
+| daily_stock_analysis | +77 commits | **保持**：过渡期 sidecar（M5 评估退役），无移植面 |
+| cola | 分支消失 | **登记**：远端已无 spring-boot-4 分支（ls-remote 仅 master/before-jdk17/jdk17-dev）；当前基线 commit 仍在本地库可用，升级窗口需先确认分支去向（lock note 已记） |
+| financial-api | docs@2026-09-15.1 | **保持**：权威源在线站（fuyao.aicubes.cn/docs），消费面无告警；下次 checkpoint 重新抓 llms-full 比对 |
+
+## TSP 增量四族回移（20 commits 落我方移植面的全部实质漂移）
+
+1. **因子预热沿依赖链累加**（commit `8b64c4d77`）：上游 `factor_warmup_bars` 把预热
+   从「声明值取 max」改为沿公式路径累加——77 内置因子 39 个数值变化（`ma20_bias`
+   1→20、`momentum_60d` 1→61）。旧值被前端「预热 N 日」直接展示（错显「无预热」）。
+   回移：`FactorSpec.inputWindows/declaredWarmup` + `FactorDsl.collectInputWindows`
+   （嵌套窗口累加）+ `FactorRegistry.warmupBarsOf/calculationOrder`（拓扑序 + 指标
+   历史表）；目录端点改链式口径；`FactorWarmupChainTest` 11 项逐值对齐上游真跑。
+2. **sidecar registry 装载顺序**（同 commit）：上游 `load_runtime_registry` 先
+   `ensure_synced` 再 load——引用 `ext_` 列的自定义因子在旧顺序（先 load 后 sync）
+   会被静默跳过；`build_runtime` 改用上游函数，sync 失败回退纯 load 保基础挖掘面。
+3. **自选跨分组批量转移**（commit `f8e43f483`）：vendor 前端已带入「批量分组」按钮
+   （`WatchlistGroupTransfer`），不补后端即 404。`transferMembers` 全或无 + move/copy
+   语义逐条对齐；FlowTest @Order(14) 14/14 绿。
+4. **因子/信号归档族**（commit `3f3c7189a`）：vendor 前端已带入因子库「档案库」视图
+   与信号归档按钮。V35 迁移 + archive/unarchive 端点 + 目录 `archived` 字段；
+   归档不注销注册表（归档后 run 仍 200）；13/13 + 6/6 绿。
+
+## 判定方法论（drift-review §复盘）
+
+- 79 条 port-trace 增量面：`git diff b8303417f tsp/main -- <path>` → **53 条零漂移**，
+  26 条有新改动（各 1 文件）
+- Java 侧负向核实区分「缺口」与「架构上不存在」：DSL 分阶段临时列（Polars 嵌套
+  窗口规避）与矩阵缓存 ext 隔离在 Java 显式 double[] 求值/无 parquet 共享缓存下
+  **结构性不存在**，登记 none 而非误判漏移植
+- 「vendor 前端已带入按钮 → 后端必须跟」是本次新增的判定维度：transfer 与归档族
+  原判 P1 待排期，实证按钮 404 后升级为本次必做
+
+## 遗留（P1 待排期，非漂移）
+
+- 策略池 v2（上游 476 行新子系统；vendor UI 已入，端点缺失时入口空态不误调用）
+- 矩阵特征支持 custom/composite 因子（与 B 组矩阵缓存语义联动评估）
+- 上游 signals save 的 created_at/archived 治理（本仓契约体透传无缺省翻转面）
+
+## 验证
+
+- vendored 前端 `tsc --noEmit` 绿（冲突合流后）
+- domain 因子面 73/73；WatchlistApiFlowTest 14/14；FactorPlatformApiFlowTest 13/13；
+  ParitySweepFlowTest 6/6；全 reactor 结果见 CI
