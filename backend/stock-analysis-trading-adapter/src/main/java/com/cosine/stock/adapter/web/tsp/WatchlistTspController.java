@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,7 @@ import java.util.Map;
  * POST   /api/watchlist/groups/{groupId}/clear                       → {symbols:[…]}
  * POST   /api/watchlist/groups/{groupId}/members/{symbol}            → {symbols:[…]}
  * DELETE /api/watchlist/groups/{groupId}/members/{symbol}            → {symbols:[…]}
+ * POST   /api/watchlist/groups/{groupId}/transfer 体 {target_group_id,symbols,action} → {symbols:[…],changed}
  * GET    /api/watchlist/quotes                                       → {quotes:[…]}
  * GET    /api/watchlist/enriched?ext_columns?                        → {rows,as_of,elapsed_ms}
  * </pre>
@@ -154,6 +156,38 @@ public class WatchlistTspController {
     public Map<String, Object> addMember(@PathVariable String groupId,
                                          @PathVariable String symbol) {
         return symbols(watchlistExe.addToGroup(groupId, symbol));
+    }
+
+    /**
+     * 跨分组批量移动/复制（上游 api/watchlist.py {@code POST /groups/{id}/transfer}）。
+     *
+     * <p>请求体 {@code {target_group_id, symbols, action}}（snake_case 契约键，与前端
+     * vendor {@code api.watchlistGroupTransfer} 逐字对齐）；响应 {@code {symbols, changed}}。
+     */
+    @PostMapping("/groups/{groupId}/transfer")
+    public Map<String, Object> transferMembers(@PathVariable String groupId,
+                                               @RequestBody Map<String, Object> req) {
+        String target = stringField(req, "target_group_id");
+        String action = stringField(req, "action");
+        List<String> symbols = new ArrayList<>();
+        Object raw = req == null ? null : req.get("symbols");
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null) {
+                    symbols.add(String.valueOf(item));
+                }
+            }
+        }
+        WatchlistExe.TransferOutcome outcome =
+                watchlistExe.transferMembers(groupId, target, symbols, action);
+        Map<String, Object> body = symbols(outcome.entries());
+        body.put("changed", outcome.changed());
+        return body;
+    }
+
+    private static String stringField(Map<String, Object> req, String key) {
+        Object value = req == null ? null : req.get(key);
+        return value == null ? null : String.valueOf(value);
     }
 
     @DeleteMapping("/groups/{groupId}/members/{symbol}")

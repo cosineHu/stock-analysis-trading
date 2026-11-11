@@ -8,6 +8,7 @@ import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository.GroupRow;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository.ItemRow;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -242,6 +243,94 @@ public class WatchlistExe {
             }
         });
         return entries(userId);
+    }
+
+    /**
+     * POST /api/watchlist/groups/{sourceGroupId}/transfer：跨分组批量移动/复制
+     * （上游 services/watchlist.py {@code transfer_members} 逐条语义）。
+     *
+     * <p><b>全或无</b>：先校验全部所选标的仍在自选、且确实属于来源分组，任一不满足
+     * 即整批拒绝——不做部分写入（上游「过期的来源或选择不产生部分写入」）。批量写
+     * 在单事务内完成（{@code @Transactional}），异常回滚。
+     *
+     * @param sourceGroupId 来源：真实分组 id / {@code all}（全部自选，仅可复制）/ {@code ungrouped}
+     * @param targetGroupId 目标分组（须存在且不等于来源）
+     * @param symbols       所选标的（去重后非空）
+     * @param action        {@code move} 移入（摘来源标签）| {@code copy} 复制（保来源标签）
+     */
+    @Transactional
+    public TransferOutcome transferMembers(String sourceGroupId, String targetGroupId,
+                                           List<String> symbols, String action) {
+        if (!"move".equals(action) && !"copy".equals(action)) {
+            throw WatchlistErrors.transferRejected("请选择自选标的及有效的分组操作");
+        }
+        if (symbols == null || symbols.isEmpty()) {
+            throw WatchlistErrors.transferRejected("请选择自选标的及有效的分组操作");
+        }
+        long userId = userContext.currentUserId();
+        // 上游校验序：先确定来源规则（纯字符串判断、不查库），再校验目标组存在性
+        if (java.util.Objects.equals(sourceGroupId, targetGroupId)) {
+            throw WatchlistErrors.transferRejected("请选择其他目标分组");
+        }
+        if ("all".equals(sourceGroupId) && !"copy".equals(action)) {
+            throw WatchlistErrors.transferRejected("请先选中要移出的分组");
+        }
+        if ("ungrouped".equals(sourceGroupId) && !"move".equals(action)) {
+            throw WatchlistErrors.transferRejected("未分组标的请选择移动到目标分组");
+        }
+        long target = referencedGroupId(userId, targetGroupId);
+        boolean realSource = sourceGroupId != null
+                && !"all".equals(sourceGroupId) && !"ungrouped".equals(sourceGroupId);
+        long source = realSource ? referencedGroupId(userId, sourceGroupId) : -1L;
+
+        // 一次读出全部自选行（批量写前先做完整校验，避免部分写入）
+        Map<String, ItemRow> bySymbol = new LinkedHashMap<>();
+        for (ItemRow item : repository.items(userId)) {
+            bySymbol.put(item.symbol(), item);
+        }
+        Set<String> wanted = new LinkedHashSet<>();
+        for (String raw : symbols) {
+            String normalized = requireSymbol(userId, raw);
+            wanted.add(normalized);
+        }
+        for (String symbol : wanted) {
+            if (!bySymbol.containsKey(symbol)) {
+                throw WatchlistErrors.transferRejected("所选标的已不在自选中，请刷新后重试");
+            }
+        }
+        int changed = 0;
+        for (String symbol : wanted) {
+            ItemRow item = bySymbol.get(symbol);
+            List<Long> previous = item.groupIds();
+            boolean inSource = switch (sourceGroupId == null ? "" : sourceGroupId) {
+                case "all" -> true;
+                case "ungrouped" -> previous.isEmpty();
+                default -> previous.contains(source);
+            };
+            if (!inSource) {
+                throw WatchlistErrors.transferRejected("分组成员已变化，请刷新后重新选择");
+            }
+            List<Long> members = new ArrayList<>();
+            for (Long gid : previous) {
+                // move：摘掉来源标签（all 分支的 source=-1 不会匹配任何组）；copy：全保留
+                if ("move".equals(action) && realSource && gid == source) {
+                    continue;
+                }
+                members.add(gid);
+            }
+            if (!members.contains(target)) {
+                members.add(target);
+            }
+            if (!members.equals(previous)) {
+                repository.updateItemGroupIds(item.id(), userId, members);
+                changed++;
+            }
+        }
+        return new TransferOutcome(entries(userId), changed);
+    }
+
+    /** 批量转移结果（上游 {symbols, changed}；changed = 实际发生变更的标的数）。 */
+    public record TransferOutcome(List<Map<String, Object>> entries, int changed) {
     }
 
     // ------------------------------------------------------------ 分组栏

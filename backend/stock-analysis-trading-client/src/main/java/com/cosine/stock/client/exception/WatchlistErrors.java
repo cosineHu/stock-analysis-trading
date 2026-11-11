@@ -83,6 +83,17 @@ public final class WatchlistErrors {
         return new BizException(GROUP_NOT_FOUND, "自选分组不存在: " + safe(groupId));
     }
 
+    /**
+     * 批量分组转移的校验类拒绝（上游 ValueError → 400）。
+     *
+     * <p>消息为固定文案、不含用户输入——上游各分支均是「来源/目标/选择不自洽」的
+     * 状态说明（如「请选择其他目标分组」「所选标的已不在自选中，请刷新后重试」）。
+     * 错误码复用 {@link #GROUP_UNKNOWN} 族：语义归属「分组操作被拒」。
+     */
+    public static BizException transferRejected(String message) {
+        return new BizException(GROUP_UNKNOWN, message);
+    }
+
     /** 错误回显净化（票03 口径；架构评审候选 1 归一——单点 SafeEcho.sanitize）。 */
     private static String safe(String raw) {
         return SafeEcho.sanitize(raw);

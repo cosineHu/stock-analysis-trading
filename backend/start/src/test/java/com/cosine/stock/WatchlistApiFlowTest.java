@@ -633,4 +633,80 @@ class WatchlistApiFlowTest {
         JsonNode aliceView = Api.call(port, alice, "GET", "/api/watchlist", null);
         assertThat(entryOf(aliceView, PLAIN_B)).isNull();
     }
+
+    /**
+     * 跨分组批量移动/复制（上游 api/watchlist.py {@code /groups/{id}/transfer} 回移）。
+     *
+     * <p>覆盖：copy 保来源标签、move 摘来源标签、ungrouped 来源只能 move、all 来源
+     * 只能 copy、changed 计数（已在目标组内 → 0 幂等）、<b>全或无</b>（含过期选择
+     * 整批拒绝不部分写入）、目标=来源 / 未知目标组 / 未知 action / 空选择 → 400。
+     */
+    @Test
+    @Order(14)
+    void groupTransferMoveCopyAndAllOrNothing() throws Exception {
+        // 干净起点：清空后两只标的，PLAIN_A 在 sci、PLAIN_B 未分组
+        Api.call(port, alice, "DELETE", "/api/watchlist", null);
+        JsonNode seeded = Api.call(port, alice, "POST", "/api/watchlist/batch",
+                "{\"symbols\":[\"" + PLAIN_A + "\",\"" + PLAIN_B + "\"],\"note\":\"\",\"group_id\":null,\"group_ids\":null}");
+        assertThat(seeded.get("status").asInt()).isEqualTo(200);
+        JsonNode groups = Api.call(port, alice, "GET", "/api/watchlist/groups", null);
+        String sciId = groups.at("/body/groups/0/id").asText();
+        String emoId = groups.at("/body/groups/1/id").asText();
+        Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/members/" + PLAIN_A, null);
+
+        // copy：来源标签保留，目标标签追加
+        JsonNode copied = Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/transfer",
+                "{\"target_group_id\":\"" + emoId + "\",\"symbols\":[\"" + PLAIN_A + "\"],\"action\":\"copy\"}");
+        assertThat(copied.get("status").asInt()).isEqualTo(200);
+        assertThat(copied.at("/body/changed").asInt()).isEqualTo(1);
+        assertThat(entryOf(copied, PLAIN_A).at("/group_ids").size()).isEqualTo(2);
+
+        // 幂等：已在目标组内 → changed=0（不重复追加）
+        JsonNode again = Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/transfer",
+                "{\"target_group_id\":\"" + emoId + "\",\"symbols\":[\"" + PLAIN_A + "\"],\"action\":\"copy\"}");
+        assertThat(again.at("/body/changed").asInt()).isZero();
+        assertThat(entryOf(again, PLAIN_A).at("/group_ids").size()).isEqualTo(2);
+
+        // move：摘来源标签、保目标标签
+        JsonNode moved = Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/transfer",
+                "{\"target_group_id\":\"" + emoId + "\",\"symbols\":[\"" + PLAIN_A + "\"],\"action\":\"move\"}");
+        assertThat(entryOf(moved, PLAIN_A).at("/group_ids").size()).isEqualTo(1);
+        assertThat(entryOf(moved, PLAIN_A).at("/group_ids/0").asText()).isEqualTo(emoId);
+
+        // 全或无：混入一只不属于来源分组的标的 → 整批拒绝，PLAIN_A 归属不变
+        JsonNode rejected = Api.call(port, alice, "POST", "/api/watchlist/groups/" + emoId + "/transfer",
+                "{\"target_group_id\":\"" + sciId + "\",\"symbols\":[\"" + PLAIN_A + "\",\"" + PLAIN_B + "\"],\"action\":\"move\"}");
+        assertThat(rejected.get("status").asInt()).isEqualTo(400);
+        assertThat(rejected.at("/body/errCode").asText()).isEqualTo("WATCHLIST-006");
+        JsonNode unchanged = Api.call(port, alice, "GET", "/api/watchlist", null);
+        assertThat(entryOf(unchanged, PLAIN_A).at("/group_ids/0").asText()).isEqualTo(emoId);
+        assertThat(entryOf(unchanged, PLAIN_B).at("/group_ids").size()).isZero();
+
+        // ungrouped 来源：只能 move（copy 拒绝）
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups/ungrouped/transfer",
+                "{\"target_group_id\":\"" + sciId + "\",\"symbols\":[\"" + PLAIN_B + "\"],\"action\":\"copy\"}")
+                .get("status").asInt()).isEqualTo(400);
+        JsonNode fromUngrouped = Api.call(port, alice, "POST", "/api/watchlist/groups/ungrouped/transfer",
+                "{\"target_group_id\":\"" + sciId + "\",\"symbols\":[\"" + PLAIN_B + "\"],\"action\":\"move\"}");
+        assertThat(entryOf(fromUngrouped, PLAIN_B).at("/group_ids/0").asText()).isEqualTo(sciId);
+
+        // all 来源：只能 copy（move 拒绝）
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups/all/transfer",
+                "{\"target_group_id\":\"" + emoId + "\",\"symbols\":[\"" + PLAIN_A + "\"],\"action\":\"move\"}")
+                .get("status").asInt()).isEqualTo(400);
+
+        // 目标组=来源组 / 未知目标组 / 未知 action / 空选择 → 400
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/transfer",
+                "{\"target_group_id\":\"" + sciId + "\",\"symbols\":[\"" + PLAIN_B + "\"],\"action\":\"move\"}")
+                .get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/transfer",
+                "{\"target_group_id\":\"999999\",\"symbols\":[\"" + PLAIN_B + "\"],\"action\":\"move\"}")
+                .at("/body/errCode").asText()).isEqualTo("WATCHLIST-006");
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/transfer",
+                "{\"target_group_id\":\"" + emoId + "\",\"symbols\":[\"" + PLAIN_B + "\"],\"action\":\"bogus\"}")
+                .get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/groups/" + sciId + "/transfer",
+                "{\"target_group_id\":\"" + emoId + "\",\"symbols\":[],\"action\":\"move\"}")
+                .get("status").asInt()).isEqualTo(400);
+    }
 }
