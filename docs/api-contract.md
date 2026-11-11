@@ -519,6 +519,39 @@ interface CustomSignal { id: string; name: string; kind: 'entry'|'exit'|'both'; 
 - `GET /api/strategies/ai/status` → `{ configured: boolean; has_key: boolean; has_model: boolean; provider?: string }` [M5]
 - `POST /api/strategies/ai/test` → `{ ok: boolean; error?: string; model?: string; response?: string; usage?: { prompt: number; completion: number } }` [M5]
 
+#### AI 对话助手（`custom/assistant` 扩展）[M10b]
+```ts
+interface AssistantStatus { configured: boolean; provider: string; model: string; supports_tools: boolean }
+interface QuickSuggest { id: string; group?: string; label: string; prompt: string }
+interface AssistantSession { id: string; title: string; createdAt: number; messages: ChatMessage[] }
+```
+- `GET /api/custom/assistant/status` → `AssistantStatus`
+  （`supports_tools` 与 `configured` 同值：本仓只接 OpenAI 兼容模型，能配置即支持工具调用）
+- `GET /api/custom/assistant/suggests` → `{ suggests: QuickSuggest[] }`
+- `POST /api/custom/assistant/chat` — 体 `{ messages: {role:'user'|'assistant'; content: string; reasoning_content?: string; reasoning_context?: string}[]; context?: {page?: string; symbol?: string} }`
+  → **`application/x-ndjson` 流**（每行一个 JSON，空闲 15 秒插 `{"type":"ping"}`）
+- `GET /api/custom/assistant/sessions` → `{ sessions: AssistantSession[]; activeId: string }`
+- `PUT /api/custom/assistant/sessions` — 体 `{ sessions: AssistantSession[]; activeId: string }` → `{ ok: boolean; sessions: number }`
+- `POST /api/custom/assistant/actions/{call_id}/decision` — 体 `{ approve: boolean }` → `{ ok: boolean; call_id: string; decision: 'approved'|'denied' }`（未知/已过期 → **404**）
+
+**NDJSON 事件（`/chat` 流，全部 snake_case）**：
+| type | 字段 | 说明 |
+|---|---|---|
+| `notice` | `message` | 历史截断等提示 |
+| `tool_call` | `call_id` `name` `args` | 工具调用开始（前端足迹卡） |
+| `tool_result` | `call_id` `name` `ok` `summary` `elapsed_ms` | 工具结果（`summary` 一行摘要，不回传原始 JSON） |
+| `action_confirm` | `call_id` `name` `label` `risk` `expires_in` | 写操作确认卡（等 decision 端点唤醒，超时 120s 视为拒绝） |
+| `rounds_confirm` | `call_id` `reached` `expires_in` | 连续 N 轮工具调用的检查点（「继续/停止」） |
+| `delta` | `content` | 正文增量（可多次） |
+| `assistant_context` | `reasoning_content` `reasoning_context` | 隐藏的模型上下文（随正文持久化，后续提问回传） |
+| `error` | `kind` `message` `hint?` | `kind ∈ no_key/provider/input_too_long/model/timeout/network` |
+| `done` | — | 本轮结束（含失败）——前端靠它收敛残留确认卡 |
+| `ping` | — | 空闲心跳（前端静默忽略） |
+
+> **命名分域**：`/chat` 事件用 snake_case，`/sessions` 载荷用 **camelCase**（`activeId` /
+> `createdAt`）——因为前端 `client.ts`（手写 NDJSON 解析）与 `store.ts`（localStorage 同形）
+> 来源不同。混用会静默失效：`activeId` 按 snake 读 → 活跃会话丢失（不报错）。
+
 ---
 
 ### 2.7 监控 / 告警 / 推送 [M3]

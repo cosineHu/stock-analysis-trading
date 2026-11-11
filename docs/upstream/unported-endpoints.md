@@ -10,7 +10,7 @@
 | **LIVE** | 有页面/组件真的调用 `api.<name>(...)`，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **64** 条：LIVE 59 / DORMANT 5。
+合计 **59** 条：LIVE 54 / DORMANT 5。
 
 **判定纪律**：本表只登记「前端会发请求而后端没挂」的面，不判「该不该有」。是否排期取决于该子系统是否在 `docs/INTEGRATION-PLAN.md` 路线图内——不在册的族属「上游能力本仓暂无对应子系统」，不是漏移植。
 
@@ -21,7 +21,6 @@
 | 模拟盘（Paper Trading） | 11 | 1 | 12 |
 | 扩展数据表（Ext Data） | 8 | 1 | 9 |
 | 设置中心未移植项 | 7 | 0 | 7 |
-| 自定义助手（Assistant） | 5 | 0 | 5 |
 | 策略守护（Guardian） | 4 | 1 | 5 |
 | 升级守卫（Upgrade Guard） | 4 | 0 | 4 |
 | 挖掘锁（Mining Lock） | 3 | 0 | 3 |
@@ -83,16 +82,6 @@
 | `settings/sound-packs` | pages\settings\System.tsx |
 | `settings/switch_endpoint` | components\EndpointTestDialog.tsx |
 | `settings/test_endpoint` | components\EndpointTestDialog.tsx |
-
-### 自定义助手（Assistant）
-
-| 端点 | 调用方 |
-|---|---|
-| `custom/assistant/actions/{}/decision` | custom\assistant\client.ts |
-| `custom/assistant/chat` | custom\assistant\client.ts |
-| `custom/assistant/sessions` | custom\assistant\store.ts |
-| `custom/assistant/status` | custom\assistant\client.ts |
-| `custom/assistant/suggests` | custom\assistant\client.ts |
 
 ### 策略守护（Guardian）
 

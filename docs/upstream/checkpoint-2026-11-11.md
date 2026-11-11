@@ -41,16 +41,17 @@ localStorage 迁到后端权威，不补则 Screener 池功能从可用变不可
 
 为此新增三个脚本（`scripts/dev/`）：
 - `check-endpoint-coverage.py`：前端 /api/* 调用 vs 后端已挂载端点全量对表
-  （当前 265 vs 288，缺 64 条——后两类见下）
+  （当前 265 vs 293，缺 59 条——后两类见下）
 - `check-pull-endpoint-delta.py`：只看**本次 pull 新增**的前端调用（对比基线提交
   的前端端点集合）→ 缺失项即 pull 造成的功能回退。**本轮结论：新增 20 条，缺失 0**
   （strategy-pool 族 4 条为本轮所补；其余 ai/reports、research sessions、knowledge、
   track、upstream 为本仓既有面）
 - `unported-endpoints-report.py`：把存量缺口按「页面是否真的会调」分级，生成
   `unported-endpoints.md` 登记表 + `unported-live-baseline.json` 守线基线。
-  **本轮结论：64 条存量缺口，LIVE 59 / DORMANT 5**（全部为基线既有，pull 新增 0）
+  **本轮结论：59 条存量缺口，LIVE 54 / DORMANT 5**（全部为基线既有，pull 新增 0；
+  其中 AI 助手 5 条已于 2026-11-12 回移消除，59→54，见 m10b-assistant-deviations）
   - **LIVE**（有页面/组件真调用，点了 404）集中在：模拟盘 11、ext-data 8、
-    设置中心 7、自定义助手 5、guardian 4、upgrade-guard 4
+    设置中心 7、guardian 4、upgrade-guard 4
   - **DORMANT**（只在 api.ts 声明、无调用方）5 条，不影响用户
 
 基线取值的坑：`b8303417f` 是上游仓库提交（subtree squash 惯例），树根 = 上游仓根，
@@ -124,6 +125,10 @@ uf_/cf_ 因子直接 `unsupported factor`——上游给 `matrix_feature()` 加�
 
 - 策略池备份恢复面（上游 `restore_snapshot` 在 `config_backup` 子系统内；本仓备份
   子系统整体未移植，恢复面随之一并排期）
+- **存量 LIVE 端点缺口 54 条**（`docs/upstream/unported-endpoints.md` 生成物）：
+  模拟盘 11（未规划子系统，上游 1212 行资金记账域）、ext-data 8、设置中心 7、
+  guardian 4、upgrade-guard 4 等。2026-11-12 已回移 AI 助手六端点（59→54），
+  详见 `docs/m10b-assistant-deviations.md`
 
 ## 验证
 

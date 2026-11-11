@@ -148,4 +148,70 @@ public final class Api {
         }
         return new SseRun(names, payloads, lastId == null ? "0" : lastId);
     }
+
+    /** NDJSON 采集结果：逐行事件（已解析）与原始行（守 wire 格式用）。 */
+    public record NdjsonRun(List<JsonNode> events, List<String> rawLines) {
+        /** 事件 type 序列（{@code ping} 心跳已剔除——它不影响业务断言且时序不确定）。 */
+        public List<String> types() {
+            return events.stream().map(e -> e.path("type").asText(""))
+                    .filter(t -> !t.isEmpty() && !"ping".equals(t)).toList();
+        }
+
+        /** 首个指定 type 的事件；缺失返回 null。 */
+        public JsonNode first(String type) {
+            return events.stream().filter(e -> type.equals(e.path("type").asText(""))).findFirst().orElse(null);
+        }
+    }
+
+    /**
+     * NDJSON 流读取（助手 {@code POST /chat} 用）：逐行 {@code JSON.parse} 到终态
+     * type 即断流。
+     *
+     * <p>与 {@link #readSseUntilTerminal} 同构，但协议不同：NDJSON 是「一行一个完整
+     * JSON」，没有 {@code event:}/{@code data:} 帧头，空行不代表帧结束。
+     * 用 {@code BodyHandlers.ofInputStream()} 使 future 在响应头到达时即完成，
+     * 因此可以边读边断言，不会被「流不结束」卡死。
+     */
+    public static NdjsonRun readNdjsonUntil(HttpClient client, String url, String jsonBody,
+                                            Predicate<String> isTerminal, long timeoutMillis)
+            throws Exception {
+        List<JsonNode> events = new ArrayList<>();
+        List<String> raw = new ArrayList<>();
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/x-ndjson")
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "" : jsonBody))
+                .build();
+        HttpResponse<InputStream> resp = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        assertThat(resp.statusCode()).as("NDJSON 200").isEqualTo(200);
+        try (InputStream in = resp.body();
+             BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            long deadline = System.currentTimeMillis() + timeoutMillis;
+            while ((line = reader.readLine()) != null) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw new AssertionError("NDJSON " + timeoutMillis + "ms 未达终态: " + raw);
+                }
+                String text = line.trim();
+                if (text.isEmpty()) {
+                    continue;
+                }
+                raw.add(text);
+                JsonNode event = JSON.readTree(text);
+                events.add(event);
+                if (isTerminal.test(event.path("type").asText(""))) {
+                    break;
+                }
+            }
+        }
+        return new NdjsonRun(events, raw);
+    }
+
+    /** 助手对话流读取（终态 {@code done}，缺省 60s 超时）。 */
+    public static NdjsonRun readAssistantChat(HttpClient client, int port, String jsonBody)
+            throws Exception {
+        return readNdjsonUntil(client, "http://127.0.0.1:" + port + "/api/custom/assistant/chat",
+                jsonBody, "done"::equals, 60_000L);
+    }
 }

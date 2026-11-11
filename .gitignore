@@ -43,6 +43,9 @@ build/
 __pycache__/
 *.pyc
 
+### 工具生成的计划/草稿（非交付物）###
+.zcode/
+
 ### Runtime logs ###
 *.log
 

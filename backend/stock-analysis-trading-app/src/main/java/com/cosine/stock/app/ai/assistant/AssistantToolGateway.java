@@ -1,0 +1,575 @@
+package com.cosine.stock.app.ai.assistant;
+
+import com.cosine.stock.app.data.executor.DataStatusQryExe;
+import com.cosine.stock.app.factor.FactorPanelLoader;
+import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
+import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
+import com.cosine.stock.app.market.executor.OverviewQryExe;
+import com.cosine.stock.app.monitor.AbnormalViewExe;
+import com.cosine.stock.app.monitor.LotExe;
+import com.cosine.stock.app.pipeline.PipelineJobRunner;
+import com.cosine.stock.app.realtime.executor.SnapshotCache;
+import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
+import com.cosine.stock.app.screener.ScreenerRunExe;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.app.watchlist.WatchlistExe;
+import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
+import com.cosine.stock.domain.factor.FactorMatrix;
+import com.cosine.stock.domain.market.SnapshotQuote;
+import com.cosine.stock.infrastructure.config.DataProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+
+/**
+ * AI 助手工具实现（TSP {@code app/custom/assistant/tools.py} 的 {@code _LOCAL_TOOLS} 对偶）。
+ *
+ * <p>全部工具都是**已有 app 层 Exe 的薄封装**——查询与计算逻辑不在本类重复实现，
+ * 避免「助手看到的数据」与「页面看到的数据」出现两套口径。
+ *
+ * <p><b>护栏与上下文接线照抄 {@code ResearchTools}</b>（M6 已固化的同一套坑）：
+ * <ul>
+ *   <li>{@link #guarded} 用虚拟线程执行 + 超时 join：工具内部是阻塞 IO，必须能在
+ *       单工具超时后放弃；异常/超时降级为错误文本回给模型（不中断整轮对话）。</li>
+ *   <li>{@link #withOwner} 桥接 SecurityContext：工具跑在虚拟线程上，
+ *       而 {@link UserContextResolver} 只读 ThreadLocal，不桥接会直接抛
+ *       {@code IllegalStateException}。</li>
+ *   <li>结果序列化后按 UTF-8 字节截断，防上下文爆炸。</li>
+ * </ul>
+ *
+ * <p>每实例固化属主 userId（在请求线程解析后传入）——虚拟线程不继承 SecurityContext。
+ */
+public class AssistantToolGateway {
+
+    private static final Logger log = LoggerFactory.getLogger(AssistantToolGateway.class);
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** 单工具超时（秒）；工具内都是本地查询，超过这个量级说明数据面有问题。 */
+    private static final long TOOL_TIMEOUT_SECONDS = 30;
+    private static final int MAX_RESULT_BYTES = 32 * 1024;
+
+    private static final Pattern SYMBOL_RE = Pattern.compile("^[0-9A-Za-z]{2,12}(\\.[A-Za-z]{2,4})?$");
+    private static final Pattern SIGNAL_ID_RE = Pattern.compile("^[a-z0-9_]{1,40}$");
+
+    private final String ownerUsername;
+    private final long ownerUserId;
+    private final DataProperties dataProperties;
+
+    private final SnapshotCache snapshotCache;
+    private final SnapshotFetchExe snapshotFetchExe;
+    private final KlineDailyQryExe klineDailyQryExe;
+    private final OverviewQryExe overviewQryExe;
+    private final IndexQuoteQryExe indexQuoteQryExe;
+    private final WatchlistQuoteQryExe watchlistQuoteQryExe;
+    private final WatchlistExe watchlistExe;
+    private final AbnormalViewExe abnormalViewExe;
+    private final LotExe lotExe;
+    private final ScreenerRunExe screenerRunExe;
+    private final FactorPanelLoader factorPanelLoader;
+    private final DataStatusQryExe dataStatusQryExe;
+    private final PipelineJobRunner pipelineJobRunner;
+
+    /**
+     * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
+     * 实例随会话结束被回收，无驻留线程（同 {@code ResearchTools} 的取舍）。
+     */
+    private final ExecutorService guardExecutor = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("assistant-tool-", 0).factory());
+
+    public AssistantToolGateway(String ownerUsername, long ownerUserId, DataProperties dataProperties,
+                                SnapshotCache snapshotCache, SnapshotFetchExe snapshotFetchExe,
+                                KlineDailyQryExe klineDailyQryExe, OverviewQryExe overviewQryExe,
+                                IndexQuoteQryExe indexQuoteQryExe,
+                                WatchlistQuoteQryExe watchlistQuoteQryExe, WatchlistExe watchlistExe,
+                                AbnormalViewExe abnormalViewExe, LotExe lotExe,
+                                ScreenerRunExe screenerRunExe, FactorPanelLoader factorPanelLoader,
+                                DataStatusQryExe dataStatusQryExe, PipelineJobRunner pipelineJobRunner) {
+        this.ownerUsername = ownerUsername;
+        this.ownerUserId = ownerUserId;
+        this.dataProperties = dataProperties;
+        this.snapshotCache = snapshotCache;
+        this.snapshotFetchExe = snapshotFetchExe;
+        this.klineDailyQryExe = klineDailyQryExe;
+        this.overviewQryExe = overviewQryExe;
+        this.indexQuoteQryExe = indexQuoteQryExe;
+        this.watchlistQuoteQryExe = watchlistQuoteQryExe;
+        this.watchlistExe = watchlistExe;
+        this.abnormalViewExe = abnormalViewExe;
+        this.lotExe = lotExe;
+        this.screenerRunExe = screenerRunExe;
+        this.factorPanelLoader = factorPanelLoader;
+        this.dataStatusQryExe = dataStatusQryExe;
+        this.pipelineJobRunner = pipelineJobRunner;
+    }
+
+    /**
+     * 执行一次工具调用。
+     *
+     * <p>返回形状统一为 {@code {ok, summary, result}} 或 {@code {ok:false, error}}——
+     * 模型看到的是这个，前端足迹卡看到的 summary 也来自它。
+     */
+    public Map<String, Object> execute(String name, Map<String, Object> args) {
+        Map<String, Object> safeArgs = args == null ? Map.of() : args;
+        Map<String, Object> outcome = guarded(name, () -> dispatch(name, safeArgs));
+        Map<String, Object> wrapped = new LinkedHashMap<>();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) outcome.get("body");
+        boolean ok = !Boolean.FALSE.equals(outcome.get("ok"));
+        wrapped.put("ok", ok);
+        if (ok) {
+            wrapped.put("result", body == null ? Map.of() : body);
+            wrapped.put("summary", AssistantEvents.summarize(
+                    Map.of("ok", true, "result", body == null ? Map.of() : body), 0L));
+        } else {
+            String error = String.valueOf(outcome.getOrDefault("error", "工具执行失败"));
+            wrapped.put("error", error);
+        }
+        return wrapped;
+    }
+
+    // ── 分派 ────────────────────────────────────────────────────────
+
+    private Object dispatch(String name, Map<String, Object> args) {
+        return switch (name) {
+            case "get_stock_quote" -> getStockQuote(args);
+            case "get_stock_daily" -> getStockDaily(args);
+            case "get_market_overview" -> getMarketOverview(args);
+            case "get_indices" -> getIndices(args);
+            case "get_watchlist" -> getWatchlist();
+            case "get_abnormal" -> getAbnormal(args);
+            case "get_lots" -> getLots();
+            case "run_strategy" -> runStrategy(args);
+            case "get_factor_values" -> getFactorValues(args);
+            case "check_data_coverage" -> checkDataCoverage();
+            case "add_to_watchlist" -> addToWatchlist(args);
+            case "create_signal_strategy" -> createSignalStrategy(args);
+            case "sync_data" -> syncData();
+            default -> throw new IllegalArgumentException("未知工具: " + name);
+        };
+    }
+
+    // ── 只读工具 ─────────────────────────────────────────────────────
+
+    private Object getStockQuote(Map<String, Object> args) {
+        List<String> symbols = symbols(args, "symbols", 20);
+        List<SnapshotQuote> quotes = new ArrayList<>();
+        Set<String> cached = new java.util.HashSet<>();
+        for (SnapshotQuote quote : snapshotCache.values()) {
+            cached.add(quote.symbol());
+        }
+        for (String symbol : symbols) {
+            // 轮询池内直接读缓存（不打上游）；池外即时取一次
+            if (cached.contains(symbol)) {
+                snapshotCache.values().stream()
+                        .filter(q -> q.symbol().equals(symbol))
+                        .findFirst()
+                        .ifPresent(quotes::add);
+            } else {
+                quotes.addAll(snapshotFetchExe.fetch(List.of(symbol)));
+            }
+        }
+        if (quotes.isEmpty()) {
+            throw new IllegalStateException("未取到行情数据（上游不可用或代码无效）: " + symbols);
+        }
+        return Map.of("quotes", quotes.stream().map(AssistantToolGateway::quoteRow).toList());
+    }
+
+    private static Map<String, Object> quoteRow(SnapshotQuote quote) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("symbol", quote.symbol());
+        row.put("name", quote.name());
+        row.put("last_price", quote.lastPrice());
+        row.put("prev_close", quote.prevClose());
+        row.put("open", quote.open());
+        row.put("high", quote.high());
+        row.put("low", quote.low());
+        row.put("volume", quote.volume());
+        row.put("amount", quote.amount());
+        row.put("change_pct", quote.changePct());
+        row.put("epoch_millis", quote.epochMillis());
+        row.values().removeIf(java.util.Objects::isNull);
+        return row;
+    }
+
+    private Object getStockDaily(Map<String, Object> args) {
+        String symbol = requiredSymbol(args, "symbol");
+        int days = clampInt(args.get("days"), 5, 250, 60);
+        KlineDailyQryExe.Result result = klineDailyQryExe.query(symbol, days);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        Double previousClose = null;
+        for (KlineDailyQryExe.Row row : result.rows()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("date", row.kline().date() == null ? null : row.kline().date().toString());
+            item.put("open", row.kline().open());
+            item.put("high", row.kline().high());
+            item.put("low", row.kline().low());
+            item.put("close", row.kline().close());
+            item.put("volume", row.kline().volume());
+            item.put("amount", row.kline().amount());
+            // KlineRow 不携带 change_pct（raw 收盘价口径）——由相邻两根 close 推导，
+            // 首根缺前收 → null 不造数（ADR-0003 语义）。
+            if (previousClose != null && previousClose != 0.0) {
+                item.put("change_pct", (row.kline().close() - previousClose) / previousClose * 100.0);
+            }
+            previousClose = row.kline().close();
+            item.values().removeIf(java.util.Objects::isNull);
+            rows.add(item);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("symbol", result.symbol());
+        out.put("days", days);
+        out.put("count", rows.size());
+        out.put("rows", rows);
+        if (rows.isEmpty()) {
+            out.put("note", "该标的在本地 enriched 分区内无日 K 数据");
+        }
+        return out;
+    }
+
+    private Object getMarketOverview(Map<String, Object> args) {
+        LocalDate asOf = optionalDate(args.get("as_of"));
+        Map<String, Object> overview = overviewQryExe.marketOverview(asOf);
+        return overview == null ? Map.of("note", "无市场总览数据（enriched 未就绪）") : overview;
+    }
+
+    private Object getIndices(Map<String, Object> args) {
+        List<String> symbols = optionalSymbols(args, "symbols", 20);
+        List<Map<String, Object>> quotes = symbols.isEmpty()
+                ? indexQuoteQryExe.quotes(null)
+                : indexQuoteQryExe.quotes(symbols);
+        return Map.of("indices", quotes);
+    }
+
+    private Object getWatchlist() {
+        return Map.of("entries", watchlistQuoteQryExe.quotes());
+    }
+
+    private Object getAbnormal(Map<String, Object> args) {
+        String scope = text(args.get("scope"), "intraday");
+        int limit = clampInt(args.get("limit"), 1, 100, 20);
+        return "daily".equals(scope)
+                ? abnormalViewExe.overview(0.0, limit)
+                : abnormalViewExe.intraday(limit);
+    }
+
+    private Object getLots() {
+        return Map.of("lots", lotExe.list());
+    }
+
+    private Object runStrategy(Map<String, Object> args) {
+        String strategyId = text(args.get("strategy_id"), null);
+        if (strategyId == null) {
+            throw new IllegalArgumentException("strategy_id 必填");
+        }
+        Collection<String> pool = optionalSymbols(args, "pool", 200);
+        LocalDate asOf = optionalDate(args.get("as_of"));
+        ScreenerRunExe.ScreenerRunResult result = screenerRunExe.runPreset(strategyId, pool, asOf);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("as_of", result.asOf());
+        out.put("strategy", result.strategy());
+        out.put("total", result.total());
+        out.put("elapsed_ms", result.elapsedMs());
+        // 只回前 50 行：模型不需要全量，全量会撑爆上下文
+        List<Map<String, Object>> rows = result.rows();
+        out.put("returned", Math.min(rows.size(), 50));
+        out.put("rows", rows.size() <= 50 ? rows : rows.subList(0, 50));
+        if (rows.size() > 50) {
+            out.put("note", "共 " + rows.size() + " 行，只返回前 50 行");
+        }
+        return out;
+    }
+
+    private Object getFactorValues(Map<String, Object> args) {
+        List<String> symbols = symbols(args, "symbols", 20);
+        List<String> factors = stringList(args.get("factors"), 20);
+        if (factors.isEmpty()) {
+            throw new IllegalArgumentException("factors 必填");
+        }
+        FactorMatrix matrix = factorPanelLoader.loadFullHistory(Set.copyOf(symbols), null);
+        Map<String, Map<String, Object>> bySymbol = new LinkedHashMap<>();
+        for (int row = 0; row < matrix.rowCount(); row++) {
+            String symbol = matrix.symbol(row);
+            if (!symbols.contains(symbol)) {
+                continue;
+            }
+            Map<String, Object> values = bySymbol.computeIfAbsent(symbol, k -> new LinkedHashMap<>());
+            for (String factor : factors) {
+                double[] column = matrix.column(factor);
+                if (column == null) {
+                    values.put(factor, null);
+                    continue;
+                }
+                double value = column[row];
+                values.put(factor, Double.isNaN(value) ? null : value);
+            }
+            values.put("date", matrix.date(row) == null ? null : matrix.date(row).toString());
+        }
+        if (bySymbol.isEmpty()) {
+            throw new IllegalStateException("候选标的在面板内无数据: " + symbols);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("values", bySymbol);
+        out.put("factors", factors);
+        out.put("note", "取各标的最后一个可用交易日；null = 该因子在此标的无值（不足预热或数据缺失）");
+        return out;
+    }
+
+    private Object checkDataCoverage() {
+        Map<String, Object> status = new LinkedHashMap<>(dataStatusQryExe.status());
+        LocalDate latest = factorPanelLoader.latestDate();
+        status.put("panel_latest_date", latest == null ? null : latest.toString());
+        return status;
+    }
+
+    // ── 写操作（已过确认闸门）─────────────────────────────────────────
+
+    private Object addToWatchlist(Map<String, Object> args) {
+        List<String> symbols = symbols(args, "symbols", 20);
+        String note = text(args.get("note"), "");
+        List<Map<String, Object>> entries = watchlistExe.addBatch(symbols, note, null, null).entries();
+        return Map.of("added", symbols, "entries", entries);
+    }
+
+    private Object createSignalStrategy(Map<String, Object> args) {
+        String id = text(args.get("id"), null);
+        if (id == null || !SIGNAL_ID_RE.matcher(id).matches()) {
+            throw new IllegalArgumentException("信号 id 仅允许小写字母、数字、下划线（1-40 字符）");
+        }
+        String name = text(args.get("name"), id);
+        String kind = text(args.get("kind"), "exit");
+        Object conditions = args.get("conditions");
+        if (!(conditions instanceof List<?> list) || list.isEmpty()) {
+            throw new IllegalArgumentException("conditions 至少需要一条条件");
+        }
+        Map<String, Object> signal = new LinkedHashMap<>();
+        signal.put("id", id);
+        signal.put("name", name);
+        signal.put("kind", kind);
+        signal.put("enabled", true);
+        signal.put("conditions", list);
+        // 与 CustomSignalTspController 同一存储布局：{data.dir}/user_data/custom_signals/{userId}/{id}.json
+        Path file = Path.of(dataProperties.getDir(), "user_data", "custom_signals",
+                String.valueOf(ownerUserId), id + ".json");
+        try {
+            Files.createDirectories(file.getParent());
+            Path tmp = file.resolveSibling(id + ".json." + System.nanoTime() + ".tmp");
+            Files.writeString(tmp, JSON.writeValueAsString(signal), StandardCharsets.UTF_8);
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("信号写入失败: " + e.getMessage(), e);
+        }
+        return Map.of("signal_id", id, "column", "csg_" + id,
+                "note", "信号已写入信号库；到策略页引用此列即可生效");
+    }
+
+    private Object syncData() {
+        PipelineJobRunner.RunResult result = pipelineJobRunner.run("pipeline", false);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("job", result.jobName());
+        out.put("trade_date", result.tradeDate() == null ? null : result.tradeDate().toString());
+        out.put("status", result.status());
+        out.put("note", "盘后管道已触发（后台执行）；完成前部分数据仍停留在旧交易日");
+        return out;
+    }
+
+    // ── 护栏：超时 / 降级 / 截断 / 上下文桥接 ─────────────────────────────
+
+    /**
+     * 统一护栏：超时与异常都降级为 {@code {ok:false, error}}，不向对话流抛异常
+     * （一个工具失败不该让整轮对话哑掉——模型可以换个工具或改口述）。
+     */
+    Map<String, Object> guarded(String toolName, Supplier<Object> body) {
+        Future<Object> future = guardExecutor.submit(() -> withOwner(body));
+        Object result;
+        try {
+            result = future.get(TOOL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException te) {
+            future.cancel(true);
+            log.warn("assistant tool {} timeout after {}s", toolName, TOOL_TIMEOUT_SECONDS);
+            return Map.of("ok", false, "error",
+                    "工具超时（>" + TOOL_TIMEOUT_SECONDS + "s），请缩小请求范围或稍后重试");
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            return Map.of("ok", false, "error", "工具执行被中断");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            log.info("assistant tool {} failed: {}", toolName, cause.toString());
+            String message = cause.getMessage() == null
+                    ? cause.getClass().getSimpleName() : cause.getMessage();
+            return Map.of("ok", false, "error", truncate(message, 2000));
+        }
+        Map<String, Object> wrapped = new LinkedHashMap<>();
+        wrapped.put("ok", true);
+        wrapped.put("body", truncateBody(result));
+        return wrapped;
+    }
+
+    /**
+     * 结果按 UTF-8 字节截断（防上下文爆炸）。超限时退化为字符串说明而不是截半的 JSON
+     * ——模型宁愿看到「太大了，请缩小范围」也不要收到残缺结构。
+     */
+    Object truncateBody(Object result) {
+        if (result == null) {
+            return Map.of();
+        }
+        try {
+            String json = JSON.writeValueAsString(result);
+            if (json.getBytes(StandardCharsets.UTF_8).length <= MAX_RESULT_BYTES) {
+                return result;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> map = JSON.readValue(json, Map.class);
+            Map<String, Object> note = new LinkedHashMap<>();
+            note.put("ok", true);
+            note.put("note", "结果过大（" + json.getBytes(StandardCharsets.UTF_8).length
+                    + " 字节），已省略明细；请缩小范围（减少标的数/条数/天数）后重试");
+            return note;
+        } catch (Exception e) {
+            return Map.of("ok", true, "note", "结果序列化失败: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** 会话属主的 SecurityContext 桥接：虚拟线程内 {@link UserContextResolver} 可取到用户。 */
+    private <T> T withOwner(Supplier<T> body) {
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        // principal 必须是 username 字符串——UserContextResolver 走 authentication.getName() 反查
+        ctx.setAuthentication(new UsernamePasswordAuthenticationToken(ownerUsername, "N/A", List.of()));
+        SecurityContextHolder.setContext(ctx);
+        try {
+            return body.get();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    static String truncate(String text, int maxBytes) {
+        if (text == null) {
+            return "";
+        }
+        if (text.getBytes(StandardCharsets.UTF_8).length <= maxBytes) {
+            return text;
+        }
+        StringBuilder sb = new StringBuilder();
+        int bytes = 0;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            int width = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes + width > maxBytes) {
+                break;
+            }
+            sb.appendCodePoint(cp);
+            bytes += width;
+            i += Character.charCount(cp);
+        }
+        return sb + "…";
+    }
+
+    // ── 参数解析（统一 fail-closed：缺必填即报错，不静默补默认）────────────────
+
+    @SuppressWarnings("unchecked")
+    private static List<String> stringList(Object value, int max) {
+        if (value == null) {
+            return List.of();
+        }
+        if (value instanceof List<?> list) {
+            List<String> out = new ArrayList<>();
+            for (Object item : list) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    out.add(String.valueOf(item).trim());
+                }
+                if (out.size() >= max) {
+                    break;
+                }
+            }
+            return out;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? List.of() : List.of(text);
+    }
+
+    private static List<String> symbols(Map<String, Object> args, String key, int max) {
+        List<String> list = optionalSymbols(args, key, max);
+        if (list.isEmpty()) {
+            throw new IllegalArgumentException(key + " 必填（标的代码列表）");
+        }
+        return list;
+    }
+
+    private static List<String> optionalSymbols(Map<String, Object> args, String key, int max) {
+        List<String> list = stringList(args.get(key), max);
+        for (String symbol : list) {
+            if (!SYMBOL_RE.matcher(symbol).matches()) {
+                throw new IllegalArgumentException("代码格式非法: " + truncate(symbol, 40));
+            }
+        }
+        return list;
+    }
+
+    private static String requiredSymbol(Map<String, Object> args, String key) {
+        String symbol = text(args.get(key), null);
+        if (symbol == null) {
+            throw new IllegalArgumentException(key + " 必填");
+        }
+        if (!SYMBOL_RE.matcher(symbol).matches()) {
+            throw new IllegalArgumentException("代码格式非法: " + truncate(symbol, 40));
+        }
+        return symbol;
+    }
+
+    private static String text(Object value, String fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? fallback : text;
+    }
+
+    private static int clampInt(Object value, int low, int high, int fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        try {
+            int parsed = value instanceof Number number
+                    ? number.intValue() : Integer.parseInt(String.valueOf(value).trim());
+            return Math.max(low, Math.min(high, parsed));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static LocalDate optionalDate(Object value) {
+        String text = text(value, null);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("日期格式须为 YYYY-MM-DD: " + truncate(text, 40));
+        }
+    }
+}

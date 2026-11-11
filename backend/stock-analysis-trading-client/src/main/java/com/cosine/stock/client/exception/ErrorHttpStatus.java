@@ -79,6 +79,10 @@ public final class ErrorHttpStatus {
         // ── 知识库（§10.9 雏形）──
         register(KnowledgeErrors.FORBIDDEN, Status.FORBIDDEN);
         register(KnowledgeErrors.SCHEMA_INVALID, Status.BAD_REQUEST);
+        // ── AI 助手（TSP custom/assistant 回移）：决策请求不存在/已过期 → 404
+        //    （前端 store.ts 靠非 2xx 把确认卡置为 denied，返 200 会让卡片一直挂着）──
+        register(AssistantErrors.ACTION_NOT_FOUND, Status.NOT_FOUND);
+        register(AssistantErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
         // ── 冲突 → 409（票 M3-08 批次托管规则改删——TSP monitor_rules.py 409 同语义；
         //    票 M4.5-05 挖掘候选发布达标门不过 409）──
         register(MonitorErrors.LOT_CUSTODY, Status.CONFLICT);

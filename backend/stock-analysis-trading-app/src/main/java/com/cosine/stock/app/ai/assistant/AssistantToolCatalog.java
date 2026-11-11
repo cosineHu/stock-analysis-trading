@@ -1,0 +1,232 @@
+package com.cosine.stock.app.ai.assistant;
+
+import io.agentscope.core.model.ToolSchema;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * AI 助手工具目录（TSP {@code app/custom/assistant/tools.py} 的工具面子集）。
+ *
+ * <p><b>工具面取舍</b>：上游 22 个工具里，本仓对 6 个没有 app 层数据面（财务四表、
+ * 板块轮动、regime、ext 表、同步任务列表、因子排名 Top N）——补它们要先新建 infra
+ * 客户端方法与 Exe，不在本次范围。本目录只登记**已有 app 层 Exe 可薄封装**的 12 个，
+ * 并在 {@link #SUGGESTS} 里只引导已实现的方向（引导用户问出「本部署不支持」比不提供
+ * 这个工具更糟）。偏差登记见 {@code docs/m10b-assistant-deviations.md}。
+ *
+ * <p>写操作三个（{@code add_to_watchlist} / {@code create_signal_strategy} /
+ * {@code sync_data}）在执行前过 {@link PendingActions} 确认闸门。
+ */
+public final class AssistantToolCatalog {
+
+    /** 需用户点按确认才执行的工具（写操作 / 重计算）。 */
+    public static final Map<String, String[]> ACTION_META = Map.of(
+            "add_to_watchlist", new String[]{"加入自选", "将修改你的自选列表"},
+            "create_signal_strategy", new String[]{"创建自定义信号", "将在信号库写入一个新的信号定义"},
+            "sync_data", new String[]{"数据补全/同步", "将从外部数据源拉取数据并写入本地（后台执行）"});
+
+    private static final Map<String, ToolSchema> SCHEMAS = build();
+
+    private AssistantToolCatalog() {
+    }
+
+    public static boolean isActionTool(String name) {
+        return ACTION_META.containsKey(name);
+    }
+
+    public static List<ToolSchema> schemas() {
+        return List.copyOf(SCHEMAS.values());
+    }
+
+    /** 未知工具名返回 null（调用方据此回填「工具不存在」错误，不静默当 0）。 */
+    public static ToolSchema schema(String name) {
+        return SCHEMAS.get(name);
+    }
+
+    /**
+     * 空会话快捷指令。<b>只列已实现工具能回答的方向</b>——上游的财报/板块轮动/
+     * regime 引导语在本仓会导向没有数据面的问题。
+     */
+    public static final List<Map<String, String>> SUGGESTS = List.of(
+            suggest("market-overview", "行情与大盘", "今天市场怎么样？",
+                    "帮我看看今天的市场总览：涨跌家数、成交额、涨停家数，以及领涨领跌板块。"),
+            suggest("index-check", "行情与大盘", "大盘指数现在什么位置",
+                    "现在主要指数（上证/深证/创业板/科创50）的涨跌和成交额情况如何？"),
+            suggest("stock-quote", "个股", "帮我看看这只股票",
+                    "帮我查一下 600519.SH 的最新行情和近 20 个交易日的走势。"),
+            suggest("stock-kline", "个股", "这只票最近走势",
+                    "600519.SH 最近 60 个交易日的日 K 走势怎么样？主要趋势和波动特征是什么？"),
+            suggest("abnormal-check", "行情与大盘", "今天有什么异动",
+                    "今天市场上有哪些异动？按重要程度总结一下。"),
+            suggest("watchlist-review", "我的", "帮我看看自选",
+                    "我自选里的股票今天表现如何？哪些涨得好、哪些在跌？"),
+            suggest("lots-review", "我的", "我的持仓怎么样",
+                    "我的持仓（批次）今天表现如何？"),
+            suggest("screener-run", "策略与信号", "帮我跑个选股",
+                    "用 低估值 策略跑一遍选股，看看今天选出哪些股票。"),
+            suggest("data-coverage", "数据与扩展", "数据齐不齐",
+                    "帮我检查一下本地数据覆盖情况，有没有缺数据或落后太多。")
+    );
+
+    private static Map<String, String> suggest(String id, String group, String label, String prompt) {
+        Map<String, String> item = new LinkedHashMap<>();
+        item.put("id", id);
+        item.put("group", group);
+        item.put("label", label);
+        item.put("prompt", prompt);
+        return Map.copyOf(item);
+    }
+
+    // ── schema 定义 ──────────────────────────────────────────────────
+
+    private static Map<String, ToolSchema> build() {
+        Map<String, ToolSchema> map = new LinkedHashMap<>();
+
+        map.put("get_stock_quote", schema("get_stock_quote",
+                "查个股最新行情快照（价格、涨跌幅、成交额、换手率）。单只或批量。"
+                        + "symbols 用 600519.SH 形态。不在实时轮询池内的标的会即时向上游取一次。",
+                props("symbols", array(string("600519.SH")), "标的代码列表，1-20 只"),
+                List.of("symbols")));
+
+        map.put("get_stock_daily", schema("get_stock_daily",
+                "查个股日 K 线（含均线/MACD/KDJ/RSI 等基础指标）。用于趋势、形态、支撑压力判断。",
+                merge(props("symbol", string("600519.SH"), "标的代码"),
+                        props("days", integer(60), "回看交易日数，5-250，缺省 60")),
+                List.of("symbol")));
+
+        map.put("get_market_overview", schema("get_market_overview",
+                "查市场总览：涨跌家数、成交额、涨停跌停分布、情绪雷达、板块排名。"
+                        + "回答「今天市场怎么样」时优先用它。",
+                props("as_of", string("2026-11-11"), "交易日 YYYY-MM-DD，缺省最新分区日"),
+                List.of()));
+
+        map.put("get_indices", schema("get_indices",
+                "查主要指数行情（上证/深证/创业板/科创50）。不传 symbols 返回核心指数。",
+                props("symbols", array(string("000001.SH")), "指数代码列表，缺省核心指数"),
+                List.of()));
+
+        map.put("get_watchlist", schema("get_watchlist",
+                "查当前用户自选列表及其实时行情。",
+                props(), List.of()));
+
+        map.put("get_abnormal", schema("get_abnormal",
+                "查异动监控：盘中异动事件，或收盘后按异动接近度排序的标的。",
+                merge(props("scope", string("intraday"), "intraday=盘中异动 / daily=收盘接近度排序"),
+                        props("limit", integer(20), "条数上限，1-100，缺省 20")),
+                List.of()));
+
+        map.put("get_lots", schema("get_lots",
+                "查当前用户的持仓批次（lots）列表。",
+                props(), List.of()));
+
+        map.put("run_strategy", schema("run_strategy",
+                "用内置选股策略跑一次选股，返回命中标的。可用策略 id 如 low_valuation / "
+                        + "ma_golden_cross / limit_up_momentum 等。",
+                merge(props("strategy_id", string("low_valuation"), "内置策略 id"),
+                        props("pool", array(string("600519.SH")), "可选：限定候选池，缺省全市场"),
+                        props("as_of", string("2026-11-11"), "交易日 YYYY-MM-DD，缺省最新")),
+                List.of("strategy_id")));
+
+        map.put("get_factor_values", schema("get_factor_values",
+                "查指定标的最近交易日的因子取值（内置因子 + 注册的用户因子）。",
+                merge(props("symbols", array(string("600519.SH")), "标的代码列表，1-20 只"),
+                        props("factors", array(string("momentum_20d")), "因子 id 列表，1-20 个")),
+                List.of("symbols", "factors")));
+
+        map.put("check_data_coverage", schema("check_data_coverage",
+                "检查本地数据覆盖情况：enriched 分区范围、行数、标的数，以及是否落后于最近交易日。",
+                props(), List.of()));
+
+        // ── 写操作（过确认闸门）──────────────────────────────────────
+
+        map.put("add_to_watchlist", schema("add_to_watchlist",
+                "把标的加入当前用户自选。需要用户点确认才执行。",
+                merge(props("symbols", array(string("600519.SH")), "标的代码列表，1-20 只"),
+                        props("note", string(""), "备注，可选")),
+                List.of("symbols")));
+
+        map.put("create_signal_strategy", schema("create_signal_strategy",
+                "创建一个自定义信号定义（字段+运算符+阈值组合）。需要用户点确认才执行。"
+                        + "条件形如 [{\"left\":\"close\",\"op\":\">\",\"right\":\"field:ma20\"}]。",
+                merge(props("id", string("my_signal"), "信号 id，小写字母数字下划线，1-40 字符"),
+                        props("name", string("我的信号"), "展示名称"),
+                        props("kind", string("exit"), "entry / exit / both"),
+                        props("conditions", array(object()), "条件数组，至少一条")),
+                List.of("id", "name", "kind", "conditions")));
+
+        map.put("sync_data", schema("sync_data",
+                "触发本地数据补全（盘后管道）。后台执行，立即返回。需要用户点确认。",
+                props(), List.of()));
+
+        return map;
+    }
+
+    // ── JSON Schema 小工具 ──────────────────────────────────────────
+
+    private static ToolSchema schema(String name, String description,
+                                     Map<String, Object> properties, List<String> required) {
+        Map<String, Object> parameters = new LinkedHashMap<>();
+        parameters.put("type", "object");
+        parameters.put("properties", properties);
+        parameters.put("required", required);
+        return ToolSchema.builder()
+                .name(name)
+                .description(description)
+                .parameters(parameters)
+                .build();
+    }
+
+    private static Map<String, Object> props() {
+        return new LinkedHashMap<>();
+    }
+
+    private static Map<String, Object> props(String key, Map<String, Object> spec, String description) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put(key, describe(spec, description));
+        return map;
+    }
+
+    /** 合并多个属性块（每个 props(...) 产出一块）。 */
+    @SafeVarargs
+    private static Map<String, Object> merge(Map<String, Object> base, Map<String, Object>... more) {
+        for (Map<String, Object> block : more) {
+            base.putAll(block);
+        }
+        return base;
+    }
+
+    private static Map<String, Object> describe(Map<String, Object> spec, String description) {
+        spec.put("description", description);
+        return spec;
+    }
+
+    private static Map<String, Object> string(String example) {
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("type", "string");
+        if (example != null && !example.isEmpty()) {
+            spec.put("example", example);
+        }
+        return spec;
+    }
+
+    private static Map<String, Object> integer(int example) {
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("type", "integer");
+        spec.put("example", example);
+        return spec;
+    }
+
+    private static Map<String, Object> object() {
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("type", "object");
+        return spec;
+    }
+
+    private static Map<String, Object> array(Map<String, Object> item) {
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("type", "array");
+        spec.put("items", item);
+        return spec;
+    }
+}
