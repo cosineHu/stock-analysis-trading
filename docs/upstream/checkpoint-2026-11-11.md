@@ -39,19 +39,38 @@
 （自选 transfer、因子/信号归档族、策略池 v2 都是这个模式，其中策略池最重：v1
 localStorage 迁到后端权威，不补则 Screener 池功能从可用变不可用）。
 
-为此新增两个脚本（`scripts/dev/`）：
+为此新增三个脚本（`scripts/dev/`）：
 - `check-endpoint-coverage.py`：前端 /api/* 调用 vs 后端已挂载端点全量对表
-  （当前 265 vs 269，缺 83 条——绝大多数是本仓长期 out-of-scope 面：paper
-  trading / ext-data / guardian / upgrade-guard / AI 建策略 / data 维护）
+  （当前 265 vs 288，缺 64 条——后两类见下）
 - `check-pull-endpoint-delta.py`：只看**本次 pull 新增**的前端调用（对比基线提交
   的前端端点集合）→ 缺失项即 pull 造成的功能回退。**本轮结论：新增 20 条，缺失 0**
   （strategy-pool 族 4 条为本轮所补；其余 ai/reports、research sessions、knowledge、
   track、upstream 为本仓既有面）
+- `unported-endpoints-report.py`：把存量缺口按「页面是否真的会调」分级，生成
+  `unported-endpoints.md` 登记表 + `unported-live-baseline.json` 守线基线。
+  **本轮结论：64 条存量缺口，LIVE 59 / DORMANT 5**（全部为基线既有，pull 新增 0）
+  - **LIVE**（有页面/组件真调用，点了 404）集中在：模拟盘 11、ext-data 8、
+    设置中心 7、自定义助手 5、guardian 4、upgrade-guard 4
+  - **DORMANT**（只在 api.ts 声明、无调用方）5 条，不影响用户
 
 基线取值的坑：`b8303417f` 是上游仓库提交（subtree squash 惯例），树根 = 上游仓根，
 **无 `external/tick-stock-panel/` 前缀**——取基线须用 `frontend/src`（与
 backport-review-2026-11-09 记录的 blob-to-blob 同源）。首次用带前缀路径取到 0 条，
 误报「83 条全是新增」。
+
+**端点脚本自身的两处判定缺陷（本轮修）**：
+1. 只匹配裸 `@XxxMapping`，漏掉 `@org.springframework.web.bind.annotation.PostMapping`
+   这类全限定写法（5 个 Controller 混用）→ 22 处已实现端点被误报缺失（83→64）
+2. 调用方判定只看 `api.<name>` 包装，漏掉自带 fetch 的扩展模块
+   （`custom/assistant/client.ts` 明确「不修改核心 api.ts」）→ 5 条在用的端点被误判成
+   死代码（LIVE 52→59）
+
+三级检查各自回答一个问题，互为补充：
+| 脚本 | 问题 | 触发时机 |
+|---|---|---|
+| `check-pull-endpoint-delta.py` | 本次 pull 有没有引入新缺口 | 每次 pull |
+| `unported-endpoints-report.py --check` | 存量 LIVE 缺口有没有恶化 | 每次 CI |
+| `check-endpoint-coverage.py` | 全量缺口面有多大 | 人工排查 |
 
 后续每次 pull 后跑 `check-pull-endpoint-delta.py`，缺失非 0 即 pull 的配套义务未完成
 （已写入 upstream-lock.yaml 的 `verify` 清单）。

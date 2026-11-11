@@ -50,8 +50,12 @@ for p in list((ROOT / FE_PREFIX).rglob('*.ts')) + list((ROOT / FE_PREFIX).rglob(
         continue
     cur |= endpoints_from(p.read_text(encoding='utf-8', errors='ignore'))
 
-prefix_re = re.compile(r'@RequestMapping\(\s*"([^"]+)"')
-method_re = re.compile(r'@(?:Get|Post|Put|Delete|Patch)Mapping(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)")?')
+prefix_re = re.compile(r'@(?:[A-Za-z0-9_.]+\.)?RequestMapping\(\s*"([^"]+)"')
+# 注解可能写成全限定形式（@org.springframework.web.bind.annotation.PostMapping）——
+# 只匹配裸 @XxxMapping 会把已实现端点判成缺失（假阳性）。
+method_re = re.compile(
+    r'@(?:[A-Za-z0-9_.]+\.)?(?:Get|Post|Put|Delete|Patch)Mapping'
+    r'(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)")?')
 be = set()
 for p in JAVA_ROOT.rglob('*.java'):
     if 'test' in p.parts or 'target' in p.parts:

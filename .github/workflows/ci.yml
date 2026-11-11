@@ -54,6 +54,31 @@ jobs:
             backend/**/hs_err_pid*.log
           if-no-files-found: ignore
 
+  endpoint-guard:
+    name: Unported endpoint guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # LIVE 清单守线：vendor 前端「有页面真的调用」而 Java 后端没有端点的接口，
+      # 不得比 docs/upstream/unported-live-baseline.json 多。策略池 v2 那类「从可用
+      # 变不可用」都是这个模式（vendor 先带按钮 → 后端没跟上 → 点了 404）。
+      # 新增 LIVE 即本 job 失败，修法二选一：补端点，或把调用从页面摘掉。
+      - name: Check LIVE unported endpoints against baseline
+        run: python scripts/dev/unported-endpoints-report.py --check
+
+      - name: Upload report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unported-endpoints-report
+          path: docs/upstream/unported-endpoints.md
+          if-no-files-found: ignore
+
   frontend-contract:
     name: Vendored frontend tsc probe
     runs-on: ubuntu-latest

@@ -22,8 +22,13 @@ for p in list(FE_ROOT.rglob('*.ts')) + list(FE_ROOT.rglob('*.tsx')):
         u = re.sub(r'\{[^}]*\}', '{}', u)
         fe.add(u[len('/api/'):].strip('/'))
 
-prefix_re = re.compile(r'@RequestMapping\(\s*"([^"]+)"')
-method_re = re.compile(r'@(?:Get|Post|Put|Delete|Patch)Mapping(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)")?')
+prefix_re = re.compile(r'@(?:[A-Za-z0-9_.]+\.)?RequestMapping\(\s*"([^"]+)"')
+# 注解可能写成全限定形式（@org.springframework.web.bind.annotation.PostMapping）——
+# AuthTspController 等 5 个 Controller 混用两种写法，只匹配裸 @XxxMapping 会把
+# 已实现端点判成缺失（假阳性 22 处）。
+method_re = re.compile(
+    r'@(?:[A-Za-z0-9_.]+\.)?(?:Get|Post|Put|Delete|Patch)Mapping'
+    r'(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)")?')
 be = set()
 for p in JAVA_ROOT.rglob('*.java'):
     if 'test' in p.parts or 'target' in p.parts:
