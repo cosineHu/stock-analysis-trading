@@ -61,15 +61,23 @@ final class FactorWarmupChainTest {
         CompiledFormula compiled = FactorDsl.compile("ts_sum(close, 5)", registry);
         assertThat(compiled.ok()).isTrue();
         assertThat(compiled.inputWindows()).containsEntry("close", 5);
+        assertThat(compiled.warmupBars()).isEqualTo(6);   // 链式：close(1) + 5
 
-        // 嵌套时序算子窗口累加：ts_mean(ts_sum(close, 5), 3) → close 需 8 根
+        // 嵌套时序算子窗口累加：ts_mean(ts_sum(close, 5), 3) → close 需 8 → warmup 9
+        //（旧「取 max」口径报 6——v0.3.35 修正点）
         CompiledFormula nested = FactorDsl.compile("ts_mean(ts_sum(close, 5), 3)", registry);
         assertThat(nested.ok()).isTrue();
         assertThat(nested.inputWindows()).containsEntry("close", 8);
+        assertThat(nested.warmupBars()).isEqualTo(9);
+
+        // 引用因子取链式预热：close + ma20_bias → 20（旧口径报 1）
+        CompiledFormula refChain = FactorDsl.compile("close + ma20_bias", registry);
+        assertThat(refChain.warmupBars()).isEqualTo(20);
 
         // 截面算子不改变根数
         CompiledFormula cross = FactorDsl.compile("rank(ts_sum(close, 20))", registry);
         assertThat(cross.inputWindows()).containsEntry("close", 20);
+        assertThat(cross.warmupBars()).isEqualTo(21);
     }
 
     @Test

@@ -167,7 +167,6 @@ public final class FactorDsl {
         // 依赖 / 引用因子 / 预热 / 截面标记
         Set<String> dependencies = new TreeSet<>();
         Set<String> referencedFactors = new TreeSet<>();
-        int warmup = 1;
         for (String name : identifiers) {
             if (BASE_COLUMNS.contains(name) || extraColumns.contains(name)) {
                 dependencies.add(name);
@@ -179,19 +178,20 @@ public final class FactorDsl {
             }
             referencedFactors.add(name);
             dependencies.addAll(registry.dependenciesOf(name));
-            warmup = Math.max(warmup, spec.warmupBars());
-        }
-        for (Map<String, Double> constants : constantsByCall.values()) {
-            Double n = constants.get("n");
-            if (n != null && n == Math.rint(n) && n.intValue() > 0) {
-                warmup = Math.max(warmup, n.intValue() + 1);
-            }
         }
         // 逐列累计额外窗口（dsl.py collect_windows 对偶）：沿时序算子路径把 n 加到
         // 该列已累计的根数上；同一列在多路径出现取最大。供 FactorSpec.inputWindows
         // 登记——派生因子的真实预热是「子输入预热 + 本层额外根数」，不是声明值取 max。
         Map<String, Integer> inputWindows = new TreeMap<>();
         collectInputWindows(ast, 0, inputWindows, constantsByCall);
+        // 预热 = 沿依赖链累计（dsl.py v0.3.35 新口径：max(factor_warmup_bars(name)
+        // + bars)——嵌套窗口累加，引用因子取其链式预热而非声明值。旧「取 max 声明
+        // 值 + n+1」会把 ts_mean(ts_sum(close,5),3) 报成 6（正确 9）、
+        // close+ma20_bias 报成 1（正确 20））。
+        int warmup = 1;
+        for (Map.Entry<String, Integer> e : inputWindows.entrySet()) {
+            warmup = Math.max(warmup, registry.warmupBarsOf(e.getKey()) + e.getValue());
+        }
         boolean crossSectional = containsCross(ast);
 
         if (!errors.isEmpty()) {
