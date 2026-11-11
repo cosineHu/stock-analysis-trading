@@ -70,6 +70,9 @@ public final class ErrorHttpStatus {
         register(EventErrors.FORBIDDEN, Status.FORBIDDEN);
         register(EventErrors.SCHEMA_INVALID, Status.BAD_REQUEST);
         register(EventErrors.LLM_FAILED, Status.BAD_REQUEST);
+        // ── 自定义信号归档/恢复（TSP v0.3.35 回移）：按 id 定位不存在 → 404
+        //    （api/signals.py _set_archived HTTPException(404) 同语义）──
+        register(SignalErrors.NOT_FOUND, Status.NOT_FOUND);
         // ── 知识库（§10.9 雏形）──
         register(KnowledgeErrors.FORBIDDEN, Status.FORBIDDEN);
         register(KnowledgeErrors.SCHEMA_INVALID, Status.BAD_REQUEST);

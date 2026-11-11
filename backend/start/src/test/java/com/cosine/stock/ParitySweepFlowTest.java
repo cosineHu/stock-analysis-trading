@@ -144,6 +144,48 @@ class ParitySweepFlowTest {
                 .get("status").asInt()).isEqualTo(400);
     }
 
+    /**
+     * 信号归档往返（TSP v0.3.35 回移，api/signals.py _set_archived 对偶）：
+     * 保存 → 归档（archived=true + archived_at 落时间）→ 列表携带 → 恢复
+     * （archived=false + archived_at 清空）→ 未知 id 404。
+     */
+    @Test
+    void customSignalArchiveRoundTrip() throws Exception {
+        // 保存一个最小信号（契约体透传，id 必填）
+        var saved = Api.call(port, client, "POST", "/api/custom-signals", """
+                {"id":"sig_arch_probe","name":"归档探针","kind":"price","rules":[]}
+                """);
+        assertThat(saved.get("status").asInt()).isEqualTo(200);
+
+        // 归档：signal 回显 archived=true + archived_at 非空
+        var archived = Api.call(port, client, "POST",
+                "/api/custom-signals/sig_arch_probe/archive", null);
+        assertThat(archived.get("status").asInt()).isEqualTo(200);
+        assertThat(archived.at("/body/ok").asBoolean()).isTrue();
+        assertThat(archived.at("/body/signal/archived").asBoolean()).isTrue();
+        assertThat(archived.at("/body/signal/archived_at").isNull()).isFalse();
+
+        // 列表携带归档位
+        boolean listedArchived = false;
+        for (var s : Api.call(port, client, "GET", "/api/custom-signals", null)
+                .at("/body/signals")) {
+            if ("sig_arch_probe".equals(s.path("id").asText())) {
+                listedArchived = s.path("archived").asBoolean();
+            }
+        }
+        assertThat(listedArchived).isTrue();
+
+        // 恢复：archived=false + archived_at=null
+        var restored = Api.call(port, client, "POST",
+                "/api/custom-signals/sig_arch_probe/unarchive", null);
+        assertThat(restored.at("/body/signal/archived").asBoolean()).isFalse();
+        assertThat(restored.at("/body/signal/archived_at").isNull()).isTrue();
+
+        // 未知 id → 404（上游 HTTPException(404) 同语义）
+        assertThat(Api.call(port, client, "POST", "/api/custom-signals/sig_ghost/archive", null)
+                .get("status").asInt()).isEqualTo(404);
+    }
+
     /** change-password 真实链：错旧密码拒绝、对新密码改密成功。 */
     @Test
     void changePasswordRealFlow() throws Exception {

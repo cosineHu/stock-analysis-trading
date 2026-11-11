@@ -33,7 +33,8 @@ import java.util.TreeSet;
  * api-contract §2.8 因子节）：GET /api/factors（目录列表 + 降级标注 + 本用户
  * 自定义目录并入）、POST /api/factors/validate、POST /api/factors/trial（05）；
  * POST /custom、POST /composite、POST /custom/{id}/update、DELETE /custom/{id}
- * （?force=）、POST /custom/{id}/status、POST /custom/{id}/group（06）。
+ * （?force=）、POST /custom/{id}/status、POST /custom/{id}/group（06）、
+ * POST /custom/{id}/archive|unarchive（TSP v0.3.35 归档族回移）。
  * 响应形状 = TSP api/factors.py 兼容 + 本仓降级标注增量键。
  *
  * <p><b>user_id 隔离</b>：CRUD 全部以当前登录用户域执行（CustomFactorExe，
@@ -70,6 +71,23 @@ public class FactorTspController {
                 .filter(r -> ownFactorId.get().equals(r.factorId()))
                 .map(CustomFactorRecord::status)
                 .findFirst().orElse(null);
+    }
+
+    /**
+     * 目录条目归档位（TSP v0.3.35 回移）：本用户自定义/复合 → 盘上标记；
+     * 其余（内置/他用户）→ false（上游 archived_by_id.get(id, False) 同语义——
+     * 内置因子不在盘上定义，恒未归档）。
+     */
+    private boolean archivedOf(FactorSpec spec) {
+        java.util.Optional<String> ownFactorId =
+                CustomFactorSpecs.ownFactorId(spec.id(), users.currentUserId());
+        if (ownFactorId.isEmpty()) {
+            return false;
+        }
+        return customExe.list(users.currentUserId()).stream()
+                .filter(r -> ownFactorId.get().equals(r.factorId()))
+                .map(CustomFactorRecord::archived)
+                .findFirst().orElse(false);
     }
 
     /**
@@ -137,6 +155,7 @@ public class FactorTspController {
             // status 下发（上游 api/factors.py list_factors status_by_id 同语义）：
             // 本用户自定义/复合因子取生命周期 status，其余（内置/他用户）→ null
             item.put("status", lifecycleStatusOf(spec));
+            item.put("archived", archivedOf(spec));
             factors.add(item);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -313,6 +332,35 @@ public class FactorTspController {
             body.put("ok", true);
             body.put("id", record.factorId());
             body.put("group", record.group());
+            return ResponseEntity.ok(body);
+        } catch (CustomFactorExe.CustomFactorException e) {
+            return error(e.status(), e.getMessage());
+        }
+    }
+
+    /**
+     * 归档/恢复（TSP v0.3.35 {@code /custom/{id}/archive|unarchive} 对偶）：
+     * 可逆标记，不移除定义文件、不注销注册表——已引用该因子的策略照常计算，
+     * 归档只影响因子库/选择器可见性。响应 {@code {ok, id, archived}}。
+     */
+    @PostMapping("/custom/{factorId}/archive")
+    public ResponseEntity<Map<String, Object>> archive(@PathVariable String factorId) {
+        return setArchived(factorId, true);
+    }
+
+    @PostMapping("/custom/{factorId}/unarchive")
+    public ResponseEntity<Map<String, Object>> unarchive(@PathVariable String factorId) {
+        return setArchived(factorId, false);
+    }
+
+    private ResponseEntity<Map<String, Object>> setArchived(String factorId, boolean archived) {
+        try {
+            CustomFactorRecord record =
+                    customExe.setArchived(users.currentUserId(), factorId, archived);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", true);
+            body.put("id", record.factorId());
+            body.put("archived", record.archived());
             return ResponseEntity.ok(body);
         } catch (CustomFactorExe.CustomFactorException e) {
             return error(e.status(), e.getMessage());

@@ -31,13 +31,14 @@ public class CustomFactorRepository {
     public record CustomFactorRow(long id, long userId, String kind, String factorId,
                                   String label, String group, String formula, String membersJson,
                                   String description, String direction, String status, int version,
+                                  boolean archived, Instant archivedAt,
                                   Instant createdAt, Instant updatedAt) {
     }
 
     private static final String SELECT_COLUMNS = """
             SELECT id, user_id, kind, factor_id, label, "group", formula,
                    members::text AS members, description, direction, status, version,
-                   created_at, updated_at
+                   archived, archived_at, created_at, updated_at
             FROM custom_factors
             """;
 
@@ -90,16 +91,31 @@ public class CustomFactorRepository {
                 userId, factorId) > 0;
     }
 
+    /**
+     * 归档/恢复（用户隔离；TSP v0.3.35 回移）：只改标记位与时间戳，
+     * 不触碰 status/version/注册表。返回是否命中。
+     */
+    public boolean setArchived(long userId, String factorId, boolean archived) {
+        return jdbc.update("""
+                UPDATE custom_factors
+                SET archived = ?, archived_at = CASE WHEN ? THEN now() ELSE NULL END,
+                    updated_at = now()
+                WHERE user_id = ? AND factor_id = ?
+                """, archived, archived, userId, factorId) > 0;
+    }
+
     private static CustomFactorRow row(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
         Timestamp created = rs.getTimestamp("created_at");
         Timestamp updated = rs.getTimestamp("updated_at");
+        Timestamp archivedAt = rs.getTimestamp("archived_at");
         // getString 对 SQL NULL 直接返回 null（不用 wasNull——中间穿插的其他
         // getString 读取会让 wasNull 指位错位）
         return new CustomFactorRow(rs.getLong("id"), rs.getLong("user_id"), rs.getString("kind"),
                 rs.getString("factor_id"), rs.getString("label"), rs.getString("group"),
                 rs.getString("formula"), rs.getString("members"),
                 rs.getString("description"), rs.getString("direction"), rs.getString("status"),
-                rs.getInt("version"),
+                rs.getInt("version"), rs.getBoolean("archived"),
+                archivedAt == null ? null : archivedAt.toInstant(),
                 created == null ? null : created.toInstant(),
                 updated == null ? null : updated.toInstant());
     }

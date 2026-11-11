@@ -568,4 +568,70 @@ class FactorPlatformApiFlowTest {
         assertThat(Api.call(port, bob, "POST", "/api/backtest/mining/auto", "{}")
                 .get("status").asInt()).isIn(200, 400);
     }
+
+    /**
+     * 因子归档（TSP v0.3.35 回移）：可逆标记，不注销注册表——归档后目录/列目录
+     * 携带 archived=true，但因子仍注册可跑（run 200）；恢复后归档位回 false。
+     * 未知因子 404；他用户因子同 404 不泄露存在性。
+     */
+    @Test
+    @Order(13)
+    void factorArchiveRoundTrip() throws Exception {
+        // bob 的自因子（@Order(6) 重建）；目录默认 archived=false
+        JsonNode before = Api.call(port, bob, "GET", "/api/factors", null);
+        String bobCustomId = null;
+        boolean defaultFalse = false;
+        for (JsonNode f : before.at("/body/factors")) {
+            if (f.path("id").asText().endsWith("_uf_momx")) {
+                bobCustomId = f.path("id").asText();
+                defaultFalse = !f.path("archived").asBoolean(true);
+            }
+        }
+        assertThat(bobCustomId).as("bob 自因子在目录").isNotNull();
+        assertThat(defaultFalse).as("新建因子默认未归档").isTrue();
+        String slug = bobCustomId.substring(bobCustomId.indexOf("_uf_") + 1);
+
+        // 归档：ok + archived=true；目录与列目录同步携带
+        JsonNode archived = Api.call(port, bob, "POST",
+                "/api/factors/custom/" + slug + "/archive", null);
+        assertThat(archived.get("status").asInt()).isEqualTo(200);
+        assertThat(archived.at("/body/ok").asBoolean()).isTrue();
+        assertThat(archived.at("/body/archived").asBoolean()).isTrue();
+
+        JsonNode afterArchive = Api.call(port, bob, "GET", "/api/factors", null);
+        for (JsonNode f : afterArchive.at("/body/factors")) {
+            if (f.path("id").asText().equals(bobCustomId)) {
+                assertThat(f.path("archived").asBoolean()).isTrue();
+            }
+        }
+        JsonNode columns = Api.call(port, bob, "GET", "/api/backtest/factor/columns", null);
+        for (JsonNode c : columns.at("/body/columns")) {
+            if (c.path("id").asText().equals(bobCustomId)) {
+                assertThat(c.path("archived").asBoolean()).isTrue();
+            }
+        }
+
+        // 归档不注销：run 照常 200（注册表仍在，引用不断）
+        JsonNode run = Api.call(port, bob, "POST", "/api/backtest/factor/run",
+                "{\"factor_name\":\"" + bobCustomId + "\",\"rebalance\":\"daily\",\"start\":\""
+                        + DAYS.get(6) + "\",\"end\":\"" + LAST + "\"}");
+        assertThat(run.get("status").asInt()).isEqualTo(200);
+
+        // 恢复：archived=false
+        JsonNode restored = Api.call(port, bob, "POST",
+                "/api/factors/custom/" + slug + "/unarchive", null);
+        assertThat(restored.at("/body/archived").asBoolean()).isFalse();
+        JsonNode afterRestore = Api.call(port, bob, "GET", "/api/factors", null);
+        for (JsonNode f : afterRestore.at("/body/factors")) {
+            if (f.path("id").asText().equals(bobCustomId)) {
+                assertThat(f.path("archived").asBoolean()).isFalse();
+            }
+        }
+
+        // 未知 404；他用户（alice）不可见同 404（存在性不泄露）
+        assertThat(Api.call(port, bob, "POST", "/api/factors/custom/uf_ghost/archive", null)
+                .get("status").asInt()).isEqualTo(404);
+        assertThat(Api.call(port, alice, "POST", "/api/factors/custom/" + slug + "/archive", null)
+                .get("status").asInt()).isEqualTo(404);
+    }
 }

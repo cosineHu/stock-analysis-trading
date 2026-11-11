@@ -1,7 +1,9 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.cosine.stock.app.factor.CustomFactorExe;
 import com.cosine.stock.app.factor.FactorBacktestExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.domain.factor.CustomFactorRecord;
 import com.cosine.stock.domain.factor.CustomFactorSpecs;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.factor.FactorSpec;
@@ -43,22 +45,33 @@ public class FactorBacktestTspController {
     private final FactorBacktestExe exe;
     private final FactorRegistry registry;
     private final UserContextResolver users;
+    private final CustomFactorExe customExe;
 
     public FactorBacktestTspController(FactorBacktestExe exe, FactorRegistry registry,
-                                       UserContextResolver users) {
+                                       UserContextResolver users, CustomFactorExe customExe) {
         this.exe = exe;
         this.registry = registry;
         this.users = users;
+        this.customExe = customExe;
     }
 
-    /** 可研究因子列目录（factor_columns_view 形状：id/label/group/desc）。 */
+    /**
+     * 可研究因子列目录（factor_columns_view 形状：id/label/group/desc + archived——
+     * TSP v0.3.35 起 columns 携带归档位，前端 selectableDefinitions 据此在选择器
+     * 隐藏归档定义（已选中的保留可见，不破坏既有配置）。
+     */
     @GetMapping("/columns")
     public Map<String, Object> columns() {
         long userId = users.currentUserId();
+        Map<String, Boolean> archivedByFactorId = new LinkedHashMap<>();
+        for (CustomFactorRecord record : customExe.list(userId)) {
+            archivedByFactorId.put(record.factorId(), record.archived());
+        }
         List<Map<String, Object>> columns = new ArrayList<>();
         for (FactorSpec spec : registry.all(null, false)) {
-            if (CustomFactorSpecs.ownUserIdOf(spec.id()).isPresent()
-                    && !CustomFactorSpecs.ownFactorId(spec.id(), userId).isPresent()) {
+            java.util.Optional<String> ownFactorId =
+                    CustomFactorSpecs.ownFactorId(spec.id(), userId);
+            if (CustomFactorSpecs.ownUserIdOf(spec.id()).isPresent() && ownFactorId.isEmpty()) {
                 continue;   // 他用户动态因子不出列目录
             }
             Map<String, Object> column = new LinkedHashMap<>();
@@ -66,6 +79,8 @@ public class FactorBacktestTspController {
             column.put("label", spec.label());
             column.put("group", spec.group());
             column.put("desc", spec.formulaText());
+            column.put("archived", ownFactorId
+                    .map(archivedByFactorId::get).orElse(false));
             columns.add(column);
         }
         Map<String, Object> body = new LinkedHashMap<>();

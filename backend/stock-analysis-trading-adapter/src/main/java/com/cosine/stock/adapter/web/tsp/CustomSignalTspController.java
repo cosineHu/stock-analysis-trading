@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.exception.SignalErrors;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -108,7 +109,7 @@ public class CustomSignalTspController {
     public Map<String, Object> save(@RequestBody Map<String, Object> signal) {
         String id = String.valueOf(signal.getOrDefault("id", ""));
         if (!VALID_ID.matcher(id).matches()) {
-            throw new BizException("SIGNAL-ID-001", "非法信号 id");
+            throw SignalErrors.idInvalid();
         }
         write(id, signal);
         return Map.of("ok", true, "signal", signal);
@@ -117,12 +118,12 @@ public class CustomSignalTspController {
     @DeleteMapping("/{id}")
     public Map<String, Object> delete(@PathVariable String id) {
         if (!VALID_ID.matcher(id).matches()) {
-            throw new BizException("SIGNAL-ID-001", "非法信号 id");
+            throw SignalErrors.idInvalid();
         }
         try {
             Files.deleteIfExists(dir().resolve(id + ".json"));
         } catch (IOException e) {
-            throw new BizException("SIGNAL-DEL-001", "删除失败: " + e.getMessage());
+            throw SignalErrors.saveFailed(e.getMessage());
         }
         return Map.of("ok", true);
     }
@@ -131,6 +132,43 @@ public class CustomSignalTspController {
     @PostMapping("/ai/generate")
     public Map<String, Object> aiGenerate() {
         throw new BizException("SIGNAL-AI-001", "AI 信号生成本部署未接入");
+    }
+
+    /**
+     * 归档/恢复（上游 api/signals.py {@code _set_archived} 逐条语义）：可逆标记位，
+     * 不影响编译注入——已引用该信号的策略/监控照常计算，归档只影响信号库/选择器
+     * 可见性。归档写 {@code archived_at}，恢复置 null；{@code updated_at} 同步刷新。
+     */
+    @PostMapping("/{id}/archive")
+    public Map<String, Object> archive(@PathVariable String id) {
+        return setArchived(id, true);
+    }
+
+    @PostMapping("/{id}/unarchive")
+    public Map<String, Object> unarchive(@PathVariable String id) {
+        return setArchived(id, false);
+    }
+
+    private Map<String, Object> setArchived(String id, boolean archived) {
+        if (!VALID_ID.matcher(id).matches()) {
+            throw SignalErrors.idInvalid();
+        }
+        Path file = dir().resolve(id + ".json");
+        if (!Files.isRegularFile(file)) {
+            throw SignalErrors.notFound(id);
+        }
+        Map<String, Object> signal;
+        try {
+            signal = new LinkedHashMap<>(JSON.readValue(file.toFile(), Map.class));
+        } catch (IOException e) {
+            throw SignalErrors.saveFailed(e.getMessage());
+        }
+        String now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).toString();
+        signal.put("archived", archived);
+        signal.put("archived_at", archived ? now : null);
+        signal.put("updated_at", now);
+        write(id, signal);
+        return Map.of("ok", true, "signal", signal);
     }
 
     private void write(String id, Map<String, Object> signal) {
@@ -142,7 +180,7 @@ public class CustomSignalTspController {
             Files.move(tmp, dir.resolve(id + ".json"),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            throw new BizException("SIGNAL-SAVE-001", "保存失败: " + e.getMessage());
+            throw SignalErrors.saveFailed(e.getMessage());
         }
     }
 }

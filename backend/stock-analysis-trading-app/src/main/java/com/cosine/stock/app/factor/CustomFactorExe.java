@@ -271,6 +271,19 @@ public class CustomFactorExe {
         return record;
     }
 
+    /**
+     * 归档/恢复（TSP v0.3.35 {@code _set_factor_archived} 逐条语义）：可逆标记位，
+     * 只影响因子库/选择器可见性——<b>不注销注册表、不触碰 status/version</b>，已引用
+     * 该因子的策略/信号/评分列照常计算（fail-closed 的优雅降级口径）。未知因子 404。
+     */
+    @Transactional
+    public CustomFactorRecord setArchived(long userId, String factorId, boolean archived) {
+        CustomFactorRepository.CustomFactorRow target = repository.find(userId, factorId)
+                .orElseThrow(() -> new CustomFactorException(404, "自定义因子不存在: " + factorId));
+        repository.setArchived(userId, factorId, archived);
+        return toRecord(repository.find(userId, factorId).orElse(target));
+    }
+
     // ── 内部 ─────────────────────────────────────────────────────────────
 
     /** 校验并注册（版本门禁由 registry.register fail-closed）。 */
@@ -305,12 +318,12 @@ public class CustomFactorExe {
                 record.direction(), record.status(), record.version());
     }
 
-    /** 行 → record。 */
+    /** 行 → record（lang 存储层无列，恒 null——python 判定在 toSpec 编译面）。 */
     private static CustomFactorRecord toRecord(CustomFactorRepository.CustomFactorRow row) {
         return new CustomFactorRecord(row.id(), row.userId(), row.kind(), row.factorId(),
                 row.label(), row.group(), row.formula(), parseMembers(row.membersJson()),
-                row.description(), row.direction(), row.status(), row.version(),
-                row.createdAt(), row.updatedAt());
+                row.description(), row.direction(), row.status(), row.version(), null,
+                row.archived(), row.archivedAt(), row.createdAt(), row.updatedAt());
     }
 
     /** 行 → spec（启动装载路径；解析失败抛异常由调用方告警跳过）。 */

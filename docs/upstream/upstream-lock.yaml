@@ -16,13 +16,13 @@ sidecars:                        # 运行时容器（本地构建/镜像）
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
     repo: https://github.com/shy3130/tick-stock-panel
-    pinned_commit: b8303417f  # subtree squash 基线（2026-11-09 pull cf137e01d→b8303417f，1299 commits v0.3.25→v0.3.34+：统一图表引擎/分钟策略全链/插件管理面/策略去内置化〔builtin→seeds 迁移+worker 策略面 research/〕/设置页面板重构+新五 tab/数据面大量修复；我方 4 文件冲突合流〔StockPreviewDialog 懒加载壳重构→分组 Picker 重施加至新 StockPreviewDialogContent/Settings lazy+登出卡双保留/Watchlist 行合并缓存含持仓位/MenuSettings 扩展导航上游同款超集〕+24 插槽 0 碰撞；vendor tsc+vite 绿；worker 三集成修复＝策略种子按新契约补入/anyio CapacityLimiter 同步桩/目录面 research；MiningApiFlowTest 5/5+sidecar 7/2/1 回归绿）
+    pinned_commit: 5f18fa9c1  # subtree squash 基线（2026-11-11 pull b8303417f→5f18fa9c1，20 commits v0.3.34+→v0.3.35+：策略池v2/因子与信号归档/自选跨分组转移/自选行情去重/screener 名称行级补齐/分钟K补缺修复/AI Codex 工具面；我方 2 文件冲突合流〔WatchlistGroups entries×positionCount 双臂保留、api.ts transfer×setPosition 双臂保留〕；已回移四族＝因子预热链累加〔FactorSpec.inputWindows+warmupBarsOf+DSL collectInputWindows——39/77 内置因子数值变化，ma20_bias 1→20〕、sidecar load_runtime_registry 装载顺序、自选 /groups/{id}/transfer 批量移动复制、因子/信号归档族〔V35 迁移+archive|unarchive 端点+目录 archived 字段——vendor 前端已带入按钮，不补即 404〕；增量漂移 15 条判定见 docs/upstream/drift-review-2026-11-11.md；vendor tsc 绿）
     verify: [vendor 前端 tsc（CI 路径过滤探测——push/PR 触及 external/tick-stock-panel 即跑）]
     cadence: 每 checkpoint
   agentscope-java:
     repo: https://github.com/agentscope-ai/agentscope-java
-    version: 2.0.3               # BOM 锁定（M0-04 票接入；checkpoint 2026-09-11 升 2.0.3——46 修复面；#2796 schema 锁仍在 main，app 层预热模式保留）
-    tag_commit: dddea5298de632d44e62cf8c8868e2ee8bc99e3e     # v2.0.2
+    version: 2.0.4               # BOM 锁定（M0-04 票接入；checkpoint 2026-11-11 升 2.0.4——2.0.3..2.0.4 共 73 commit；直接受益 #3214 明文请求改 HTTP/1.1 修 JDK h2c upgrade 丢 POST body、#3156 模块化 core、#3236/#3220 JDBC 版本原子写；#2796 schema 锁仍在 main，app 层预热模式保留）
+    tag_commit: ae37574765ce133c95935bc232693d09bb03c5ec     # v2.0.4
     verify: [编译+Agent冒烟 /ai/ping]
     cadence: 月度
   cola:
@@ -30,7 +30,7 @@ frameworks:                      # 构建期依赖
     version: 6.x-SNAPSHOT
     branch: spring-boot-4        # 使用者维护的 JDK25+SB4 改造分支
     pinned_commit: cfe7f74b7252  # 本地 install 的组件构建基线
-    note: Central 5.0.0 不可用于 SB4; 升级需重 install 组件并跑编译+上下文冒烟
+    note: Central 5.0.0 不可用于 SB4; 升级需重 install 组件并跑编译+上下文冒烟。⚠ 2026-11-11 巡检发现远端已无 spring-boot-4 分支（ls-remote 仅 master/before-jdk17/jdk17-dev——分支被删除或重命名），当前基线 commit 仍在本地库可用，升级窗口需先确认分支去向
     cadence: 跟随使用者分支
   financial-api:                 # Tier C 文档契约快照（docs 唯一源）
     repo: https://github.com/HiThink-Tech/Financial-API
