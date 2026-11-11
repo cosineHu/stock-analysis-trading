@@ -16,6 +16,11 @@ import java.util.TreeSet;
  * @param crossSectional    是否含截面算子（rank/zscore/winsorize）
  * @param formulaText       原公式文本
  * @param expression        求值计划（ok=false 时为 null；返回 null = E013 缺列）
+ * @param inputWindows      公式内每个被引用列沿时序算子路径累计的额外窗口根数
+ *                          （dsl.py {@code CompiledFormula.input_windows} 对偶）：
+ *                          供 {@link FactorSpec#inputWindows} 登记，使派生因子的
+ *                          预热沿依赖链累加，见
+ *                          {@link FactorRegistry#warmupBarsOf(String)}。
  */
 public record CompiledFormula(
         boolean ok,
@@ -25,7 +30,21 @@ public record CompiledFormula(
         int warmupBars,
         boolean crossSectional,
         String formulaText,
-        FactorExpression expression) {
+        FactorExpression expression,
+        Map<String, Integer> inputWindows) {
+
+    /** 兼容构造（未收集窗口的既有调用点 → 空窗口表）。 */
+    public CompiledFormula(boolean ok, List<FactorDslError> errors,
+                           java.util.Set<String> dependencies, java.util.Set<String> referencedFactors,
+                           int warmupBars, boolean crossSectional, String formulaText,
+                           FactorExpression expression) {
+        this(ok, errors, dependencies, referencedFactors, warmupBars, crossSectional,
+                formulaText, expression, Map.of());
+    }
+
+    public CompiledFormula {
+        inputWindows = inputWindows == null ? Map.of() : Map.copyOf(inputWindows);
+    }
 
     /** TSP api/factors.py {@code _compiled_payload} 兼容形状（validate 响应体）。 */
     public Map<String, Object> toPayload() {

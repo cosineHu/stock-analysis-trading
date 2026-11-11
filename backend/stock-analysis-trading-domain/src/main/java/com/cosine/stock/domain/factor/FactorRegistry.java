@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * 因子注册表（票 M4-05，registry.py L-REG 单一权威源逐条移植，baseline e9359c4fa77e）。
@@ -98,6 +99,142 @@ public final class FactorRegistry {
         for (String dep : spec.dependencies()) {
             expand(dep, resolved);
         }
+    }
+
+    /**
+     * 沿依赖链累计的预热根数（registry.py {@code factor_warmup_bars} 逐条移植）。
+     *
+     * <p><b>为何不是「取 max 声明值」</b>：{@link FactorSpec#warmupBars()} 是单因子
+     * 自身声明的窗口，而派生因子的实际预热是<b>沿公式路径累加</b>——{@code ma20_bias}
+     * 声明 1，但其输入 {@code ma20} 需要 20 根，故真实预热 20。上游 v0.3.35 起以
+     * 本函数替换「各引用因子声明值取 max」的旧口径（旧式会把 {@code ma20_bias}
+     * 报成 1 根，前端「预热 N 日」据此显示「无预热」）。
+     *
+     * <p>规则（与上游同构）：
+     * <ul>
+     *   <li>未知 id / 无依赖叶列 → 指标历史表（{@code ma20}=20 等），未登记 → 1；</li>
+     *   <li>带 {@code inputWindows} 的自定义/复合定义 → {@code max(declaredWarmup,
+     *       max(子输入预热 + 该输入额外需要的根数))}；</li>
+     *   <li>复合（components）→ 成员预热取 max；</li>
+     *   <li>普通派生（既有依赖声明）→ {@code warmupBars - 1 + max(子预热)}。</li>
+     * </ul>
+     * 并列输入取最大值；整体取全部因子的最大值（一次取多个 id 时为最坏预热）。
+     */
+    public synchronized int warmupBarsOf(java.util.Collection<String> factorIds) {
+        Map<String, Integer> warmups = new LinkedHashMap<>();
+        for (String fid : calculationOrder(factorIds)) {
+            FactorSpec spec = registry.get(fid);
+            if (spec == null) {
+                warmups.put(fid, indicatorHistory(fid));
+                continue;
+            }
+            Map<String, Integer> windows = spec.inputWindows();
+            if (!windows.isEmpty()) {
+                int best = spec.declaredWarmup();
+                for (Map.Entry<String, Integer> e : windows.entrySet()) {
+                    best = Math.max(best, warmups.getOrDefault(e.getKey(), 1) + e.getValue());
+                }
+                warmups.put(fid, best);
+            } else if (spec.kind() == FactorSpec.Kind.COMPOSITE) {
+                // 组合因子预热 = 成员预热取 max（上游 components 分支对偶；本仓
+                // composite 的成员权重编码在 expression 而不在 spec，故按 kind 判别）。
+                int best = 1;
+                for (String member : spec.inputs()) {
+                    best = Math.max(best, warmups.getOrDefault(member, 1));
+                }
+                warmups.put(fid, best);
+            } else if (!spec.inputs().isEmpty()) {
+                int best = 1;
+                for (String dep : spec.inputs()) {
+                    best = Math.max(best, warmups.getOrDefault(dep, 1));
+                }
+                warmups.put(fid, spec.warmupBars() - 1 + best);
+            } else {
+                warmups.put(fid, Math.max(spec.warmupBars(), indicatorHistory(fid)));
+            }
+        }
+        int out = 1;
+        for (int v : warmups.values()) {
+            out = Math.max(out, v);
+        }
+        return out;
+    }
+
+    /** 单因子预热便捷重载。 */
+    public synchronized int warmupBarsOf(String factorId) {
+        return warmupBarsOf(List.of(factorId));
+    }
+
+    /**
+     * 依赖拓扑序（registry.py {@code factor_calculation_order} 对偶）：保留 DSL
+     * 引用的中间因子与组合成员，成环即抛（注册面已有无环闸，此处为二道防线）。
+     */
+    public synchronized List<String> calculationOrder(java.util.Collection<String> factorIds) {
+        List<String> ordered = new ArrayList<>();
+        Set<String> visited = new LinkedHashSet<>();
+        Set<String> visiting = new LinkedHashSet<>();
+        List<String> roots = new ArrayList<>(new TreeSet<>(factorIds));
+        for (String root : roots) {
+            visitOrder(root, visited, visiting, ordered);
+        }
+        return List.copyOf(ordered);
+    }
+
+    private void visitOrder(String id, Set<String> visited, Set<String> visiting, List<String> ordered) {
+        if (visiting.contains(id)) {
+            throw new IllegalArgumentException("factor 依赖环: " + id);
+        }
+        if (visited.contains(id)) {
+            return;
+        }
+        visiting.add(id);
+        FactorSpec spec = registry.get(id);
+        if (spec != null) {
+            for (String dep : new TreeSet<>(spec.inputs())) {
+                visitOrder(dep, visited, visiting, ordered);
+            }
+        }
+        visiting.remove(id);
+        visited.add(id);
+        ordered.add(id);
+    }
+
+    /**
+     * 指标历史表（registry.py {@code _INDICATOR_HISTORY}）：形成该指标本身所需的
+     * 根数。未登记列按 1（无滚动窗口）。
+     */
+    private static int indicatorHistory(String column) {
+        return INDICATOR_HISTORY.getOrDefault(column, 1);
+    }
+
+    private static final Map<String, Integer> INDICATOR_HISTORY = buildIndicatorHistory();
+
+    private static Map<String, Integer> buildIndicatorHistory() {
+        Map<String, Integer> m = new java.util.HashMap<>();
+        for (int n : new int[]{5, 10, 20, 30, 60}) {
+            m.put("ma" + n, n);
+            m.put("ema" + n, n);
+            m.put("momentum_" + n + "d", n + 1);
+        }
+        for (int n : new int[]{6, 14, 24}) {
+            m.put("rsi_" + n, n + 1);
+        }
+        m.put("vol_ma5", 5);
+        m.put("vol_ma10", 10);
+        m.put("vol_ratio_5d", 6);
+        m.put("high_60d", 60);
+        m.put("low_60d", 60);
+        m.put("boll_upper", 20);
+        m.put("boll_lower", 20);
+        m.put("annual_vol_20d", 21);
+        m.put("atr_14", 15);
+        m.put("macd_dif", 26);
+        m.put("macd_dea", 35);
+        m.put("macd_hist", 35);
+        m.put("kdj_k", 9);
+        m.put("kdj_d", 9);
+        m.put("kdj_j", 9);
+        return Map.copyOf(m);
     }
 
     // ------------------------------------------------------------ 动态注册位

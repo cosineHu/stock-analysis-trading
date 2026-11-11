@@ -26,6 +26,12 @@ import java.util.Set;
  * @param lang         公式语言契约（registry.py:54：「dsl」受限公式 |「python」
  *                     T2 表达式级 Python——本仓未实现 Python 求值，lang=python
  *                     定义在注册/规格转换面 fail-closed 拒绝）
+ * @param inputWindows 直接输入及沿公式路径<b>额外</b>需要的根数（registry.py
+ *                     {@code input_windows}）：如 {@code ts_sum(close, 5)} 记
+ *                     {@code [(close, 5)]}。空集合 = 无额外窗口。仅自定义/python
+ *                     定义携带；内置目录因子为依赖展开后的 {@link #dependencies}。
+ * @param declaredWarmup 定义方显式声明的预热（registry.py {@code declared_warmup}）；
+ *                     仅 python 定义在快照比对中使用，其余为默认 1。
  */
 public record FactorSpec(
         String id,
@@ -44,7 +50,36 @@ public record FactorSpec(
         String unit,
         String stability,
         String expression,
-        String lang) {
+        String lang,
+        Map<String, Integer> inputWindows,
+        int declaredWarmup) {
+
+    /** 兼容构造（未携带 input_windows/declared_warmup 的既有调用点）。 */
+    public FactorSpec(String id, String label, String group, String formulaText, Kind kind,
+                      int version, Set<String> dependencies, int warmupBars, boolean pit,
+                      PitSource pitSource, Set<String> assetTypes, boolean scaleFree,
+                      String direction, String unit, String stability, String expression,
+                      String lang) {
+        this(id, label, group, formulaText, kind, version, dependencies, warmupBars, pit,
+                pitSource, assetTypes, scaleFree, direction, unit, stability, expression, lang,
+                Map.of(), 1);
+    }
+
+    public FactorSpec {
+        inputWindows = inputWindows == null ? Map.of() : Map.copyOf(inputWindows);
+    }
+
+    /**
+     * 直接输入集合（registry.py {@code FactorSpec.inputs}）：有 input_windows 取其键，
+     * 否则取组合成员，再否则取展开后的 {@link #dependencies}。
+     */
+    public Set<String> inputs() {
+        if (!inputWindows.isEmpty()) {
+            return inputWindows.keySet();
+        }
+        return dependencies;
+    }
+
 
     public enum Kind { BASE, VIRTUAL, COMPOSITE, CUSTOM }
 
@@ -84,7 +119,7 @@ public record FactorSpec(
     public FactorSpec bumped() {
         return new FactorSpec(id, label, group, formulaText, kind, version + 1, dependencies,
                 warmupBars, pit, pitSource, assetTypes, scaleFree, direction, unit,
-                stability, expression, lang);
+                stability, expression, lang, inputWindows, declaredWarmup);
     }
 
     /** TSP column_view() 兼容视图（历史 FACTOR_COLUMNS 条目：键与顺序一致）。 */
@@ -96,13 +131,20 @@ public record FactorSpec(
     public FactorSpec withWarmup(int bars) {
         return new FactorSpec(id, label, group, formulaText, kind, version, dependencies,
                 bars, pit, pitSource, assetTypes, scaleFree, direction, unit,
-                stability, expression, lang);
+                stability, expression, lang, inputWindows, declaredWarmup);
+    }
+
+    /** 输入窗口改写副本（自定义定义编译产物 input_windows 登记）。 */
+    public FactorSpec withInputWindows(Map<String, Integer> windows, int declared) {
+        return new FactorSpec(id, label, group, formulaText, kind, version, dependencies,
+                warmupBars, pit, pitSource, assetTypes, scaleFree, direction, unit,
+                stability, expression, lang, windows, declared);
     }
 
     /** 尺度无关改写副本（scale_free=false：跨标的不可比的原值量纲因子）。 */
     public FactorSpec scaleFree(boolean value) {
         return new FactorSpec(id, label, group, formulaText, kind, version, dependencies,
                 warmupBars, pit, pitSource, assetTypes, value, direction, unit,
-                stability, expression, lang);
+                stability, expression, lang, inputWindows, declaredWarmup);
     }
 }

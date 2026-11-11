@@ -147,7 +147,8 @@ public final class CustomFactorSpecs {
                     FactorSpec.Kind.COMPOSITE, record.version(), compiled.dependencies(),
                     compiled.warmupBars(), false, FactorSpec.PitSource.NONE,
                     FactorSpec.ALL_ASSETS, true, record.direction(), FactorSpec.UNIT_NONE,
-                    stability, expression, FactorSpec.LANG_DSL);
+                    stability, expression, FactorSpec.LANG_DSL,
+                    compiled.inputWindows(), 1);
         }
 
         CompiledFormula compiled = FactorDsl.compile(record.formula(), registry);
@@ -162,7 +163,8 @@ public final class CustomFactorSpecs {
                 FactorSpec.Kind.CUSTOM, record.version(), compiled.dependencies(),
                 compiled.warmupBars(), false, FactorSpec.PitSource.NONE,
                 FactorSpec.ALL_ASSETS, true, record.direction(), FactorSpec.UNIT_NONE,
-                stability, record.formula(), FactorSpec.LANG_DSL);
+                stability, record.formula(), FactorSpec.LANG_DSL,
+                compiled.inputWindows(), 1);
     }
 
     /**

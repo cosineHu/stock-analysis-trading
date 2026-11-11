@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
@@ -186,18 +187,23 @@ public final class FactorDsl {
                 warmup = Math.max(warmup, n.intValue() + 1);
             }
         }
+        // 逐列累计额外窗口（dsl.py collect_windows 对偶）：沿时序算子路径把 n 加到
+        // 该列已累计的根数上；同一列在多路径出现取最大。供 FactorSpec.inputWindows
+        // 登记——派生因子的真实预热是「子输入预热 + 本层额外根数」，不是声明值取 max。
+        Map<String, Integer> inputWindows = new TreeMap<>();
+        collectInputWindows(ast, 0, inputWindows, constantsByCall);
         boolean crossSectional = containsCross(ast);
 
         if (!errors.isEmpty()) {
             return new CompiledFormula(false, List.copyOf(errors), dependencies,
-                    referencedFactors, warmup, crossSectional, text, null);
+                    referencedFactors, warmup, crossSectional, text, null, inputWindows);
         }
 
         // 阶段一: 校验并拒绝「截面算子嵌在时序窗口内」（Polars 无法单层 over 表达）
         rejectCrossInTs(ast, errors);
         if (!errors.isEmpty()) {
             return new CompiledFormula(false, List.copyOf(errors), dependencies,
-                    referencedFactors, warmup, crossSectional, text, null);
+                    referencedFactors, warmup, crossSectional, text, null, inputWindows);
         }
 
         // 阶段二/三: 编译求值计划（Java 显式嵌套求值，无需临时列物化）
@@ -205,7 +211,7 @@ public final class FactorDsl {
         if (compiled == null) {
             errors.add(FactorDslError.of("E009", "产出类型非法: 无法编译为数值表达式", 0));
             return new CompiledFormula(false, List.copyOf(errors), dependencies,
-                    referencedFactors, warmup, crossSectional, text, null);
+                    referencedFactors, warmup, crossSectional, text, null, inputWindows);
         }
         Set<String> required = new TreeSet<>(dependencies);
         required.addAll(referencedFactors);
@@ -221,12 +227,36 @@ public final class FactorDsl {
             return values == null ? null : values.clone();
         };
         return new CompiledFormula(true, noErrors, dependencies, referencedFactors,
-                warmup, crossSectional, text, guarded);
+                warmup, crossSectional, text, guarded, inputWindows);
     }
 
     private static CompiledFormula failure(String text, List<FactorDslError> errors) {
         return new CompiledFormula(false, errors, Set.of(), Set.of(), 1, false,
-                text == null ? "" : text, null);
+                text == null ? "" : text, null, Map.of());
+    }
+
+    /**
+     * 逐列累计额外窗口（dsl.py {@code collect_windows} 对偶）。
+     *
+     * <p>沿语法树下钻：叶列记录当前累计根数（同一列多路径取最大）；遇到时序算子
+     * 且其常量 {@code n} 在合法范围时，把 n 累加到子树内所有列的根数上。截面算子
+     * （rank/zscore/winsorize）与普通算术不改变根数。
+     */
+    private static void collectInputWindows(Node node, int bars, Map<String, Integer> windows,
+                                            IdentityHashMap<Node, Map<String, Double>> constantsByCall) {
+        if (node.kind() == Node.Kind.COL) {
+            windows.merge(node.value(), bars, Math::max);
+        }
+        int next = bars;
+        if (node.kind() == Node.Kind.CALL && TS_OPERATORS.contains(node.value())) {
+            Double n = constantsByCall.getOrDefault(node, Map.of()).get("n");
+            if (n != null && n >= 0 && n <= Math.max(WINDOW_MAX, DELAY_MAX)) {
+                next = bars + n.intValue();
+            }
+        }
+        for (Node child : node.children()) {
+            collectInputWindows(child, next, windows, constantsByCall);
+        }
     }
 
     // ---------------------------------------------------------------- tokenizer

@@ -278,34 +278,38 @@ def _strategy_dirs(data_dir: Path) -> list[Path]:
 
 
 def build_runtime(data_dir: Path):
-    """worker.py:184-204 最小面（mining 分支所需）：service + strategy_engine。
+    """上游 worker.py:184-204 最小面（mining 分支所需）：service + strategy_engine。
 
     sys.path 注入 vendored backend 后 import 原码；自定义/复合因子 (uf_/cf_)
-    启动时从 DATA_DIR 装载（load_into_registry，单个失败跳过不阻塞）。
+    与扩展数据因子 (ext_) 经上游 {@code load_runtime_registry} 一并装载——
+    <b>该函数先 ensure_synced 再 load_into_registry</b>：顺序是语义的一部分，
+    自定义因子若引用 ext_ 列，扩展列必须先注册才能通过编译（先 load 后 sync
+    会让这类因子以「未知列」被静默跳过）。单个定义失败只告警不阻塞启动。
     返回 (store, service, strategy_engine)——store 供调用方收尾关闭 DuckDB。
     """
     _bootstrap_vendored()
     from app.backtest.engine import BacktestEngine
     from app.backtest.strategy import StrategyBacktestService
-    from app.factors.store import load_into_registry
+    from app.factors.store import load_runtime_registry
     from app.strategy import config as strategy_config
     from app.strategy.engine import StrategyEngine
     from app.tickflow.repository import DataStore, KlineRepository
 
     store = DataStore(data_dir)
     repo = KlineRepository(store)
-    loaded = load_into_registry(data_dir)
-    if loaded:
-        _stderr_log(f"custom factors loaded into registry: {loaded}")
-    # 扩展数据因子 (ext_) 与 uf_/cf_ 同理只在主进程注册（上游 worker.py:239-241
-    # 对偶）：不同步时挖掘请求携带的 ext 因子会因注册表缺失被拒
-    # (unknown mining factors)。幂等（按配置目录签名跳过），失败仅告警不阻塞。
+    # ext 同步失败不应阻塞基础挖掘面（无 ext 因子的请求照常可用）；
+    # load 阶段逐定义 fail-open 由上 loader 内部保证。
     try:
-        from app.factors.ext_factors import ensure_synced
-
-        ensure_synced(data_dir)
+        loaded = load_runtime_registry(data_dir)
+        if loaded:
+            _stderr_log(f"custom factors loaded into registry: {loaded}")
     except Exception as exc:   # noqa: BLE001——ext 因子缺席不应阻塞基础挖掘面
         _stderr_log(f"ext factors ensure_synced skipped: {exc}")
+        from app.factors.store import load_into_registry
+
+        loaded = load_into_registry(data_dir)
+        if loaded:
+            _stderr_log(f"custom factors loaded into registry (without ext): {loaded}")
     strategy_engine = StrategyEngine(
         strategy_dirs=_strategy_dirs(data_dir),
         override_loader=lambda sid: strategy_config.load_override(data_dir, sid),

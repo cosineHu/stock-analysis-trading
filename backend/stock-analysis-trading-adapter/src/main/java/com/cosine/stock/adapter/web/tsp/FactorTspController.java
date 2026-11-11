@@ -122,7 +122,9 @@ public class FactorTspController {
             item.put("formula", spec.formulaText());
             item.put("direction", spec.direction());
             item.put("unit", spec.unit());
-            item.put("warmup_bars", spec.warmupBars());
+            // 预热 = 沿依赖链累计（registry.py factor_warmup_bars 对偶）：
+            // spec.warmupBars() 只是声明值，ma20_bias 会报 1（前端「无预热」错显）。
+            item.put("warmup_bars", registry.warmupBarsOf(spec.id()));
             item.put("pit", spec.pit());
             item.put("asset_types", new TreeSet<>(spec.assetTypes()));
             item.put("stability", spec.stability());
