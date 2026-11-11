@@ -12,9 +12,9 @@
 
 | 判定 | 条数 | 说明 |
 |---|---|---|
-| **已回移（needs_backport）** | 4 | 因子预热链、sidecar registry 装载顺序、自选跨分组转移、因子/信号归档族 |
+| **已回移（needs_backport）** | 5 | 因子预热链、sidecar registry 装载顺序、自选跨分组转移、因子/信号归档族、策略池 v2 |
 | **结构性不存在（none）** | 4 | Java 架构无对应机制，不是缺口 |
-| **新增功能（P1，未移植）** | 4 | 上游新增产品能力，本仓未实现，登记待排期 |
+| **新增功能（P1，未移植）** | 3 | 上游新增产品能力，本仓未实现，登记待排期 |
 | **契约面已对齐（compatible）** | 3 | 上游改动与我方现有语义等价 |
 | 合计新增面 | 15 | 其余 163 文件的改动落在未移植面（AI/升级/screener UI/分钟K修复等） |
 
@@ -111,6 +111,36 @@ retired 是终态停用，archived 是展示层归档）。
 「载荷未携带保留盘上原值」治理——本仓信号保存为契约体透传（前端全量回传），无
 缺省静默翻转面；`definitions.py` catalog 的 archived 披露随自定义信号接线面跟进。
 
+### 5. 策略池 v2 — `api/strategy_pool.py` + `services/strategy_pool.py`（632 行新子系统）
+
+上游把策略池从 v1（localStorage 本地实现）**迁移为后端权威**：池（参与扫描的策略
+ID 有序列表）+ 策略库元数据（按策略 ID 的分组/归档/加入时间）+ 分组定义，14 个端点。
+
+**为何必须跟着 pull 落地**（比前两族更重）：这不是「新增功能按钮」，而是**既有能力
+的后端化**——vendor 前端 `useStrategyPool` 已整体改调 `/api/strategy-pool`，本地只剩
+一个降级影子；后端不补则 Screener 页的策略池功能**从可用变为不可用**（每次进入页面
+都拉 404，池勾选/分组/归档全部失效）。原判 P1 待排期属低估，实测前端数据流后升级。
+
+**回移**：
+- V36 迁移：`strategy_pool_state`（per-user 单行 jsonb 三段 groups/pool/meta + revision
+  ——上游单用户 JSON 文件的全量读写模型忠实保留，操作几乎全是整体替换，不拆表）
+- `StrategyPoolExe`：状态机逐条对齐上游——池重复拒绝/`only_if_empty` 迁移上载/
+  `expected_revision` 乐观锁/已归档禁入池；归档移出池且可逆、恢复**不自动回池**；
+  分组 casefold 去重、删组摘标签转未分组、重排集合一致性；`snapshot()` 惰性登记
+  `added_at`（「按加入时间排序」对新策略立即生效）
+- `StrategyPoolTspController`：14 端点（snake 契约键与前端 `api.strategyPool*` 逐字
+  对齐）；ValueError→400、KeyError→404（`StrategyPoolErrors` + 状态码登记）
+- `/api/strategies` 列表与详情附 `library` 字段（`group`/`group_name`/`archived`/
+  `archived_at`/`added_at`——前端 `selectableStrategies` 过滤与排序的消费点）
+- `StrategyPoolApiFlowTest` 7 项：惰性登记幂等/池顺序与去重/乐观锁/only_if_empty/
+  归档禁入池与恢复不回池/discard/分组全生命周期/library 字段/per-user 隔离/401
+
+**登记偏差**：上游写盘时同步 `ui_prefs.strategy_pool` 影子（降级回滚旧前端）并从
+偏好/v1 文件种子迁移——本仓无偏好影子面与 v1 历史文件，空池起步；降级链由 vendor
+前端 `maybeUploadLegacy` 经 `PUT /entries only_if_empty=true` 上载 localStorage 旧池
+闭环（该路径已在测试覆盖）。`restore_snapshot`/备份恢复复用面（上游备份包内）本仓
+备份子系统未移植，随该面排期。
+
 ## 二、结构性不存在（none，非缺口）
 
 | 上游改动 | 为何本仓无对应面 |
@@ -124,10 +154,9 @@ retired 是终态停用，archived 是展示层归档）。
 
 | # | 上游能力 | 落点 | 本仓现状 | 备注 |
 |---|---|---|---|---|
-| 1 | 策略池 v2（分组/归档/备份恢复） | 新增 `api/strategy_pool.py`、`services/strategy_pool.py`（476 行） | 无 | 大件功能，需单独评估；vendor 前端已带入 UI（`StrategyPoolDialog` 等），后端端点缺失时入口不可用（不产生误调用——列表端点 404 即 UI 空态） |
-| 2 | 自选行情**去重**（修重复显示） | `api/watchlist.py` `_latest_watchlist_rows` + 末尾 `unique(subset=["symbol"])` | 本仓 enriched 按 symbol 一对一取行，**结构上无双行**（`WatchlistEnrichedQryExe` 按 symbol 逐只构建，实测代码确认） | 无需改 |
-| 3 | screener 名称**按行补齐**（缓存已有 name 列但部分为空） | `services/screener.py` `_join_instruments` | `ScreenerRows.row` 恒填 `name=null`，名称由 Exe 侧 `namesBySymbol` 批量覆盖（缺位保留 null） | 本仓名称在 enriched 出口统一覆盖一次，无「缓存部分名」中间态；无需改 |
-| 4 | 矩阵特征支持 custom/composite 因子 | `backtest/matrix.py` `_registered_matrix_feature` | 矩阵特征不支持注册因子 | 需与 B 组矩阵缓存语义一起评估 |
+| 1 | 自选行情**去重**（修重复显示） | `api/watchlist.py` `_latest_watchlist_rows` + 末尾 `unique(subset=["symbol"])` | 本仓 enriched 按 symbol 一对一取行，**结构上无双行**（`WatchlistEnrichedQryExe` 按 symbol 逐只构建，实测代码确认） | 无需改 |
+| 2 | screener 名称**按行补齐**（缓存已有 name 列但部分为空） | `services/screener.py` `_join_instruments` | `ScreenerRows.row` 恒填 `name=null`，名称由 Exe 侧 `namesBySymbol` 批量覆盖（缺位保留 null） | 本仓名称在 enriched 出口统一覆盖一次，无「缓存部分名」中间态；无需改 |
+| 3 | 矩阵特征支持 custom/composite 因子 | `backtest/matrix.py` `_registered_matrix_feature` | 矩阵特征不支持注册因子 | 需与 B 组矩阵缓存语义一起评估 |
 
 ## 四、契约面已对齐（compatible）
 

@@ -43,11 +43,22 @@
 - 「vendor 前端已带入按钮 → 后端必须跟」是本次新增的判定维度：transfer 与归档族
   原判 P1 待排期，实证按钮 404 后升级为本次必做
 
+### 5. 策略池 v2（commit 见下）
+
+上游把策略池从 v1 localStorage **迁移为后端权威**（632 行新子系统，14 端点）。vendor
+`useStrategyPool` 已整体改调 `/api/strategy-pool`，后端不补则 Screener 策略池功能
+<b>从可用变不可用</b>（原判 P1 待排期属低估——实测前端数据流后升级为必做）。
+回移 V36 迁移 + `StrategyPoolExe`（状态机逐条对齐：重复拒绝/only_if_empty/
+expected_revision 乐观锁/归档禁入池/恢复不回池/分组 casefold 与删组摘标签/惰性登记
+added_at）+ 14 端点 + `/api/strategies` 列表详情 `library` 字段；
+`StrategyPoolApiFlowTest` 7 项覆盖。迁移链省略（本仓无 ui_prefs 影子面与 v1 文件，
+空池起步，降级由前端 maybeUploadLegacy 经 only_if_empty 上载闭环）。
+
 ## 遗留（P1 待排期，非漂移）
 
-- 策略池 v2（上游 476 行新子系统；vendor UI 已入，端点缺失时入口空态不误调用）
 - 矩阵特征支持 custom/composite 因子（与 B 组矩阵缓存语义联动评估）
 - 上游 signals save 的 created_at/archived 治理（本仓契约体透传无缺省翻转面）
+- 策略池备份恢复面（上游 restore_snapshot 在备份子系统内；本仓备份子系统未移植）
 
 ## 验证
 

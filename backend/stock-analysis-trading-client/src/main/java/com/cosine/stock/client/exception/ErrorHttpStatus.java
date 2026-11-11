@@ -73,6 +73,9 @@ public final class ErrorHttpStatus {
         // ── 自定义信号归档/恢复（TSP v0.3.35 回移）：按 id 定位不存在 → 404
         //    （api/signals.py _set_archived HTTPException(404) 同语义）──
         register(SignalErrors.NOT_FOUND, Status.NOT_FOUND);
+        // ── 策略池 v2（TSP v0.3.35 回移）：上游 KeyError → 404
+        //    （api/strategy_pool.py remove/unarchive/discard/rename/delete 同语义）──
+        register(StrategyPoolErrors.NOT_FOUND, Status.NOT_FOUND);
         // ── 知识库（§10.9 雏形）──
         register(KnowledgeErrors.FORBIDDEN, Status.FORBIDDEN);
         register(KnowledgeErrors.SCHEMA_INVALID, Status.BAD_REQUEST);

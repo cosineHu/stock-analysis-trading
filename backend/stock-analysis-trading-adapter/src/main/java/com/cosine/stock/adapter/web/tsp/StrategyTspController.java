@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.screener.StrategyPoolExe;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
@@ -41,9 +42,11 @@ import java.util.Map;
 public class StrategyTspController {
 
     private final StrategyRegistry registry;
+    private final StrategyPoolExe strategyPool;
 
-    public StrategyTspController(StrategyRegistry registry) {
+    public StrategyTspController(StrategyRegistry registry, StrategyPoolExe strategyPool) {
         this.registry = registry;
+        this.strategyPool = strategyPool;
     }
 
     /**
@@ -54,6 +57,9 @@ public class StrategyTspController {
     @GetMapping("/api/strategies")
     public Map<String, Object> list(@RequestParam(required = false) String asset_type,
                                     @RequestParam(required = false) String timeframe) {
+        // 策略库元数据（TSP v0.3.35 回移）：meta 无记录的策略 → null（前端
+        // selectableStrategies 按 archived 过滤、added_at 排序消费）
+        Map<String, Object> library = strategyPool.libraryMetadata();
         List<Map<String, Object>> strategies = new ArrayList<>();
         for (BuiltinStrategy strategy : registry.all()) {
             if (strategy instanceof CrossSectionalStrategy) {
@@ -64,6 +70,7 @@ public class StrategyTspController {
                     || !matches(entry, "timeframes", timeframe)) {
                 continue;
             }
+            entry.put("library", library.get(strategy.id()));
             strategies.add(entry);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -75,7 +82,9 @@ public class StrategyTspController {
     /** GET /api/strategies/{id}：单策略 StrategyDetail（未知/research_only id fail-closed 400）。 */
     @GetMapping("/api/strategies/{id}")
     public Map<String, Object> detail(@PathVariable String id) {
-        return detail(findCatalog(id));
+        Map<String, Object> entry = detail(findCatalog(id));
+        entry.put("library", strategyPool.libraryMetadata().get(id));
+        return entry;
     }
 
     /**
