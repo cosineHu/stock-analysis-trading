@@ -33,6 +33,29 @@
    与信号归档按钮。V35 迁移 + archive/unarchive 端点 + 目录 `archived` 字段；
    归档不注销注册表（归档后 run 仍 200）；13/13 + 6/6 绿。
 
+## 端点对表（本轮新增的机械化检查）
+
+本轮两次踩到同一类缺陷——**vendor 前端已改调新端点、后端没有 → 功能回退**
+（自选 transfer、因子/信号归档族、策略池 v2 都是这个模式，其中策略池最重：v1
+localStorage 迁到后端权威，不补则 Screener 池功能从可用变不可用）。
+
+为此新增两个脚本（`scripts/dev/`）：
+- `check-endpoint-coverage.py`：前端 /api/* 调用 vs 后端已挂载端点全量对表
+  （当前 265 vs 269，缺 83 条——绝大多数是本仓长期 out-of-scope 面：paper
+  trading / ext-data / guardian / upgrade-guard / AI 建策略 / data 维护）
+- `check-pull-endpoint-delta.py`：只看**本次 pull 新增**的前端调用（对比基线提交
+  的前端端点集合）→ 缺失项即 pull 造成的功能回退。**本轮结论：新增 20 条，缺失 0**
+  （strategy-pool 族 4 条为本轮所补；其余 ai/reports、research sessions、knowledge、
+  track、upstream 为本仓既有面）
+
+基线取值的坑：`b8303417f` 是上游仓库提交（subtree squash 惯例），树根 = 上游仓根，
+**无 `external/tick-stock-panel/` 前缀**——取基线须用 `frontend/src`（与
+backport-review-2026-11-09 记录的 blob-to-blob 同源）。首次用带前缀路径取到 0 条，
+误报「83 条全是新增」。
+
+后续每次 pull 后跑 `check-pull-endpoint-delta.py`，缺失非 0 即 pull 的配套义务未完成
+（已写入 upstream-lock.yaml 的 `verify` 清单）。
+
 ## 判定方法论（drift-review §复盘）
 
 - 79 条 port-trace 增量面：`git diff b8303417f tsp/main -- <path>` → **53 条零漂移**，
