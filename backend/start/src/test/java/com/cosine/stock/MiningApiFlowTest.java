@@ -68,6 +68,13 @@ class MiningApiFlowTest {
             System.getenv().getOrDefault("MINING_PYTHON", "python"));
 
     static final int TRADING_DAYS = 225;
+    /** 夹具首末日（seedEnriched 同锚）：显式传给 /auto——缺省 end=today 的滚动
+     * 365 天筛选窗会随日历漂移刮出夹具尾部（225 日夹具结束于 2025-11-14，
+     * today−365 逐日逼近并越过它，尾部样本逐日缩水直至 t 统计门槛翻转——
+     * 2026-11-11 CI 双次红的根因）。显式窗口让筛选面恒为全夹具，确定性。 */
+    static final java.time.LocalDate FIXTURE_FIRST = java.time.LocalDate.of(2025, 1, 6);
+    static final java.time.LocalDate FIXTURE_LAST =
+            tradingDays(FIXTURE_FIRST, TRADING_DAYS).get(TRADING_DAYS - 1);
     /**
      * 8 标的：L1 初筛需要可检出的截面动量结构——2 标的正弦夹具在 b8303417f
      * 新筛选链下 0 达标（样本不足/预测力弱），8 标的强斜率梯度让 momentum
@@ -362,7 +369,9 @@ class MiningApiFlowTest {
         // exploratory 筛选达标 → 创建 run 的 request 必须透传所选档位
         //（回归：auto 组装曾静默丢 budget_profile——run 恒按缺省 balanced 执行）
         HttpResponse<String> resp = client.send(post(base + "/api/backtest/mining/auto",
-                "{\"budget_profile\":\"exploratory\"}"), HttpResponse.BodyHandlers.ofString());
+                ("{\"budget_profile\":\"exploratory\",\"start\":\"%s\",\"end\":\"%s\"}")
+                        .formatted(FIXTURE_FIRST, FIXTURE_LAST)),
+                HttpResponse.BodyHandlers.ofString());
         assertThat(resp.statusCode()).as("exploratory 筛选+创建 200").isEqualTo(200);
         JsonNode body = JSON.readTree(resp.body());
         assertThat(body.get("started").asBoolean())
