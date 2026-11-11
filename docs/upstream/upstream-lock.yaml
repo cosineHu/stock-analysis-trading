@@ -17,7 +17,7 @@ frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
     repo: https://github.com/shy3130/tick-stock-panel
     pinned_commit: b8303417f  # subtree squash 基线（2026-11-09 pull cf137e01d→b8303417f，1299 commits v0.3.25→v0.3.34+：统一图表引擎/分钟策略全链/插件管理面/策略去内置化〔builtin→seeds 迁移+worker 策略面 research/〕/设置页面板重构+新五 tab/数据面大量修复；我方 4 文件冲突合流〔StockPreviewDialog 懒加载壳重构→分组 Picker 重施加至新 StockPreviewDialogContent/Settings lazy+登出卡双保留/Watchlist 行合并缓存含持仓位/MenuSettings 扩展导航上游同款超集〕+24 插槽 0 碰撞；vendor tsc+vite 绿；worker 三集成修复＝策略种子按新契约补入/anyio CapacityLimiter 同步桩/目录面 research；MiningApiFlowTest 5/5+sidecar 7/2/1 回归绿）
-    verify: [vendor 前端 tsc（CI PR 探测）]
+    verify: [vendor 前端 tsc（CI 路径过滤探测——push/PR 触及 external/tick-stock-panel 即跑）]
     cadence: 每 checkpoint
   agentscope-java:
     repo: https://github.com/agentscope-ai/agentscope-java

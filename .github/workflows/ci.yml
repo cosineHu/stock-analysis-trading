@@ -57,16 +57,27 @@ jobs:
   frontend-contract:
     name: Vendored frontend tsc probe
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
+      # push/PR 双触发路径过滤（原先仅 PR 触发——本仓直推 main 导致探测永不执行）：
+      # push 用 before..HEAD 覆盖多提交推送，before 缺失（首推/强推）退化为 HEAD^；
+      # PR 用 base...HEAD 三点 diff
       - name: Detect vendored frontend changes
         id: changed
         run: |
-          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -q '^external/tick-stock-panel/'; then
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="origin/${{ github.base_ref }}...HEAD"
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              BEFORE="HEAD^"
+            fi
+            RANGE="${BEFORE}..HEAD"
+          fi
+          if git diff --name-only "$RANGE" | grep -q '^external/tick-stock-panel/'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -89,24 +100,46 @@ jobs:
   mobile-tsc:
     name: Mobile tsc probe
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 同 vendored 探测：push/PR 双触发，按 frontend/mobile 路径过滤
+      - name: Detect mobile frontend changes
+        id: changed
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="origin/${{ github.base_ref }}...HEAD"
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              BEFORE="HEAD^"
+            fi
+            RANGE="${BEFORE}..HEAD"
+          fi
+          if git diff --name-only "$RANGE" | grep -q '^frontend/mobile/'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: pnpm/action-setup@v4
+        if: steps.changed.outputs.changed == 'true'
         with:
           version: 12
 
       - uses: actions/setup-node@v4
+        if: steps.changed.outputs.changed == 'true'
         with:
           node-version: '22'
           cache: pnpm
           cache-dependency-path: frontend/mobile/pnpm-lock.yaml
 
       - name: Install deps
+        if: steps.changed.outputs.changed == 'true'
         working-directory: frontend/mobile
         run: pnpm install --frozen-lockfile
 
       - name: tsc probe
+        if: steps.changed.outputs.changed == 'true'
         working-directory: frontend/mobile
         run: node node_modules/typescript/bin/tsc -b --force
