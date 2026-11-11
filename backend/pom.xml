@@ -114,8 +114,15 @@
             <dependency>
                 <groupId>io.agentscope</groupId>
                 <artifactId>agentscope-bom</artifactId>
-                <!-- 2.0.3：checkpoint 2026-09-11 升级（46 修复面 API 零破坏；#2796 schema 锁仍在 main 未入 2.0.3——app 层预热模式保留） -->
-                <version>2.0.3</version>
+                <!--
+                    2.0.4：checkpoint 2026-11-11 升级（2.0.3..2.0.4 共 73 commit）。
+                    本仓直接受益：#3214 明文请求默认改 HTTP/1.1（JDK HTTP_2 的 h2c
+                    upgrade 会让 vLLM/uvicorn 类服务丢 POST 请求体——我方 LLM 调用面）；
+                    #3156 spring-boot starter 改用模块化 core + AG-UI 依赖；
+                    #3236/#3220 JDBC 版本号原子写；#2878 缓存控制移到 content blocks。
+                    #2796 schema 锁仍在 main 未入 2.0.x——app 层预热模式保留。
+                -->
+                <version>2.0.4</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
