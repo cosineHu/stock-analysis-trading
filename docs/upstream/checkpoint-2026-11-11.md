@@ -77,9 +77,17 @@ added_at）+ 14 端点 + `/api/strategies` 列表详情 `library` 字段；
 `StrategyPoolApiFlowTest` 7 项覆盖。迁移链省略（本仓无 ui_prefs 影子面与 v1 文件，
 空池起步，降级由前端 maybeUploadLegacy 经 only_if_empty 上载闭环）。
 
+### 6. 矩阵特征支持注册因子
+
+`factor_rank_research` 的 scoring 因子此前只认约 25 个硬编码内置列名，用户
+uf_/cf_ 因子直接 `unsupported factor`——上游给 `matrix_feature()` 加了注册因子
+分支。回移：新增 `RegisteredFactorFeatures`（窗口集反构 FactorMatrix → 物化 →
+取末根）、策略双路 feature 解析（注册因子走物化、内置列走窗口访问器）、
+`ScreenerBeansConfig` 注入共享 FactorRegistry；`RegisteredFactorScoringTest` 5 项
+（含「自定义因子与等价内置列同分」的口径一致性实证）。
+
 ## 遗留（P1 待排期，非漂移）
 
-- 矩阵特征支持 custom/composite 因子（与 B 组矩阵缓存语义联动评估）
 - 上游 signals save 的 created_at/archived 治理（本仓契约体透传无缺省翻转面）
 - 策略池备份恢复面（上游 restore_snapshot 在备份子系统内；本仓备份子系统未移植）
 

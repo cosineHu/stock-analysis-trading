@@ -1,5 +1,6 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.factor.FactorInputs;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyParam;
@@ -30,14 +31,38 @@ import java.util.Set;
  * scoring=<b>必填</b>（因子→正权重，≤4 个；TSP 由 params 直传、本侧 schema 声明）、
  * directions=可选（因子→"high"/"low"，键 ⊆ scoring）。
  *
- * <p>因子值解析（本侧支持集，fail-closed 越集抛出）：momentum_5d/10d/20d/30d/60d、
- * change_pct、vol_ratio_5d、vol_ma5、ma5/10/20/30/60、macd_dif/dea、
- * rsi_6/14/24、boll_upper/lower、kdj_k/d/j、atr_14、turnover_rate、amount。
+ * <p>因子值解析（两路）：<b>内置列</b>（momentum_5d/10d/20d/30d/60d、change_pct、
+ * vol_ratio_5d、vol_ma5、ma5/10/20/30/60、macd_dif/dea、rsi_6/14/24、
+ * boll_upper/lower、kdj_k/d/j、atr_14、turnover_rate、amount）走窗口访问器；
+ * <b>注册因子</b>（自定义 uf_ / 复合 cf_ / 虚拟）走 {@link RegisteredFactorFeatures}
+ * ——把候选窗口反构成面板经 {@code FactorMaterializer} 沿依赖链物化后取各标的
+ * 末根值（TSP v0.3.35 {@code matrix.py _registered_matrix_feature} 对偶）。
+ * 两路都不认识的因子名 → fail-closed 抛出。
+ *
+ * <p><b>注册表来源</b>：默认实例用内置注册表（{@code FactorRegistry.withBuiltinDefaults()}）；
+ * app 装配传入共享单例（含运行期注册的用户自定义因子），见
+ * {@code ScreenerBeansConfig}。两路对同一内置列必须同值（F32 口径）。
  */
 public final class FactorRankResearchStrategy implements BuiltinStrategy, CrossSectionalStrategy {
 
     private static final int MAX_FACTORS = 4;
     private static final Set<String> VALID_DIRECTIONS = Set.of("high", "low");
+
+    /** 注册因子解析面（内置注册表兜底——单测/无 Spring 场景可用）。 */
+    private final com.cosine.stock.domain.factor.FactorRegistry factorRegistry;
+
+    /** 无参构造（内置注册表）：既有单测与注册表默认装配路径。 */
+    public FactorRankResearchStrategy() {
+        this(com.cosine.stock.domain.factor.FactorRegistry.withBuiltinDefaults());
+    }
+
+    /**
+     * 携带注册表构造：app 装配传共享单例（含运行期注册的用户自定义/复合因子）。
+     * 内置注册表实例不含 uf_/cf_，只有走此构造才能解析用户因子。
+     */
+    public FactorRankResearchStrategy(com.cosine.stock.domain.factor.FactorRegistry factorRegistry) {
+        this.factorRegistry = factorRegistry;
+    }
 
     @Override
     public String id() {
@@ -82,6 +107,11 @@ public final class FactorRankResearchStrategy implements BuiltinStrategy, CrossS
         }
         Map<String, Double> scoring = validatedScoring(params.map("scoring"));
         Map<String, String> directions = validatedDirections(params.map("directions"), scoring);
+        // 注册因子（自定义/复合/虚拟）先在候选窗口集上物化（TSP v0.3.35 回移）
+        Set<String> registered = RegisteredFactorFeatures.registeredAmong(
+                scoring.keySet(), factorRegistry);
+        RegisteredFactorFeatures registeredValues =
+                RegisteredFactorFeatures.materialize(windows, registered, factorRegistry);
 
         int n = windows.size();
         double totalWeight = 0.0;
@@ -100,7 +130,7 @@ public final class FactorRankResearchStrategy implements BuiltinStrategy, CrossS
             double rowMin = Double.POSITIVE_INFINITY;
             double rowMax = Double.NEGATIVE_INFINITY;
             for (int i = 0; i < n; i++) {
-                values[i] = feature(windows.get(i), name);
+                values[i] = feature(windows.get(i), name, registeredValues);
                 finite[i] = Double.isFinite(values[i]);
                 allFinite[i] &= finite[i];
                 if (finite[i]) {
@@ -149,7 +179,12 @@ public final class FactorRankResearchStrategy implements BuiltinStrategy, CrossS
         return signals;
     }
 
-    private double feature(StrategyWindow w, String name) {
+    private double feature(StrategyWindow w, String name, RegisteredFactorFeatures registered) {
+        // 注册因子优先：只有「注册表认识且不是内置面板列」的名字走物化路径。
+        // 内置面板列恒走下方窗口访问器（两路同值，但内置路径零物化开销）。
+        if (registered != null && registered.has(name)) {
+            return registered.value(w.symbol(), name);
+        }
         return switch (name) {
             case "momentum_5d" -> WindowFeatures.momentum(w, 5);
             case "momentum_10d" -> WindowFeatures.momentum(w, 10);

@@ -12,9 +12,9 @@
 
 | 判定 | 条数 | 说明 |
 |---|---|---|
-| **已回移（needs_backport）** | 5 | 因子预热链、sidecar registry 装载顺序、自选跨分组转移、因子/信号归档族、策略池 v2 |
+| **已回移（needs_backport）** | 6 | 因子预热链、sidecar registry 装载顺序、自选跨分组转移、因子/信号归档族、策略池 v2、矩阵特征支持注册因子 |
 | **结构性不存在（none）** | 4 | Java 架构无对应机制，不是缺口 |
-| **新增功能（P1，未移植）** | 3 | 上游新增产品能力，本仓未实现，登记待排期 |
+| **新增功能（P1，未移植）** | 2 | 上游新增产品能力，本仓未实现，登记待排期 |
 | **契约面已对齐（compatible）** | 3 | 上游改动与我方现有语义等价 |
 | 合计新增面 | 15 | 其余 163 文件的改动落在未移植面（AI/升级/screener UI/分钟K修复等） |
 
@@ -141,6 +141,34 @@ ID 有序列表）+ 策略库元数据（按策略 ID 的分组/归档/加入时
 闭环（该路径已在测试覆盖）。`restore_snapshot`/备份恢复复用面（上游备份包内）本仓
 备份子系统未移植，随该面排期。
 
+### 6. 矩阵特征支持注册因子 — `backtest/matrix.py` `_registered_matrix_feature`
+
+上游给 `matrix_feature()` 加了注册因子分支：`factor_rank_research` 的 scoring 因子
+不再限于硬编码内置列名，自定义（uf_）/复合（cf_）因子可作为截面评分因子（物化后
+按 (asset,time) 格取数）。
+
+**本仓影响**：`FactorRankResearchStrategy.feature()` 此前只认约 25 个内置列名，传用户
+因子直接 `unsupported factor` fail-closed——即用户无法在因子排名策略里用自己定义的
+因子。
+
+**回移**：
+- 新增 `RegisteredFactorFeatures`（`_registered_matrix_feature` 对偶）：把候选
+  `StrategyWindow` 集反构成 `FactorMatrix`（行序 (symbol,date) 升序；列 =
+  `FactorInputs.PANEL_COLUMNS` 与窗口 bar 的交集，OHLCV 走 `F32.cast` 与内置列同口径），
+  交给 `FactorMaterializer` 沿依赖链物化，取各标的窗口**末根**（= as_of）的值。
+- `FactorRankResearchStrategy`：新增携带 `FactorRegistry` 的构造器（默认构造保留
+  内置注册表，单测/无 Spring 场景不受影响）；`feature()` 改为双路——注册因子走物化
+  取值，内置面板列仍走窗口访问器（零物化开销，两路同值）。
+- `ScreenerBeansConfig`：`FactorRankResearchStrategy` 注入**共享** `FactorRegistry`
+  单例（含运行期注册的用户因子）；其余 25 个 builtin 无注册表依赖照旧。
+- `RegisteredFactorScoringTest` 5 项：内置列路径不变（回归护栏）、自定义 DSL 因子与
+  等价内置列**同分**（实证两条路径口径一致）、复合因子经成员求值、未知因子仍
+  fail-closed、空窗口返回空信号。domain 策略/因子面 195/195 绿。
+
+**实现偏差**：上游在「全市场 × kline_valid 格」矩阵上物化再按格取数；本仓窗口已是
+「候选 symbol × as_of 前缀」，故反构面板后取末根——时序算子仍在完整前缀上滚动
+（不是只在截面那一行求值），语义等价。
+
 ## 二、结构性不存在（none，非缺口）
 
 | 上游改动 | 为何本仓无对应面 |
@@ -156,7 +184,6 @@ ID 有序列表）+ 策略库元数据（按策略 ID 的分组/归档/加入时
 |---|---|---|---|---|
 | 1 | 自选行情**去重**（修重复显示） | `api/watchlist.py` `_latest_watchlist_rows` + 末尾 `unique(subset=["symbol"])` | 本仓 enriched 按 symbol 一对一取行，**结构上无双行**（`WatchlistEnrichedQryExe` 按 symbol 逐只构建，实测代码确认） | 无需改 |
 | 2 | screener 名称**按行补齐**（缓存已有 name 列但部分为空） | `services/screener.py` `_join_instruments` | `ScreenerRows.row` 恒填 `name=null`，名称由 Exe 侧 `namesBySymbol` 批量覆盖（缺位保留 null） | 本仓名称在 enriched 出口统一覆盖一次，无「缓存部分名」中间态；无需改 |
-| 3 | 矩阵特征支持 custom/composite 因子 | `backtest/matrix.py` `_registered_matrix_feature` | 矩阵特征不支持注册因子 | 需与 B 组矩阵缓存语义一起评估 |
 
 ## 四、契约面已对齐（compatible）
 
