@@ -29,7 +29,9 @@ import java.util.regex.Pattern;
  * 存储（用户体系 v2 隔离修正，用户反馈 2026-09-13）：{dataDir}/user_data/custom_signals/
  * {@code {userId}/{id}.json}——策略页自定义信号属用户级数据，原全局目录会让所有用户
  * 共享同一份信号集（与自选/监控规则同类的按用户边界）。历史全局目录为空、无需迁移。
- * 每信号一文件，契约体透传存取——形状演进由前端自治。options 为 enriched 列静态枚举；
+ * 每信号一文件，契约体透传存取——形状演进由前端自治，但 {@code created_at} 与
+ * {@code archived} 两类字段<b>由服务端裁决</b>（见 {@link #save}）：前者不允许漂移，
+ * 后者不允许被缺省载荷静默翻转。options 为 enriched 列静态枚举；
  * AI 生成依赖上游 DSL 提示词面，本部署未接入（点击时如实 400）。
  */
 @RestController
@@ -104,15 +106,46 @@ public class CustomSignalTspController {
         return body;
     }
 
-    /** POST：保存（id 必填；契约体透传）。 */
+    /**
+     * POST：保存（id 必填；契约体透传 + {@code created_at}/{@code archived} 治理）。
+     *
+     * <p>治理口径逐条对齐上游 {@code api/signals.py save_signal}——透传不等于全放行，
+     * 两个字段必须由服务端裁决：
+     * <ul>
+     *   <li>{@code created_at}：新建补写，编辑时缺省则沿用盘上原值（<b>时间不能漂移</b>）。
+     *       列表按 created_at 倒序，旧定义缺该字段会沉到最后。</li>
+     *   <li>{@code archived}：请求体<b>未携带</b>（null）时保留盘上原值——{@code AddFactorSignalDialog}
+     *       用固定 id（{@code f_{factor}}）做 upsert，纯透传会把已归档信号静默「复活」。
+     *       显式携带则按携带值裁决；归档写 archived_at，恢复置 null。</li>
+     * </ul>
+     */
     @PostMapping
     public Map<String, Object> save(@RequestBody Map<String, Object> signal) {
         String id = String.valueOf(signal.getOrDefault("id", ""));
         if (!VALID_ID.matcher(id).matches()) {
             throw SignalErrors.idInvalid();
         }
+        Map<String, Object> existing = readExisting(id);
+        boolean prevArchived = existing != null && Boolean.TRUE.equals(existing.get("archived"));
+        Object requested = signal.get("archived");
+        boolean archived = requested instanceof Boolean b ? b : prevArchived;
+        signal.put("archived", archived);
+        if (archived) {
+            Object carried = nonBlank(signal.get("archived_at"));
+            Object previous = existing == null ? null : nonBlank(existing.get("archived_at"));
+            signal.put("archived_at", carried != null ? carried : previous != null ? previous : now());
+        } else {
+            signal.put("archived_at", null);
+        }
+        if (nonBlank(signal.get("created_at")) == null) {
+            Object previous = existing == null ? null : nonBlank(existing.get("created_at"));
+            signal.put("created_at", previous != null ? previous : now());
+        }
         write(id, signal);
-        return Map.of("ok", true, "signal", signal);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("signal", signal);
+        return body;
     }
 
     @DeleteMapping("/{id}")
@@ -153,22 +186,55 @@ public class CustomSignalTspController {
         if (!VALID_ID.matcher(id).matches()) {
             throw SignalErrors.idInvalid();
         }
-        Path file = dir().resolve(id + ".json");
-        if (!Files.isRegularFile(file)) {
+        Map<String, Object> signal = readExisting(id);
+        if (signal == null) {
             throw SignalErrors.notFound(id);
         }
-        Map<String, Object> signal;
-        try {
-            signal = new LinkedHashMap<>(JSON.readValue(file.toFile(), Map.class));
-        } catch (IOException e) {
-            throw SignalErrors.saveFailed(e.getMessage());
-        }
-        String now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).toString();
+        String now = now();
         signal.put("archived", archived);
         signal.put("archived_at", archived ? now : null);
+        if (nonBlank(signal.get("created_at")) == null) {
+            signal.put("created_at", now);   // 上游 _set_archived 同：旧定义补写创建时间
+        }
         signal.put("updated_at", now);
         write(id, signal);
-        return Map.of("ok", true, "signal", signal);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("signal", signal);
+        return body;
+    }
+
+    /** 读盘上现有定义；文件缺失或损坏返回 null（保存路径据此判「新建 vs 编辑」）。 */
+    private Map<String, Object> readExisting(String id) {
+        Path file = dir().resolve(id + ".json");
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            return new LinkedHashMap<>(JSON.readValue(file.toFile(), Map.class));
+        } catch (IOException e) {
+            return null;   // 损坏视同不存在，由本次保存覆盖重写
+        }
+    }
+
+    /** 非空白字符串值；null / 空串当「未携带」（上游 {@code not sig.get(...)} 同口径）。 */
+    private static Object nonBlank(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value);
+        return text.isBlank() ? null : value;
+    }
+
+    /**
+     * 时间戳 = 本地时区、秒精度、无时区后缀（上游 {@code datetime.now().isoformat(timespec="seconds")}
+     * 同口径）。<b>不是 Instant</b>：前端对 {@code created_at}/{@code archived_at} 做裸字符串
+     * 切片展示（{@code slice(0,16).replace('T',' ')}），不做时区换算，带 Z 的 UTC 值会显示成
+     * 8 小时前；列表排序亦按字符串字典序，秒精度保证同秒内可比。
+     */
+    private static String now() {
+        return java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
     }
 
     private void write(String id, Map<String, Object> signal) {

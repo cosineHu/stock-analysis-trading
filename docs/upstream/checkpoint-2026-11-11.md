@@ -2,20 +2,20 @@
 
 > 距上次同步 2026-11-09 两天：tick-stock-panel **+20 commits**（v0.3.34+→v0.3.35+）；
 > agentscope-java 2.0.3→**2.0.4**（月度节奏）。本 checkpoint 为执行记录，增量漂移
-> 15 条判定见 `drift-review-2026-11-11.md`，锁定前滚注记见 `upstream-lock.yaml`。
+> 17 条判定见 `drift-review-2026-11-11.md`，锁定前滚注记见 `upstream-lock.yaml`。
 
 ## 决议
 
 | 上游 | 基线→新头 | 决议 |
 |---|---|---|
-| tick-stock-panel | b8303417f→5f18fa9c1 | **subtree pull 执行**（20 commits / 178 files；我方 41 处 vendor 直改与上游交集 5 文件，2 真冲突均为「双方同点新增」两侧全保留）；vendored tsc 绿；四族增量回移（见下） |
+| tick-stock-panel | b8303417f→5f18fa9c1 | **subtree pull 执行**（20 commits / 178 files；我方 41 处 vendor 直改与上游交集 5 文件，2 真冲突均为「双方同点新增」两侧全保留）；vendored tsc 绿；七族增量回移（见下） |
 | agentscope-java | 2.0.3→2.0.4 | **BOM 升级**（73 commit；直接受益 #3214 明文请求改 HTTP/1.1——JDK HTTP_2 h2c upgrade 会让 vLLM/uvicorn 类服务丢 POST 请求体；#3156 模块化 core、#3236/#3220 JDBC 版本原子写；编译零破坏，#2796 schema 锁仍在 main，app 层预热模式保留） |
 | vibe-trading | +1671 commits | **保持**：sidecar 消费面为 MCP/REST 契约（M5/M6 挂载），无源码移植面；大版本漂移待下次挂载评估 |
 | daily_stock_analysis | +77 commits | **保持**：过渡期 sidecar（M5 评估退役），无移植面 |
 | cola | 分支消失 | **登记**：远端已无 spring-boot-4 分支（ls-remote 仅 master/before-jdk17/jdk17-dev）；当前基线 commit 仍在本地库可用，升级窗口需先确认分支去向（lock note 已记） |
 | financial-api | docs@2026-09-15.1 | **保持**：权威源在线站（fuyao.aicubes.cn/docs），消费面无告警；下次 checkpoint 重新抓 llms-full 比对 |
 
-## TSP 增量四族回移（20 commits 落我方移植面的全部实质漂移）
+## TSP 增量七族回移（20 commits 落我方移植面的全部实质漂移）
 
 1. **因子预热沿依赖链累加**（commit `8b64c4d77`）：上游 `factor_warmup_bars` 把预热
    从「声明值取 max」改为沿公式路径累加——77 内置因子 39 个数值变化（`ma20_bias`
@@ -86,13 +86,28 @@ uf_/cf_ 因子直接 `unsupported factor`——上游给 `matrix_feature()` 加�
 `ScreenerBeansConfig` 注入共享 FactorRegistry；`RegisteredFactorScoringTest` 5 项
 （含「自定义因子与等价内置列同分」的口径一致性实证）。
 
+### 7. 信号保存的 created_at / archived 治理
+
+上一轮把这条判成「本仓契约体透传、无缺省静默翻转面」并登记为遗留 P1——复核后
+是**误判**。本仓 `save` 纯 Map 透传，但 vendor `AddFactorSignalDialog` 用固定 id
+（`f_{factor_name}`）做 upsert，载荷只带 id/name/kind/enabled/conditions：
+
+- 对已归档信号再从因子行「存为信号」→ 载荷无 `archived` → 盘上归档位整体丢弃，
+  信号从档案库**静默复活**（用户可见的语义错误）
+- 旧定义永远没有 `created_at` → 列表按该键倒序，新信号沉到末尾
+
+回移（对齐上游 `save_signal`）：`save` 先读盘上现有定义，`archived` 取「显式携带值
+?? 原值」（None 保留，绝不被缺省载荷翻转），归档写/沿用 `archived_at`、恢复置 null；
+`created_at` 取「载荷值 ?? 盘上值 ?? 补写」；`setArchived` 同步为旧定义补写创建时间。
+`ParitySweepFlowTest` 增 `customSignalSaveGovernsCreatedAtAndArchived`（6 段断言）。
+
 ## 遗留（P1 待排期，非漂移）
 
-- 上游 signals save 的 created_at/archived 治理（本仓契约体透传无缺省翻转面）
-- 策略池备份恢复面（上游 restore_snapshot 在备份子系统内；本仓备份子系统未移植）
+- 策略池备份恢复面（上游 `restore_snapshot` 在 `config_backup` 子系统内；本仓备份
+  子系统整体未移植，恢复面随之一并排期）
 
 ## 验证
 
 - vendored 前端 `tsc --noEmit` 绿（冲突合流后）
 - domain 因子面 73/73；WatchlistApiFlowTest 14/14；FactorPlatformApiFlowTest 13/13；
-  ParitySweepFlowTest 6/6；全 reactor 结果见 CI
+  ParitySweepFlowTest 7/7（含新增治理用例）；全 reactor 结果见 CI

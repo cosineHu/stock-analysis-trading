@@ -12,11 +12,11 @@
 
 | 判定 | 条数 | 说明 |
 |---|---|---|
-| **已回移（needs_backport）** | 6 | 因子预热链、sidecar registry 装载顺序、自选跨分组转移、因子/信号归档族、策略池 v2、矩阵特征支持注册因子 |
+| **已回移（needs_backport）** | 7 | 因子预热链、sidecar registry 装载顺序、自选跨分组转移、因子/信号归档族、策略池 v2、矩阵特征支持注册因子、信号保存 created_at/archived 治理 |
 | **结构性不存在（none）** | 4 | Java 架构无对应机制，不是缺口 |
-| **新增功能（P1，未移植）** | 2 | 上游新增产品能力，本仓未实现，登记待排期 |
+| **新增功能（P1，未移植）** | 1 | 上游新增产品能力，本仓未实现，登记待排期 |
 | **契约面已对齐（compatible）** | 3 | 上游改动与我方现有语义等价 |
-| 合计新增面 | 15 | 其余 163 文件的改动落在未移植面（AI/升级/screener UI/分钟K修复等） |
+| 合计新增面 | 17 | 其余 163 文件的改动落在未移植面（AI/升级/screener UI/分钟K修复等）；同轮复核把 2 条原 P1 降为「结构等价无需改」 |
 
 ## 一、已回移（needs_backport）
 
@@ -169,6 +169,31 @@ ID 有序列表）+ 策略库元数据（按策略 ID 的分组/归档/加入时
 「候选 symbol × as_of 前缀」，故反构面板后取末根——时序算子仍在完整前缀上滚动
 （不是只在截面那一行求值），语义等价。
 
+### 7. 信号保存的 created_at / archived 治理 — `api/signals.py` `save_signal`
+
+上游把 `SignalModel` 加了 `archived` / `archived_at` / `created_at` 三个可空字段，并在
+`save_signal` 里**服务端裁决**而非透传：`archived` 为 None（载荷未携带）时保留盘上原值
+——注释写明「编辑旧载荷 → 保留盘上原值，不会被默认值静默取消归档」；`created_at`
+缺失或为空时沿用盘上值、新建才补写。
+
+**本仓影响**（前一轮误判为「无缺省翻转面」，复核实为真实缺口）：本仓 `save` 是纯
+Map 透传，而 vendor `AddFactorSignalDialog` 用**固定 id**（`f_{factor_name}`）做 upsert
+且载荷只带 id/name/kind/enabled/conditions：
+
+| 场景 | 纯透传后果 |
+|---|---|
+| 已归档的 `f_momentum_20d` 再从因子行「存为信号」 | 载荷无 `archived` → 盘上归档位被整体丢弃，信号从档案库**静默复活** |
+| 编辑保存（`CustomSignalDialog` 回传整对象） | 本仓不刷新 `created_at`，旧定义永远缺该键 → 列表按 `created_at` 倒序时**沉到末尾** |
+
+第一条是用户可见的语义错误（归档失效），不是「形状演进由前端自治」能覆盖的。
+
+**回移**：`CustomSignalTspController.save` 增治理段——先读盘上现有定义，`archived`
+取「显式携带值 ?? 原值」，归档写/沿用 `archived_at`、恢复置 null；`created_at` 取
+「载荷值 ?? 盘上值 ?? 补写」，保证时间不漂移。`setArchived` 同步补「旧定义缺
+`created_at` 时补写」（上游 `_set_archived` 同）。`ParitySweepFlowTest` 增
+`customSignalSaveGovernsCreatedAtAndArchived` 6 段断言（新建补写 / 归档后缺省载荷
+不复活 / 归档时间不清空 / created_at 不漂移 / 显式 false 才恢复 / 列表带排序键）。
+
 ## 二、结构性不存在（none，非缺口）
 
 | 上游改动 | 为何本仓无对应面 |
@@ -182,14 +207,20 @@ ID 有序列表）+ 策略库元数据（按策略 ID 的分组/归档/加入时
 
 | # | 上游能力 | 落点 | 本仓现状 | 备注 |
 |---|---|---|---|---|
-| 1 | 自选行情**去重**（修重复显示） | `api/watchlist.py` `_latest_watchlist_rows` + 末尾 `unique(subset=["symbol"])` | 本仓 enriched 按 symbol 一对一取行，**结构上无双行**（`WatchlistEnrichedQryExe` 按 symbol 逐只构建，实测代码确认） | 无需改 |
-| 2 | screener 名称**按行补齐**（缓存已有 name 列但部分为空） | `services/screener.py` `_join_instruments` | `ScreenerRows.row` 恒填 `name=null`，名称由 Exe 侧 `namesBySymbol` 批量覆盖（缺位保留 null） | 本仓名称在 enriched 出口统一覆盖一次，无「缓存部分名」中间态；无需改 |
+| 1 | 策略池备份恢复面（`restore_snapshot` 内的池快照回填） | `config_backup` 子系统 | 本仓备份子系统整体未移植；策略池 v2 后端已回移（见 §一.5），恢复面随备份子系统一起排期 | 唯一剩余 P1 |
+
+### 已核实「无需改」（原登记为 P1，复核后为结构等价）
+
+| # | 上游能力 | 落点 | 本仓现状 |
+|---|---|---|---|
+| 1 | 自选行情**去重**（修重复显示） | `api/watchlist.py` `_latest_watchlist_rows` + 末尾 `unique(subset=["symbol"])` | 本仓 enriched 按 symbol 一对一取行，**结构上无双行**（`WatchlistEnrichedQryExe` 按 symbol 逐只构建，实测代码确认） |
+| 2 | screener 名称**按行补齐**（缓存已有 name 列但部分为空） | `services/screener.py` `_join_instruments` | `ScreenerRows.row` 恒填 `name=null`，名称由 Exe 侧 `namesBySymbol` 批量覆盖（缺位保留 null）；本仓名称在 enriched 出口统一覆盖一次，无「缓存部分名」中间态 |
 
 ## 四、契约面已对齐（compatible）
 
 | 上游改动 | 本仓对应 |
 |---|---|
-| `api/backtest.py` `/factor/columns` 增 `archived` 布尔 | 见上方 #1（随归档族一起未移植） |
+| `api/backtest.py` `/factor/columns` 增 `archived` 布尔 | 已随归档族回移（`FactorBacktestTspController` columns 端点下发） |
 | `api/factors.py` `list_factors` 的 `dependencies` 改为 `factor_dependencies([id]) if spec.inputs else []` | 本仓 `dependencies` 已展开到叶（等价） |
 | `backtest/factor.py` 装载列由「硬编码补 `consecutive_limit_ups`」改为「按 `factor_calculation_order` 反查 `ENRICHED_STORAGE_COLS`」 | 本仓 `FactorPanelLoader` 一次构造 47 列超集，等价覆盖 |
 

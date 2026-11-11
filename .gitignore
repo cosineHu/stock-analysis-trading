@@ -39,6 +39,10 @@ build/
 ### Local secrets (scripts/configure-ai.sh) ###
 .env
 
+### Python（脚本/ sidecar 运行时缓存，勿入库）###
+__pycache__/
+*.pyc
+
 ### Runtime logs ###
 *.log
 

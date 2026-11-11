@@ -186,6 +186,66 @@ class ParitySweepFlowTest {
                 .get("status").asInt()).isEqualTo(404);
     }
 
+    /**
+     * 信号保存的 created_at / archived 治理（上游 {@code save_signal} 逐条对偶）：
+     * 纯透传会让两件事出错——(a) 编辑旧载荷不带 archived 时把归档信号静默「复活」
+     * （{@code AddFactorSignalDialog} 固定 id {@code f_{factor}} 做 upsert，最容易踩）；
+     * (b) 新建不写 created_at，列表按 created_at 倒序会把新信号沉到最后。
+     */
+    @Test
+    void customSignalSaveGovernsCreatedAtAndArchived() throws Exception {
+        // 1) 新建：服务端补写 created_at（前端 emptySignal 不带该字段）
+        var created = Api.call(port, client, "POST", "/api/custom-signals", """
+                {"id":"sig_gov","name":"治理探针","kind":"entry","enabled":true,
+                 "conditions":[{"left":"close","op":">","right":"10"}]}
+                """);
+        assertThat(created.get("status").asInt()).isEqualTo(200);
+        String createdAt = created.at("/body/signal/created_at").asText();
+        assertThat(createdAt).as("新建必须补写 created_at").isNotBlank();
+        assertThat(createdAt)
+                .as("本地时区秒精度、无时区后缀（前端裸字符串切片展示）")
+                .matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}");
+        assertThat(created.at("/body/signal/archived").asBoolean()).isFalse();
+        assertThat(created.at("/body/signal/archived_at").isNull()).as("未归档时期为 null").isTrue();
+
+        // 2) 归档
+        assertThat(Api.call(port, client, "POST", "/api/custom-signals/sig_gov/archive", null)
+                .get("status").asInt()).isEqualTo(200);
+
+        // 3) 关键：不带 archived 的编辑保存不得复活归档（上游「未携带 → 保留盘上原值」）
+        var edited = Api.call(port, client, "POST", "/api/custom-signals", """
+                {"id":"sig_gov","name":"治理探针改名","kind":"entry","enabled":true,
+                 "conditions":[{"left":"close","op":">","right":"11"}]}
+                """);
+        assertThat(edited.at("/body/signal/archived").asBoolean())
+                .as("载荷未携带 archived → 保留盘上 true，不得静默复活").isTrue();
+        assertThat(edited.at("/body/signal/archived_at").isTextual())
+                .as("归档时间不得被清空").isTrue();
+
+        // 4) created_at 不漂移：编辑沿用盘上原值
+        assertThat(edited.at("/body/signal/created_at").asText())
+                .as("编辑不得刷新创建时间").isEqualTo(createdAt);
+
+        // 5) 显式携带 archived=false 才恢复（且清 archived_at）
+        var restored = Api.call(port, client, "POST", "/api/custom-signals", """
+                {"id":"sig_gov","name":"治理探针改名","kind":"entry","enabled":true,
+                 "archived":false,"conditions":[{"left":"close","op":">","right":"11"}]}
+                """);
+        assertThat(restored.at("/body/signal/archived").asBoolean()).isFalse();
+        assertThat(restored.at("/body/signal/archived_at").isNull()).isTrue();
+
+        // 6) 列表可见且带 created_at（排序键存在）
+        boolean listed = false;
+        for (var s : Api.call(port, client, "GET", "/api/custom-signals", null).at("/body/signals")) {
+            if ("sig_gov".equals(s.path("id").asText())) {
+                listed = true;
+                assertThat(s.path("created_at").asText()).isEqualTo(createdAt);
+                assertThat(s.path("archived").asBoolean()).isFalse();
+            }
+        }
+        assertThat(listed).isTrue();
+    }
+
     /** change-password 真实链：错旧密码拒绝、对新密码改密成功。 */
     @Test
     void changePasswordRealFlow() throws Exception {

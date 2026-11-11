@@ -494,9 +494,10 @@ type StrategyBuildStreamEvent =
 #### 自定义信号 [M2]
 ```ts
 interface CustomSignalCondition { left: string; op: string; right: string; leftDays?: number; rightDays?: number }
-interface CustomSignal { id: string; name: string; kind: 'entry'|'exit'|'both'; conditions: CustomSignalCondition[]; enabled: boolean }
+interface CustomSignal { id: string; name: string; kind: 'entry'|'exit'|'both'; conditions: CustomSignalCondition[]; enabled: boolean
+  archived?: boolean; archived_at?: string | null; created_at?: string | null }
 ```
-- `GET /api/custom-signals` → `{ signals: CustomSignal[] }` [M2]
+- `GET /api/custom-signals` → `{ signals: CustomSignal[] }`（`created_at` 倒序） [M2]
 - `GET /api/custom-signals/options` → `CustomSignalOptions`:
 ```ts
 { fields: { key: string; label: string }[]
@@ -505,6 +506,12 @@ interface CustomSignal { id: string; name: string; kind: 'entry'|'exit'|'both'; 
   kinds: { key: string; label: string }[] }
 ```
 - `POST /api/custom-signals` — 体 `CustomSignal` → `{ ok: boolean; signal: CustomSignal }` [M2]
+  - **服务端裁决两字段**（上游 `save_signal` 口径）：`created_at` 载荷缺失时沿用盘上值、
+    新建才补写（时间不漂移）；`archived` 载荷缺失（null）时**保留盘上值**——固定 id
+    upsert（`AddFactorSignalDialog` 的 `f_{factor}`）不会把已归档信号静默复活。
+    显式携带则按携带值裁决，归档写 `archived_at`、恢复置 null。
+- `POST /api/custom-signals/{id}/archive` / `/unarchive` → `{ ok: boolean; signal: CustomSignal }`
+  （可逆标记位，不影响编译注入；未知 id → 404） [M2]
 - `DELETE /api/custom-signals/{id}` → `{ ok: boolean }` [M2]
 - `POST /api/custom-signals/ai/generate` — 体 `{ description: string }` → `{ name: string; conditions: CustomSignalCondition[] }` [M5]
 
