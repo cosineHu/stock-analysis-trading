@@ -150,11 +150,154 @@ public class WatchlistTspController {
         return body;
     }
 
-    /** POST /import-csv 与 /import-image：需 multipart 解析与 OCR provider，本部署未建。 */
-    @PostMapping("/import-csv")
-    public Map<String, Object> importCsv() {
-        throw new BizException("WL-IMPORT-501",
-                "CSV/TXT 上传解析依赖本部署未引入；请用文本代码导入（POST /api/watchlist/import-codes）");
+    /**
+     * POST /import-csv：CSV/TXT 上传解析真做（撤 WL-IMPORT-501 的 CSV 半边；
+     * 上游 watchlist.py:283-312 + services/watchlist_csv.py 逐条对偶）：
+     *
+     * <ul>
+     *   <li>multipart 单字段 {@code file}；content-type 或文件名须 CSV/TXT
+     *       （否则 400「仅支持 CSV / TXT 文件」）；5MB 上限；空文件 400；</li>
+     *   <li>解码 UTF-8(-sig) → GB18030 回退（失败 400「无法识别文件编码…」）；</li>
+     *   <li>分隔符自动检测（首非空行 Tab 多于逗号 → Tab）；每格提取全部 6 位码
+     *       {@code (?<!\d)(\d{6})(?!\d)}（避开金额/量等数字串）；名称候选 =
+     *       首个 ≥2 个 CJK 字符的非码格；</li>
+     *   <li>逐行取首个匹配 instruments 的码，否则名称反查；无码无名行（表头）
+     *       丢弃；匹配后按 symbol 去重、未匹配按原码去重（出现序）；</li>
+     *   <li>响应与 import-codes 同构（provider="csv"），<b>不写自选</b>——
+     *       前端确认后走 /batch 提交；无任何候选 → 400「文件中未识别到股票代码或名称」。</li>
+     * </ul>
+     */
+    @PostMapping(value = "/import-csv",
+            consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> importCsv(
+            @org.springframework.web.bind.annotation.RequestParam("file")
+            org.springframework.web.multipart.MultipartFile file) throws java.io.IOException {
+        String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        String contentType = file.getContentType() == null ? "" : file.getContentType();
+        boolean typeOk = contentType.startsWith("text/csv") || contentType.startsWith("text/plain")
+                || contentType.startsWith("application/csv")
+                || filename.toLowerCase().endsWith(".csv") || filename.toLowerCase().endsWith(".txt");
+        if (!typeOk) {
+            throw new BizException("WL-IMPORT-400", "仅支持 CSV / TXT 文件");
+        }
+        if (file.getSize() > 5L * 1024 * 1024) {
+            throw new BizException("WL-IMPORT-400", "文件过大（上限 5MB）");
+        }
+        byte[] raw = file.getBytes();
+        if (raw.length == 0) {
+            throw new BizException("WL-IMPORT-400", "空文件");
+        }
+        String text = decode(raw);
+        List<Map<String, Object>> candidates = parseCsvCandidates(text);
+        if (candidates.isEmpty()) {
+            throw new BizException("WL-IMPORT-400", "文件中未识别到股票代码或名称");
+        }
+        long matched = candidates.stream().filter(c -> Boolean.TRUE.equals(c.get("matched"))).count();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "csv");
+        out.put("codes", candidates.stream()
+                .map(c -> String.valueOf(c.get("code"))).toList());
+        out.put("candidates", candidates);
+        out.put("matched_count", matched);
+        out.put("unmatched_count", candidates.size() - matched);
+        return out;
+    }
+
+    /** UTF-8(-sig) → GB18030 回退（上游 watchlist_csv.py:27,48-58 同链）。 */
+    private static String decode(byte[] raw) {
+        for (String charset : new String[]{"UTF-8", "GB18030"}) {
+            try {
+                String text = new String(raw, java.nio.charset.Charset.forName(charset));
+                if (text.startsWith("\uFEFF")) {
+                    text = text.substring(1);
+                }
+                if (charset.equals("UTF-8") && text.contains("\uFFFD")) {
+                    continue;   // UTF-8 严格性不足（替换符出现）→ 试 GB18030
+                }
+                return text;
+            } catch (Exception ignored) {
+                // 换下一编码
+            }
+        }
+        throw new BizException("WL-IMPORT-400", "无法识别文件编码，请另存为 UTF-8 或 GBK 后重试");
+    }
+
+    /** 行解析 + 代码/名称双通道解析（watchlist_csv.py:76-202 对偶）。 */
+    private List<Map<String, Object>> parseCsvCandidates(String text) {
+        java.util.regex.Pattern codeRe = java.util.regex.Pattern.compile("(?<!\\d)(\\d{6})(?!\\d)");
+        String[] lines = text.split("\r\n|\n|\r");
+        boolean useTab = false;
+        for (String line : lines) {
+            if (!line.isBlank()) {
+                useTab = line.chars().filter(c -> c == '\t').count()
+                        > line.chars().filter(c -> c == ',').count();
+                break;
+            }
+        }
+        var all = instruments.all();
+        Map<String, com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository.InstrumentRow> byCode =
+                new LinkedHashMap<>();
+        Map<String, com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository.InstrumentRow> byName =
+                new LinkedHashMap<>();
+        for (var row : all.values()) {
+            if (row.code() != null && !row.code().isBlank()) {
+                byCode.putIfAbsent(row.code(), row);
+            }
+            if (row.name() != null && !row.name().isBlank()) {
+                byName.putIfAbsent(row.name(), row);
+            }
+        }
+        java.util.LinkedHashMap<String, Map<String, Object>> bySymbol = new LinkedHashMap<>();
+        java.util.LinkedHashMap<String, Map<String, Object>> unmatched = new LinkedHashMap<>();
+        for (String line : lines) {
+            if (line.isBlank()) {
+                continue;
+            }
+            String[] cells = line.split(useTab ? "\t" : ",", -1);
+            List<String> codes = new ArrayList<>();
+            String nameCandidate = null;
+            for (String cellRaw : cells) {
+                String cell = cellRaw.trim();
+                var matcher = codeRe.matcher(cell);
+                boolean cellHasCode = false;
+                while (matcher.find()) {
+                    codes.add(matcher.group(1));
+                    cellHasCode = true;
+                }
+                if (!cellHasCode && nameCandidate == null
+                        && cell.chars().filter(c -> c >= 0x4E00 && c <= 0x9FFF).count() >= 2) {
+                    nameCandidate = cell;
+                }
+            }
+            var row = codes.stream().map(byCode::get).filter(java.util.Objects::nonNull)
+                    .findFirst().orElse(null);
+            if (row == null && nameCandidate != null) {
+                row = byName.get(nameCandidate);
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("code", row != null ? row.code() : (codes.isEmpty() ? nameCandidate : codes.get(0)));
+            item.put("symbol", row == null ? null : row.symbol());
+            item.put("name", row == null ? null : row.name());
+            item.put("matched", row != null);
+            item.put("already_in_watchlist", false);   // 填充在下方统一回查
+            if (row != null) {
+                bySymbol.putIfAbsent(row.symbol(), item);
+            } else if (item.get("code") != null) {
+                unmatched.putIfAbsent(String.valueOf(item.get("code")), item);
+            }
+            // 无码无名行（表头）→ 丢弃
+        }
+        // already_in_watchlist 回查（import-codes 同口径）
+        java.util.Set<String> existing = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> entry : watchlistExe.listEntries()) {
+            existing.add(String.valueOf(entry.get("symbol")));
+        }
+        for (Map<String, Object> item : bySymbol.values()) {
+            item.put("already_in_watchlist", existing.contains(item.get("symbol")));
+        }
+        List<Map<String, Object>> out = new ArrayList<>(bySymbol.values());
+        out.addAll(unmatched.values());
+        return out;
     }
 
     @PostMapping("/import-image")

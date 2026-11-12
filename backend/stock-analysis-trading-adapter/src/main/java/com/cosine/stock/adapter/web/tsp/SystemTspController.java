@@ -35,12 +35,16 @@ public class SystemTspController {
     private final com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe;
     private final com.cosine.stock.app.setting.executor.PreferenceWriteExe preferenceWriteExe;
     private final com.cosine.stock.app.user.executor.UserContextResolver userContext;
+    private final com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository channelRepository;
+    private final com.cosine.stock.app.notify.executor.NotifyChannelCmdExe notifyChannelCmdExe;
 
     public SystemTspController(RealtimeProperties properties, IntradayQuotePoller poller, Environment env,
                                com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes,
                                com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe,
                                com.cosine.stock.app.setting.executor.PreferenceWriteExe preferenceWriteExe,
-                               com.cosine.stock.app.user.executor.UserContextResolver userContext) {
+                               com.cosine.stock.app.user.executor.UserContextResolver userContext,
+                               com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository channelRepository,
+                               com.cosine.stock.app.notify.executor.NotifyChannelCmdExe notifyChannelCmdExe) {
         this.properties = properties;
         this.poller = poller;
         this.env = env;
@@ -48,6 +52,8 @@ public class SystemTspController {
         this.aiProbeExe = aiProbeExe;
         this.preferenceWriteExe = preferenceWriteExe;
         this.userContext = userContext;
+        this.channelRepository = channelRepository;
+        this.notifyChannelCmdExe = notifyChannelCmdExe;
     }
 
     /** GET /health（api-contract §2.2）：FastAPI 形状的存活探针。 */
@@ -494,17 +500,58 @@ public class SystemTspController {
         return preferenceWriteExe.write(slug, body);
     }
 
+    /**
+     * POST /api/settings/preferences/webhook-test：webhook 连通性测试真做
+     * （撤 PREF-501；上游 settings.py:1655-1714 同语义，本仓化落点=通知渠道面——
+     * 偏好键 feishu-webhook 等在本仓显式无落点（PreferenceWriteExe 指明替代路径），
+     * 渠道配置权威副本在 /api/settings/notify/channels）。
+     *
+     * <p>契约：body {@code {channel: feishu|wecom|custom|email}}；<b>永远 200</b>
+     * {@code {ok, detail}}（上游刻意不抛 4xx——前端 TestResult 红绿渲染靠 detail）。
+     * channel → 渠道类型映射后取该用户第一条同类型渠道复用渠道 testSend
+     * （同生产推送路径；max_attempts 语义由 gateway 单次尝试承担）。
+     */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/preferences/webhook-test")
+    public Map<String, Object> testWebhookPreference(
+            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+        String channel = body == null ? "" : String.valueOf(body.getOrDefault("channel", ""));
+        String typeCode = switch (channel) {
+            case "feishu" -> "feishu_webhook";
+            case "wecom" -> "wecom_webhook";
+            case "custom" -> "generic_webhook";
+            case "email" -> "email";
+            default -> null;
+        };
+        if (typeCode == null) {
+            return Map.of("ok", false, "detail", "未知推送渠道: " + channel);
+        }
+        Long userId = userContext.currentUserIdOrNull();
+        if (userId == null) {
+            return Map.of("ok", false, "detail", "尚未登录，无法测试推送渠道");
+        }
+        var matched = channelRepository.findByUserIdOrderByIdAsc(userId).stream()
+                .filter(c -> typeCode.equals(c.getChannelType()))
+                .findFirst();
+        if (matched.isEmpty()) {
+            String label = switch (channel) {
+                case "feishu" -> "飞书 Webhook";
+                case "wecom" -> "企业微信 Webhook";
+                case "custom" -> "自定义 Webhook";
+                default -> "邮件 SMTP";
+            };
+            return Map.of("ok", false, "detail", "尚未配置" + label + "，请先在通知渠道添加");
+        }
+        var result = notifyChannelCmdExe.testSend(userId, matched.get().getId());
+        if (result.ok()) {
+            return Map.of("ok", true, "detail", "测试消息已发送, 请检查对应接收端");
+        }
+        return Map.of("ok", false, "detail", "推送失败：网络不可达或地址/密钥不正确，详情见后端日志");
+    }
+
     /** POST /api/settings/preferences/limit-ladder-monitor/run：巡检子系统未建 → 如实拒绝。 */
     @org.springframework.web.bind.annotation.PostMapping("/api/settings/preferences/limit-ladder-monitor/run")
     public Map<String, Object> runLimitLadderMonitor() {
         throw new BizException("PREF-501", "限价阶梯巡检本部署未建，无法触发");
-    }
-
-    /** POST /api/settings/preferences/webhook-test：通知测试走渠道面，该偏好路径无落点。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/preferences/webhook-test")
-    public Map<String, Object> testWebhookPreference() {
-        throw new BizException("PREF-501",
-                "通知测试请走 /api/notify/channels/{id}/test（本部署通知走渠道面）");
     }
 
     /**
