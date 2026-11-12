@@ -216,7 +216,9 @@ class PaperFlowTest {
                 "{\"symbol\":\"600519.SH\",\"side\":\"buy\",\"qty\":100,\"order_type\":\"close\"}");
         assertThat(buy.get("status").asInt()).isEqualTo(200);
         int settledFirst = settleAll(day);
-        // 结算后订单面二态之一：filled（未过价印时刻）或 pending（过了 15:00，无前视成交）
+        // 结算后订单面二态之一：filled（未过价印时刻）或 pending（过了 15:00，无前视成交）。
+        // 不断言全局成交计数——Order(3) 遗留挂单可能在 CI 时刻同时成交（价印闸随
+        // 墙上时钟变化），只断言本订单自身状态与账本形状。
         String buyId = buy.at("/body/order/id").asText();
         var detail = Api.call(port, client, "GET", "/api/paper/orders")
                 .at("/body/orders");
@@ -228,15 +230,29 @@ class PaperFlowTest {
         }
         assertThat(status).isIn("filled", "pending");
         if ("filled".equals(status)) {
-            assertThat(settledFirst).isEqualTo(1);
+            assertThat(settledFirst).isGreaterThanOrEqualTo(1);
             // 成交面：T+1 当日不可卖（今日买 → available_qty=0 现算口径）
-            var positions = Api.call(port, client, "GET", "/api/paper/positions");
-            assertThat(positions.at("/body/holdings/0/symbol").asText()).isEqualTo("600519.SH");
-            assertThat(positions.at("/body/holdings/0/available_qty").asInt()).isEqualTo(0);
-            // trades 台账（fill 行形状）
-            var trades = Api.call(port, client, "GET", "/api/paper/trades");
-            assertThat(trades.at("/body/fills/0/kind").asText()).isEqualTo("fill");
-            assertThat(trades.at("/body/fills/0/side").asText()).isEqualTo("buy");
+            var holdings = Api.call(port, client, "GET", "/api/paper/positions")
+                    .at("/body/holdings");
+            boolean found = false;
+            for (var h : holdings) {
+                if ("600519.SH".equals(h.path("symbol").asText())) {
+                    found = true;
+                    assertThat(h.path("available_qty").asInt()).isEqualTo(0);
+                }
+            }
+            assertThat(found).isTrue();
+            // trades 台账：按本订单 id 定位 fill 行（不依赖全局顺序）
+            var fills = Api.call(port, client, "GET", "/api/paper/trades").at("/body/fills");
+            boolean fillFound = false;
+            for (var f : fills) {
+                if (buyId.equals(f.path("order_id").asText())) {
+                    fillFound = true;
+                    assertThat(f.path("kind").asText()).isEqualTo("fill");
+                    assertThat(f.path("side").asText()).isEqualTo("buy");
+                }
+            }
+            assertThat(fillFound).isTrue();
             assertThat(Api.call(port, client, "GET", "/api/paper/nav")
                     .at("/body/nav/0/nav").isNumber()).isTrue();
             // NAV 行 benchmark_close 无真实 000300.SH 行 → 键缺席（零造数）
