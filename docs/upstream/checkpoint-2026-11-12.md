@@ -1,0 +1,69 @@
+# 上游 checkpoint 2026-11-12（TSP v0.3.36 + 端点缺口清尾启动）
+
+> 距上次同步 2026-11-11 一天：tick-stock-panel **+3 commits**（v0.3.35+→v0.3.36）；
+> 其余上游无动作（financial-api 复抓 llms-full **diff 0 行**，见 §二）。
+
+## 一、TSP 3 commits：侧栏一级分类是唯一实质漂移
+
+| commit | 内容 | 判定 |
+|---|---|---|
+| `2302b306d` | **侧栏菜单一级分类**：nav_layout 偏好 v1（分类/页面两级树）+ MenuSettings 整页重写 + navigation.ts 统一宿主/分析/扩展三源 | 回移（§1.1） |
+| `510a68870` | v0.3.36 版本号 | 随 pull |
+| `a7868b783` | AI 矩阵策略信号标签兼容：`matrix_native` 的进出场标签来自 compute_signals 协议，不要求进入列信号注册表 | **零回移**——sidecar 直跑 TSP 原码，修复随 pull 自动生效；且正好解除本仓 `MiningCandidatePromotionExe` 生成 matrix_native 候选时「未注册信号」的发布障碍（上轮因子挖掘候选发布被拦的根因即此） |
+
+### 1.1 nav-layout / ui-prefs 承接（谁读这个值 → 都落库）
+
+vendor 前端带入两个新偏好端点，消费方核查后都属「前端真读」：
+
+- **`PUT /settings/preferences/nav-layout`**：`Layout.tsx` 的
+  `resolveNavLayout(prefs?.nav_layout, allNav, prefs?.nav_order)` 真按它重排侧栏
+  （分类/页面两级树）；上游 `set_nav_layout` 语义为**一次原子更新三键**——
+  `nav_layout`（校验清洗后）+ `nav_order`（平铺派生副本，供旧版回退）+
+  可选 `nav_hidden`（去重、看板不可隐藏）。Java 侧在 `PreferenceWriteExe`
+  增 `writeNavLayout`，校验逐条对偶上游 `validate_nav_layout`（v=1、items≤500、
+  64KB、页面 id 须站内路径、分类 id `group:[A-Za-z0-9_-]{1,64}`、名称 1~32 字、
+  不嵌套分类、全树页面唯一、看板固定顶层）；`nav_layout=null` = 解散分类回平铺
+  （此时**不改** nav_order，旧顺序原样保留）。
+- **`PUT /settings/preferences/ui-prefs`**：17 键白名单的界面偏好权威副本
+  （主题/缩放/导航展开态/助手悬浮球/语音/通知弹窗/外链模板…）。桌面版按
+  空闲端口起 http 服务，**换端口即换 origin，localStorage 全丢**——这个副本是
+  「设置保存了重开又变回去」的根治面。语义对偶上游 `set_ui_prefs`：未知键忽略、
+  只收标量、null=删除、theme 仅 light/dark、strategy_pool 须为 ID 列表的
+  JSON 文本、整个 blob ≤16KB。
+- **GET `/api/settings/preferences` 缺省补 `nav_layout:null` + `ui_prefs:{}`**：
+  前端 `hydrateUiPrefs` 靠 `payload.ui_prefs` 键存在与否决定是否回填 localStorage
+  ——键缺失会让 localStorage-only 偏好永远不上推。
+- **策略池影子（上轮登记偏差关闭）**：上游 `strategy_pool._write` 在池落库时
+  同锁维护 `ui_prefs.strategy_pool`（JSON 文本 ID 数组，旧版前端降级回滚的
+  恢复源）。上轮实现时本仓无 ui_prefs 面故登记偏差；本轮 ui_prefs 落地后
+  `StrategyPoolExe.write()` 补 `shadowStrategyPool`（失败仅告警，池本体已落库）。
+
+### 1.2 冲突合流（10 文件）
+
+| 文件 | 解法 |
+|---|---|
+| VERSION / `app/__init__.py` / `pyproject.toml` / `uv.lock` / `package.json` | 版本号 5 文件取上游 v0.3.36 |
+| `lib/api.ts` | 双臂保留：我方 `watchlistSetPosition` × 上游 `saveNavLayout`（不同区块，双方同点新增） |
+| `WatchlistGroups.tsx` | 我方 `positionCount` × 上游 props 精简——保 positionCount（持仓页签在用） |
+| `MenuSettings.tsx` | **取上游整页重写**：本仓 `227796c4d`（菜单设置纳入代码注册扩展导航 9 项）的上游等价物已在重写版 `navigation.ts` 里（`getFrontendExtensionNavigation()` 为三源之一）——能力被吸收，保留我方版本反而分叉 |
+| `docs/secondary-development.md` | 取上游（插槽清单 4→8） |
+
+验证：vendored tsc 绿；`check-pull-endpoint-delta.py` 新增 46 缺失 **0**；
+`unported-endpoints-report.py --check` 基线 48 无新增；
+`PreferenceWriteExeTest` 28/28（新增 nav-layout 6 + ui-prefs 4 用例）；
+`StrategyPoolApiFlowTest` 7/7（构造注入变更后装配完好）。
+
+## 二、financial-api：复抓零漂移
+
+checkpoint 义务（上次登记「下次重新抓 llms-full 比对」）已履行：
+`https://fuyao.aicubes.cn/llms-full.txt` 与 2026-11-09 快照 **diff 0 行**
+（567,826 字节字节级一致）。消费面零漂移，快照不换底。
+（坑：聚合文件在站点根 `/llms-full.txt`，`/docs/llms-full.txt` 是 SPA fallback
+返回 HTML。）
+
+## 三、端点缺口清尾（本轮后半程）
+
+LIVE 48 中的零散 25 条（regime 5、挖掘锁 3、数据完整性 3、RPS 2、复盘 2、
+单点 10）逐条「真做 or 如实拒绝」处理，记录见
+`docs/scattered-endpoint-closeout-2026-11-12.md`。模拟盘 15 / 策略守护 8 仍为
+未规划子系统，不在此轮。
