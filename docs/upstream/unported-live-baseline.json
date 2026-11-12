@@ -16,7 +16,6 @@
   "data/integrity",
   "data/integrity/repair",
   "data/integrity/scan",
-  "data/schema/{}",
   "ext-pages/{}/bundle.js",
   "extension-packages",
   "intraday/subscriptions/{}",
