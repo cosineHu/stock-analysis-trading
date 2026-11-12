@@ -3,6 +3,7 @@ package com.cosine.stock.adapter.web.tsp;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.watchlist.WatchlistEnrichedQryExe;
 import com.cosine.stock.app.watchlist.WatchlistExe;
+import com.cosine.stock.app.watchlist.WatchlistPrepareExe;
 import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -55,15 +56,18 @@ public class WatchlistTspController {
     private final WatchlistExe watchlistExe;
     private final WatchlistQuoteQryExe quoteQryExe;
     private final WatchlistEnrichedQryExe enrichedQryExe;
+    private final WatchlistPrepareExe prepareExe;
     private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
 
     public WatchlistTspController(WatchlistExe watchlistExe,
                                   WatchlistQuoteQryExe quoteQryExe,
                                   WatchlistEnrichedQryExe enrichedQryExe,
+                                  WatchlistPrepareExe prepareExe,
                                   com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
         this.watchlistExe = watchlistExe;
         this.quoteQryExe = quoteQryExe;
         this.enrichedQryExe = enrichedQryExe;
+        this.prepareExe = prepareExe;
         this.instruments = instruments;
     }
 
@@ -185,6 +189,23 @@ public class WatchlistTspController {
         Map<String, Object> body = symbols(outcome.entries());
         body.put("added", outcome.added());
         return body;
+    }
+
+    /**
+     * POST /api/watchlist/prepare 体 {symbols} → {results}：自选缺数显式补齐
+     * （上游 daily_bootstrap.prepare 对偶；仅已保存自选，1–50 个，逐标的
+     * ready/no_data/failed）。精确路径优先于 /{symbol} 变量路由。
+     */
+    @PostMapping("/prepare")
+    public Map<String, Object> prepare(@RequestBody(required = false) Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("symbols");
+        if (!(raw instanceof List<?> list)) {
+            throw new BizException("WATCHLIST-PREP-002", "symbols 必须是数组");
+        }
+        List<String> symbols = list.stream().map(String::valueOf).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("results", prepareExe.prepare(symbols));
+        return out;
     }
 
     @DeleteMapping("/{symbol}")

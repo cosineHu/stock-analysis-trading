@@ -9,7 +9,7 @@
 | **LIVE** | 有页面/组件真的调用，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **50** 条：LIVE 48 / DORMANT 2。
+合计 **26** 条：LIVE 24 / DORMANT 2。
 
 **「缺」的判定按 (方法, 路径) 二元组**。同一路径不同方法算不同端点——`GET /api/settings/preferences/{name}` 存在过，不代表 `PUT /api/settings/preferences/quote-interval` 存在；只比路径会把整族写开关判成「已实现」。
 
@@ -21,21 +21,7 @@
 |---|---|---|---|
 | 模拟盘（Paper Trading） | 15 | 1 | 16 |
 | 策略守护（Guardian） | 8 | 1 | 9 |
-| 市场环境（Regime） | 5 | 0 | 5 |
-| 挖掘锁（Mining Lock） | 3 | 0 | 3 |
-| 数据完整性巡检 | 3 | 0 | 3 |
-| RPS 轮动 | 2 | 0 | 2 |
-| 复盘 | 2 | 0 | 2 |
-| 个股分析 | 1 | 0 | 1 |
-| 其他 | 1 | 0 | 1 |
-| 回测实验室（Lab） | 1 | 0 | 1 |
-| 复权因子管道 | 1 | 0 | 1 |
-| 扩展页面包（Ext Pages） | 1 | 0 | 1 |
-| 数据源插件包 | 1 | 0 | 1 |
-| 板块轮动 | 1 | 0 | 1 |
 | 模拟盘执行通道 | 1 | 0 | 1 |
-| 盘中流 | 1 | 0 | 1 |
-| 自选导入 | 1 | 0 | 1 |
 
 ## LIVE（有页面调用，点了就 404）
 
@@ -72,105 +58,11 @@
 | `backtest/guardian/combinations/scan` | POST | pages\backtest\StrategyGuardian.tsx |
 | `backtest/guardian/combinations/create` | POST | pages\backtest\StrategyGuardian.tsx |
 
-### 市场环境（Regime）
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `regime/history` | GET | pages\Regime.tsx |
-| `regime/states` | GET | pages\Regime.tsx |
-| `regime/recompute` | POST | pages\Regime.tsx, pages\backtest\MiningWorkbench.tsx, pages\backtest\StrategyBacktest.tsx |
-| `regime/phases` | GET | pages\Regime.tsx |
-| `regime/mainline` | GET | pages\Regime.tsx |
-
-### 挖掘锁（Mining Lock）
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `backtest/mining/lock` | GET | pages\backtest\components\MiningLockControl.tsx |
-| `backtest/mining/lock/recover` | POST | pages\backtest\components\MiningLockControl.tsx |
-| `backtest/mining/lock/force-release` | POST | pages\backtest\components\MiningLockControl.tsx |
-
-### 数据完整性巡检
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `data/integrity` | GET | components\data\DataIntegrityPanel.tsx, lib\useSharedQueries.ts |
-| `data/integrity/scan` | POST | components\data\DataIntegrityPanel.tsx |
-| `data/integrity/repair` | POST | components\data\DataIntegrityPanel.tsx |
-
-### RPS 轮动
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `rps/rotation` | GET | components\RpsRotationDialog.tsx |
-| `rps/rotation-analyze` | POST | components\RpsRotationDialog.tsx |
-
-### 复盘
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `market-recap/dragon-tiger` | GET | custom\review\Page.tsx |
-| `market-recap/auction-benchmark` | GET | custom\abnormal\Page.tsx |
-
-### 个股分析
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `stock-analysis/levels` | GET | components\stock-analysis\PriceAlertDialog.tsx, custom\stock-analysis\Page.tsx |
-
-### 其他
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `extension-packages` | POST | pages\settings\ImportCenter.tsx |
-
-### 回测实验室（Lab）
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `backtest/lab/report` | GET | pages\backtest\StrategyGuardian.tsx |
-
-### 复权因子管道
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `pipeline/adj-factor/run` | POST | components\data\AdjFactorSyncConfig.tsx |
-
-### 扩展页面包（Ext Pages）
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `ext-pages/{}/bundle.js` | * | extensions\runtime.tsx |
-
-### 数据源插件包
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `custom/source-packages/{}/manage` | POST | custom\source-packages\extension.tsx |
-
-### 板块轮动
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `sector-rotation` | GET | components\SectorRotationCard.tsx |
-
 ### 模拟盘执行通道
 
 | 端点 | 方法 | 调用方 |
 |---|---|---|
 | `custom/paper-execution/{}` | * | custom\paper\executionClient.ts |
-
-### 盘中流
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `intraday/subscriptions/{}` | DELETE/PUT | lib\useQuoteSubscription.ts |
-
-### 自选导入
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `watchlist/prepare` | POST | lib\useWatchlistPrepare.ts |
 
 ## DORMANT（仅 api.ts 声明）
 

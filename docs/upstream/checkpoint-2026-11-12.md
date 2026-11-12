@@ -53,6 +53,19 @@ vendor 前端带入两个新偏好端点，消费方核查后都属「前端真�
 `PreferenceWriteExeTest` 28/28（新增 nav-layout 6 + ui-prefs 4 用例）；
 `StrategyPoolApiFlowTest` 7/7（构造注入变更后装配完好）。
 
+### 1.3 补遗：ai_generator.py 冲突漏合（端点清尾轮全 reactor 揭露）
+
+§1.2 十文件清单漏了第 11 个冲突文件 `app/strategy/ai_generator.py`——合流时
+三处冲突块（`_validate_signals` 增 `execution_backend` 参数 + matrix_native
+豁免）未解决就连同标记 `<<<<<<< HEAD` 提入了 merge commit（9f3b77053）。
+后果：vendored 模块 import 即 SyntaxError（第 361/393/415 行）→ 策略引擎
+全量加载失败（含 ma_golden_cross 种子）→ sidecar 真 worker 三测试
+（ProcessBoundary/DualRunConsistency）worker exit 1。端点清尾轮全 reactor
+跑出后按 subtree 零修改纪律取 squash 提交（9cedcc7c）上游整文件恢复，
+`MiningSidecar*Test` 10/10 复绿。教训：**上游 checkpoint 的验证清单必须
+含全量真 worker 测试**——vendored tsc 绿只证明前端，Python 面的冲突标记
+`grep -rln "^<<<<<<< "` 应作为 pull 合流后的固定自检步。
+
 ## 二、financial-api：复抓零漂移
 
 checkpoint 义务（上次登记「下次重新抓 llms-full 比对」）已履行：

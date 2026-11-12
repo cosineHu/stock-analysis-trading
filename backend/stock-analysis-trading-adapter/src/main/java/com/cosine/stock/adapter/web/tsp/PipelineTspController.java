@@ -35,17 +35,28 @@ public class PipelineTspController {
 
     /** 看板「获取数据」对应的管道（盘后：日K 回填→复权→enriched→市场指标）。 */
     static final String DASHBOARD_JOB = "post-market";
+    /** 复权因子全市场同步任务（AdjFactorSyncConfig 触发）。 */
+    static final String ADJ_FACTOR_JOB = "adj-factor-sync";
 
     private static final ZoneId CN = ZoneId.of("Asia/Shanghai");
 
     private final PipelineJobRunner runner;
     private final PipelineJobStore jobStore;
     private final Clock clock;
+    private final com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe adjustmentSync;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
+    private final com.cosine.stock.infrastructure.config.RealtimeProperties realtimeProperties;
 
-    public PipelineTspController(PipelineJobRunner runner, PipelineJobStore jobStore, Clock clock) {
+    public PipelineTspController(PipelineJobRunner runner, PipelineJobStore jobStore, Clock clock,
+                                 com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe adjustmentSync,
+                                 com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
+                                 com.cosine.stock.infrastructure.config.RealtimeProperties realtimeProperties) {
         this.runner = runner;
         this.jobStore = jobStore;
         this.clock = clock;
+        this.adjustmentSync = adjustmentSync;
+        this.instruments = instruments;
+        this.realtimeProperties = realtimeProperties;
     }
 
     /** POST /run：异步启动盘后管道；当日已 RUNNING/SUCCEEDED → reused=true 幂等。 */
@@ -124,6 +135,61 @@ public class PipelineTspController {
             return Map.of("cancelled", j.jobName());
         }
         throw new BizException("PIPE-CANCEL-001", "同步任务不支持中途取消（将在完成或失败后自行结束）");
+    }
+
+    /**
+     * POST /api/pipeline/adj-factor/run：全市场复权因子同步（上游
+     * {@code daily_pipeline.run_adj_factor_sync} 对偶）。委托
+     * {@link AdjustmentSyncExe#syncForPipeline}（盘后管道同一条 adjustment-sync
+     * 步骤）；job 单飞行——已有 RUNNING 行直接回原 id + reused=true（上游
+     * 单飞语义同形）。响应 {job_id, reused}，进度走 GET /jobs/{id} 轮询。
+     */
+    @PostMapping("/adj-factor/run")
+    public Map<String, Object> runAdjFactor() {
+        LocalDate today = LocalDate.now(clock.withZone(CN));
+        Optional<PipelineJobStore.PipelineJob> existing = jobStore.find(ADJ_FACTOR_JOB, today);
+        if (existing.isPresent()
+                && PipelineJobStore.STATUS_RUNNING.equals(existing.get().status())) {
+            return Map.of("job_id", String.valueOf(existing.get().id()), "reused", true);
+        }
+        List<String> symbols = universe();
+        jobStore.claim(ADJ_FACTOR_JOB, today, true);
+        Thread.ofVirtual().name("adj-factor-manual-" + today).start(() -> {
+            long started = System.currentTimeMillis();
+            try {
+                adjustmentSync.syncForPipeline(symbols);
+                jobStore.succeed(ADJ_FACTOR_JOB, today, System.currentTimeMillis() - started);
+            } catch (RuntimeException e) {
+                jobStore.fail(ADJ_FACTOR_JOB, today, System.currentTimeMillis() - started,
+                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+            }
+        });
+        String jobId = null;
+        for (int i = 0; i < 25 && jobId == null; i++) {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            jobId = jobStore.find(ADJ_FACTOR_JOB, today)
+                    .map(j -> String.valueOf(j.id())).orElse(null);
+        }
+        return Map.of("job_id", jobId != null ? jobId : ADJ_FACTOR_JOB, "reused", false);
+    }
+
+    /**
+     * 全市场标的宇宙（盘后管道 universe 同口径）：instruments 全表，目录面缺失时
+     * 回退轮询集合（「没数据也能跑」）。
+     */
+    private List<String> universe() {
+        var all = instruments.all();
+        if (!all.isEmpty()) {
+            List<String> symbols = new ArrayList<>(all.keySet());
+            java.util.Collections.sort(symbols);
+            return symbols;
+        }
+        return realtimeProperties.getPoll().getSymbols();
     }
 
     private PipelineJobStore.PipelineJob resolve(String id) {

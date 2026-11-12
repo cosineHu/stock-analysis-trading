@@ -123,6 +123,39 @@ public class FuyaoClient {
     }
 
     /**
+     * 短线风向标-指定日期形（复盘页 auction-benchmark）：支持一年内历史日期；
+     * 显式传非交易日不自动回退（code=1002 caller error，由调用方做交易日回退）。
+     * data 容器 {date, date_ms, item[]}，item 行 {thscode, ticker, name,
+     * auction_pct(百分数原值), tags[]}，每日约 5~6 只。
+     */
+    public Optional<JsonNode> shortTermBenchmark(String apiKey, java.time.LocalDate date) {
+        return get(apiKey, uri -> {
+            uri.path("/api/a-share/auction/short-term-benchmark");
+            if (date != null) {
+                uri.queryParam("date", date.toString());
+            }
+        });
+    }
+
+    /**
+     * 龙虎榜榜单（endpoints-dragon-tiger.md，复盘页 dragon-tiger 三榜聚合源）：
+     * GET /api/a-share/special-data/dragon-tiger-list。board_type: all|org|hot_money；
+     * date=YYYY-MM-DD（省略=最近已发布交易日；显式非交易日 code=1002 由调用方回退）。
+     * data 容器 {trade_date, count, stock_count, stock_items[], hot_money_items[]}；
+     * 退市整理期股/B 股 thscode 可能为 null（ticker 有值，调用方归一）。
+     */
+    public Optional<JsonNode> dragonTigerList(String apiKey, String boardType,
+                                              java.time.LocalDate date) {
+        return get(apiKey, uri -> {
+            uri.path("/api/a-share/special-data/dragon-tiger-list")
+                    .queryParam("board_type", boardType);
+            if (date != null) {
+                uri.queryParam("date", date.toString());
+            }
+        });
+    }
+
+    /**
      * 行情快照-批量模式（endpoints-prices.md §1）：thscodes 显式批量，忽略分页。
      * data.timestamp 语义 = 数据就绪时间（仅作新鲜度判断），批量模式为 null，
      * 客户端原样透传、不造时间。

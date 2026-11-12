@@ -1017,6 +1017,26 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 - `GET /api/regime/mainline` — Query: `top: number`(默认10); `kind: 'concept'|'industry'`(默认concept); `start?; end?` → `MainlineResult`（见源 L618-623）[M6+]
 - `POST /api/regime/mainline/recompute` → `{ ok: boolean; rows: number }` [M6+]
 
+### 2.14 零散收尾族（TSP v0.3.35/v0.3.36 回移面）[本轮]
+
+判定与偏离总账见 `docs/scattered-endpoint-closeout-2026-11-12.md`；
+本节编目录入契约，实现状态以基线表为准。
+
+- `GET /api/data/integrity` → `{ report: IntegrityReport | null }`（null=未自检）
+- `POST /api/data/integrity/scan` — 体 `{ lookback_days: number; asset_types: ('stock'|'etf'|'index')[] }` → `{ job_id }`（异步，轮询 job）
+- `POST /api/data/integrity/repair` → 400（repair_daily 未建，替代路径=重跑盘后管道）
+- `POST /api/pipeline/adj-factor/run` → `{ job_id: string; reused: boolean }`（单飞行；进度轮询 `GET /api/pipeline/jobs/{id}`）
+- `GET /api/backtest/mining/lock` → `{ held; mine; holder; holder_source; holder_alive; pid_consistent; active_runs; store_idle_seconds; stale_after_seconds; force_releasable; reason }`（本部署受管语义：held=活 worker）
+- `POST /api/backtest/mining/lock/recover` → 同 GET（幂等回显）
+- `POST /api/backtest/mining/lock/force-release` → 400 MINING-LOCK-501（替代路径=对具体任务 cancel）
+- `POST /api/watchlist/prepare` — 体 `{ symbols: string[] }`(1–50，须在已保存自选内) → `{ results: { symbol; status: 'ready'|'no_data'|'unsupported'|'failed'|'busy'; message }[] }`（本部署不产出 unsupported/busy）
+- `PUT /api/intraday/subscriptions/{clientId}` → `{ lease_seconds: number }`（本部署诚实空租约 0）
+- `DELETE /api/intraday/subscriptions/{clientId}` → `{ status: 'released' }`
+- `GET /api/ext-pages/{id}/bundle.js` → 400（扩展运行时未建）
+- `POST /api/extension-packages` → 400（安装链未建）
+- `POST /api/custom/source-packages/{name}/manage` → **404**（空集按名定位）
+- `GET /api/backtest/lab/report` → 400（Guardian 子系统未排期）
+
 ---
 
 ## 3. 完整性核对（Completeness verification）

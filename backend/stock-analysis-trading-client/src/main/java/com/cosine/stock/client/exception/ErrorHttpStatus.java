@@ -86,6 +86,9 @@ public final class ErrorHttpStatus {
         // ── 任务注册表（TSP task_registry.py 回移）：按 id 定位不存在 → 404
         //    （前端 taskRegistry.ts 对任何失败都 catch 降级，但语义仍应准确）──
         register("TASK-404", Status.NOT_FOUND);
+        // ── 数据源插件包管理（source-packages/{}/manage）：空集定位 → 404
+        //    （与 extension-packages/{id}/manage 的 panelNotFound 同语义）──
+        register("SOURCE-PKG-404", Status.NOT_FOUND);
         // ── 冲突 → 409（票 M3-08 批次托管规则改删——TSP monitor_rules.py 409 同语义；
         //    票 M4.5-05 挖掘候选发布达标门不过 409）──
         register(MonitorErrors.LOT_CUSTODY, Status.CONFLICT);

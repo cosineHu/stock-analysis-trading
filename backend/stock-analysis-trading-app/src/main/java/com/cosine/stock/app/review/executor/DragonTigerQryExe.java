@@ -1,0 +1,205 @@
+package com.cosine.stock.app.review.executor;
+
+import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
+import com.cosine.stock.client.util.SafeEcho;
+import com.cosine.stock.infrastructure.provider.fuyao.FuyaoException;
+import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 龙虎榜三榜查询（上游 services/dragon_tiger.py 对偶，fuyao 专有数据）。
+ *
+ * <p>聚合 {@code board_type=all|org|hot_money} 三榜为一次响应；交易日语义对齐上游：
+ * <b>无目标日 → 最近本地交易日</b>（本地 kline_daily 分区序列，无任何分区才让 fuyao
+ * 自取默认）；显式非交易日 fuyao 回 code=1002（caller error）→ 由本类沿本地交易日
+ * 逐日回退（state=fallback_prev），而不是把异常抛给前端——前端
+ * {@code DragonTigerPayload} 用 {@code state} 字段表达这一切，HTTP 恒 200。
+ *
+ * <p>未配置 fuyao 密钥 → {@code state=source_unavailable}（复盘页降级提示卡片），
+ * 同样不是错误。取数失败 → {@code state=no_data}。历史日按目标日参数直查 fuyao
+ * （支持一年内），本部署不做跨请求缓存（上游有按日缓存，属便利性优化非契约）。
+ */
+@Component
+public class DragonTigerQryExe {
+
+    private static final Logger log = LoggerFactory.getLogger(DragonTigerQryExe.class);
+    private static final ZoneId CN = ZoneId.of("Asia/Shanghai");
+    /** 非交易日回退最多步数（上游语义：上一期；连假不会超过 10 天）。 */
+    private static final int MAX_FALLBACK_STEPS = 10;
+    private static final String[] BOARDS = {"all", "org", "hot_money"};
+
+    private final FuyaoClient fuyao;
+    private final FuyaoKeyResolver fuyaoKeys;
+    private final ParquetKlineRepository dailyKline;
+    private final ParquetInstrumentsRepository instruments;
+
+    public DragonTigerQryExe(FuyaoClient fuyao, FuyaoKeyResolver fuyaoKeys,
+                             ParquetKlineRepository dailyKline,
+                             ParquetInstrumentsRepository instruments) {
+        this.fuyao = fuyao;
+        this.fuyaoKeys = fuyaoKeys;
+        this.dailyKline = dailyKline;
+        this.instruments = instruments;
+    }
+
+    /** 三榜聚合响应（形状 = 前端 DragonTigerPayload；state 见类注释）。 */
+    public Map<String, Object> query(LocalDate requested) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("requested_date", requested == null ? null : requested.toString());
+        Optional<String> key = fuyaoKeys.resolveForCurrentUser().optional();
+        if (key.isEmpty()) {
+            body.put("state", "source_unavailable");
+            body.put("message", "未配置 fuyao 密钥（用户/系统通道均无，设置中心数据源面）");
+            return body;
+        }
+        LocalDate target = resolveTarget(requested);
+        Map<String, String> tickerToSymbol = tickerIndex();
+        FuyaoException lastError = null;
+        for (int step = 0; step <= MAX_FALLBACK_STEPS && target != null; step++) {
+            try {
+                JsonNode all = fuyao.dragonTigerList(key.get(), "all", target).orElse(null);
+                if (all == null || isEmptyBoard(all)) {
+                    target = previousTradingDay(target);
+                    continue;
+                }
+                JsonNode org = fuyao.dragonTigerList(key.get(), "org", target).orElse(null);
+                JsonNode hot = fuyao.dragonTigerList(key.get(), "hot_money", target).orElse(null);
+                body.put("state", step == 0 ? "ok" : "fallback_prev");
+                body.put("trade_date", target.toString());
+                body.put("all", boardSection(all, false, tickerToSymbol));
+                body.put("org", org == null ? null : boardSection(org, false, tickerToSymbol));
+                body.put("hot_money", hot == null ? null : boardSection(hot, true, tickerToSymbol));
+                return body;
+            } catch (FuyaoException e) {
+                // code=1002 非交易日等调用方错误 → 上一交易日重试；其余原样归类 no_data
+                if (e.isCallerError() && target != null) {
+                    lastError = e;
+                    target = previousTradingDay(target);
+                    continue;
+                }
+                log.info("dragon-tiger fetch failed: {}", SafeEcho.sanitize(e.toString()));
+                body.put("state", "no_data");
+                body.put("message", "龙虎榜取数失败（上游不可达或限流）");
+                return body;
+            }
+        }
+        body.put("state", "no_data");
+        body.put("message", lastError != null
+                ? "龙虎榜无数据（含回退窗口内均未发布）"
+                : "本地无交易日分区可定位目标日");
+        return body;
+    }
+
+    /** 目标日：显式参数优先；否则 ≤ 今日的最近本地交易日（分区序列）。 */
+    private LocalDate resolveTarget(LocalDate requested) {
+        if (requested != null) {
+            return requested;
+        }
+        LocalDate today = LocalDate.now(CN);
+        return dailyKline.partitionDatesDesc().stream()
+                .filter(d -> !d.isAfter(today))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /** 上一本地交易日（分区序列降序里严格早于 target 的最近一个）。 */
+    private LocalDate previousTradingDay(LocalDate target) {
+        return dailyKline.partitionDatesDesc().stream()
+                .filter(d -> d.isBefore(target))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static boolean isEmptyBoard(JsonNode data) {
+        JsonNode items = data.path("stock_items");
+        return !items.isArray() || items.isEmpty();
+    }
+
+    /** fuyao data 容器 → 前端榜段（thscode null 时按 ticker 从标的维表归一）。 */
+    private Map<String, Object> boardSection(JsonNode data, boolean hotMoney,
+                                             Map<String, String> tickerToSymbol) {
+        Map<String, Object> section = new LinkedHashMap<>();
+        section.put("trade_date", textOrNull(data, "trade_date"));
+        section.put("count", intOr(data, "count"));
+        section.put("stock_count", intOr(data, "stock_count"));
+        if (hotMoney) {
+            List<Map<String, Object>> rows = new ArrayList<>();
+            JsonNode items = data.path("hot_money_items");
+            if (items.isArray()) {
+                for (JsonNode item : items) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("name", textOrNull(item, "name"));
+                    row.put("buying", doubleOr(item, "buying"));
+                    row.put("rows", stockItems(item.path("rows"), tickerToSymbol));
+                    rows.add(row);
+                }
+            }
+            section.put("hot_money_items", rows);
+        } else {
+            section.put("stock_items", stockItems(data.path("stock_items"), tickerToSymbol));
+        }
+        return section;
+    }
+
+    private List<Map<String, Object>> stockItems(JsonNode items, Map<String, String> tickerToSymbol) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (!items.isArray()) {
+            return rows;
+        }
+        for (JsonNode item : items) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            String thscode = textOrNull(item, "thscode");
+            String ticker = textOrNull(item, "ticker");
+            row.put("thscode", thscode != null ? thscode : tickerToSymbol.get(ticker));
+            row.put("ticker", ticker);
+            row.put("name", textOrNull(item, "name"));
+            row.put("change", doubleOr(item, "change"));
+            row.put("net_value", doubleOr(item, "net_value"));
+            row.put("net_rate", doubleOr(item, "net_rate"));
+            row.put("buy_value", doubleOr(item, "buy_value"));
+            row.put("sell_value", doubleOr(item, "sell_value"));
+            row.put("hot_rank", intOr(item, "hot_rank"));
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /** ticker → symbol 索引（一次构建整榜复用；退市整理期股/B 股 thscode 归一源）。 */
+    private Map<String, String> tickerIndex() {
+        Map<String, String> out = new LinkedHashMap<>();
+        instruments.all().forEach((symbol, row) -> {
+            if (row.code() != null) {
+                out.putIfAbsent(row.code(), symbol);
+            }
+        });
+        return out;
+    }
+
+    private static String textOrNull(JsonNode node, String field) {
+        JsonNode v = node.path(field);
+        return v.isMissingNode() || v.isNull() ? null : v.asText();
+    }
+
+    private static Double doubleOr(JsonNode node, String field) {
+        JsonNode v = node.path(field);
+        return v.isMissingNode() || v.isNull() ? null : v.asDouble();
+    }
+
+    private static Integer intOr(JsonNode node, String field) {
+        JsonNode v = node.path(field);
+        return v.isMissingNode() || v.isNull() ? null : v.asInt();
+    }
+}
