@@ -1,5 +1,6 @@
 package com.cosine.stock.app.screener;
 
+import com.cosine.stock.app.setting.executor.PreferenceWriteExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.StrategyPoolErrors;
 import com.cosine.stock.infrastructure.storage.screener.StrategyPoolRepository;
@@ -31,9 +32,10 @@ import java.util.UUID;
  * {@code setPool} 支持 {@code expected_revision} 乐观锁（多窗口并发写冲突 400）。
  *
  * <p><b>登记偏差</b>：上游写盘时同步 ui_prefs.strategy_pool 影子（降级回滚旧前端
- * 用）并支持 v1 文件/偏好种子迁移——本仓无偏好影子面与 v1 历史，空池起步（vendor
- * 前端 maybeUploadLegacy 会把 localStorage 旧池经 only_if_empty 上载闭环）；
- * 本仓 per-user 入库（V36 单行 jsonb 三段），上游为单用户 JSON 文件。
+ * 用）并支持 v1 文件/偏好种子迁移——影子自 v0.3.36 起同步维护（{@link
+ * PreferenceWriteExe#shadowStrategyPool}）；v1 文件/偏好种子迁移本仓无历史，
+ * 空池起步（vendor 前端 maybeUploadLegacy 会把 localStorage 旧池经 only_if_empty
+ * 上载闭环）。本仓 per-user 入库（V36 单行 jsonb 三段），上游为单用户 JSON 文件。
  */
 @Component
 public class StrategyPoolExe {
@@ -49,10 +51,13 @@ public class StrategyPoolExe {
 
     private final StrategyPoolRepository repository;
     private final UserContextResolver userContext;
+    private final PreferenceWriteExe preferenceWriteExe;
 
-    public StrategyPoolExe(StrategyPoolRepository repository, UserContextResolver userContext) {
+    public StrategyPoolExe(StrategyPoolRepository repository, UserContextResolver userContext,
+                           PreferenceWriteExe preferenceWriteExe) {
         this.repository = repository;
         this.userContext = userContext;
+        this.preferenceWriteExe = preferenceWriteExe;
     }
 
     /** 分组定义（有序；id = uuid hex，上游 uuid4().hex 同形态）。 */
@@ -339,6 +344,9 @@ public class StrategyPoolExe {
         } catch (Exception e) {
             throw new IllegalStateException("策略池写入失败: " + e.getMessage(), e);
         }
+        // ui_prefs.strategy_pool 影子（上游 _write 同步维护）：旧版前端只认这个键，
+        // 降级回滚靠它恢复池；影子写失败只告警不致命（见 PreferenceWriteExe）。
+        preferenceWriteExe.shadowStrategyPool(state.pool());
         return new State(revision, state.groups(), state.pool(), state.meta());
     }
 

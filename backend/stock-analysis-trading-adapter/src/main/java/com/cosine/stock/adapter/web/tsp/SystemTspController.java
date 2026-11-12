@@ -457,6 +457,10 @@ public class SystemTspController {
         body.put("dashboard_layout", null);
         body.put("watchlist_columns", null);
         body.put("screener_result_columns", null);
+        // v0.3.36 导航布局 v1 与界面偏好权威副本（hydrateUiPrefs 靠 ui_prefs 键存在与否
+        // 决定是否回填——键缺失会让 localStorage-only 的偏好永远不上推）
+        body.put("nav_layout", null);
+        body.put("ui_prefs", Map.of());
         body.put("assistant_mask_enabled", true);
         body.put("assistant_auto_approve_actions", false);
         body.put("backtest_worker_rss_limit_gib", 0);

@@ -3,16 +3,22 @@ package com.cosine.stock.app.setting.executor;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.storage.setting.UserConfigValueRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * 偏好写开关（TSP {@code settings/preferences/*} PUT 族）。
@@ -44,6 +50,8 @@ import java.util.function.Function;
  */
 @Component
 public class PreferenceWriteExe {
+
+    private static final Logger log = LoggerFactory.getLogger(PreferenceWriteExe.class);
 
     /** 存储键前缀：区分配置中心的注册表键与「界面偏好」。 */
     static final String KEY_PREFIX = "pref.";
@@ -134,6 +142,32 @@ public class PreferenceWriteExe {
             Map.entry("monitor_ext_fields", "OBJECT")
     );
 
+    // ── nav-layout（上游 nav_layout.validate_nav_layout 对偶）──────────────
+
+    private static final Pattern NAV_GROUP_ID = Pattern.compile("group:[a-zA-Z0-9_-]{1,64}");
+    private static final int NAV_MAX_ITEMS = 500;
+    private static final int NAV_MAX_BYTES = 64 * 1024;
+    private static final int NAV_MAX_PATH = 256;
+    private static final int NAV_MAX_LABEL = 32;
+
+    // ── ui-prefs（上游 preferences._UI_PREFS_KEYS 对偶）───────────────────
+
+    /**
+     * 白名单 17 键：通知弹窗/声效/语音播报/外链模板/界面缩放 + 局部界面状态
+     * （监控徽标/设置页收起/回测列表高度/导航形态）+ 助手悬浮球 + 策略池影子 + 主题。
+     * 前端 {@code lib/uiPrefs.ts} 的 SPECS 与此一一对应——这里只拦「写任意结构」，
+     * 新增键前后端各加一行即可。
+     */
+    private static final Set<String> UI_PREFS_KEYS = Set.of(
+            "alert_toast_enabled", "alert_toast_max", "alert_sound_enabled", "alert_sound",
+            "voice_broadcast_enabled", "voice_broadcast_voice", "voice_broadcast_rate",
+            "stock_external_template", "page_zoom", "monitor_badge_enabled",
+            "settings_nav_collapsed", "bt_strategy_list_maxh", "nav_state", "nav_groups",
+            "assistant_fab_enabled", "strategy_pool", "theme");
+
+    /** 上游 _UI_PREFS_MAX_JSON：整个 blob 上限。 */
+    static final int UI_PREFS_MAX_BYTES = 16 * 1024;
+
     private final UserConfigValueRepository values;
     private final UserContextResolver userContext;
 
@@ -155,6 +189,12 @@ public class PreferenceWriteExe {
         }
         if ("realtime-monitor".equals(slug)) {
             return writeMonitor(body);
+        }
+        if ("nav-layout".equals(slug)) {
+            return writeNavLayout(body);
+        }
+        if ("ui-prefs".equals(slug)) {
+            return writeUiPrefs(body);
         }
         String reason = UNSUPPORTED_REASON.get(slug);
         if (reason != null) {
@@ -207,6 +247,241 @@ public class PreferenceWriteExe {
         return response;
     }
 
+    /**
+     * PUT nav-layout（上游 {@code set_nav_layout} 对偶）：布局 + 派生平铺顺序 +
+     * 可选隐藏项，<b>同一次保存原子更新</b>——归属和顺序不允许出现半截状态。
+     *
+     * <p>{@code nav_layout=null} = 解散全部分类回到旧版平铺（此时<b>不</b>改
+     * nav_order，旧顺序原样保留作回退）；非 null 时派生 {@code nav_order}
+     * 平铺副本，供旧版本前端回退读取。
+     */
+    private Map<String, Object> writeNavLayout(Map<String, Object> body) {
+        if (!body.containsKey("nav_layout")) {
+            throw badShape("缺少 nav_layout 字段");
+        }
+        Object raw = body.get("nav_layout");
+        Map<String, Object> layout = null;
+        if (raw != null) {
+            if (!(raw instanceof Map)) {
+                throw badShape("nav_layout 必须是对象或 null");
+            }
+            layout = validateNavLayout(raw);
+        }
+        // 盘上已有更高版本的布局时拒绝覆盖（上游同语义）
+        readValue(userContext.currentUserId(), "nav_layout").ifPresent(stored -> {
+            if (stored instanceof Map<?, ?> m && m.get("v") instanceof Number v && v.intValue() != 1) {
+                throw badShape("导航布局由更高版本创建，请升级后再修改");
+            }
+        });
+        persist("nav_layout", layout);
+        List<String> flat = null;
+        if (layout != null) {
+            flat = flatNavOrder(layout);
+            persist("nav_order", flat);
+        }
+        List<String> hidden = null;
+        if (body.get("nav_hidden") != null) {
+            hidden = strList(body, "nav_hidden", "隐藏页面").stream()
+                    .filter(x -> !"/".equals(x))
+                    .distinct()
+                    .toList();
+            persist("nav_hidden", hidden);
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("nav_layout", layout);
+        response.put("nav_order", flat != null ? flat
+                : readValue(userContext.currentUserId(), "nav_order").orElse(List.of()));
+        response.put("nav_hidden", hidden != null ? hidden
+                : readValue(userContext.currentUserId(), "nav_hidden").orElse(List.of()));
+        return response;
+    }
+
+    /** 校验并清洗导航布局（上游 {@code validate_nav_layout} 逐条对偶，fail-closed）。 */
+    private static Map<String, Object> validateNavLayout(Object raw) {
+        if (!(raw instanceof Map<?, ?> root)) {
+            throw badShape("导航布局须为对象");
+        }
+        if (!(root.get("v") instanceof Integer v) || v != 1) {
+            throw badShape("不支持的导航布局版本");
+        }
+        if (!(root.get("items") instanceof List<?> items)) {
+            throw badShape("导航布局 items 须为列表");
+        }
+        if (items.size() > NAV_MAX_ITEMS) {
+            throw badShape("导航布局 items 最多 " + NAV_MAX_ITEMS + " 项");
+        }
+        try {
+            if (JSON.writeValueAsString(root).length() > NAV_MAX_BYTES) {
+                throw badShape("导航布局不能超过 64KB");
+            }
+        } catch (JsonProcessingException e) {
+            throw badShape("导航布局无法序列化");
+        }
+        Set<String> pages = new HashSet<>();
+        Set<String> groups = new HashSet<>();
+        List<Object> cleaned = new ArrayList<>();
+        for (Object item : items) {
+            if (item instanceof Map<?, ?> m && "group".equals(m.get("type"))) {
+                cleaned.add(validateNavGroup(m, pages, groups));
+            } else {
+                cleaned.add(validateNavPage(item, pages, false));
+            }
+        }
+        // 看板固定在顶层第一位（导入旧数据或客户端省略时也保留固定入口）
+        List<Object> outItems = new ArrayList<>();
+        outItems.add(Map.of("type", "page", "id", "/"));
+        for (Object item : cleaned) {
+            if (item instanceof Map<?, ?> m && !"/".equals(m.get("id"))) {
+                outItems.add(item);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("v", 1);
+        out.put("items", outItems);
+        return out;
+    }
+
+    /** 页面节点：id 须为站内路径，全树唯一；分类子页不得是看板「/」。 */
+    private static Map<String, Object> validateNavPage(Object raw, Set<String> pages, boolean child) {
+        if (!(raw instanceof Map<?, ?> m) || !"page".equals(m.get("type"))) {
+            throw badShape("分类下面只能放页面，不支持嵌套分类");
+        }
+        if (!(m.get("id") instanceof String path)
+                || !path.startsWith("/") || path.startsWith("//")
+                || path.length() > NAV_MAX_PATH
+                || path.indexOf('?') >= 0 || path.indexOf('#') >= 0 || path.indexOf('\\') >= 0
+                || path.chars().anyMatch(c -> c < 32)) {
+            throw badShape("菜单 ID 须为站内页面路径");
+        }
+        if (!pages.add(path)) {
+            throw badShape("同一页面只能出现一次");
+        }
+        if (child && "/".equals(path)) {
+            throw badShape("看板固定在顶层，不能移入分类");
+        }
+        return Map.of("type", "page", "id", path);
+    }
+
+    /** 分类节点：id 形如 group:xxx，名称 1~32 字，children 只能装页面。 */
+    private static Map<String, Object> validateNavGroup(Map<?, ?> raw, Set<String> pages, Set<String> groups) {
+        if (!(raw.get("id") instanceof String gid) || !NAV_GROUP_ID.matcher(gid).matches()) {
+            throw badShape("分类 ID 无效");
+        }
+        if (!groups.add(gid)) {
+            throw badShape("分类 ID 不能重复");
+        }
+        String label = raw.get("label") instanceof String s ? s.strip() : "";
+        if (label.isEmpty() || label.length() > NAV_MAX_LABEL) {
+            throw badShape("分类名称须为 1~" + NAV_MAX_LABEL + " 个字符");
+        }
+        if (!(raw.get("children") instanceof List<?> children) || children.size() > NAV_MAX_ITEMS) {
+            throw badShape("分类 children 须为列表，最多 " + NAV_MAX_ITEMS + " 项");
+        }
+        List<Object> kids = new ArrayList<>();
+        for (Object child : children) {
+            kids.add(validateNavPage(child, pages, true));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("type", "group");
+        out.put("id", gid);
+        out.put("label", label);
+        out.put("children", kids);
+        return out;
+    }
+
+    /** 布局 → 平铺页面顺序（分类原地展平；上游 flat_nav_order 对偶）。 */
+    private static List<String> flatNavOrder(Map<String, Object> layout) {
+        List<String> out = new ArrayList<>();
+        for (Object item : (List<?>) layout.get("items")) {
+            if (item instanceof Map<?, ?> m && "group".equals(m.get("type"))) {
+                for (Object child : (List<?>) m.get("children")) {
+                    if (child instanceof Map<?, ?> c && c.get("id") instanceof String id) {
+                        out.add(id);
+                    }
+                }
+            } else if (item instanceof Map<?, ?> m && m.get("id") instanceof String id) {
+                out.add(id);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * PUT ui-prefs（上游 {@code set_ui_prefs} 对偶）：合并保存界面偏好的后端权威副本。
+     * 白名单外键忽略；值只收标量；null = 删除该项（回前端默认）；整个 blob ≤16KB。
+     */
+    private Map<String, Object> writeUiPrefs(Map<String, Object> body) {
+        Map<String, Object> current = new LinkedHashMap<>();
+        readValue(userContext.currentUserId(), "ui_prefs").ifPresent(stored -> {
+            if (stored instanceof Map<?, ?> m) {
+                m.forEach((k, v) -> current.put(String.valueOf(k), v));
+            }
+        });
+        for (var e : body.entrySet()) {
+            String key = e.getKey();
+            if (!UI_PREFS_KEYS.contains(key)) {
+                continue;                       // 未知键忽略（上游同语义）
+            }
+            Object value = e.getValue();
+            if ("theme".equals(key) && value != null
+                    && !"light".equals(value) && !"dark".equals(value)) {
+                throw badShape("ui_prefs.theme 仅接受 light / dark");
+            }
+            if ("strategy_pool".equals(key) && value != null) {
+                if (!(value instanceof String text)) {
+                    throw badShape("ui_prefs.strategy_pool 须为策略 ID 列表的 JSON 文本");
+                }
+                try {
+                    List<?> pool = JSON.readValue(text, new TypeReference<List<?>>() { });
+                    if (pool.stream().anyMatch(x -> !(x instanceof String))) {
+                        throw badShape("ui_prefs.strategy_pool 须为策略 ID 列表的 JSON 文本");
+                    }
+                } catch (JsonProcessingException ex) {
+                    throw badShape("ui_prefs.strategy_pool 须为策略 ID 列表的 JSON 文本");
+                }
+            }
+            if (value == null) {
+                current.remove(key);            // null = 删除，回前端默认
+            } else if (value instanceof Boolean || value instanceof Number || value instanceof String) {
+                current.put(key, value);
+            } else {
+                throw badShape("ui_prefs." + key + " 只接受标量");
+            }
+        }
+        try {
+            if (JSON.writeValueAsString(current).length() > UI_PREFS_MAX_BYTES) {
+                throw badShape("ui_prefs 数据过大 (>16KB)");
+            }
+        } catch (JsonProcessingException ex) {
+            throw badShape("ui_prefs 无法序列化");
+        }
+        persist("ui_prefs", current);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("ui_prefs", current);
+        return response;
+    }
+
+    /**
+     * 策略池写路径的影子维护（上游 {@code strategy_pool._write} 对偶）：池每次落库
+     * 同步 {@code ui_prefs.strategy_pool}（JSON 文本 ID 数组）——旧版前端只认这个键，
+     * 降级回滚时靠它恢复池。影子写失败只告警不致命（池本体已落库，上游同语义）。
+     */
+    public void shadowStrategyPool(List<String> pool) {
+        try {
+            long userId = userContext.currentUserId();
+            Map<String, Object> current = new LinkedHashMap<>();
+            readValue(userId, "ui_prefs").ifPresent(stored -> {
+                if (stored instanceof Map<?, ?> m) {
+                    m.forEach((k, v) -> current.put(String.valueOf(k), v));
+                }
+            });
+            current.put("strategy_pool", JSON.writeValueAsString(pool));
+            values.upsert(userId, KEY_PREFIX + "ui_prefs", JSON.writeValueAsString(current));
+        } catch (Exception e) {
+            log.warn("策略池已保存，但 ui_prefs 影子未能更新: {}", e.getMessage());
+        }
+    }
+
     private void persist(String configKey, Object value) {
         try {
             values.upsert(userContext.currentUserId(), KEY_PREFIX + configKey,
@@ -231,6 +506,8 @@ public class PreferenceWriteExe {
         List<String> keys = new ArrayList<>();
         SUPPORTED.values().forEach(s -> keys.add(s.configKey()));
         keys.addAll(MONITOR_KEYS.keySet());
+        keys.add("nav_layout");
+        keys.add("ui_prefs");
         return keys;
     }
 
