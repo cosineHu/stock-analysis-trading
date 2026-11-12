@@ -153,3 +153,18 @@ ETF 除权 / benchmark 编造 均不做——零造数纪律下宁可 pending/po
 时间闸/回放一致/回合 FIFO/arena fail-closed）+ start 层 PaperFlowTest
 7 用例（16 端点契约逐键/幂等建户/fail-closed 删除/用户隔离/执行通道拒绝）。
 契约登记 docs/api-contract.md §2.16。**基线 LIVE 16 → 0（清零）**。
+
+## 七、同日第五程：v0.3.37 例行同步 + 拒面清点评审
+
+**TSP +1 commit**（`f9cb383c5` chore(release): prepare v0.3.37）：仅版本号
+5 文件（VERSION / `__init__.py` / pyproject / uv.lock / package.json），
+零功能漂移——**零回移**，无行为面可判。pull 义务全绿：
+`check-pull-endpoint-delta.py` 新增 0 缺失；冲突标记自检 clean；
+`check-endpoint-coverage.py` 缺口 0。
+
+**拒面清点评审**（`docs/upstream/reject-surface-review-2026-11-13.md`）：
+基线清零后剩余 ~15 处具名拒绝/降级面分三档——A 档可真做 6 项（AI 分析
+三连 / webhook-test / watchlist CSV 导入 / 分钟抓数管道 / EXTDATA 本地面 /
+integrity repair）；B 档需外部或产品决策 6 项（财务同步/轮动策略域/
+LLM 策略生成/composite 等）；C 档部署形态差异永久保留 4 项。执行通道
+（PAPER-EXEC-501）本轮立项真做（`.scratch/paper-exec/`）。

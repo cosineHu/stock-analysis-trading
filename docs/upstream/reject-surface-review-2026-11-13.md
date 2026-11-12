@@ -1,0 +1,43 @@
+# 拒面清点评审（2026-11-13，基线清零后的「诚实拒绝/降级面」盘点）
+
+> 背景：未移植端点基线已清零（LIVE 0 / DORMANT 0），vendor 前端调用的全部
+> 端点已挂载。但其中约 15 处是**具名拒绝**（`*-501`，指明缺什么 + 替代路径）
+> 或诚实降级面——用户点得到、有响应，但不是真做。本文逐条盘点，按「本仓
+> 现有数据面能否支撑真做」分三档排序，供后续立项拍板。
+
+## A 档：可真做（数据/执行面现成，按性价比排序）
+
+| # | 拒面 | 端点 | 现成面 | 量级 |
+|---|---|---|---|---|
+| 1 | `AI-ANALYZE-501` ×3 | `POST /api/financials/analyze`、`/api/stock-analysis/analyze`、`/api/market-recap/analyze` | AI 基建齐全（`ModelFactory.isConfigured` / `Model.stream` / agents 提示词面 / `AiReportStore`），上游是「拼提示词 → LLM → 落报告」同构；前端是全站 AI 分析入口，**用户价值最高** | 中 |
+| 2 | `PREF-501`（webhook-test） | `POST /api/settings/preferences/webhook-test` | `WebhookNotifyGateway` 在——向用户配置的 webhook 渠道发一条测试消息回执即可 | 小 |
+| 3 | `WL-IMPORT-501`（仅 CSV） | `POST /api/watchlist/import-csv` | 纯本地解析 + `WatchlistExe.add`；`import-image`（OCR）保留拒绝 | 小 |
+| 4 | `KLINE-501` ×2 | `POST /api/kline/repair_minute_gaps`、`/api/kline/sync` | `MinuteGapScanExe`（缺口扫描已在）+ `ParquetMinuteKlineRepository`（落库面在）；缺的是 TickFlow 分钟 K 抓数管道——`BacktestJobExe` 的 minuteFill 依赖此面，补上即点亮分钟级回测 | 中 |
+| 5 | `EXTDATA-501` 部分 | CSV/Excel 上传解析 + 字段探测、时序分区查询 | 纯本地解析（无外部依赖）；时序分区 = 本地建 `timeseries/date=` 布局。拉取调度器/密钥库另议（B 档） | 中 |
+| 6 | `INTEGRITY-501` | `POST /api/data/integrity/repair` | `IntegrityScanExe` 扫描面已在；repair 可先覆盖「本地可重建」的面（enriched 重算 / parquet 分区重建），源上问题如实拒 | 中 |
+
+## B 档：需外部条件或产品决策（暂不动）
+
+| 拒面 | 阻塞点 |
+|---|---|
+| `FIN-501`（financials/sync） | 本仓无财务数据源客户端（provider/ 无 financial 面），需外部 API + 凭据决策 |
+| `REGIME-501` / `RPS-501` / `SECTOR-501` | 上游轮动/市场环境策略域移植（纯策略内容，量大，价值取决于产品方向） |
+| `EXTDATA-501`（拉取调度器/密钥库） | 需密钥库 + 调度面产品决策；内置预设 fetch 已真做 |
+| `STRATEGY-501`（build/build/stream/ai/test/ai/iterate） | LLM 策略代码生成循环，工程大且 correctness-sensitive |
+| `COMBO-501` | composite 策略执行语义（Guardian 轮登记的后续项） |
+| `PAPER-EXEC-501` | **本轮（2026-11-13）真做中**——执行通道扩展 |
+
+## C 档：部署形态差异，永久保留拒绝（不改）
+
+| 拒面 | 理由 |
+|---|---|
+| `UPGRADE-GUARD-501` ×3 | 桌面应用升级守卫；本仓是服务端部署，无程序目录/归档概念 |
+| `EXT-PAGE-501` / `EXT-PKG-501` | vendor 扩展页运行时包与扩展安装链（Python 沙箱形态，与本仓架构不兼容） |
+| `MINING-LOCK-501`（force-release） | 有替代路径（对具体任务 cancel），语义上就不该有全局强释放 |
+| `STRATEGY-501`（publish research_only） | research_only 策略是编译期内置，无「草稿→公开」状态机可迁 |
+
+## 建议
+
+A 档 1（AI 分析三连）+ 2（webhook-test）是下一轮最高性价比组合：一个点亮
+全站 AI 分析入口，一个是十分钟级的小补。4（分钟抓数管道）在「分钟级回测」
+成为需求时再立项。B 档全部等明确需求信号，不预做。
