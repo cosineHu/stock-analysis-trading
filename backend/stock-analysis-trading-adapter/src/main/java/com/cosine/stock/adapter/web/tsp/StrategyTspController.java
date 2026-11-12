@@ -43,10 +43,16 @@ public class StrategyTspController {
 
     private final StrategyRegistry registry;
     private final StrategyPoolExe strategyPool;
+    private final com.cosine.stock.app.screener.ScreenerRunExe runExe;
+    private final com.cosine.stock.app.screener.ScreenerRunAllExe runAllExe;
 
-    public StrategyTspController(StrategyRegistry registry, StrategyPoolExe strategyPool) {
+    public StrategyTspController(StrategyRegistry registry, StrategyPoolExe strategyPool,
+                                 com.cosine.stock.app.screener.ScreenerRunExe runExe,
+                                 com.cosine.stock.app.screener.ScreenerRunAllExe runAllExe) {
         this.registry = registry;
         this.strategyPool = strategyPool;
+        this.runExe = runExe;
+        this.runAllExe = runAllExe;
     }
 
     /**
@@ -231,5 +237,133 @@ public class StrategyTspController {
     @org.springframework.web.bind.annotation.PostMapping("/api/strategies/composite/save")
     public Map<String, Object> compositeSave() {
         return buildUnavailable();
+    }
+
+    // ── 策略执行别名（上游 api/strategy.py 与 /api/screener/* 同能力两条路径）──
+
+    /**
+     * POST /api/strategies/run：按策略 id 执行（上游 {@code strategy_run}）。
+     *
+     * <p>与 {@code POST /api/screener/run_preset} 是同一件事的两条路径——上游
+     * 两处都有，前端 Screener 页与策略页各调一条。这里直接委托同一 Exe，
+     * 避免两份实现漂移。
+     */
+    @PostMapping("/api/strategies/run")
+    public Map<String, Object> run(@RequestBody Map<String, Object> body) {
+        String strategyId = str(body, "strategy_id");
+        if (strategyId.isBlank()) {
+            throw new com.alibaba.cola.exception.BizException("STRATEGY-002", "strategy_id 必填");
+        }
+        var result = runExe.runPreset(strategyId, strList(body, "pool"), date(body.get("as_of")));
+        return com.cosine.stock.app.screener.ScreenerRunExe.shape(result);
+    }
+
+    /**
+     * POST /api/strategies/run-all：全部策略跑一遍，只回摘要（{as_of, results:{id:{total,as_of}}}）。
+     *
+     * <p>上游此端点固定 summary 口径；明细走 {@code /api/screener/run_all}。
+     */
+    @PostMapping("/api/strategies/run-all")
+    public Map<String, Object> runAll(@RequestBody(required = false) Map<String, Object> body) {
+        var outcome = runAllExe.runAll(date(body == null ? null : body.get("as_of")), null, false);
+        Map<String, Object> results = new LinkedHashMap<>();
+        for (var e : outcome.results().entrySet()) {
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("total", e.getValue().total());
+            summary.put("as_of", e.getValue().asOf());
+            results.put(e.getKey(), summary);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("as_of", outcome.asOf());
+        out.put("results", results);
+        return out;
+    }
+
+    /**
+     * POST /api/strategies/{id}/publish：把 research_only 草稿策略翻转为公开。
+     *
+     * <p>本仓策略是编译期内置（{@code StrategyRegistry}），没有「草稿 → 发布」状态机
+     * ——所有内置策略本来就是公开可选的。research_only 策略（{@code CrossSectionalStrategy}）
+     * 的语义是「不进目录」，不是「待发布」。因此对已公开策略如实回 ok（幂等，前端
+     * 只是刷新列表）；对 research_only 策略如实拒绝，因为「发布」它需要一条本仓没有的
+     * 状态迁移与签名门。
+     */
+    @PostMapping("/api/strategies/{id}/publish")
+    public Map<String, Object> publish(@PathVariable String id) {
+        var found = registry.find(id).orElseThrow(() ->
+                new com.alibaba.cola.exception.BizException("SCREENER-001", "unknown strategy id: " + id));
+        if (found instanceof com.cosine.stock.domain.strategy.CrossSectionalStrategy) {
+            throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
+                    "research_only 策略发布需要草稿→公开状态机与签名门，本部署未建（策略为编译期内置）");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("strategy_id", id);
+        return out;
+    }
+
+    /**
+     * POST /api/strategies/build 与 /build/stream：自然语言 → 策略构建。
+     * POST /api/strategies/ai/test：AI 策略迭代连通性探测。
+     * POST /api/strategies/ai/iterate：策略 AI 迭代。
+     *
+     * <p>这一族需要「LLM 生成策略源码 + 沙箱编译 + 冒烟验证」的完整链路
+     * （上游走 sidecar 子进程编译）。本仓策略为编译期内置，且 {@code code/validate}
+     * 与 {@code code/save} 已明确拒绝（无 Python 执行面）——AI 生成后再无验证手段，
+     * 存在即是一批跑不起来的策略。如实拒绝并指向 AI 助手可做的部分（选股问答）。
+     */
+    @PostMapping("/api/strategies/build")
+    public Map<String, Object> build() {
+        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
+                "AI 策略构建需要源码生成 + 沙箱编译链，本部署未建；策略为编译期内置");
+    }
+
+    @PostMapping("/api/strategies/build/stream")
+    public Map<String, Object> buildStream() {
+        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
+                "AI 策略构建流需要源码生成 + 沙箱编译链，本部署未建");
+    }
+
+    @PostMapping("/api/strategies/ai/test")
+    public Map<String, Object> aiTest() {
+        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
+                "策略 AI 迭代面本部署未建；AI 连通性请用 /api/settings/ai/test");
+    }
+
+    @PostMapping("/api/strategies/ai/iterate")
+    public Map<String, Object> aiIterate() {
+        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
+                "策略 AI 迭代需要源码生成 + 沙箱编译链，本部署未建");
+    }
+
+    private static String str(Map<String, Object> body, String key) {
+        Object v = body == null ? null : body.get(key);
+        return v == null ? "" : String.valueOf(v).trim();
+    }
+
+    private static List<String> strList(Map<String, Object> body, String key) {
+        Object v = body == null ? null : body.get(key);
+        if (!(v instanceof List<?> list)) {
+            return null;
+        }
+        List<String> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item != null) {
+                out.add(String.valueOf(item));
+            }
+        }
+        return out;
+    }
+
+    private static java.time.LocalDate date(Object raw) {
+        if (raw == null || String.valueOf(raw).isBlank() || "null".equals(String.valueOf(raw))) {
+            return null;
+        }
+        try {
+            return java.time.LocalDate.parse(String.valueOf(raw));
+        } catch (RuntimeException e) {
+            throw new com.alibaba.cola.exception.BizException("STRATEGY-002",
+                    "as_of 不是合法日期: " + raw);
+        }
     }
 }

@@ -9,7 +9,7 @@
 | **LIVE** | 有页面/组件真的调用，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **65** 条：LIVE 59 / DORMANT 6。
+合计 **52** 条：LIVE 49 / DORMANT 3。
 
 **「缺」的判定按 (方法, 路径) 二元组**。同一路径不同方法算不同端点——`GET /api/settings/preferences/{name}` 存在过，不代表 `PUT /api/settings/preferences/quote-interval` 存在；只比路径会把整族写开关判成「已实现」。
 
@@ -22,15 +22,11 @@
 | 模拟盘（Paper Trading） | 15 | 1 | 16 |
 | 策略守护（Guardian） | 8 | 1 | 9 |
 | 市场环境（Regime） | 5 | 0 | 5 |
-| 复盘 | 4 | 0 | 4 |
 | 挖掘锁（Mining Lock） | 3 | 0 | 3 |
 | 数据完整性巡检 | 3 | 0 | 3 |
 | RPS 轮动 | 2 | 0 | 2 |
-| 个股分析 | 2 | 0 | 2 |
-| 策略构建流 | 2 | 0 | 2 |
-| 策略管理 | 1 | 2 | 3 |
-| 策略 AI 迭代 | 1 | 1 | 2 |
-| 个股 AI 分析 | 1 | 0 | 1 |
+| 复盘 | 2 | 0 | 2 |
+| 个股分析 | 1 | 0 | 1 |
 | 其他 | 1 | 0 | 1 |
 | 回测实验室（Lab） | 1 | 0 | 1 |
 | 复权因子管道 | 1 | 0 | 1 |
@@ -41,8 +37,6 @@
 | 模拟盘执行通道 | 1 | 0 | 1 |
 | 盘中流 | 1 | 0 | 1 |
 | 自选导入 | 1 | 0 | 1 |
-| 财报 AI 分析 | 1 | 0 | 1 |
-| 财报数据面 | 1 | 0 | 1 |
 | 数据负载 | 0 | 1 | 1 |
 
 ## LIVE（有页面调用，点了就 404）
@@ -90,15 +84,6 @@
 | `regime/phases` | GET | pages\Regime.tsx |
 | `regime/mainline` | GET | pages\Regime.tsx |
 
-### 复盘
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `market-recap/dragon-tiger` | GET | custom\review\Page.tsx |
-| `market-recap/auction-benchmark` | GET | custom\abnormal\Page.tsx |
-| `market-recap/reports/{}` | POST | custom\review\Page.tsx |
-| `market-recap/analyze` | DELETE | custom\review\Page.tsx |
-
 ### 挖掘锁（Mining Lock）
 
 | 端点 | 方法 | 调用方 |
@@ -120,27 +105,20 @@
 | 端点 | 方法 | 调用方 |
 |---|---|---|
 | `rps/rotation` | GET | components\RpsRotationDialog.tsx |
-| `rps/rotation-analyze` | DELETE/POST | custom\review\Page.tsx |
+| `rps/rotation-analyze` | POST | components\RpsRotationDialog.tsx |
+
+### 复盘
+
+| 端点 | 方法 | 调用方 |
+|---|---|---|
+| `market-recap/dragon-tiger` | GET | custom\review\Page.tsx |
+| `market-recap/auction-benchmark` | GET | custom\abnormal\Page.tsx |
 
 ### 个股分析
 
 | 端点 | 方法 | 调用方 |
 |---|---|---|
 | `stock-analysis/levels` | GET | components\stock-analysis\PriceAlertDialog.tsx, custom\stock-analysis\Page.tsx |
-| `stock-analysis/reports/{}` | POST | lib\stockAnalysisStore.ts |
-
-### 策略构建流
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `strategies/build` | POST | components\screener\StrategyBuilderDialog.tsx |
-| `strategies/build/stream` | POST | components\screener\StrategyBuilderDialog.tsx |
-
-### 个股 AI 分析
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `stock-analysis/analyze` | DELETE | lib\stockAnalysisStore.ts |
 
 ### 其他
 
@@ -196,42 +174,13 @@
 |---|---|---|
 | `intraday/subscriptions/{}` | DELETE/PUT | lib\useQuoteSubscription.ts |
 
-### 策略 AI 迭代
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `strategies/ai/iterate` | POST | components\screener\StrategyBuilderDialog.tsx |
-
-### 策略管理
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `strategies/{}/publish` | POST | components\screener\StrategyPoolDialog.tsx |
-
 ### 自选导入
 
 | 端点 | 方法 | 调用方 |
 |---|---|---|
 | `watchlist/prepare` | POST | lib\useWatchlistPrepare.ts |
 
-### 财报 AI 分析
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `financials/analyze` | DELETE | lib\aiReportStore.ts |
-
-### 财报数据面
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `financials/reports/{}` | POST | lib\aiReportStore.ts |
-
 ## DORMANT（仅 api.ts 声明）
-
-### 策略管理
-
-- `strategies/run` — POST
-- `strategies/run-all` — POST
 
 ### 数据负载
 
@@ -240,10 +189,6 @@
 ### 模拟盘（Paper Trading）
 
 - `paper/accounts` — GET
-
-### 策略 AI 迭代
-
-- `strategies/ai/test` — POST
 
 ### 策略守护（Guardian）
 

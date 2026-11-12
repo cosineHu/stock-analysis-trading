@@ -109,6 +109,30 @@ def test_api_names_map_back_to_endpoints():
     assert names['custom-signals'] == {'customSignalsList', 'customSignalSave'}
 
 
+def test_async_generator_method_is_its_own_block():
+    """漏判 #6：`async *name(...)` 不被 `^  (\\w+):` 匹配 → 整段并入上一个方法。
+
+    后果是 `async *financialAnalyzeStream` 的 POST 被算成上一个方法
+    （financialReportDelete）的第二个动作，报出「DELETE /api/financials/analyze」
+    这种根本不存在的端点，同时真端点 `POST /api/financials/analyze` 反而消失。
+    """
+    text = """\
+export const api = {
+  financialReportDelete: (id: string) =>
+    request<{ ok: boolean }>(`/api/financials/reports/${id}`, { method: 'DELETE' }),
+
+  async *financialAnalyzeStream(symbol: string) {
+    const res = await fetch('/api/financials/analyze', { method: 'POST' })
+  },
+}
+"""
+    methods = S.frontend_api_methods(text)
+    assert 'DELETE' not in methods.get('financials/analyze', set()), \
+        'analyze 不该被算成 DELETE'
+    assert methods.get('financials/analyze') == {'POST'}
+    assert methods.get('financials/reports/{}') == {'DELETE'}
+
+
 # ── 匹配语义 ────────────────────────────────────────────────────────────
 
 def test_literal_path_segment_is_matched():

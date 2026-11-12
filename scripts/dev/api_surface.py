@@ -279,7 +279,11 @@ def backend_endpoints(java_root: pathlib.Path) -> set[tuple[str, str]]:
 # 前缀不是可靠信号，只用于「显式缺省 = GET」这一条；猜不到的一律按 ANY 放宽，
 # 宁可漏报缺口也不要伪造缺口（伪造缺口会把已有实现当成没做）。
 _FE_METHOD_RE = re.compile(r"method:\s*['\"](GET|POST|PUT|DELETE|PATCH)['\"]")
-_FE_METHOD_START = re.compile(r'^\s{2}(\w+)\s*:', re.M)
+# 方法定义行。必须容纳 `async name:` / `async *name:`（async generator）——
+# 漏掉这两种会把整段 async 方法与上一个方法并成一块，路径和方法记到错误的方法名上：
+# `async *financialAnalyzeStream` 于是被算成 financialReportDelete 的第二个动作，
+# 报出「DELETE /api/financials/analyze」这种不存在的端点。
+_FE_METHOD_START = re.compile(r'^\s{2}(?:async\s+\*?\s*)?(\w+)\s*[:(]', re.M)
 
 
 def frontend_api_blocks(api_ts_text: str) -> list[tuple[str, list[str], set[str]]]:
