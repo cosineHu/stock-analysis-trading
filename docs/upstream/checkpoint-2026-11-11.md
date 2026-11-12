@@ -60,9 +60,9 @@ localStorage 迁到后端权威，不补则 Screener 池功能从可用变不可
 backport-review-2026-11-09 记录的 blob-to-blob 同源）。首次用带前缀路径取到 0 条，
 误报「83 条全是新增」。
 
-**端点脚本自身的判定缺陷（2026-11-12 复核修，共五处）**：
+**端点脚本自身的判定缺陷（2026-11-12 复核修，共六处）**：
 
-前两处本轮修；后三处是 2026-11-12 复审发现的，**全是漏报（把真实缺口算少）**——
+前两处本轮修；后四处是 2026-11-12 复审发现的，**全是漏报（把真实缺口算少）**——
 比误报危险：误报会让人去「修」已经能用的端点，漏报则让一整族 404 长期不可见。
 
 1. 只匹配裸 `@XxxMapping`，漏掉 `@org.springframework.web.bind.annotation.PostMapping`
@@ -80,15 +80,23 @@ backport-review-2026-11-09 记录的 blob-to-blob 同源）。首次用带前缀
    落在 404/405（缺口 100→162，LIVE 52→150）
 5. **逐行解析 api.ts 方法块**：路径常写在箭头函数体下一行，逐行扫描会把路径挂到上一个
    方法名上，262 个方法只认出 30 个 → 调用方判空 → 150 条 LIVE 塌成 16 条
+6. **`async *name(...)` 不被识别为方法边界**（async generator）：整段并入上一个方法，
+   动词与路径都记到错误的方法名下——报出「DELETE /api/financials/analyze」这种
+   **根本不存在**的端点，同时把真端点 `POST /api/financials/analyze` 吃掉。
+   正则补 `(?:async\s+\*?\s*)?` 后，缺口 58→52（6 条是凭空捏的）
 
 修法：三脚本的前端抽取统一到 `scripts/dev/api_surface.py`（唯一实现）：
 - 路径抽取改**字符扫描**（剥注释 / 只认字符串字面量内 / `${...}` 配平折 `{}` /
   紧跟非 `/` 的插值是 query 后缀直接截断）
 - 端点身份改为 **(HTTP 方法, 路径) 二元组**；api.ts 按块解析取 `method:`，缺省 GET
 - 自建 fetch 的动词静态不可知 → 登记 `'*'` 并在比对时放宽（宁可漏报不伪造缺口）
-- `scripts/dev/test_api_surface.py` 14 条用例逐条锁住上述漏判，CI `endpoint-guard`
+- `scripts/dev/test_api_surface.py` 15 条用例逐条锁住上述漏判，CI `endpoint-guard`
   job 先跑它再跑 `--check`
 - 基线重写改显式 `--write-baseline` 并打印差量（基线是「已接受的欠债」，改动须留痕）
+
+**方法论教训**：这六个 bug 的共同形态是「工具的沉默」。每次都是先不信列表、拿真实
+代码对照，才发现数字是错的。所以抽取器现在自带回归测试并进 CI——不是为了让工具更
+正确，而是为了让它的错误**当场可见**而不是在下一轮变成一句「已实现」。
 
 三级检查各自回答一个问题，互为补充：
 | 脚本 | 问题 | 触发时机 |
@@ -149,16 +157,15 @@ uf_/cf_ 因子直接 `unsupported factor`——上游给 `matrix_feature()` 加�
 
 - 策略池备份恢复面（上游 `restore_snapshot` 在 `config_backup` 子系统内；本仓备份
   子系统整体未移植，恢复面随之一并排期）
-- **存量 LIVE 端点缺口 150 条**（`docs/upstream/unported-endpoints.md` 生成物）。
-  数字从 52 涨到 150 不是这两天真坏了 98 个端点——是抽取器三个漏报被修掉后，
-  长期不可见的缺口露出来了（见上「端点脚本自身的判定缺陷」3/4/5）。最大的两族：
-  - **设置项写开关 41**：44 个 `PUT /settings/preferences/*` 里只有 2 个有处理器。
-    其中约 20 个被**前端**读回（`dashboard-layout`、`watchlist-columns`、
-    `assistant-mask`、`realtime-quotes` 等），落库即真生效；另约 20 个对应本仓
-    尚不存在的后端子管道（同步调度、飞书/企微 Webhook、复盘调度）。
-  - **ext-data 16**：见上节，只有 6 个 GET 形状处理器，CRUD/拉取/上传全缺。
-  - 其余：模拟盘 15（未规划子系统）、设置中心 13、guardian 8、财报 8、
-    regime 5、自选导入 4、upgrade-guard 4 等
+- **存量 LIVE 端点缺口 48 条**（`docs/upstream/unported-endpoints.md` 生成物）。
+  口径修正与补完的过程：52 →（三处漏报暴露）150 →（本轮补完）48。
+  判定记录见 `docs/settings-prefs-extdata-backport.md`。
+  - **模拟盘 15**：未规划子系统（上游 1212 行资金记账域：T+1 可卖、涨跌停拒单/
+    排队顺延、除权调整、append-only fills 台账重放、自动跟单、多账户隔离、arena
+    批量）。不是漏补的端点，是 `INTEGRATION-PLAN.md` M0–M10 里没有的阶段。
+  - **策略守护 8**：批量回测编排 + 观察/退役周期状态机 + 实验室报告，同样未规划。
+  - 其余零散：regime 5（无数据面，ADR-0007）、挖掘锁 3、数据完整性 3（需 20 字段
+    巡检报告，本仓只有 5 字段指标快照）、RPS 2、复盘 2、其余单点
 - 2026-11-12 已回移 AI 助手六端点 + AI 连通性测试（当时口径 64→52），详见
   `docs/m10b-assistant-deviations.md`
 
