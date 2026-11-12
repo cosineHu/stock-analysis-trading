@@ -89,6 +89,11 @@ public final class ErrorHttpStatus {
         register(GuardianErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
         register(GuardianErrors.PROFILE_NOT_FOUND, Status.NOT_FOUND);
         register(GuardianErrors.ACTIVE_RUN_EXISTS, Status.CONFLICT);
+        // ── 模拟盘（Paper，.scratch/paper/）：账户/规则按 id 定位空集 → 404
+        //    （上游 api/paper.py delete_account/auto_rules miss 同语义）；
+        //    冻结/撤单 miss/参数非法沿上游 400 缺省，不登记 ──
+        register(PaperErrors.ACCOUNT_NOT_FOUND, Status.NOT_FOUND);
+        register(PaperErrors.RULE_NOT_FOUND, Status.NOT_FOUND);
         // ── 任务注册表（TSP task_registry.py 回移）：按 id 定位不存在 → 404
         //    （前端 taskRegistry.ts 对任何失败都 catch 降级，但语义仍应准确）──
         register("TASK-404", Status.NOT_FOUND);

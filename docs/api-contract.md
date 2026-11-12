@@ -1055,6 +1055,34 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 
 错误码：GUARDIAN-NF 404（run 隔离谓词）、GUARDIAN-PF 404（档案定位）、GUARDIAN-ACTIVE 409（全局单飞）、GUARDIAN-OBJ 400（objective 白名单外）、COMBO-501 400。挖掘发布（`/api/backtest/mining/.../publish`）成功后旁路落 mining_gate 基线 + `lab_mined_slot_limit` 名额门（满则发布 409）。
 
+### 2.16 模拟盘 Paper Trading（.scratch/paper/，2026-11-12 真做）
+
+路由前缀 `/api/paper`（类型镜像 api.ts:1210-1385/5011-5089）。**用户隔离**：上游单实例全局账本；本仓账本根 `user_data/paper/{userId}/accounts/{accountId}/`，同一 `?account=` 跨用户互不可见。账本事实源 = append-only `fills.jsonl` + 全量回放（现金/持仓唯一权威；positions.json 只是物化缓存）。成交定价只用原始价（kline_daily/kline_etf_daily raw OHLC；绝不用 enriched 前复权视图）。T+1 可卖按买批次日期现算（不读物化缓存）；涨跌停按板别前缀限幅（创业板/科创板 20%、北交所 30%、其余/ETF 10%）；费用 = 滑点(不利方向, 4位) + 佣金(max(额×率, 5元)) + 印花税(仅卖出)；结算价印时间闸（next_open 09:30 / close·market 15:00，同日之后下单不成交不计顺延——无前视成交）。舍入 = Python round 同构（二进制展开 HALF_EVEN）。
+
+- `GET /api/paper/accounts` → `{accounts:[{id,name,status,initial_cash,cash,latest_nav,created_at}]}`
+- `GET /api/paper/account?account=` → `{account: PaperAccount|null}`；非法账户 id 400
+- `POST /api/paper/account` — 体 `{initial_cash(必填>0), name?, commission_pct?=0.00025, stamp_tax_pct?=0.001, slippage_bps?=5.0, queue_limit_orders?=false}` → `{account}`；幂等（已存在不覆盖）
+- `DELETE /api/paper/account?force=&account=` → fail-closed：持仓/挂单非空且 !force → 400（文案含 "force"）；不存在 404 → `{ok, deleted, holdings, pending_orders}`
+- `GET /api/paper/overview?account=` → 未建 `{initialized:false, account_id}`；已建 overview 九键 + `fees` 三键；当日真实快照在位且账户 active → `estimating:true`
+- `POST /api/paper/orders?account=` — 体 `{symbol, side(buy|sell), qty|amount 二选一, order_type?(market|next_open|close), ref_price?}` → `{order}` 16 键；amount 模式无参考价 400（不造数）；ETF 即时单自动转 next_open
+- `GET /api/paper/orders?status=&account=` → `{orders[]}`（created_at 降序）；`DELETE /api/paper/orders/{orderId}?account=` → 仅 pending 可撤（miss/非 pending 400）
+- `GET /api/paper/trades?account=` → `{fills[]}`（seq 降序；fill/corp_action 行）
+- `GET /api/paper/positions?account=` → `{holdings[], initialized}`；holding 九键（available_qty=T+1 现算）
+- `GET /api/paper/nav?account=` → `{nav:[{date,cash,mv,nav,benchmark_close?}]}`（benchmark 仅真实读到 000300.SH 才有键，否则缺席）
+- `GET /api/paper/stats?account=` → **裸对象** `{rounds, win_rate, profit_loss_ratio, avg_holding_days, realized_pnl, max_drawdown}`（无亏损/无净值 → null 不补零）
+- `GET /api/paper/rounds?account=` → `{rounds[]}`（FIFO 配对）
+- `GET /api/paper/compare` → `{accounts:[26键行]}`（壳账户排除；live_*/estimating 仅当日真实快照在位时非 null）
+- `POST /api/paper/rebuild?account=` → `{symbols:n}`（台账回放重建物化 + 现金重置）
+- `POST /api/paper/freeze?frozen=&account=` → `{account}`（未建 400）
+- `POST /api/paper/settings?account=` — 体 `{queue_limit_orders?, commission_pct?∈[0,0.01], stamp_tax_pct?∈[0,0.05], slippage_bps?∈[0,200]}` → 部分合并；费用只影响后续成交
+- `GET/POST /api/paper/auto_rules?account=`；`POST /api/paper/auto_rules/{ruleId}/enabled?enabled=&account=`（miss 404）；`DELETE /api/paper/auto_rules/{ruleId}?account=`（miss 404）——校验枚举：match_kind(strategy|rule)、side(buy|sell|auto，auto 仅 strategy)、size_mode(fixed_amount|pct_equity)、size_value>0（pct≤100）、order_type 三型、cooldown≥0、max_positions≥0（0=不限）
+- `POST /api/paper/arena/batch_create` — 体 `{initial_cash, sources[1..20], name_prefix?, 费用三参?}` → `{created:[{account,name,rule_id}]}`（arena_ 前缀服务端生成；全校验通过才落盘，任一非法 400 零写入）
+- `* /api/custom/paper-execution/{bindings,state,preview,binding,enabled}` → **400 PAPER-EXEC-501**（执行通道扩展未建：缺策略信号 tick 执行器/冻结快照指纹/实时风控；替代路径 = paper 自动规则或回测）
+
+盘后结算挂 `PipelineCompletionListener`（管道成功 → 全用户 × 全账户 `settle_day`，幂等；缺行情顺延 >3 日过期；除权仅 adj_factor 有当日真实 ex_factor 的股票，同 symbol 同日一次；ETF 复权文件未建 → ETF 除权不动仓位）。
+
+错误码：PAPER-NF 404（账户定位）、PAPER-NF-RULE 404（规则定位）、PAPER-001 400（参数/状态/撤单 miss）、PAPER-CONFLICT 400（冻结，上游同 400）、PAPER-EXEC-501 400。偏差登记见 `.scratch/paper/spec.md`（盘中 tick 成交 / paper_watch 合成规则 / alert 落库 / ETF 除权 / benchmark 编造 均不做）。
+
 ---
 
 ## 3. 完整性核对（Completeness verification）

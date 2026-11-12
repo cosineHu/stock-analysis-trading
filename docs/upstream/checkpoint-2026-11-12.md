@@ -116,3 +116,40 @@ corr≤0.7 建议落盘）；create 以 COMBO-501 具名拒绝（composite 执�
 7 文件（判定核心逐不变量/编排/档案语义/名额门/调度门序）+ start 层
 GuardianFlowTest 11 用例（投影逐键/单飞/联动重置/诚实降级路径/SSE 终态）。
 契约登记 docs/api-contract.md §2.15。
+
+## 六、同日第四程：模拟盘（Paper Trading）立项并真做（基线 17 → 0）
+
+Guardian 收官后发现上轮遗留契约错位：`guardianDrop` 前端/上游都是
+`POST /guardian/{id}/drop`，实现误注册 `DELETE /guardian/{id}`——前端
+「放弃守护」404，基线因此残留 1 条守护 LIVE。修正（44c61f39f）后基线
+17 → 16（余量全为模拟盘族），随即立项 `.scratch/paper/`（spec 14 关键
+决定 + 9 票），两路侦察（上游 paper.py 1212 行账本 + paper_auto 308 +
+api 482 + 执行通道扩展 1151 + 122 个行为测试；本仓 parquet/快照/日历/
+配置面盘点）收敛为实现：
+
+- **账本核心**（app/paper 新域）：PaperAccountStore（per-user 文件账本面
+  `{data}/user_data/paper/{userId}/accounts/{id}/`，append-only fills.jsonl
+  原子追加 + 账户级锁）、PaperRules（费用三件套/板别限幅/百股整手/T+1 批次
+  现算/结算价印时间闸；舍入 = Python round 同构——二进制展开 HALF_EVEN，
+  `new BigDecimal(value)` 而非 valueOf）、PaperLedger（回放唯一权威/FIFO
+  回合/统计 null 面/NAV 缺价按成本保守计）、PaperOrderExe（建单全闸/滑点/
+  涨跌停排队与过期/更早挂单占用防穿透/现金回放定版/盘后结算幂等）、
+  PaperAutoRuleExe（校验枚举/事件驱动下单入口/arena fail-closed）、
+  PaperSettleScheduler（挂 PipelineCompletionListener）。
+- **行情缝**：PaperMarketData 只用原始价（kline_daily/kline_etf_daily raw
+  OHLC——绝不用 enriched 前复权视图；新 Bean parquetEtfKlineRepository）；
+  除权仅 adj_factor 有当日真实 ex_factor 的股票；benchmark_close 仅真实
+  读到 000300.SH 才落键。
+- **控制器**：PaperTspController 22 路由（`/api/paper/*`，snake_case 投影
+  /stats 裸对象/compare 26 键）+ PaperExecutionTspController 5 形状具名
+  拒绝 400 PAPER-EXEC-501（执行通道扩展 1151 行未建——缺策略信号 tick
+  执行器/冻结快照指纹/实时风控）。
+- **用户隔离**：上游单实例全局账本 → 本仓 per-user 命名空间（V20/V37
+  隔离纪律；同一 ?account= 跨用户互不可见）。
+
+偏差登记（spec）：盘中 tick 成交 / paper_watch 合成监控规则 / alert 落库 /
+ETF 除权 / benchmark 编造 均不做——零造数纪律下宁可 pending/postpone/null
+不可伪造成交与价格。测试：app 层单测 5 文件 33 用例（费用逐字/T+1/价印
+时间闸/回放一致/回合 FIFO/arena fail-closed）+ start 层 PaperFlowTest
+7 用例（16 端点契约逐键/幂等建户/fail-closed 删除/用户隔离/执行通道拒绝）。
+契约登记 docs/api-contract.md §2.16。**基线 LIVE 16 → 0（清零）**。

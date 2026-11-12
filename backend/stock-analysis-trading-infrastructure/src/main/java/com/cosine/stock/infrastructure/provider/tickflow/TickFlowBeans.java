@@ -48,6 +48,12 @@ public class TickFlowBeans {
         return new ParquetKlineRepository(properties.getDir(), "kline_index_daily");
     }
 
+    /** ETF 日K（模拟盘成交定价用原始价；spec .scratch/paper/ 票02）。 */
+    @Bean
+    public ParquetKlineRepository parquetEtfKlineRepository(DataProperties properties) {
+        return new ParquetKlineRepository(properties.getDir(), "kline_etf_daily");
+    }
+
     @Bean
     public ParquetInstrumentsRepository parquetInstrumentsRepository(DataProperties properties) {
         return new ParquetInstrumentsRepository(properties.getDir());

@@ -92,3 +92,11 @@ data/integrity GET 合并行计，实际 10 条。）
   逐键、能力缺口族逐码状态语义（REGIME/RPS/SECTOR/LAB→400、SOURCE-PKG→404）、
   订阅租约空形、mining lock 形状、prepare 形状门 + 自选白名单 + 端到端诚实
   状态、integrity 报告/自检 job 落盘/repair 拒绝、adj-factor job 形状。
+
+## 同日补遗（2026-11-12 晚）
+
+- Guardian 真做后基线 LIVE 24 → 17；`guardianDrop` 契约错位修正
+  （`DELETE /guardian/{id}` → 上游同款 `POST /guardian/{id}/drop`）后 17 → 16。
+- 模拟盘（paper）族立项真做（`.scratch/paper/`，checkpoint §六）：
+  PaperTspController 22 路由 + 执行通道 5 形状具名拒绝（PAPER-EXEC-501）。
+  **基线 LIVE 16 → 0（清零）**，`unported-endpoints-report.py` 复核 0 条。
