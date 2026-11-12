@@ -64,6 +64,14 @@ jobs:
         with:
           python-version: '3.12'
 
+      # 抽取器自身的回归测试：五类历史漏判各一条用例（插值含函数调用 / query 后缀 /
+      # JSX 正文 / 逐行 vs 分块 / GET 冒充 PUT）。这几个 bug 都曾让**已实现**的端点
+      # 被报成缺失，或让真实缺口整族消失——工具不可信则下面一步的结论也不可信。
+      - name: Test endpoint surface extractor
+        run: |
+          python -m pip install --quiet pytest
+          python -m pytest scripts/dev/test_api_surface.py -q
+
       # LIVE 清单守线：vendor 前端「有页面真的调用」而 Java 后端没有端点的接口，
       # 不得比 docs/upstream/unported-live-baseline.json 多。策略池 v2 那类「从可用
       # 变不可用」都是这个模式（vendor 先带按钮 → 后端没跟上 → 点了 404）。

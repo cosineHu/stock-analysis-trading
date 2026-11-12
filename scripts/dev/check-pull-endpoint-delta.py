@@ -3,10 +3,14 @@
 策略池 v2 都是这个模式）。
 
 对比基准：b8303417f:external/tick-stock-panel/frontend/... 的前端端点集合。
+抽取逻辑在 `api_surface.py`（与另两个脚本共用）。
 """
-import re
-import subprocess
 import pathlib
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import api_surface as surface  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASE = 'b8303417f'
@@ -16,20 +20,6 @@ FE_PREFIX = 'external/tick-stock-panel/frontend/src'
 # 记录的同一个坑：直接对 external/... 跑 diff 会误报全量新增）。
 BASE_FE_PREFIX = 'frontend/src'
 JAVA_ROOT = ROOT / 'backend'
-
-fe_pat = re.compile(r"['\"`](/api/[A-Za-z0-9_/{}.:${}-]+)['\"`]")
-
-
-def norm(u):
-    u = u.split('?')[0]
-    u = re.sub(r'\$\{[^}]*\}', '{}', u)
-    u = re.sub(r'\{[^}]*\}', '{}', u)
-    return u[len('/api/'):].strip('/')
-
-
-def endpoints_from(text):
-    return {norm(m.group(1)) for m in fe_pat.finditer(text)}
-
 
 # 基线：遍历 b8303417f 下的前端文件
 base_files = subprocess.run(
@@ -41,48 +31,15 @@ for f in base_files:
         continue
     blob = subprocess.run(['git', 'show', f'{BASE}:{f}'], cwd=ROOT,
                           capture_output=True, text=True, encoding='utf-8').stdout
-    base |= endpoints_from(blob)
+    base |= set(surface.iter_api_paths(blob))
 
 # 当前
-cur = set()
-for p in list((ROOT / FE_PREFIX).rglob('*.ts')) + list((ROOT / FE_PREFIX).rglob('*.tsx')):
-    if '.test.' in p.name:
-        continue
-    cur |= endpoints_from(p.read_text(encoding='utf-8', errors='ignore'))
-
-prefix_re = re.compile(r'@(?:[A-Za-z0-9_.]+\.)?RequestMapping\(\s*"([^"]+)"')
-# 注解可能写成全限定形式（@org.springframework.web.bind.annotation.PostMapping）——
-# 只匹配裸 @XxxMapping 会把已实现端点判成缺失（假阳性）。
-method_re = re.compile(
-    r'@(?:[A-Za-z0-9_.]+\.)?(?:Get|Post|Put|Delete|Patch)Mapping'
-    r'(?:\s*\(\s*(?:(?:value|path)\s*=\s*)?"([^"]*)")?')
-be = set()
-for p in JAVA_ROOT.rglob('*.java'):
-    if 'test' in p.parts or 'target' in p.parts:
-        continue
-    text = p.read_text(encoding='utf-8', errors='ignore')
-    for pre in (prefix_re.findall(text) or ['']):
-        for m in method_re.finditer(text):
-            tail = m.group(1) or ''
-            full = (pre.rstrip('/') + '/' + tail.lstrip('/')).strip('/')
-            full = re.sub(r'\{[^}]*\}', '{}', full)
-            if full.startswith('api/'):
-                full = full[len('api/'):]
-            be.add(full)
-
-
-def covered(ep):
-    for b in be:
-        if b == ep:
-            return True
-        if '{}' in b and re.match('^' + re.escape(b).replace(re.escape('{}'), '[^/]+') + '$', ep):
-            return True
-    return False
-
+cur = set(surface.frontend_endpoints(ROOT / FE_PREFIX))
+be = surface.backend_endpoints(JAVA_ROOT)
 
 added = cur - base
 print(f'基线端点 {len(base)}  当前 {len(cur)}  新增 {len(added)}')
-missing_added = sorted(e for e in added if not covered(e))
+missing_added = sorted(e for e in added if not surface.covered(e, be))
 print(f'\n=== 本次 pull 新增但后端缺失（{len(missing_added)}） ===')
 for e in missing_added:
     print(' ', e)
