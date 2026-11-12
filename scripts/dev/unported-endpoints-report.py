@@ -80,9 +80,14 @@ for p in list(FE_ROOT.rglob('*.ts')) + list(FE_ROOT.rglob('*.tsx')):
 
 # ── 后端：已挂载端点集合 ────────────────────────────────────────────────
 prefix_re = re.compile(r'@(?:[A-Za-z0-9_.]+\.)?RequestMapping\(\s*"([^"]+)"')
+# 三个易漏点（都实际踩过，各自造成假阳性）：
+#   1. 全限定注解 @org.springframework.web.bind.annotation.PostMapping（5 个 Controller 混用）
+#   2. 首参写成 path= 而非 value=：@GetMapping(path = "/stream", produces = ...)
+#      （IntradayTspController 的 SSE 端点因此被误报缺失）
+#   3. 裸 @GetMapping（无参数）= 类级路径本身，靠参数分组 optional 兜住
 method_re = re.compile(
     r'@(?:[A-Za-z0-9_.]+\.)?(?:Get|Post|Put|Delete|Patch)Mapping'
-    r'(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)")?')
+    r'(?:\s*\(\s*(?:(?:value|path)\s*=\s*)?"([^"]*)")?')
 
 backend: set[str] = set()
 for p in JAVA_ROOT.rglob('*.java'):

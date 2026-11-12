@@ -519,6 +519,16 @@ interface CustomSignal { id: string; name: string; kind: 'entry'|'exit'|'both'; 
 - `GET /api/strategies/ai/status` → `{ configured: boolean; has_key: boolean; has_model: boolean; provider?: string }` [M5]
 - `POST /api/strategies/ai/test` → `{ ok: boolean; error?: string; model?: string; response?: string; usage?: { prompt: number; completion: number } }` [M5]
 
+#### 设置中心 · AI 连通性测试 [M10b]
+- `GET /api/settings/ai` → 当前 env 驱动的配置态（`ai_configured` / `ai_model` / `ai_api_key_masked` …）
+- `POST /api/settings/ai` / `DELETE /api/settings/ai` → env 驱动部署不支持界面覆写（如实 400）
+- `POST /api/settings/ai/test` — 体 `{ api_key?: string; base_url?: string; model?: string }`
+  → `{ ok: boolean; model?: string; response?: string; error?: string; error_type?: string; applied: boolean; note: string }`
+  - **草稿探测，不保存任何配置**（上游 `probe_ai_config` 对偶）；表单值为空时回落 env
+  - 失败仍 **200 + `ok=false`**（前端内联展示在测试徽章，不触发全局 toast）
+  - `applied` 恒 `false` + `note` 说明「测试仅验证连通性，保存改动不会生效」——本仓 AI
+    由 `.env` 管理，缺这句用户会误以为测试成功等于配置改好
+
 #### AI 对话助手（`custom/assistant` 扩展）[M10b]
 ```ts
 interface AssistantStatus { configured: boolean; provider: string; model: string; supports_tools: boolean }

@@ -6,6 +6,7 @@ import com.cosine.stock.app.realtime.IntradayQuotePoller;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
 import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
@@ -31,13 +32,16 @@ public class SystemTspController {
     private final IntradayQuotePoller poller;
     private final Environment env;
     private final com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes;
+    private final com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe;
 
     public SystemTspController(RealtimeProperties properties, IntradayQuotePoller poller, Environment env,
-                               com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes) {
+                               com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes,
+                               com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe) {
         this.properties = properties;
         this.poller = poller;
         this.env = env;
         this.indexQuotes = indexQuotes;
+        this.aiProbeExe = aiProbeExe;
     }
 
     /** GET /health（api-contract §2.2）：FastAPI 形状的存活探针。 */
@@ -204,6 +208,42 @@ public class SystemTspController {
     @org.springframework.web.bind.annotation.DeleteMapping("/api/settings/ai")
     public Map<String, Object> clearAiSettings() {
         throw new BizException("SETTINGS-AI-001", "AI 由 .env 配置管理，不支持界面清空");
+    }
+
+    /**
+     * POST /api/settings/ai/test：草稿连通性测试（上游 {@code probe_ai_config} 对偶）。
+     *
+     * <p>用表单当前值探测，<b>不保存任何配置</b>——与保存解耦，测试失败不会把坏配置
+     * 落盘（上游注释记录的动机：旧实现先保存再测试，失败时坏配置已被状态栏展示为已连接）。
+     * 表单值为空时回落 env。
+     *
+     * <p>本仓 AI 由 .env 驱动、界面覆写明确 400，因此响应带 {@code applied=false} +
+     * {@code note}：测试通过只代表「这些值能连通」，保存改动仍然不生效。不回传这句
+     * 用户会以为点测试成功等于配置改好了。
+     *
+     * <p>失败仍返回 200 + {@code ok=false}（前端内联展示在徽章，不触发全局 toast）。
+     */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/ai/test")
+    public Map<String, Object> testAiSettings(@RequestBody(required = false) Map<String, Object> req) {
+        Map<String, Object> safe = req == null ? Map.of() : req;
+        com.cosine.stock.app.ai.executor.AiProbeExe.ProbeResult result = aiProbeExe.probe(
+                asText(safe.get("api_key")), asText(safe.get("base_url")), asText(safe.get("model")));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", result.ok());
+        if (result.ok()) {
+            body.put("model", result.model());
+            body.put("response", result.response());
+        } else {
+            body.put("error", result.error());
+            body.put("error_type", result.errorType());
+        }
+        body.put("applied", result.applied());
+        body.put("note", result.note());
+        return body;
+    }
+
+    private static String asText(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     /** GET /api/settings/endpoints：端点发现清单（本部署固定官方源，清单空）。 */

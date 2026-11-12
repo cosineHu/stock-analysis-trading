@@ -94,14 +94,37 @@
 本仓暂无工具产出该字段。要加的话 `get_stock_daily` / 分时工具返回
 `charts:[{kind, symbol, points[]}]` 即可，前端自动附图——留作后续增强。
 
+## 六、顺带补的 `POST /api/settings/ai/test`
+
+设置页「测试」按钮（AI 连接）此前也是 LIVE 缺口。上游语义是**草稿连通性探测**——
+用表单值直接建临时客户端发一条最小请求，不碰任何持久化状态（上游注释记录的动机：
+旧实现先保存再测试，测试失败时坏配置已落盘并被状态栏展示为已连接）。
+
+本仓有个额外张力：AI 配置是 env 驱动、界面覆写明确 400。所以这里做了两件事：
+
+1. **照测表单值**（缺则回落 env，与上游 `req.api_key or secrets_store.get_ai_key()` 同口径）
+   ——用户在表单里改了地址/模型，至少能验证「这些值能不能连通」；
+2. **响应带 `applied=false` + `note`** 明说「测试仅验证连通性，保存改动不会生效」。
+
+第 2 点是必须的：不写这句，用户点完测试看到「连通成功」会以为配置改好了，实际
+下次调用仍走 `.env`。这是「说了做不到」类错误，有 FlowTest 断言锁住。
+
+实现落在 `app/ai/executor/AiProbeExe`（自建 `WebClient`，与 `LlmTestExe` 同做法——
+容器里没有 `WebClient.Builder` bean，注入它会拉起整个上下文失败）。
+`api_key` 只进 Authorization 头，错误片段脱敏后最多 200 字，FlowTest 断言
+响应里不含测试用的 key。
+
 ## 验证面
 
 - app 层单测：`AssistantEventsTest` 10（snake_case 逐键）/ `PendingActionsTest` 9（三态 +
   容量 + 清扫）/ `AssistantSessionStoreTest` 9（camelCase 往返 + 裁剪 + 损坏降级）/
   `AssistantToolCatalogTest` 16（写工具必挂确认卡、suggests 不指向未移植能力、schema 与分派
-  一一对应、历史截断、UTF-8 截断）
+  一一对应、历史截断、UTF-8 截断）/ `AiProbeExeTest` 6（缺参 fail-closed、表单优先回落 env、
+  每条结果必带 applied=false + note）
 - FlowTest：`AssistantApiFlowTest` 12（六端点在位、camelCase 往返、未知 decision 404、
-  未配置 AI 时 NDJSON error→done、用户隔离、未登录 401、wire 无 SSE 帧头）
+  未配置 AI 时 NDJSON error→done、用户隔离、未登录 401、wire 无 SSE 帧头）；
+  `ParitySweepFlowTest.aiSettingsProbeIsHonestAndDoesNotPersist`（探测不落库、
+  不可达地址走 ok=false 不抛 500、api_key 不回显）
 - 全 reactor 见 CI
 
 ## 生态位说明

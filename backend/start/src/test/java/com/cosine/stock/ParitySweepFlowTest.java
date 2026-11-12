@@ -145,6 +145,42 @@ class ParitySweepFlowTest {
     }
 
     /**
+     * AI 草稿连通性测试（上游 {@code probe_ai_config} 对偶）：<b>不保存任何配置</b>，
+     * 失败也走 200 + {@code ok=false}（前端内联展示在测试徽章）。
+     *
+     * <p>关键断言是 {@code applied=false + note}——本仓 AI 由 .env 驱动、界面覆写 400，
+     * 缺这句用户会以为「点测试成功 = 配置改好了」。另锁「不带 key 时不触网」：
+     * 缺参必须在校验层短路，不能真发请求出去。
+     */
+    @Test
+    void aiSettingsProbeIsHonestAndDoesNotPersist() throws Exception {
+        var before = Api.call(port, client, "GET", "/api/settings/ai").get("body");
+
+        var noKey = Api.call(port, client, "POST", "/api/settings/ai/test",
+                "{\"base_url\":\"https://api.example.invalid\",\"model\":\"gpt-4o\"}");
+        assertThat(noKey.get("status").asInt()).as("失败仍 200（前端内联展示）").isEqualTo(200);
+        assertThat(noKey.at("/body/ok").asBoolean()).isFalse();
+        assertThat(noKey.at("/body/error_type").asText()).isNotBlank();
+        assertThat(noKey.at("/body/applied").asBoolean()).as("界面覆写不生效").isFalse();
+        assertThat(noKey.at("/body/note").asText()).contains(".env").contains("不会生效");
+
+        // 带 key + 不可达地址 → 网络失败也走 ok=false，且不抛 500
+        var unreachable = Api.call(port, client, "POST", "/api/settings/ai/test",
+                "{\"api_key\":\"sk-not-real\",\"base_url\":\"https://127.0.0.1:1\",\"model\":\"gpt-4o\"}");
+        assertThat(unreachable.get("status").asInt()).isEqualTo(200);
+        assertThat(unreachable.at("/body/ok").asBoolean()).isFalse();
+        assertThat(unreachable.at("/body/error").asText()).isNotBlank();
+        assertThat(unreachable.at("/body/error").asText())
+                .as("api_key 绝不出现在错误里").doesNotContain("sk-not-real");
+
+        // 探测不落库：GET /settings/ai 在探测前后一致
+        var after = Api.call(port, client, "GET", "/api/settings/ai").get("body");
+        assertThat(after.get("ai_model")).isEqualTo(before.get("ai_model"));
+        assertThat(after.get("has_ai_key")).isEqualTo(before.get("has_ai_key"));
+        assertThat(after.get("ai_configured")).isEqualTo(before.get("ai_configured"));
+    }
+
+    /**
      * 信号归档往返（TSP v0.3.35 回移，api/signals.py _set_archived 对偶）：
      * 保存 → 归档（archived=true + archived_at 落时间）→ 列表携带 → 恢复
      * （archived=false + archived_at 清空）→ 未知 id 404。

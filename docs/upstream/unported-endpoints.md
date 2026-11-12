@@ -10,7 +10,7 @@
 | **LIVE** | 有页面/组件真的调用 `api.<name>(...)`，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **59** 条：LIVE 54 / DORMANT 5。
+合计 **57** 条：LIVE 52 / DORMANT 5。
 
 **判定纪律**：本表只登记「前端会发请求而后端没挂」的面，不判「该不该有」。是否排期取决于该子系统是否在 `docs/INTEGRATION-PLAN.md` 路线图内——不在册的族属「上游能力本仓暂无对应子系统」，不是漏移植。
 
@@ -20,18 +20,18 @@
 |---|---|---|---|
 | 模拟盘（Paper Trading） | 11 | 1 | 12 |
 | 扩展数据表（Ext Data） | 8 | 1 | 9 |
-| 设置中心未移植项 | 7 | 0 | 7 |
+| 设置中心未移植项 | 6 | 0 | 6 |
 | 策略守护（Guardian） | 4 | 1 | 5 |
 | 升级守卫（Upgrade Guard） | 4 | 0 | 4 |
 | 挖掘锁（Mining Lock） | 3 | 0 | 3 |
 | 数据完整性巡检 | 3 | 0 | 3 |
-| 盘中流 | 2 | 0 | 2 |
 | 策略 AI 迭代 | 1 | 1 | 2 |
 | 回测实验室（Lab） | 1 | 0 | 1 |
 | 数据 schema | 1 | 0 | 1 |
 | 扩展页面包（Ext Pages） | 1 | 0 | 1 |
 | 财报 AI 分析 | 1 | 0 | 1 |
 | 财报同步 | 1 | 0 | 1 |
+| 盘中流 | 1 | 0 | 1 |
 | K 线修复 | 1 | 0 | 1 |
 | 复盘 AI 分析 | 1 | 0 | 1 |
 | 复权因子管道 | 1 | 0 | 1 |
@@ -76,7 +76,6 @@
 | 端点 | 调用方 |
 |---|---|
 | `settings/ai/sponsor-models` | lib\sponsor-discount.ts |
-| `settings/ai/test` | pages\settings\AI.tsx |
 | `settings/emotion-score/config` | components\dashboard\EmotionScoreConfigDialog.tsx |
 | `settings/onboarding/complete` | pages\Onboarding.tsx |
 | `settings/sound-packs` | pages\settings\System.tsx |
@@ -117,13 +116,6 @@
 | `data/integrity/repair` | components\data\DataIntegrityPanel.tsx |
 | `data/integrity/scan` | components\data\DataIntegrityPanel.tsx |
 
-### 盘中流
-
-| 端点 | 调用方 |
-|---|---|
-| `intraday/data-versions` | lib\useDataVersions.ts |
-| `intraday/stream` | lib\useQuoteStream.ts |
-
 ### 回测实验室（Lab）
 
 | 端点 | 调用方 |
@@ -153,6 +145,12 @@
 | 端点 | 调用方 |
 |---|---|
 | `financials/sync/{}` | lib\useFinancials.ts |
+
+### 盘中流
+
+| 端点 | 调用方 |
+|---|---|
+| `intraday/data-versions` | lib\useDataVersions.ts |
 
 ### K 线修复
 

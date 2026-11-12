@@ -28,7 +28,7 @@ prefix_re = re.compile(r'@(?:[A-Za-z0-9_.]+\.)?RequestMapping\(\s*"([^"]+)"')
 # 已实现端点判成缺失（假阳性 22 处）。
 method_re = re.compile(
     r'@(?:[A-Za-z0-9_.]+\.)?(?:Get|Post|Put|Delete|Patch)Mapping'
-    r'(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)")?')
+    r'(?:\s*\(\s*(?:(?:value|path)\s*=\s*)?"([^"]*)")?')
 be = set()
 for p in JAVA_ROOT.rglob('*.java'):
     if 'test' in p.parts or 'target' in p.parts:
