@@ -346,17 +346,11 @@ class PaperFlowTest {
         assertThat(compare.at("/body/accounts/0").has("day_change_pct")).isTrue();
         assertThat(compare.at("/body/accounts/0").has("auto_rules")).isTrue();
         assertThat(compare.at("/body/accounts/0/estimating").asBoolean()).isFalse();   // 无当日快照 → 诚实 false
-        // 执行通道 5 形状具名拒绝
-        var exec = Api.call(port, client, "GET", "/api/custom/paper-execution/bindings");
-        assertThat(exec.get("status").asInt()).isEqualTo(400);
-        assertThat(exec.at("/body/errCode").asText()).isEqualTo("PAPER-EXEC-501");
-        assertThat(exec.at("/body/errMessage").asText()).contains("执行通道");
-        assertThat(Api.call(port, client, "PUT", "/api/custom/paper-execution/binding?account=default", "{}")
-                .get("status").asInt()).isEqualTo(400);
-        assertThat(Api.call(port, client, "POST", "/api/custom/paper-execution/enabled", "{\"enabled\":true}")
-                .get("status").asInt()).isEqualTo(400);
-        assertThat(Api.call(port, client, "POST", "/api/custom/paper-execution/preview", "{}")
-                .get("status").asInt()).isEqualTo(400);
+        // 执行通道真做后（.scratch/paper-exec/）：形状面健康（详情见 PaperExecutionFlowTest）
+        assertThat(Api.call(port, client, "GET", "/api/custom/paper-execution/bindings")
+                .get("status").asInt()).isEqualTo(200);
+        assertThat(Api.call(port, client, "GET", "/api/custom/paper-execution/state?account=arena_missing")
+                .get("status").asInt()).isEqualTo(200);
     }
 
     @Test

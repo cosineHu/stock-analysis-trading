@@ -25,7 +25,7 @@
 | `EXTDATA-501`（拉取调度器/密钥库） | 需密钥库 + 调度面产品决策；内置预设 fetch 已真做 |
 | `STRATEGY-501`（build/build/stream/ai/test/ai/iterate） | LLM 策略代码生成循环，工程大且 correctness-sensitive |
 | `COMBO-501` | composite 策略执行语义（Guardian 轮登记的后续项） |
-| `PAPER-EXEC-501` | **本轮（2026-11-13）真做中**——执行通道扩展 |
+| `PAPER-EXEC-501` | **已于 2026-11-13 真做撤销**（checkpoint §八；5 路由真做） |
 
 ## C 档：部署形态差异，永久保留拒绝（不改）
 

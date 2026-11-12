@@ -168,3 +168,27 @@ ETF 除权 / benchmark 编造 均不做——零造数纪律下宁可 pending/po
 integrity repair）；B 档需外部或产品决策 6 项（财务同步/轮动策略域/
 LLM 策略生成/composite 等）；C 档部署形态差异永久保留 4 项。执行通道
 （PAPER-EXEC-501）本轮立项真做（`.scratch/paper-exec/`）。
+
+## 八、同日第六程：执行通道（paper-execution）真做——撤最后一个 -501 拒面
+
+`.scratch/paper-exec/`（spec 12 关键决定 + 5 票），两路侦察收敛：上游
+1151 行扩展逐段精读（状态协议/快照冻结/绑定回滚/tick 门序/扇出数学/
+风控阈值表）+ 本仓信号面盘点（26 内建策略纯 Java `BuiltinStrategy.evaluate`
+产 entry/exit 双通道；黄金窗口路径 = ScreenerStage1 → ScreenerMarketView →
+prefixWindow）。实现（app/paper）：PaperExecutionStore（per-user 状态文件
++ digest 校验）、PaperExecutionSnapshotExe（16 键冻结 + 拒绝不钳制 +
+definition_revision=策略定义面 hash）、PaperExecutionServiceExe（绑定
+前置全闸 + 事务回滚）、PaperExecutionTickExe（门序逐字 + 信号 glue 保留
+exit 通道 + 扇出数学含 reserved + 幂等 token + 风控最高阈值优先/T+1 抑制/
+新鲜度双闸）、PaperExecutionScheduler（15s 单 worker）。控制器 5 路由
+真做，错误码 PAPER-EXEC-409/503 替换 400 拒绝面。
+
+偏差：mined Python 候选与 csg_ 自定义信号拒绝（无 Java 评估面，替代路径
+= 挖掘面直跑）；收盘确认门 = enriched 分区日（上游 final_sync 等价）；
+风控 market 单当日 settle 成交（无盘中撮合——paper 本体偏差继承）；单
+进程 JVM 租约（无跨进程 sqlite lease）。
+
+测试：app 层单测 3 文件 14 用例（快照拒绝清单/revision 稳定/绑定前置/
+阈值表/扇出 reserved/token 幂等）+ start 层 PaperExecutionFlowTest 4 用例
+（5 路由契约逐键/绑定往返/日闸诚实 waiting/启停）。**A 档拒面清零，
+PAPER-EXEC-501 撤销**；api-contract §2.16 更新。

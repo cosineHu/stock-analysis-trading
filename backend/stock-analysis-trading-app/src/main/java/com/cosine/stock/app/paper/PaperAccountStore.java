@@ -235,6 +235,21 @@ public class PaperAccountStore {
         return readJsonInLock(userId, accountId, Path.of("orders").resolve(orderId + ".json"));
     }
 
+    /** 删除订单文件（测试/清局面）；存在返回 true。 */
+    public boolean deleteOrder(long userId, String accountId, String orderId) {
+        requireComponentId(orderId, "订单 id");
+        ReentrantLock lock = lockOf(userId, accountId);
+        lock.lock();
+        try {
+            return Files.deleteIfExists(accountDir(userId, accountId)
+                    .resolve("orders").resolve(orderId + ".json"));
+        } catch (IOException e) {
+            throw new IllegalStateException("订单删除失败: " + orderId, e);
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** 全部订单，created_at 降序（上游 load_orders+API 排序，paper.py:214-222）。 */
     public List<Map<String, Object>> listOrders(long userId, String accountId) {
         return listDirMaps(userId, accountId, Path.of("orders"), "created_at", false);

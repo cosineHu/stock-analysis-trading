@@ -1077,7 +1077,13 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 - `POST /api/paper/settings?account=` — 体 `{queue_limit_orders?, commission_pct?∈[0,0.01], stamp_tax_pct?∈[0,0.05], slippage_bps?∈[0,200]}` → 部分合并；费用只影响后续成交
 - `GET/POST /api/paper/auto_rules?account=`；`POST /api/paper/auto_rules/{ruleId}/enabled?enabled=&account=`（miss 404）；`DELETE /api/paper/auto_rules/{ruleId}?account=`（miss 404）——校验枚举：match_kind(strategy|rule)、side(buy|sell|auto，auto 仅 strategy)、size_mode(fixed_amount|pct_equity)、size_value>0（pct≤100）、order_type 三型、cooldown≥0、max_positions≥0（0=不限）
 - `POST /api/paper/arena/batch_create` — 体 `{initial_cash, sources[1..20], name_prefix?, 费用三参?}` → `{created:[{account,name,rule_id}]}`（arena_ 前缀服务端生成；全校验通过才落盘，任一非法 400 零写入）
-- `* /api/custom/paper-execution/{bindings,state,preview,binding,enabled}` → **400 PAPER-EXEC-501**（执行通道扩展未建：缺策略信号 tick 执行器/冻结快照指纹/实时风控；替代路径 = paper 自动规则或回测）
+- 执行通道（`.scratch/paper-exec/`，2026-11-13 真做，撤 2026-11-12 的 400 拒绝面）：
+  `GET /api/custom/paper-execution/bindings` → `{bindings:[{account,name,enabled,status,message}]}`（损坏状态出占位行）；
+  `GET /state?account=` → `{binding|null}`（differences 注入）；
+  `POST /preview` — 体 Source `{strategy_id|candidate_id|config 三选一, label?}` → `{snapshot(16键冻结), revision(64hex), differences(5条)}`（**拒绝不钳制**：参数越界/未知键/ETF/minute/composite/position_policy/close fills → 409）；
+  `PUT /binding?account=` — 体 `{source, revision(64hex), disable_legacy?=false}` → `{binding}`（前置：零持仓零挂单/外来订单/legacy 规则接管/费率一致/本金 isclose；事务回滚）；
+  `POST /enabled?account=` — 体 `{enabled}` → `{binding}`（启用前 revision+账户复检）。
+  状态机 waiting/running/paused/blocked；事件 `{at,symbol,side,reason,message,order_id}` cap 100；15s tick（门序：revision→账户→pre-open 卖单重提→盘中风控→日评估 ≥15:05+enriched 分区日确认）；幂等 source `strategy-exec:sha256(revision|bar|symbol|side|reason)[:24]:reason`；风控最高阈值优先（stop_loss/trailing_stop/trailing_take_profit/take_profit，新鲜 raw 价 ≤90s，T+1 抑制）。错误码 PAPER-EXEC-409（409 域冲突）/ PAPER-EXEC-503（503 执行器未就绪）。偏差：mined Python 候选与 csg_ 信号拒绝（无 Java 评估面）；风控 market 单当日 settle 成交；单进程 JVM 租约。
 
 盘后结算挂 `PipelineCompletionListener`（管道成功 → 全用户 × 全账户 `settle_day`，幂等；缺行情顺延 >3 日过期；除权仅 adj_factor 有当日真实 ex_factor 的股票，同 symbol 同日一次；ETF 复权文件未建 → ETF 除权不动仓位）。
 

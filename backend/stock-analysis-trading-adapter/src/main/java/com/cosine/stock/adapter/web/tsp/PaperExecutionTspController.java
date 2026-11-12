@@ -1,7 +1,10 @@
 package com.cosine.stock.adapter.web.tsp;
 
-import com.alibaba.cola.exception.BizException;
-import com.cosine.stock.client.exception.PaperErrors;
+import com.cosine.stock.app.paper.PaperExecutionScheduler;
+import com.cosine.stock.app.paper.PaperExecutionServiceExe;
+import com.cosine.stock.app.paper.PaperExecutionStore;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -10,60 +13,114 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 模拟盘执行通道（custom/paper-execution）具名拒绝（票06；spec 偏差登记
- * 第 1 条）。上游是 1151 行的 L2 扩展：冻结回测配置快照（sha256 revision
- * 指纹）→ 绑定独立 paper 账户 → 每 15s tick 用策略引擎当日信号驱动下单 +
- * 实时风控（service.py 678 行）。本仓缺三块数据/执行面：
+ * 模拟盘执行通道（paper-execution）5 路由真做（票05；.scratch/paper-exec/
+ * spec——替代 2026-11-12 的 400 PAPER-EXEC-501 具名拒绝面）：冻结策略快照
+ * → 绑定独立 paper 账户 → 15s tick 用当日已确认日线信号驱动下单 + 盘中
+ * 保护性风控。全部下单走 paper 核心域（同一锁/校验/账本，无第二账本）。
  *
- * <ol>
- *   <li>策略信号 tick 执行器（engine.run 当日信号扇出）；</li>
- *   <li>冻结快照指纹（definition_revision / dependency sha256 校验）；</li>
- *   <li>实时风控（protective risk / 预开盘卖单重提）。</li>
- * </ol>
- *
- * <p>按零造数纪律不做半对实现：全部形状统一 400 PAPER-EXEC-501 具名拒绝
- * （前端 executionClient 本就 catch 降级显示，行为安全）；替代路径 =
- * paper 自动跟单规则（本控制器同轮真做）或回测。所有 5 形状与上游
- * routes.py:108-157 同路径同方法挂载——前端探测脚本不再计缺口。
+ * <p>错误面（上游 routes.py:117-127 同语义）：域冲突 → 409 PAPER-EXEC-409
+ * （中文文案，不含路径/堆栈）；执行器未运行 → 503 PAPER-EXEC-503
+ * （ResponseEntity 直回，上游 lifespan 503 同语义）。
  */
 @RestController
 @RequestMapping("/api/custom/paper-execution")
 public class PaperExecutionTspController {
 
-    private static BizException reject() {
-        return new BizException(PaperErrors.EXEC_UNSUPPORTED,
-                "模拟盘执行通道未建：缺策略信号 tick 执行器/冻结快照指纹/实时风控"
-                        + "（替代路径：paper 自动跟单规则或回测）");
+    private final UserContextResolver users;
+    private final PaperExecutionServiceExe service;
+    private final PaperExecutionScheduler scheduler;
+
+    public PaperExecutionTspController(UserContextResolver users,
+                                       PaperExecutionServiceExe service,
+                                       PaperExecutionScheduler scheduler) {
+        this.users = users;
+        this.service = service;
+        this.scheduler = scheduler;
     }
 
     @GetMapping("/bindings")
     public Map<String, Object> bindings() {
-        throw reject();
+        requireWorker();
+        return Map.of("bindings", service.list(users.currentUserId()));
     }
 
     @GetMapping("/state")
     public Map<String, Object> state(@RequestParam(defaultValue = "default") String account) {
-        throw reject();
+        requireWorker();
+        long userId = users.currentUserId();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("binding", service.findBinding(userId, account).orElse(null));
+        return out;
     }
 
     @PostMapping("/preview")
     public Map<String, Object> preview(@RequestBody(required = false) Map<String, Object> body,
                                        @RequestParam(defaultValue = "default") String account) {
-        throw reject();
+        requireWorker();
+        return service.preview(users.currentUserId(), account, orEmpty(body));
     }
 
     @PutMapping("/binding")
     public Map<String, Object> bind(@RequestBody(required = false) Map<String, Object> body,
                                     @RequestParam(defaultValue = "default") String account) {
-        throw reject();
+        requireWorker();
+        Map<String, Object> payload = orEmpty(body);
+        Object revision = payload.get("revision");
+        if (!(revision instanceof String r) || r.length() != 64) {
+            throw PaperExecutionStore.domainError("revision 须为 64 位十六进制摘要");
+        }
+        if (!(payload.get("source") instanceof Map)) {
+            throw PaperExecutionStore.domainError("请选择策略或有效的策略回测配置");
+        }
+        boolean disableLegacy = Boolean.TRUE.equals(payload.get("disable_legacy"));
+        return Map.of("binding", service.bind(users.currentUserId(), account,
+                cast(payload.get("source")), r, disableLegacy));
     }
 
     @PostMapping("/enabled")
     public Map<String, Object> enabled(@RequestBody(required = false) Map<String, Object> body,
                                        @RequestParam(defaultValue = "default") String account) {
-        throw reject();
+        requireWorker();
+        Map<String, Object> payload = orEmpty(body);
+        boolean enabled = Boolean.TRUE.equals(payload.get("enabled"));
+        return Map.of("binding", service.setEnabled(users.currentUserId(), account, enabled));
+    }
+
+    // ── 内部 ──
+
+    /** 执行器未运行 → 503（上游 require_service :112-115 同语义）。 */
+    private void requireWorker() {
+        if (!scheduler.isRunning()) {
+            throw new WorkerUnavailableException("策略跟单扩展未就绪或已有其他执行进程，请检查后端日志");
+        }
+    }
+
+    /** 503 专用（不走 BizException 面——ErrorHttpStatus 缺省 400 不适用）。 */
+    static final class WorkerUnavailableException extends RuntimeException {
+        WorkerUnavailableException(String message) {
+            super(message);
+        }
+    }
+
+    @org.springframework.web.bind.annotation.ExceptionHandler(WorkerUnavailableException.class)
+    public ResponseEntity<Map<String, Object>> workerUnavailable(WorkerUnavailableException e) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("errCode", "PAPER-EXEC-503");
+        body.put("errMessage", e.getMessage());
+        return ResponseEntity.status(503).body(body);
+    }
+
+    private static Map<String, Object> orEmpty(Map<String, Object> body) {
+        return body == null ? Map.of() : body;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> cast(Object value) {
+        return (Map<String, Object>) value;
     }
 }

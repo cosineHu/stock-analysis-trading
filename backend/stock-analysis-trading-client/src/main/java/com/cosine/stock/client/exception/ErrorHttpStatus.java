@@ -94,6 +94,10 @@ public final class ErrorHttpStatus {
         //    冻结/撤单 miss/参数非法沿上游 400 缺省，不登记 ──
         register(PaperErrors.ACCOUNT_NOT_FOUND, Status.NOT_FOUND);
         register(PaperErrors.RULE_NOT_FOUND, Status.NOT_FOUND);
+        // ── 执行通道（paper-execution，.scratch/paper-exec/）：域冲突 409
+        //    （上游 ValueError 同语义）。503（执行器未就绪）由控制器以
+        //    ResponseEntity 直回，不经 BizException 面（BacktestTsp 501 先例）──
+        register(PaperErrors.EXEC_CONFLICT, Status.CONFLICT);
         // ── 任务注册表（TSP task_registry.py 回移）：按 id 定位不存在 → 404
         //    （前端 taskRegistry.ts 对任何失败都 catch 降级，但语义仍应准确）──
         register("TASK-404", Status.NOT_FOUND);
