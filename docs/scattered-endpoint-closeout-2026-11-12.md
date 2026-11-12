@@ -5,6 +5,10 @@ LIVE 48 中不属于「模拟盘 / 策略守护」两大未排期子系统的零
 LIVE 48 → 24，剩余 LIVE 全部是模拟盘（15）/ 策略守护（8）/ 模拟盘执行通道（1）
 ——未规划子系统，不在本轮范围。
 
+> **后续归账（同日）**：策略守护（Guardian）8 条 + `backtest/lab/report`
+> 已于同日立项并真做（spec 见 `.scratch/guardian/`，契约登记
+> docs/api-contract.md §2.15）——基线 LIVE 24 → **17**，剩余全部为模拟盘族。
+
 ## 判定原则
 
 - **真做**：本仓已有等价数据面/计算面，接线即用；或纯内存计算可从本地数据
@@ -43,7 +47,7 @@ data/integrity GET 合并行计，实际 10 条。）
 | `regime/mainline` | 400 REGIME-ML-001 | 主线轮动依赖 concept/industry rank 面（既有措辞沿用） |
 | `rps/rotation` `rps/rotation-analyze` | 400 RPS-501 | 行业/概念维度表与成分映射未建；个股相对强度可用因子页 RPS 因子替代 |
 | `sector-rotation` | 400 SECTOR-501 | 板块成分映射未建 |
-| `backtest/lab/report` | 400 LAB-501 | 策略守护（Guardian）子系统整体未排期（同族 guardian/* 保持 404 一致） |
+| `backtest/lab/report` | ~~400 LAB-501~~ → **真做**（同日 Guardian 轮）：聚合只读视图，撤占位 |
 | `ext-pages/{}/bundle.js` GET | 400 EXT-PAGE-501 | 扩展页运行时包机制未建；清单恒为空，正常路径不可达 |
 | `extension-packages` POST | 400 EXT-PKG-501 | 扩展包安装链未建（GET 列表族已在 SettingsTabsTspController 诚实空表） |
 | `custom/source-packages/{}/manage` POST | **404 SOURCE-PKG-404** | 空集按名定位（ErrorHttpStatus 显式登记——未登记码缺省 400 会偏离「不存在」语义） |

@@ -9,7 +9,7 @@
 | **LIVE** | 有页面/组件真的调用，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **26** 条：LIVE 24 / DORMANT 2。
+合计 **18** 条：LIVE 17 / DORMANT 1。
 
 **「缺」的判定按 (方法, 路径) 二元组**。同一路径不同方法算不同端点——`GET /api/settings/preferences/{name}` 存在过，不代表 `PUT /api/settings/preferences/quote-interval` 存在；只比路径会把整族写开关判成「已实现」。
 
@@ -20,8 +20,8 @@
 | 族 | LIVE | DORMANT | 合计 |
 |---|---|---|---|
 | 模拟盘（Paper Trading） | 15 | 1 | 16 |
-| 策略守护（Guardian） | 8 | 1 | 9 |
 | 模拟盘执行通道 | 1 | 0 | 1 |
+| 策略守护（Guardian） | 1 | 0 | 1 |
 
 ## LIVE（有页面调用，点了就 404）
 
@@ -45,34 +45,23 @@
 | `paper/auto_rules/{}` | DELETE | custom\paper\Page.tsx |
 | `paper/arena/batch_create` | POST | custom\paper\Page.tsx |
 
-### 策略守护（Guardian）
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `backtest/guardian/overview` | GET | pages\backtest\StrategyGuardian.tsx |
-| `backtest/guardian/{}/adopt` | POST | pages\backtest\StrategyGuardian.tsx |
-| `backtest/guardian/{}/drop` | POST | pages\backtest\StrategyGuardian.tsx |
-| `backtest/guardian/{}/rerun` | POST | pages\backtest\StrategyGuardian.tsx |
-| `backtest/guardian/run` | POST | pages\backtest\StrategyGuardian.tsx |
-| `backtest/guardian/config` | GET/PATCH | pages\backtest\StrategyGuardian.tsx |
-| `backtest/guardian/combinations/scan` | POST | pages\backtest\StrategyGuardian.tsx |
-| `backtest/guardian/combinations/create` | POST | pages\backtest\StrategyGuardian.tsx |
-
 ### 模拟盘执行通道
 
 | 端点 | 方法 | 调用方 |
 |---|---|---|
 | `custom/paper-execution/{}` | * | custom\paper\executionClient.ts |
 
+### 策略守护（Guardian）
+
+| 端点 | 方法 | 调用方 |
+|---|---|---|
+| `backtest/guardian/{}/drop` | POST | pages\backtest\StrategyGuardian.tsx |
+
 ## DORMANT（仅 api.ts 声明）
 
 ### 模拟盘（Paper Trading）
 
 - `paper/accounts` — GET
-
-### 策略守护（Guardian）
-
-- `backtest/guardian/runs` — GET
 
 ## 复核命令
 

@@ -144,14 +144,6 @@ public class CapabilityGapsTspController {
         throw new BizException("SOURCE-PKG-404", "数据源插件包不存在: " + name);
     }
 
-    // ── 回测实验室报告：策略守护（Guardian）子系统整体未排期（产品决策挂起），
-    //    其页面依赖的实验室报告面同族具名拒绝 ──
-
-    /** GET /api/backtest/lab/report：守护/实验室面未排期 → 具名拒绝。 */
-    @GetMapping("/api/backtest/lab/report")
-    public Map<String, Object> labReport() {
-        throw new BizException("LAB-501",
-                "回测实验室报告属于策略守护（Guardian）子系统，本部署未排期；"
-                        + "单策略回测与挖掘结果不受影响");
-    }
+    // ── 回测实验室报告：已真做（GuardianTspController#labReport 聚合视图，
+    //    票06）——本族原 LAB-501 占位撤除 ──
 }

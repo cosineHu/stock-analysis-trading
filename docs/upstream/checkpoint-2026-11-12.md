@@ -93,3 +93,26 @@ VERSION 仍 v0.3.36（两 commit 均不 bump 版本）。
 
 验证：`check-pull-endpoint-delta.py` 新增 46 缺失 **0**；
 `unported-endpoints-report.py --check` 基线 **24 无新增**；vendored tsc 绿。
+
+## 五、同日第三程：策略守护（Guardian）立项并真做
+
+零散清尾收口后剩余 LIVE 全部为挂起子系统——用户拍板先做 Guardian。立项
+`.scratch/guardian/`（spec 14 关键决定 + 11 票），两路侦察（上游 api/store/
+组合/调度/判定/runtime 六文件 ≈1890 行契约事实 + 本仓 mining/backtest/
+先例盘点）收敛为实现：V37 迁移（guardian_runs + config 5 键）、
+GuardianConfigRules/ProfileStore/RunRegistry/RunExe/RecheckExe/CheckPolicy/
+MiningGateExe/DailyScheduler 全套（app/guardian 新域）+ GuardianTspController
+（adapter，`/api/backtest/guardian` 十一路由 + SSE + lab report 聚合）。
+
+判定核心逐字移植上游 guardian.py（三态门/窗口规划/等分切分/robust_score
+0.6×median+0.4×worst/硬枯竭/incomplete 封顶 watch），objective 白名单按本仓
+SimStats 实有键收窄（sharpe/annual_return/max_drawdown；win_rate 属上游
+DEGENERATE 面永不收）。combinations/scan 真做（healthy 两两 Pearson，
+corr≤0.7 建议落盘）；create 以 COMBO-501 具名拒绝（composite 执行语义未建）。
+挖掘 publish 旁路 mining_gate 基线 + lab_mined_slot_limit 名额门；
+每日调度挂 PipelineCompletionListener（北京交易日门 + claim 幂等）。
+
+撤 LAB-501 占位；基线 LIVE 24 → **17**（余量=模拟盘族）。测试：app 层单测
+7 文件（判定核心逐不变量/编排/档案语义/名额门/调度门序）+ start 层
+GuardianFlowTest 11 用例（投影逐键/单飞/联动重置/诚实降级路径/SSE 终态）。
+契约登记 docs/api-contract.md §2.15。

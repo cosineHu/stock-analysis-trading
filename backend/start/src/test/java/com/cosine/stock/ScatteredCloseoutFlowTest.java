@@ -136,8 +136,7 @@ class ScatteredCloseoutFlowTest {
                 new Expect("POST", "/api/rps/rotation-analyze", "RPS-501"),
                 new Expect("GET", "/api/sector-rotation", "SECTOR-501"),
                 new Expect("GET", "/api/ext-pages/any/bundle.js", "EXT-PAGE-501"),
-                new Expect("POST", "/api/extension-packages", "EXT-PKG-501"),
-                new Expect("GET", "/api/backtest/lab/report", "LAB-501")}) {
+                new Expect("POST", "/api/extension-packages", "EXT-PKG-501")}) {
             var res = Api.call(port, client, e.method(), e.path(), "{}");
             assertThat(res.get("status").asInt())
                     .as("%s %s 应 400（能力不存在，非资源不存在）", e.method(), e.path())

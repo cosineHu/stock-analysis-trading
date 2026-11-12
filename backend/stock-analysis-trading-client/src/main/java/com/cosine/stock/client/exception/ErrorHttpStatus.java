@@ -83,6 +83,12 @@ public final class ErrorHttpStatus {
         //    （前端 store.ts 靠非 2xx 把确认卡置为 denied，返 200 会让卡片一直挂着）──
         register(AssistantErrors.ACTION_NOT_FOUND, Status.NOT_FOUND);
         register(AssistantErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
+        // ── 策略守护（Guardian，.scratch/guardian/）：run 定位不存在/非当前用户
+        //    → 404（隔离谓词同 MINING-NF 不泄露存在性）；全局单飞 → 409
+        //    （上游 api/guardian.py「已有守护复验任务在运行」同语义）──
+        register(GuardianErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
+        register(GuardianErrors.PROFILE_NOT_FOUND, Status.NOT_FOUND);
+        register(GuardianErrors.ACTIVE_RUN_EXISTS, Status.CONFLICT);
         // ── 任务注册表（TSP task_registry.py 回移）：按 id 定位不存在 → 404
         //    （前端 taskRegistry.ts 对任何失败都 catch 降级，但语义仍应准确）──
         register("TASK-404", Status.NOT_FOUND);

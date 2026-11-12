@@ -1035,7 +1035,25 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 - `GET /api/ext-pages/{id}/bundle.js` → 400（扩展运行时未建）
 - `POST /api/extension-packages` → 400（安装链未建）
 - `POST /api/custom/source-packages/{name}/manage` → **404**（空集按名定位）
-- `GET /api/backtest/lab/report` → 400（Guardian 子系统未排期）
+- `GET /api/backtest/lab/report` → 聚合只读视图 `{generated_at, mining.last_run, guardian{profiles, by_status, alerts, last_run}, slots{active_mined, active_mined_ids, limit, full}, combinations}`（每段数据源独立降级为空统计）
+
+### 2.15 策略守护 Guardian（.scratch/guardian/，2026-11-12 真做）
+
+路由前缀 `/api/backtest/guardian`（api-contract 类型镜像 api.ts:2703-2808）：
+
+- `GET /api/backtest/guardian/overview` → `{items: GuardianProfile[], config, active_run: GuardianRun|null, combinations: GuardianCombinations|null}`（active_run 存在时前端 2s 轮询）
+- `POST /api/backtest/guardian/{strategyId}/adopt` — 体 `{objective}`（白名单 sharpe/annual_return/max_drawdown）→ `{ok, strategy_id, run_id}`；幂等入护 + 入队复验；单飞 409
+- `DELETE /api/backtest/guardian/{strategyId}` → `{ok, strategy_id}`（drop，只删档案）
+- `POST /api/backtest/guardian/{strategyId}/rerun` → `{ok, strategy_id, run_id}`
+- `POST /api/backtest/guardian/run` → `{ok, run_id}`（全部档案复验）
+- `GET /api/backtest/guardian/runs?limit=` → `{items[]}`（limit 1..100）
+- `GET /api/backtest/guardian/runs/{runId}` → run 投影（succeeded 族附 summary）
+- `GET /api/backtest/guardian/runs/{runId}/events` — SSE（Last-Event-ID 续传 + 15s 心跳；queued/running/cancelling/progress/终态）
+- `POST /api/backtest/guardian/combinations/scan` → `{ok, run_id}`（healthy 两两 corr≤0.7 出建议，落 combinations.json；只产建议不自动建组合）
+- `POST /api/backtest/guardian/combinations/create` → 400 COMBO-501（composite 执行语义未建，诚实拒绝）
+- `GET/PATCH /api/backtest/guardian/config` → 5 键 `{guardian_schedule_enabled, guardian_watch_pct, guardian_retire_pct, guardian_k_max, guardian_lab_mined_slot_limit}`；PATCH 局部合并，watch≥retire 联动重置 0.2/0.5
+
+错误码：GUARDIAN-NF 404（run 隔离谓词）、GUARDIAN-PF 404（档案定位）、GUARDIAN-ACTIVE 409（全局单飞）、GUARDIAN-OBJ 400（objective 白名单外）、COMBO-501 400。挖掘发布（`/api/backtest/mining/.../publish`）成功后旁路落 mining_gate 基线 + `lab_mined_slot_limit` 名额门（满则发布 409）。
 
 ---
 

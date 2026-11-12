@@ -139,19 +139,22 @@ public class MiningCandidatePromotionExe {
     private final StrategyRegistry strategies;
     private final MiningSidecarProperties properties;
     private final JdbcTemplate jdbc;
+    private final com.cosine.stock.app.guardian.GuardianMiningGateExe guardianGate;
 
     public MiningCandidatePromotionExe(MiningDataPlane dataPlane,
                                        MiningResultProjector projector,
                                        MiningRunRegistry registry,
                                        StrategyRegistry strategies,
                                        MiningSidecarProperties properties,
-                                       JdbcTemplate jdbc) {
+                                       JdbcTemplate jdbc,
+                                       com.cosine.stock.app.guardian.GuardianMiningGateExe guardianGate) {
         this.dataPlane = dataPlane;
         this.projector = projector;
         this.registry = registry;
         this.strategies = strategies;
         this.properties = properties;
         this.jdbc = jdbc;
+        this.guardianGate = guardianGate;
     }
 
     // ─────────────────────────────────────────────── promote
@@ -224,14 +227,19 @@ public class MiningCandidatePromotionExe {
                                 + MiningRunExe.safe(publishedId));
             }
             verifyPublicationBacklink(loaded.row(), publishedId);
-            return published(publishedId);
+            Map<String, Object> published = published(publishedId);
+            guardianGate.onPublished(loaded.row(), publishedId);   // 幂等：重复发布不覆盖历史
+            return published;
         }
 
+        guardianGate.enforceMinedSlotLimit();   // 票09：名额门（新发布前，409 留待位）
         String publishedId = publishedId(runId, signature);
         verifyPublicationBacklink(loaded.row(), publishedId);
         String source = renderFactorStrategy(loaded, publishedId);
         publishOrVerifySource(publishedId, source);
-        return published(publishedId);
+        Map<String, Object> published = published(publishedId);
+        guardianGate.onPublished(loaded.row(), publishedId);   // 守护旁路：失败只告警
+        return published;
     }
 
     private static Map<String, Object> published(String publishedId) {
