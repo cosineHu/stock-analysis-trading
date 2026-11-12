@@ -9,7 +9,7 @@
 | **LIVE** | 有页面/组件真的调用，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **162** 条：LIVE 150 / DORMANT 12。
+合计 **105** 条：LIVE 96 / DORMANT 9。
 
 **「缺」的判定按 (方法, 路径) 二元组**。同一路径不同方法算不同端点——`GET /api/settings/preferences/{name}` 存在过，不代表 `PUT /api/settings/preferences/quote-interval` 存在；只比路径会把整族写开关判成「已实现」。
 
@@ -19,10 +19,8 @@
 
 | 族 | LIVE | DORMANT | 合计 |
 |---|---|---|---|
-| 设置项写开关 | 41 | 3 | 44 |
 | 扩展数据表（Ext Data） | 16 | 1 | 17 |
 | 模拟盘（Paper Trading） | 15 | 1 | 16 |
-| 设置中心未移植项 | 13 | 0 | 13 |
 | 策略守护（Guardian） | 8 | 1 | 9 |
 | 财报数据面 | 8 | 0 | 8 |
 | 复盘 | 5 | 0 | 5 |
@@ -52,52 +50,6 @@
 | 数据负载 | 0 | 1 | 1 |
 
 ## LIVE（有页面调用，点了就 404）
-
-### 设置项写开关
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `settings/preferences/data-providers` | PUT | custom\source-packages\extension.tsx, pages\Onboarding.tsx, pages\settings\DataSources.tsx |
-| `settings/preferences/data-source-job-timeouts` | PUT | pages\settings\JobTimeoutCard.tsx |
-| `settings/preferences/minute-batch-compress` | PUT | pages\settings\JobTimeoutCard.tsx |
-| `settings/preferences/daily-batch-compress` | PUT | pages\settings\JobTimeoutCard.tsx |
-| `settings/preferences/minute-sync` | PUT | components\data\MinuteSyncConfig.tsx |
-| `settings/preferences/pipeline-pull-types` | PUT | components\data\PipelineScopeConfig.tsx |
-| `settings/preferences/pipeline-regime-enabled` | PUT | components\data\RegimeConfigCard.tsx |
-| `settings/preferences/regime-batch-params` | PUT | components\data\RegimeConfigCard.tsx |
-| `settings/preferences/realtime-quotes` | PUT | lib\useSharedMutations.ts |
-| `settings/preferences/watchlist-groups-in-nav` | PUT | components\WatchlistGroups.tsx |
-| `settings/preferences/quote-interval` | PUT | lib\useSharedMutations.ts, lib\useSharedQueries.ts |
-| `settings/preferences/realtime-monitor` | PUT | custom\monitor\Page.tsx, pages\settings\Monitoring.tsx, pages\settings\System.tsx |
-| `settings/preferences/assistant-auto-approve` | PUT | custom\assistant\ui\AssistantDrawer.tsx |
-| `settings/preferences/assistant-mask` | PUT | custom\assistant\ui\AssistantDrawer.tsx |
-| `settings/preferences/feishu-webhook` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/wecom-webhook` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/custom-webhook` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/email-smtp` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/webhook-test` | POST | pages\settings\Monitoring.tsx |
-| `settings/preferences/wecom-bot` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/wecom-bot-toggle` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/webhook-enabled-default` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/webhook-default-channels` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/pipeline-schedule` | PUT | pages\Data.tsx |
-| `settings/preferences/review-schedule` | PUT | custom\review\Page.tsx |
-| `settings/preferences/review-push` | PUT | custom\review\Page.tsx |
-| `settings/preferences/market-recap-prompt` | PUT | custom\review\Page.tsx |
-| `settings/preferences/depth-polling-interval` | PUT | components\data\DepthConfigCard.tsx |
-| `settings/preferences/limit-ladder-monitor` | PUT | pages\settings\Monitoring.tsx |
-| `settings/preferences/limit-ladder-monitor/run` | POST | components\SealedBadge.tsx, pages\settings\Monitoring.tsx |
-| `settings/preferences/depth-finalize-time` | PUT | components\data\DepthConfigCard.tsx |
-| `settings/preferences/dashboard-layout` | PUT | components\dashboard\useDashboardLayout.ts |
-| `settings/preferences/instruments-schedule` | PUT | pages\Data.tsx |
-| `settings/preferences/enriched-batch-size` | PUT | components\data\EnrichedRebuildPanel.tsx |
-| `settings/preferences/index-daily-batch-size` | PUT | pages\Data.tsx |
-| `settings/preferences/daily-batch-symbols` | PUT | pages\settings\System.tsx |
-| `settings/preferences/minute-batch-symbols` | PUT | pages\settings\System.tsx |
-| `settings/preferences/backtest-worker-rss-limit` | PUT | pages\settings\System.tsx |
-| `settings/preferences/watchlist-columns` | PUT | lib\watchlist-columns.ts |
-| `settings/preferences/screener-result-columns` | PUT | lib\screener-columns.ts |
-| `settings/preferences/mainline-filter` | PUT | pages\Regime.tsx |
 
 ### 扩展数据表（Ext Data）
 
@@ -139,24 +91,6 @@
 | `paper/auto_rules/{}/enabled` | POST | custom\paper\Page.tsx |
 | `paper/auto_rules/{}` | DELETE | custom\paper\Page.tsx |
 | `paper/arena/batch_create` | POST | custom\paper\Page.tsx |
-
-### 设置中心未移植项
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `settings/tickflow-key` | DELETE | pages\Onboarding.tsx, pages\settings\Keys.tsx |
-| `settings/onboarding/complete` | POST | pages\Onboarding.tsx |
-| `settings/ai/sponsor-models` | GET | lib\sponsor-discount.ts |
-| `settings/data-sources` | POST | components\Layout.tsx, pages\Dashboard.tsx, pages\Data.tsx 等 7 处 |
-| `settings/data-sources/{}` | DELETE/GET | components\Layout.tsx, pages\Dashboard.tsx, pages\Data.tsx 等 7 处 |
-| `settings/plugins/{}/install` | DELETE/POST | pages\settings\DataSources.tsx |
-| `settings/plugin-key/{}` | DELETE | pages\settings\DataSources.tsx |
-| `settings/sound-packs` | GET/POST | pages\settings\System.tsx |
-| `settings/sound-packs/{}` | DELETE | pages\settings\System.tsx |
-| `settings/emotion-score/config` | GET/PUT | components\dashboard\EmotionScoreConfigDialog.tsx |
-| `settings/test_endpoint` | POST | components\EndpointTestDialog.tsx |
-| `settings/switch_endpoint` | POST | components\EndpointTestDialog.tsx |
-| `settings/sound-packs/{}/file` | * | lib\notificationSound.ts |
 
 ### 策略守护（Guardian）
 
@@ -354,12 +288,6 @@
 | `financials/analyze` | DELETE/POST | lib\aiReportStore.ts |
 
 ## DORMANT（仅 api.ts 声明）
-
-### 设置项写开关
-
-- `settings/preferences/pipeline-index-symbols` — PUT
-- `settings/preferences/realtime-quote-scope` — PUT
-- `settings/preferences/system-notify` — PUT
 
 ### 策略管理
 

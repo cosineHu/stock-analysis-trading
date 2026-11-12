@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.cosine.stock.client.exception.SettingsPanelErrors;
+import com.alibaba.cola.exception.BizException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -51,6 +52,142 @@ public class SettingsTabsTspController {
     @DeleteMapping("/api/settings/api-tokens/{id}")
     public Map<String, Object> revokeApiToken(@PathVariable String id) {
         throw SettingsPanelErrors.panelNotFound("API Token", id);
+    }
+
+    // ── 设置页其余零散面（2026-11-12 端点复核对齐后补齐，消除 404 噪音）──
+
+    /**
+     * POST /api/settings/onboarding/complete：标记首启向导完成。
+     *
+     * <p>本仓 {@code GET /api/settings} 的 {@code onboarding_completed} 恒 true（单机部署
+     * 无首启向导语义），所以这里如实回 {@code ok=true, onboarding_completed=true}——
+     * 与 GET 口径一致，不是谎报「刚记下了你的选择」。
+     */
+    @PostMapping("/api/settings/onboarding/complete")
+    public Map<String, Object> completeOnboarding() {
+        return Map.of("ok", true, "onboarding_completed", true);
+    }
+
+    /**
+     * DELETE /api/settings/tickflow-key：清除 TickFlow Key。
+     *
+     * <p>POST 保存已如实拒绝（本部署 none 档不消费 TickFlow Key）。删除面对偶处理：
+     * 没有可清的东西，回「已清除」反而是假话——如实拒绝，语义与 POST 一致。
+     */
+    @DeleteMapping("/api/settings/tickflow-key")
+    public Map<String, Object> deleteTickflowKey() {
+        throw new BizException("SETTINGS-TF-001", "本部署为 local/none 档，不消费 TickFlow Key，无可清除");
+    }
+
+    /** GET /api/settings/sound-packs：自定义提示音目录未建 → 诚实空清单。 */
+    @GetMapping("/api/settings/sound-packs")
+    public Map<String, Object> soundPacks() {
+        return Map.of("packs", List.of());
+    }
+
+    /** POST /api/settings/sound-packs：提示音上传/解码链未建 → 如实拒绝。 */
+    @PostMapping("/api/settings/sound-packs")
+    public Map<String, Object> uploadSoundPack() {
+        throw SettingsPanelErrors.panelDisabled("自定义提示音目录本部署未建");
+    }
+
+    /** DELETE /api/settings/sound-packs/{name}：空集定位 → 诚实 404。 */
+    @DeleteMapping("/api/settings/sound-packs/{name}")
+    public Map<String, Object> deleteSoundPack(@PathVariable String name) {
+        throw SettingsPanelErrors.panelNotFound("提示音包", name);
+    }
+
+    /** GET /api/settings/sound-packs/{name}/file：空集定位 → 诚实 404（前端回落内置音）。 */
+    @GetMapping("/api/settings/sound-packs/{name}/file")
+    public byte[] soundPackFile(@PathVariable String name) {
+        throw SettingsPanelErrors.panelNotFound("提示音包", name);
+    }
+
+    /**
+     * GET/PUT /api/settings/emotion-score/config：情绪评分口径。
+     *
+     * <p>本仓无情绪评分子系统（市场温度另有 {@code market_temperature_weights} 面）。
+     * GET 回出厂默认形状（{@code config: null} = 未自定义，前端据此渲染默认表单），
+     * PUT 如实拒绝——存下一个「自定义口径」而没有计算面消费它，等于没说。
+     */
+    @GetMapping("/api/settings/emotion-score/config")
+    public Map<String, Object> emotionScoreConfig() {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("config", null);
+        body.put("default", null);
+        return body;
+    }
+
+    @PutMapping("/api/settings/emotion-score/config")
+    public Map<String, Object> saveEmotionScoreConfig() {
+        throw SettingsPanelErrors.panelDisabled("情绪评分子系统本部署未建（市场温度口径另见 weights 面）");
+    }
+
+    /**
+     * GET /api/settings/ai/sponsor-models：赞助商模型清单。
+     *
+     * <p>本仓无赞助商概念（{@code lib/sponsor-discount.ts} 读它做折扣展示，空数组即
+     * 不展示优惠，前端有 fallback 不会崩）。诚实空清单胜过编造模型名。
+     */
+    @GetMapping("/api/settings/ai/sponsor-models")
+    public Map<String, Object> sponsorModels() {
+        return Map.of("models", List.of(), "items", List.of());
+    }
+
+    /** POST /api/settings/data-sources：自定义数据源写入面未建 → 如实拒绝。 */
+    @PostMapping("/api/settings/data-sources")
+    public Map<String, Object> saveDataSource() {
+        throw SettingsPanelErrors.panelDisabled("自定义数据源写入面本部署未建（数据源由 env 固定）");
+    }
+
+    /** GET /api/settings/data-sources/{name}：自定义源空集定位 → 诚实 404。 */
+    @GetMapping("/api/settings/data-sources/{name}")
+    public Map<String, Object> dataSource(@PathVariable String name) {
+        throw SettingsPanelErrors.panelNotFound("自定义数据源", name);
+    }
+
+    /** DELETE /api/settings/data-sources/{name}：同上。 */
+    @DeleteMapping("/api/settings/data-sources/{name}")
+    public Map<String, Object> deleteDataSource(@PathVariable String name) {
+        throw SettingsPanelErrors.panelNotFound("自定义数据源", name);
+    }
+
+    /** POST/DELETE /api/settings/plugins/{name}/install：插件安装链未建 → 如实拒绝。 */
+    @PostMapping("/api/settings/plugins/{name}/install")
+    public Map<String, Object> installPlugin(@PathVariable String name) {
+        throw SettingsPanelErrors.panelDisabled("数据源插件安装链本部署未建（npm 子进程面）");
+    }
+
+    @DeleteMapping("/api/settings/plugins/{name}/install")
+    public Map<String, Object> uninstallPlugin(@PathVariable String name) {
+        throw SettingsPanelErrors.panelDisabled("数据源插件安装链本部署未建（npm 子进程面）");
+    }
+
+    /** DELETE /api/settings/plugin-key/{plugin}：插件面未建 → 如实拒绝。 */
+    @DeleteMapping("/api/settings/plugin-key/{plugin}")
+    public Map<String, Object> clearPluginKey(@PathVariable String plugin) {
+        throw SettingsPanelErrors.panelDisabled("数据源插件密钥面本部署未建");
+    }
+
+    /**
+     * POST /api/settings/test_endpoint 与 /api/settings/switch_endpoint：
+     * 上游用于切换 TickFlow 服务端点。本部署只接固定 env 端点，切换会真的改全局
+     * 出网地址——不支持，且不可静默接受。
+     *
+     * <p>test_endpoint 可直接测连通性（无状态），但它的入参 URL 与 switch 是同一套
+     * 「可切换端点」语义；只测不切会让用户以为能切。两个都拒绝，指向 AI 探测端点
+     * 作为「只想测连通性」的替代。
+     */
+    @PostMapping("/api/settings/test_endpoint")
+    public Map<String, Object> testEndpoint() {
+        throw new BizException("SETTINGS-EP-001",
+                "本部署数据源端点由 env 固定，不支持切换（要测 AI 连通性请用 /api/settings/ai/test）");
+    }
+
+    @PostMapping("/api/settings/switch_endpoint")
+    public Map<String, Object> switchEndpoint() {
+        throw new BizException("SETTINGS-EP-001",
+                "本部署数据源端点由 env 固定，不支持运行时切换");
     }
 
     // ── definitions 页签：统一定义目录（信号+因子）与逐条冒烟 ──
@@ -162,18 +299,13 @@ public class SettingsTabsTspController {
         throw SettingsPanelErrors.panelNotFound("分析菜单", id);
     }
 
-    /** PUT /api/settings/preferences/nav-order：导航顺序为静态投影，无偏好存储 →
-     *  如实拒绝（SETTINGS-AI-001「不支持界面覆写」同语义，非 404 噪音）。 */
-    @PutMapping("/api/settings/preferences/nav-order")
-    public Map<String, Object> saveNavOrder() {
-        throw SettingsPanelErrors.panelDisabled("本部署导航为固定投影，不支持界面覆写 nav-order");
-    }
-
-    /** PUT /api/settings/preferences/nav-hidden：同上。 */
-    @PutMapping("/api/settings/preferences/nav-hidden")
-    public Map<String, Object> saveNavHidden() {
-        throw SettingsPanelErrors.panelDisabled("本部署导航为固定投影，不支持界面覆写 nav-hidden");
-    }
+    // PUT /api/settings/preferences/nav-order 与 nav-hidden 已改由
+    // SystemTspController#writePreference（{slug} 通配）统一承接。
+    //
+    // 原先这里如实拒绝，理由是「本部署导航为固定投影」——**理由不成立**：
+    // vendor Layout.tsx 的 navItems 就是按 prefs?.nav_order 重排、按 nav_hidden
+    // 隐藏的，值存下来界面真会变。旧实现让「菜单设置」页保存后毫无效果，
+    // 而且给出的原因是错的。现改为一并落库。
 
     // ── pages 页签 · 页面插件（RuntimePagePack 运行时）与 pages-admin ──
 

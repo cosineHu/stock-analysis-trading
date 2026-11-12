@@ -154,10 +154,8 @@ class SettingsTabsParityFlowTest {
                 // definitions：仓位策略保存/校验
                 "POST:/api/backtest/position-policies",
                 "POST:/api/backtest/position-policies/validate",
-                // pages：菜单持久化 + 偏好覆写 + 页面插件运行时 + pages-admin
+                // pages：菜单持久化 + 页面插件运行时 + pages-admin
                 "POST:/api/analysis-menus/menu_1",
-                "PUT:/api/settings/preferences/nav-order",
-                "PUT:/api/settings/preferences/nav-hidden",
                 "POST:/api/ext-pages/upload",
                 "POST:/api/ext-pages/import-source",
                 "POST:/api/ext-pages/import-source/from-project",

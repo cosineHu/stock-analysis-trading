@@ -282,6 +282,65 @@ class ParitySweepFlowTest {
         assertThat(listed).isTrue();
     }
 
+    /**
+     * 偏好写开关（上游 {@code settings.py} 46 个 PUT 的对偶）：<b>能真生效的落库并读回，
+     * 不能生效的拒绝并说明原因</b>。
+     *
+     * <p>这条测试锁两件事：
+     * <ol>
+     *   <li>落库的键写进去后 {@code GET /api/settings/preferences} 能读回来——不叠这一层，
+     *       前端会「保存成功但开关没变」；</li>
+     *   <li>分钟同步那类需要本仓不存在的后端调度才能生效的键，必须 400 + 具体原因，
+     *       <b>不能</b>无声落库（会让用户以为已开启）。</li>
+     * </ol>
+     */
+    @Test
+    void preferenceWritesPersistWhatCanActuallyTakeEffect() throws Exception {
+        // 1) 导航顺序：落库 → GET 读回同样的值
+        var written = Api.call(port, client, "PUT", "/api/settings/preferences/nav-order",
+                "{\"nav_order\":[\"/watchlist\",\"/screener\"]}");
+        assertThat(written.get("status").asInt()).isEqualTo(200);
+        assertThat(written.at("/body/nav_order").toString()).contains("/watchlist");
+        var prefs = Api.call(port, client, "GET", "/api/settings/preferences").get("body");
+        assertThat(prefs.get("nav_order").toString()).as("写入的偏好必须在 GET 里读回")
+                .contains("/screener");
+
+        // 2) 看板布局：对象透传 + null 恢复默认
+        var layout = Api.call(port, client, "PUT", "/api/settings/preferences/dashboard-layout",
+                "{\"layout\":{\"v\":1,\"items\":[]}}");
+        assertThat(layout.at("/body/dashboard_layout/v").asInt()).isEqualTo(1);
+        var reset = Api.call(port, client, "PUT", "/api/settings/preferences/dashboard-layout",
+                "{\"layout\":null}");
+        assertThat(reset.get("body").get("dashboard_layout").isNull()).as("null = 恢复默认布局").isTrue();
+
+        // 3) 列配置：GET 形状 {columns}，未写入时不伪造空数组
+        var cols = Api.call(port, client, "GET", "/api/settings/preferences/watchlist-columns");
+        assertThat(cols.get("status").asInt()).isEqualTo(200);
+        assertThat(cols.get("body").has("columns")).isTrue();
+
+        // 4) 不能生效的键：400 + 原因，且不落库
+        var sync = Api.call(port, client, "PUT", "/api/settings/preferences/minute-sync",
+                "{\"minute_sync_enabled\":true}");
+        assertThat(sync.get("status").asInt()).as("如实拒绝而非 404").isEqualTo(400);
+        assertThat(sync.at("/body/message").asText()).contains("分钟同步");
+        var afterSync = Api.call(port, client, "GET", "/api/settings/preferences").get("body");
+        assertThat(afterSync.get("minute_sync_enabled").asBoolean())
+                .as("拒绝路径绝不能留下半截写入").isFalse();
+
+        // 5) 助手免确认：闸门恒开，落库即假话 → 拒绝
+        assertThat(Api.call(port, client, "PUT",
+                "/api/settings/preferences/assistant-auto-approve", "{\"enabled\":true}")
+                .get("status").asInt()).isEqualTo(400);
+
+        // 6) 手动触发类 POST 也不得裸 404
+        assertThat(Api.call(port, client, "POST",
+                "/api/settings/preferences/limit-ladder-monitor/run").get("status").asInt())
+                .isEqualTo(400);
+        assertThat(Api.call(port, client, "POST",
+                "/api/settings/preferences/webhook-test", "{\"channel\":\"feishu\"}")
+                .get("status").asInt()).isEqualTo(400);
+    }
+
     /** change-password 真实链：错旧密码拒绝、对新密码改密成功。 */
     @Test
     void changePasswordRealFlow() throws Exception {

@@ -33,15 +33,21 @@ public class SystemTspController {
     private final Environment env;
     private final com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes;
     private final com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe;
+    private final com.cosine.stock.app.setting.executor.PreferenceWriteExe preferenceWriteExe;
+    private final com.cosine.stock.app.user.executor.UserContextResolver userContext;
 
     public SystemTspController(RealtimeProperties properties, IntradayQuotePoller poller, Environment env,
                                com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes,
-                               com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe) {
+                               com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe,
+                               com.cosine.stock.app.setting.executor.PreferenceWriteExe preferenceWriteExe,
+                               com.cosine.stock.app.user.executor.UserContextResolver userContext) {
         this.properties = properties;
         this.poller = poller;
         this.env = env;
         this.indexQuotes = indexQuotes;
         this.aiProbeExe = aiProbeExe;
+        this.preferenceWriteExe = preferenceWriteExe;
+        this.userContext = userContext;
     }
 
     /** GET /health（api-contract §2.2）：FastAPI 形状的存活探针。 */
@@ -370,6 +376,12 @@ public class SystemTspController {
                 .getContext().getAuthentication();
         body.put("username", auth == null || !auth.isAuthenticated()
                 || "anonymousUser".equals(auth.getName()) ? null : auth.getName());
+        // 用户已写入的偏好覆盖默认值——不叠这一层，PUT 的改动下次读回就被默认值盖掉，
+        // 开关看起来「保存成功但没生效」。
+        Long userId = userContext.currentUserIdOrNull();
+        if (userId != null) {
+            body.putAll(preferenceWriteExe.stored(userId));
+        }
         return body;
     }
 
@@ -440,6 +452,14 @@ public class SystemTspController {
         monitorExt.put("concept", null);
         monitorExt.put("industry", null);
         body.put("monitor_ext_fields", monitorExt);
+        // 可写偏好的契约缺省值（与 PreferenceWriteExe 落库键一一对应）：
+        // 前端 Preferences 接口把这些标为必填，缺键会让 Settings 页读 undefined。
+        body.put("dashboard_layout", null);
+        body.put("watchlist_columns", null);
+        body.put("screener_result_columns", null);
+        body.put("assistant_mask_enabled", true);
+        body.put("assistant_auto_approve_actions", false);
+        body.put("backtest_worker_rss_limit_gib", 0);
         return body;
     }
 
@@ -450,6 +470,64 @@ public class SystemTspController {
         body.put("interval", properties.getPoll().getIntervalSec());
         body.put("min_interval", 3);
         body.put("max_interval", 60);
+        return body;
+    }
+
+    /**
+     * PUT /api/settings/preferences/{slug}：偏好写开关（上游 `settings.py` 46 个 PUT 的对偶）。
+     *
+     * <p>分两类（详见 {@link PreferenceWriteExe} 类注释）：值由前端读回的键<b>落库</b>
+     * （导航顺序、看板布局、列配置、遮罩等，开关真的生效）；要生效需要本仓不存在的
+     * 后端子系统的键<b>如实拒绝</b>（400 + 具体原因），替代原来的 404 噪音。
+     *
+     * <p>为什么不全部落库：`minute-sync` 落库后用户会看到「已开启」，而分钟同步调度
+     * 根本不存在——那是说了做不到，比 404 更糟。
+     */
+    @org.springframework.web.bind.annotation.PutMapping("/api/settings/preferences/{slug}")
+    public Map<String, Object> writePreference(
+            @org.springframework.web.bind.annotation.PathVariable String slug,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return preferenceWriteExe.write(slug, body);
+    }
+
+    /** POST /api/settings/preferences/limit-ladder-monitor/run：巡检子系统未建 → 如实拒绝。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/preferences/limit-ladder-monitor/run")
+    public Map<String, Object> runLimitLadderMonitor() {
+        throw new BizException("PREF-501", "限价阶梯巡检本部署未建，无法触发");
+    }
+
+    /** POST /api/settings/preferences/webhook-test：通知测试走渠道面，该偏好路径无落点。 */
+    @org.springframework.web.bind.annotation.PostMapping("/api/settings/preferences/webhook-test")
+    public Map<String, Object> testWebhookPreference() {
+        throw new BizException("PREF-501",
+                "通知测试请走 /api/notify/channels/{id}/test（本部署通知走渠道面）");
+    }
+
+    /**
+     * GET /api/settings/preferences/watchlist-columns：自选列配置（未保存 → null，前端用内置列）。
+     *
+     * <p>前端 {@code lib/watchlist-columns.ts} 的加载顺序是「后端 → localStorage → 默认」，
+     * 后端回 null 表示「没自定义」，正好让它回退——不能回空数组（会被当成「用户隐藏了所有列」）。
+     */
+    @GetMapping("/api/settings/preferences/watchlist-columns")
+    public Map<String, Object> watchlistColumns() {
+        return columnPreference("watchlist_columns");
+    }
+
+    /** GET /api/settings/preferences/screener-result-columns：策略结果列配置（同上语义）。 */
+    @GetMapping("/api/settings/preferences/screener-result-columns")
+    public Map<String, Object> screenerResultColumns() {
+        return columnPreference("screener_result_columns");
+    }
+
+    /** 列配置读取：登录用户取自己的；未登录/未保存 → null。 */
+    private Map<String, Object> columnPreference(String configKey) {
+        Long userId = userContext.currentUserIdOrNull();
+        Object columns = userId == null
+                ? null
+                : preferenceWriteExe.read(userId, configKey).orElse(null);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("columns", columns);
         return body;
     }
 
