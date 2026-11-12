@@ -1043,7 +1043,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 
 - `GET /api/backtest/guardian/overview` → `{items: GuardianProfile[], config, active_run: GuardianRun|null, combinations: GuardianCombinations|null}`（active_run 存在时前端 2s 轮询）
 - `POST /api/backtest/guardian/{strategyId}/adopt` — 体 `{objective}`（白名单 sharpe/annual_return/max_drawdown）→ `{ok, strategy_id, run_id}`；幂等入护 + 入队复验；单飞 409
-- `DELETE /api/backtest/guardian/{strategyId}` → `{ok, strategy_id}`（drop，只删档案）
+- `POST /api/backtest/guardian/{strategyId}/drop` → `{ok, strategy_id}`（drop，只删档案；不存在的档案 404 GUARDIAN-PF）
 - `POST /api/backtest/guardian/{strategyId}/rerun` → `{ok, strategy_id, run_id}`
 - `POST /api/backtest/guardian/run` → `{ok, run_id}`（全部档案复验）
 - `GET /api/backtest/guardian/runs?limit=` → `{items[]}`（limit 1..100）

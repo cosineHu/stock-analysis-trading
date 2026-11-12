@@ -17,7 +17,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -142,7 +141,7 @@ public class GuardianTspController {
     }
 
     /** POST /guardian/{strategyId}/drop：放弃守护（只删档案不碰策略源码，:182-191）。 */
-    @DeleteMapping("/guardian/{strategyId}")
+    @PostMapping("/guardian/{strategyId}/drop")
     public Map<String, Object> drop(@PathVariable String strategyId) {
         if (!profiles.drop(strategyId)) {
             throw new BizException(GuardianErrors.PROFILE_NOT_FOUND,

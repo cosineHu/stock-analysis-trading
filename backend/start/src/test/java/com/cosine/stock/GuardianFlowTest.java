@@ -173,8 +173,8 @@ class GuardianFlowTest {
         assertThat(item0.path("status").asText()).isEqualTo("pending");
         assertThat(item0.path("checks_count").asInt()).isEqualTo(1);
         assertThat(item0.path("last_check").path("error").asText()).contains("标定");
-        assertThat(Api.call(port, client, "DELETE",
-                "/api/backtest/guardian/ma_golden_cross").get("status").asInt()).isEqualTo(200);
+        assertThat(Api.call(port, client, "POST",
+                "/api/backtest/guardian/ma_golden_cross/drop").get("status").asInt()).isEqualTo(200);
 
         // skipped 路径：mining_gate 基线（score 在位、data_as_of=最新分区）→
         // 新交易日 0 → skipped（不造数、不触发回测）
@@ -216,10 +216,10 @@ class GuardianFlowTest {
         assertThat(detail.at("/body/request/mode").asText()).isEqualTo("recheck");
 
         // drop → 200；再 drop → 404
-        assertThat(Api.call(port, client, "DELETE",
-                "/api/backtest/guardian/s_skip").get("status").asInt()).isEqualTo(200);
-        assertThat(Api.call(port, client, "DELETE",
-                "/api/backtest/guardian/s_skip").get("status").asInt()).isEqualTo(404);
+        assertThat(Api.call(port, client, "POST",
+                "/api/backtest/guardian/s_skip/drop").get("status").asInt()).isEqualTo(200);
+        assertThat(Api.call(port, client, "POST",
+                "/api/backtest/guardian/s_skip/drop").get("status").asInt()).isEqualTo(404);
     }
 
     @Test
