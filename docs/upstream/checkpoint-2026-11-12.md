@@ -80,3 +80,16 @@ LIVE 48 中的零散 25 条（regime 5、挖掘锁 3、数据完整性 3、RPS 2
 单点 10）逐条「真做 or 如实拒绝」处理，记录见
 `docs/scattered-endpoint-closeout-2026-11-12.md`。模拟盘 15 / 策略守护 8 仍为
 未规划子系统，不在此轮。
+
+## 四、当日二次同步：TSP +2 commits（5efc39565）
+
+§1.3 新增的冲突标记自检首次实战：合流干净（`grep "^<<<<<<< "` 0 命中）。
+VERSION 仍 v0.3.36（两 commit 均不 bump 版本）。
+
+| commit | 内容 | 判定 |
+|---|---|---|
+| `c4f4d5109` | 恢复侧栏底部固定设置入口：`/settings` 从可移动布局中固定（`resolveNavLayout` seen 集含 `/settings`，旧布局里的引用兼容忽略），底部入口恒指向 `/settings` | **零回移**——纯 vendored 前端；上游 backend 校验器未动，本仓 `writeNavLayout` 校验规则无需跟改；存量 nav_layout 里引用 `/settings` 的记录被前端忽略即消解，无数据迁移面 |
+| `144f921b8` | 管道任务列表改读内存摘要快照（`recent_snapshot` 原子发布），常驻侧栏轮询不再与长计算/文件 IO 争同步锁；附带 `_delete_oldest` 覆盖不占名额修正 + 孤儿重扫非 dict 防御 | **零回移**——本仓 `PipelineJobStore` 落 Postgres 行，`GET /jobs` 走索引 SELECT（`recent(limit)`），轮询读与 job 写面无共享锁，上游要修的「文件锁内长计算阻塞轮询」形状在本仓存储基底下不存在；防御位属文件存储特有，N/A |
+
+验证：`check-pull-endpoint-delta.py` 新增 46 缺失 **0**；
+`unported-endpoints-report.py --check` 基线 **24 无新增**；vendored tsc 绿。
