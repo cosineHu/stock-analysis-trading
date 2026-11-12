@@ -1,5 +1,6 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.watchlist.WatchlistEnrichedQryExe;
 import com.cosine.stock.app.watchlist.WatchlistExe;
 import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
@@ -54,13 +55,108 @@ public class WatchlistTspController {
     private final WatchlistExe watchlistExe;
     private final WatchlistQuoteQryExe quoteQryExe;
     private final WatchlistEnrichedQryExe enrichedQryExe;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
 
     public WatchlistTspController(WatchlistExe watchlistExe,
                                   WatchlistQuoteQryExe quoteQryExe,
-                                  WatchlistEnrichedQryExe enrichedQryExe) {
+                                  WatchlistEnrichedQryExe enrichedQryExe,
+                                  com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
         this.watchlistExe = watchlistExe;
         this.quoteQryExe = quoteQryExe;
         this.enrichedQryExe = enrichedQryExe;
+        this.instruments = instruments;
+    }
+
+    // -------------------------------------------- 候选导入（§2.4 [M6+]）
+
+    /**
+     * POST /api/watchlist/import-codes：从粘贴的代码识别候选（**不自动写入自选**）。
+     *
+     * <p>上游语义：解析出候选清单交前端确认，确认后才走 {@code /batch} 写入。
+     * 所以识别不出的代码<b>不报错、只标 {@code matched:false}</b>——报错会让
+     * 「粘贴一段里有一两个错的代码」整个失败。
+     *
+     * <p>匹配口径：6 位数字按 {@code code} 列匹配；带后缀的 {@code 600000.SH} 按
+     * {@code symbol} 精确匹配。都走 instruments 本地目录，不编造名称。
+     */
+    @PostMapping("/import-codes")
+    public Map<String, Object> importCodes(@RequestBody(required = false) Map<String, Object> body) {
+        String text = body == null ? "" : String.valueOf(body.getOrDefault("text", ""));
+        if (text.isBlank()) {
+            throw new BizException("WL-IMPORT-400", "请输入要导入的股票代码");
+        }
+        java.util.LinkedHashSet<String> codes = new java.util.LinkedHashSet<>();
+        for (String raw : text.split("[\\s,，;；、|]+")) {
+            String token = raw.trim();
+            if (!token.isEmpty()) {
+                codes.add(token);
+            }
+        }
+        if (codes.isEmpty()) {
+            throw new BizException("WL-IMPORT-400", "未识别到股票代码");
+        }
+
+        var all = instruments.all();
+        Map<String, com.cosine.stock.infrastructure.storage.market
+                .ParquetInstrumentsRepository.InstrumentRow> byCode = new LinkedHashMap<>();
+        for (var row : all.values()) {
+            if (row.code() != null && !row.code().isBlank()) {
+                byCode.putIfAbsent(row.code(), row);
+            }
+        }
+        java.util.Set<String> existing = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> entry : watchlistExe.listEntries()) {
+            existing.add(String.valueOf(entry.get("symbol")));
+        }
+
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        int matched = 0;
+        for (String code : codes) {
+            var row = code.contains(".") ? all.get(code) : byCode.get(code);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("code", code);
+            item.put("symbol", row == null ? null : row.symbol());
+            item.put("name", row == null ? null : row.name());
+            item.put("matched", row != null);
+            item.put("already_in_watchlist", row != null && existing.contains(row.symbol()));
+            if (row != null) {
+                matched++;
+            }
+            candidates.add(item);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "local_instruments");
+        out.put("codes", new ArrayList<>(codes));
+        out.put("candidates", candidates);
+        out.put("matched_count", matched);
+        out.put("unmatched_count", candidates.size() - matched);
+        return out;
+    }
+
+    /**
+     * GET /api/watchlist/ocr-status：截图识别能力探测 → 恒不可用。
+     *
+     * <p>前端据此隐藏「从截图导入」入口。谎报可用再让上传失败更糟。
+     */
+    @GetMapping("/ocr-status")
+    public Map<String, Object> ocrStatus() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("provider", "none");
+        body.put("available", false);
+        return body;
+    }
+
+    /** POST /import-csv 与 /import-image：需 multipart 解析与 OCR provider，本部署未建。 */
+    @PostMapping("/import-csv")
+    public Map<String, Object> importCsv() {
+        throw new BizException("WL-IMPORT-501",
+                "CSV/TXT 上传解析依赖本部署未引入；请用文本代码导入（POST /api/watchlist/import-codes）");
+    }
+
+    @PostMapping("/import-image")
+    public Map<String, Object> importImage() {
+        throw new BizException("WL-IMPORT-501",
+                "截图识别需要 OCR provider，本部署未接入（见 /api/watchlist/ocr-status）");
     }
 
     // ------------------------------------------------------------ 自选 CRUD

@@ -35,15 +35,50 @@ public class IntradayTspController {
     private final SnapshotCache cache;
     private final RealtimeProperties properties;
     private final IndexQuoteQryExe indexQuotes;
+    private final com.cosine.stock.infrastructure.config.DataProperties dataProperties;
 
     public IntradayTspController(SseEmitterRegistry emitters, IntradayQuotePoller poller,
                                  SnapshotCache cache, RealtimeProperties properties,
-                                 IndexQuoteQryExe indexQuotes) {
+                                 IndexQuoteQryExe indexQuotes,
+                                 com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
         this.emitters = emitters;
         this.poller = poller;
         this.cache = cache;
         this.properties = properties;
         this.indexQuotes = indexQuotes;
+        this.dataProperties = dataProperties;
+    }
+
+    /**
+     * GET /api/intraday/data-versions：日线/分钟数据版本标识（前端据此失效缓存）。
+     *
+     * <p>前端 `useDataVersions` 只在**版本变了**时 invalidate 对应查询前缀，所以这里
+     * 必须是真会变的量——取对应 parquet 目录的 mtime（秒级），数据一落盘版本就变。
+     *
+     * <p>目录不存在 → 省略该键而非编造版本号：`versions[kind]` 为 undefined 时
+     * 前端不触发失效，正是「没有数据就没有新版本」的正确语义。
+     */
+    @GetMapping("/data-versions")
+    public Map<String, Object> dataVersions() {
+        Map<String, Object> versions = new LinkedHashMap<>();
+        putVersionIfPresent(versions, "daily", "kline_daily");
+        putVersionIfPresent(versions, "minute", "kline_minute");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("versions", versions);
+        return body;
+    }
+
+    private void putVersionIfPresent(Map<String, Object> out, String kind, String subdirectory) {
+        java.nio.file.Path dir = java.nio.file.Paths.get(dataProperties.getDir(), subdirectory);
+        if (!java.nio.file.Files.isDirectory(dir)) {
+            return;
+        }
+        try {
+            long mtime = java.nio.file.Files.getLastModifiedTime(dir).toInstant().getEpochSecond();
+            out.put(kind, String.valueOf(mtime));
+        } catch (java.io.IOException ignored) {
+            // 读不到 mtime 就不给该键（同上：不编造）
+        }
     }
 
     /** SSE 握手：未登录在安全过滤链即被 401 拒绝；单用户超并发上限 → 429。 */

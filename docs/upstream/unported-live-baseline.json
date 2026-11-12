@@ -28,7 +28,6 @@
   "financials/reports/{}",
   "financials/shares",
   "financials/sync/{}",
-  "intraday/data-versions",
   "intraday/subscriptions/{}",
   "kline/minute-gaps",
   "kline/repair_minute_gaps",
@@ -69,14 +68,5 @@
   "strategies/build",
   "strategies/build/stream",
   "strategies/{}/publish",
-  "task-registry",
-  "task-registry/{}",
-  "upgrade-guard/dismiss-report",
-  "upgrade-guard/restore",
-  "upgrade-guard/scan",
-  "upgrade-guard/status",
-  "watchlist/import-codes",
-  "watchlist/import-csv",
-  "watchlist/import-image",
   "watchlist/prepare"
 ]

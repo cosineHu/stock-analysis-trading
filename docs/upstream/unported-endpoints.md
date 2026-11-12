@@ -9,7 +9,7 @@
 | **LIVE** | 有页面/组件真的调用，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **88** 条：LIVE 80 / DORMANT 8。
+合计 **77** 条：LIVE 70 / DORMANT 7。
 
 **「缺」的判定按 (方法, 路径) 二元组**。同一路径不同方法算不同端点——`GET /api/settings/preferences/{name}` 存在过，不代表 `PUT /api/settings/preferences/quote-interval` 存在；只比路径会把整族写开关判成「已实现」。
 
@@ -24,15 +24,11 @@
 | 财报数据面 | 8 | 0 | 8 |
 | 复盘 | 5 | 0 | 5 |
 | 市场环境（Regime） | 5 | 0 | 5 |
-| 自选导入 | 4 | 1 | 5 |
-| 升级守卫（Upgrade Guard） | 4 | 0 | 4 |
 | 个股分析 | 3 | 0 | 3 |
 | 挖掘锁（Mining Lock） | 3 | 0 | 3 |
 | 数据完整性巡检 | 3 | 0 | 3 |
 | K 线 | 2 | 1 | 3 |
 | RPS 轮动 | 2 | 0 | 2 |
-| 任务注册表 | 2 | 0 | 2 |
-| 盘中流 | 2 | 0 | 2 |
 | 策略构建流 | 2 | 0 | 2 |
 | 策略管理 | 1 | 2 | 3 |
 | 策略 AI 迭代 | 1 | 1 | 2 |
@@ -45,6 +41,8 @@
 | 数据源插件包 | 1 | 0 | 1 |
 | 板块轮动 | 1 | 0 | 1 |
 | 模拟盘执行通道 | 1 | 0 | 1 |
+| 盘中流 | 1 | 0 | 1 |
+| 自选导入 | 1 | 0 | 1 |
 | 财报 AI 分析 | 1 | 0 | 1 |
 | 数据负载 | 0 | 1 | 1 |
 
@@ -116,24 +114,6 @@
 | `regime/phases` | GET | pages\Regime.tsx |
 | `regime/mainline` | GET | pages\Regime.tsx |
 
-### 升级守卫（Upgrade Guard）
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `upgrade-guard/status` | GET | pages\settings\System.tsx |
-| `upgrade-guard/scan` | POST | pages\settings\System.tsx |
-| `upgrade-guard/restore` | POST | pages\settings\System.tsx |
-| `upgrade-guard/dismiss-report` | POST | pages\settings\System.tsx |
-
-### 自选导入
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `watchlist/import-image` | POST | components\WatchlistImportDialog.tsx |
-| `watchlist/import-csv` | POST | components\WatchlistImportDialog.tsx |
-| `watchlist/import-codes` | POST | components\WatchlistImportDialog.tsx |
-| `watchlist/prepare` | POST | lib\useWatchlistPrepare.ts |
-
 ### 个股分析
 
 | 端点 | 方法 | 调用方 |
@@ -171,20 +151,6 @@
 |---|---|---|
 | `rps/rotation` | GET | components\RpsRotationDialog.tsx |
 | `rps/rotation-analyze` | DELETE/POST | custom\review\Page.tsx |
-
-### 任务注册表
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `task-registry/{}` | * | lib\taskRegistry.ts |
-| `task-registry` | * | lib\taskRegistry.ts |
-
-### 盘中流
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `intraday/subscriptions/{}` | DELETE/PUT | lib\useQuoteSubscription.ts |
-| `intraday/data-versions` | GET | lib\useDataVersions.ts |
 
 ### 策略构建流
 
@@ -247,6 +213,12 @@
 |---|---|---|
 | `custom/paper-execution/{}` | * | custom\paper\executionClient.ts |
 
+### 盘中流
+
+| 端点 | 方法 | 调用方 |
+|---|---|---|
+| `intraday/subscriptions/{}` | DELETE/PUT | lib\useQuoteSubscription.ts |
+
 ### 策略 AI 迭代
 
 | 端点 | 方法 | 调用方 |
@@ -258,6 +230,12 @@
 | 端点 | 方法 | 调用方 |
 |---|---|---|
 | `strategies/{}/publish` | POST | components\screener\StrategyPoolDialog.tsx |
+
+### 自选导入
+
+| 端点 | 方法 | 调用方 |
+|---|---|---|
+| `watchlist/prepare` | POST | lib\useWatchlistPrepare.ts |
 
 ### 财报 AI 分析
 
@@ -291,10 +269,6 @@
 ### 策略守护（Guardian）
 
 - `backtest/guardian/runs` — GET
-
-### 自选导入
-
-- `watchlist/ocr-status` — GET
 
 ## 复核命令
 

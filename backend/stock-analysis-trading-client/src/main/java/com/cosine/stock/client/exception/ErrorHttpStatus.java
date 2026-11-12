@@ -83,6 +83,9 @@ public final class ErrorHttpStatus {
         //    （前端 store.ts 靠非 2xx 把确认卡置为 denied，返 200 会让卡片一直挂着）──
         register(AssistantErrors.ACTION_NOT_FOUND, Status.NOT_FOUND);
         register(AssistantErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
+        // ── 任务注册表（TSP task_registry.py 回移）：按 id 定位不存在 → 404
+        //    （前端 taskRegistry.ts 对任何失败都 catch 降级，但语义仍应准确）──
+        register("TASK-404", Status.NOT_FOUND);
         // ── 冲突 → 409（票 M3-08 批次托管规则改删——TSP monitor_rules.py 409 同语义；
         //    票 M4.5-05 挖掘候选发布达标门不过 409）──
         register(MonitorErrors.LOT_CUSTODY, Status.CONFLICT);

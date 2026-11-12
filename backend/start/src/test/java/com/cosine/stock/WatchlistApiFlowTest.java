@@ -709,4 +709,42 @@ class WatchlistApiFlowTest {
                 "{\"target_group_id\":\"" + emoId + "\",\"symbols\":[],\"action\":\"move\"}")
                 .get("status").asInt()).isEqualTo(400);
     }
+
+    /**
+     * 候选导入（上游 {@code /import-codes}）：**识别不出不报错、只标 matched:false**。
+     *
+     * <p>候选清单的语义是「用户粘贴一段代码，个别错的留在清单里让用户看见」，
+     * 整批 400 会让人没法用。真写入要等用户确认后走 {@code /batch}。
+     *
+     * <p>另锁 ocr-status 恒不可用（前端据此隐藏截图入口）与 csv/image 的如实拒绝。
+     */
+    @Test
+    @Order(15)
+    void importCodesReturnsCandidatesNotWrites() throws Exception {
+        Api.call(port, alice, "DELETE", "/api/watchlist", null);
+
+        JsonNode result = Api.call(port, alice, "POST", "/api/watchlist/import-codes",
+                "{\"text\":\"" + PLAIN_A + " 600000.SH NOT_A_CODE\"}");
+        assertThat(result.get("status").asInt()).isEqualTo(200);
+        assertThat(result.at("/body/candidates").size()).isEqualTo(3);
+        assertThat(result.at("/body/unmatched_count").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(result.at("/body/provider").asText()).isNotBlank();
+
+        // 关键：导入**不自动写自选**
+        assertThat(Api.call(port, alice, "GET", "/api/watchlist", null)
+                .at("/body/symbols").size()).as("候选导入不得直接写入自选").isEqualTo(0);
+
+        // 空文本 → 400
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/import-codes", "{\"text\":\"  \"}")
+                .get("status").asInt()).isEqualTo(400);
+
+        // OCR 未接入：如实报不可用（前端隐藏入口），上传面同样语义拒绝
+        var ocr = Api.call(port, alice, "GET", "/api/watchlist/ocr-status").get("body");
+        assertThat(ocr.get("available").asBoolean()).isFalse();
+        assertThat(ocr.get("provider").asText()).isEqualTo("none");
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/import-image", null)
+                .get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, alice, "POST", "/api/watchlist/import-csv", null)
+                .get("status").asInt()).isEqualTo(400);
+    }
 }
