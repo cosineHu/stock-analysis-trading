@@ -827,7 +827,29 @@ interface MiningRequestV1 {
 - `GET /api/settings/capability-matrix` → `CapabilityMatrix`（见源 L1656-1659）[M6+]
 
 #### 偏好子端点（全部 PUT，除注明外）
-- `/api/settings/preferences/data-providers` — 体 `Partial<Pick<Preferences, 'daily_data_provider'|'adj_factor_provider'|'minute_data_provider'|'full_minute_data_provider'|'depth5_data_provider'|'realtime_data_provider'|'financial_data_provider'>>` → 同形状 Pick [M1]
+
+> **本仓实现分两类**（2026-11-12 核对后补齐，此前 44 条全是 404/405）：
+>
+> | 类 | 含义 | 本仓行为 |
+> |---|---|---|
+> | **落库** | 值由前端读回、据此改变界面行为 | 存 `user_config_values`（键前缀 `pref.`），`GET /preferences` 叠加在默认值之上读回 |
+> | **如实拒绝** | 要生效需本仓不存在的后端子系统 | 400 + 具体原因（`PREF-501`），**不静默落库** |
+>
+> 落库的：`nav-order` / `nav-hidden` / `dashboard-layout` / `watchlist-columns` /
+> `screener-result-columns` / `assistant-mask` / `watchlist-groups-in-nav` /
+> `realtime-quotes`，以及 `realtime-monitor` 的 7 个子键。其余 33 条拒绝——落库会让
+> 用户看到「已开启」而实际什么都不发生。
+>
+> 两条容易误判的：
+> - `assistant-auto-approve` 归**拒绝**：前端把它渲染成「已开启: 助手会不经确认直接
+>   写入」，而真正的免确认分支在服务端确认闸门里；本仓闸门恒开，落库会让那句文案变假话。
+> - `nav-order`/`nav-hidden` 原实现拒绝，理由是「本部署导航为固定投影」——**理由不成立**
+>   （`Layout.tsx` 的 navItems 就是按这两个键渲染的）。现改为落库。
+>
+> **统一入口**：`PUT /api/settings/preferences/{slug}`；不认识的 slug → 400
+> `PREF-501` 未知偏好项（不是 404）。
+
+- `/api/settings/preferences/data-providers` — 体 `Partial<Pick<Preferences, 'daily_data_provider'|'adj_factor_provider'|'minute_data_provider'|'full_minute_data_provider'|'depth5_data_provider'|'realtime_data_provider'|'financial_data_provider'>>` → 同形状 Pick [M1]｜**本仓拒绝**：数据源路由在 `/api/routing`
 - `/api/settings/preferences/data-source-job-timeouts` — 体 `{ data_source_job_timeout_s: number; data_source_long_job_timeout_s: number }` → 同形状 [M6+]
 - `/api/settings/preferences/minute-batch-compress` — 体 `{ minute_batch_compress: boolean }` → 同形状 [M1]
 - `/api/settings/preferences/daily-batch-compress` — 体 `{ daily_batch_compress: boolean }` → 同形状 [M1]
@@ -886,6 +908,41 @@ interface MiningRequestV1 {
 ---
 
 ### 2.12 扩展数据 ext-data / 分析菜单 [M6+]
+
+#### 扩展数据：本仓实现状态（2026-11-12）
+
+**已实现（真数据面）**：`GET /api/ext-data`、`POST`（新建）、`PUT /{id}`（编辑）、
+`DELETE /{id}`、`GET /{id}/rows`、`GET /{id}/dimension-members`、`GET /schema-all`、
+`GET /{id}/values`、`POST /{id}/ingest`、`GET /{id}/config/export`、
+`POST /config/inspect`、`POST /config/import`、`POST /detect-url`、
+`POST /presets/{id}/fetch`。
+
+**如实拒绝（400 `EXTDATA-501` + 具体原因，不是 404）**：
+
+| 端点 | 缺什么 |
+|---|---|
+| `PUT /{id}/pull`、`POST /{id}/pull/test`、`POST /{id}/pull/run`、`POST /{id}/backfill` | PullScheduler（间隔/日历/交易日窗口/分页扇出）+ 密钥库 |
+| `GET/PUT /{id}/api-key` | 扩展表拉取密钥库（配置中心 `user_secrets` 是 LLM/数据源口径） |
+| `POST /{id}/upload`、`POST /detect-fields` | CSV/Excel 解析依赖（polars 未引入） |
+| `GET /{id}/series`、`GET /{id}/dimension-intraday` | `timeseries/date=xxx/part.parquet` 分区布局 |
+| `POST /{id}/fix-symbol` | 全市场代码映射表 |
+
+**关键纪律**：定时拉取配置与 api-key **不静默接收**。上游 `configure_pull` 存下配置后
+`pull_scheduler.refresh()` 才会真的开始拉；本仓没有调度器，静默存下会让用户以为
+已经开了定时拉取，而数据永远不更新。
+
+新增两个写端点（前端对话框一直调用、原先无后端）：
+
+- `GET /api/ext-data/{id}/values` — Query: `field: string; limit?: number`(默认200, ≤1000)
+  → `{ id; field; date; total; distinct; values: [{ value; count }] }`；未知字段 → 400
+- `GET /api/ext-data/{id}/config/export` → ZIP（`manifest.json` + `ext_data/{id}/config.json`），
+  **剥掉 URL 上的凭据 query 参数与运行时状态字段**（`last_run`/`last_status`/`next_run` 等）
+- `POST /api/ext-data/config/inspect` — multipart `file` → `{ id; label; mode; fields;
+  field_count; conflict; requires_key; has_pull; pull_url; pull_method; warnings }`，**不落盘**
+- `POST /api/ext-data/config/import` — multipart `file` + `config_id?` → `ExtDataConfig`；
+  重名 → **409**（现有配置/数据/Key 均保留）；导入表的 `pull.enabled` 恒置 false
+
+#### 上游契约（形状参考）
 
 ```ts
 interface ExtDataField { name: string; dtype: string; label: string }

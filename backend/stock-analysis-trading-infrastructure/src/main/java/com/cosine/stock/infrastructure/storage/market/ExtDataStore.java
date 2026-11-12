@@ -191,4 +191,62 @@ public class ExtDataStore {
             return Optional.empty();
         }
     }
+
+    /**
+     * 写配置（整份覆盖）。调用方负责先校验 id 合法性与字段形状。
+     *
+     * <p>上游 {@code ExtConfigStore.upsert/create} 的对偶。原实现只有读路径，
+     * 导致前端「新建扩展表」「编辑表定义」两个对话框点了没反应。
+     * 原子写（temp + move），避免半截 config.json 让整张表消失。
+     */
+    public void writeConfig(String configId, Map<String, Object> config) {
+        if (configId == null || !VALID_ID.matcher(configId).matches()) {
+            throw new IllegalArgumentException("非法 config_id: " + configId);
+        }
+        Path dir = baseDir.resolve(configId);
+        Path target = dir.resolve("config.json");
+        try {
+            Files.createDirectories(dir);
+            Path tmp = dir.resolve("config.json." + System.nanoTime() + ".tmp");
+            Files.writeString(tmp, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(config));
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            throw new UncheckedIOException("ext config write failed: " + configId, e);
+        }
+    }
+
+    /** 删除配置目录（含数据）。返回是否真的删了（不存在 = false，调用方转 404）。 */
+    public boolean deleteConfig(String configId) {
+        if (configId == null || !VALID_ID.matcher(configId).matches()) {
+            return false;
+        }
+        Path dir = baseDir.resolve(configId);
+        if (!Files.isDirectory(dir)) {
+            return false;
+        }
+        try (var walk = Files.walk(dir)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(p);
+            }
+            return true;
+        } catch (IOException e) {
+            throw new UncheckedIOException("ext config delete failed: " + configId, e);
+        }
+    }
+
+    /** 原始配置文档（编辑对话框需完整回读，含 pull/created_at 等未类型化字段）。 */
+    public Optional<JsonNode> rawConfig(String configId) {
+        if (configId == null || !VALID_ID.matcher(configId).matches()) {
+            return Optional.empty();
+        }
+        Path file = baseDir.resolve(configId).resolve("config.json");
+        if (!Files.isRegularFile(file)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(JSON.readTree(Files.readString(file)));
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+    }
 }

@@ -156,4 +156,111 @@ class ExtDataFlowTest {
                 .get("status").asInt();
         assertThat(badId).isEqualTo(404);
     }
+
+    /**
+     * 配置 CRUD（上游 {@code create_config}/{@code update_config}/{@code delete_config}）：
+     * 前端「新建扩展表」「编辑表定义」两个对话框此前点了没反应（后端只有读路径）。
+     *
+     * <p>锁三件事：新建后能读到、编辑只覆盖提交字段（created_at 不漂移）、
+     * 删除后转 404，以及重名/非法 id 的 fail-closed。
+     */
+    @Test
+    void configCrudRoundTrip() throws Exception {
+        var created = Api.call(port, client, "POST", "/api/ext-data", """
+                {"id":"ext_probe","label":"探针表","mode":"snapshot",
+                 "fields":[{"name":"symbol","dtype":"string","label":"代码"},
+                           {"name":"score","dtype":"float","label":"得分"}]}
+                """);
+        assertThat(created.get("status").asInt()).isEqualTo(200);
+        assertThat(created.at("/body/id").asText()).isEqualTo("ext_probe");
+        assertThat(created.at("/body/created_at").asText()).isNotBlank();
+
+        // 重名 → 400（上游同语义，不静默覆盖用户数据）
+        assertThat(Api.call(port, client, "POST", "/api/ext-data",
+                "{\"id\":\"ext_probe\",\"label\":\"重名\",\"fields\":[{\"name\":\"symbol\"}]}")
+                .get("status").asInt()).isEqualTo(400);
+        // 非法 id → 400（防 ../ 穿越）
+        assertThat(Api.call(port, client, "POST", "/api/ext-data",
+                "{\"id\":\"../evil\",\"label\":\"x\",\"fields\":[{\"name\":\"symbol\"}]}")
+                .get("status").asInt()).isEqualTo(400);
+        // 重复字段名 → 400
+        assertThat(Api.call(port, client, "POST", "/api/ext-data", """
+                {"id":"ext_dup","label":"x","fields":[{"name":"a"},{"name":"a"}]}
+                """).get("status").asInt()).isEqualTo(400);
+
+        // 编辑：只改 label，created_at 不漂移、字段保留
+        var updated = Api.call(port, client, "PUT", "/api/ext-data/ext_probe",
+                "{\"label\":\"探针表改名\"}");
+        assertThat(updated.at("/body/label").asText()).isEqualTo("探针表改名");
+        assertThat(updated.at("/body/created_at").asText())
+                .as("编辑不得刷新创建时间").isEqualTo(created.at("/body/created_at").asText());
+        assertThat(updated.at("/body/fields").size()).as("未提交的字段不得被清空").isEqualTo(2);
+
+        // 删除 → 再取 404
+        assertThat(Api.call(port, client, "DELETE", "/api/ext-data/ext_probe")
+                .at("/body/status").asText()).isEqualTo("deleted");
+        assertThat(Api.call(port, client, "GET", "/api/ext-data/ext_probe/rows")
+                .get("status").asInt()).isEqualTo(404);
+    }
+
+    /**
+     * JSON 批量写入与字段取值枚举（上游 {@code ingest_data} / {@code field_values}）：
+     * 写入新行后按字段枚举去重计数。
+     */
+    @Test
+    void ingestAndEnumerateValues() throws Exception {
+        var written = Api.call(port, client, "POST", "/api/ext-data/ext_gn_ths/ingest", """
+                {"rows":[
+                  {"symbol":"600001.SH","code":"600001","股票代码":"600001.SH",
+                   "股票简称":"演示股份","所属概念":"人工智能;机器人"},
+                  {"symbol":"300001.SZ","code":"300001","股票代码":"300001.SZ",
+                   "股票简称":"演示创科","所属概念":"人工智能"}]}
+                """);
+        assertThat(written.get("status").asInt()).isEqualTo(200);
+        assertThat(written.at("/body/rows").asInt()).isEqualTo(2);
+
+        var values = Api.call(port, client, "GET",
+                "/api/ext-data/ext_gn_ths/values?field=所属概念").get("body");
+        assertThat(values.get("total").asInt()).isEqualTo(2);
+        assertThat(values.get("distinct").asInt()).isEqualTo(2);
+
+        // 缺字段 → 400 且说明第几行
+        var missing = Api.call(port, client, "POST", "/api/ext-data/ext_gn_ths/ingest",
+                "{\"rows\":[{\"symbol\":\"600002.SH\"}]}");
+        assertThat(missing.get("status").asInt()).isEqualTo(400);
+        assertThat(missing.at("/body/message").asText()).contains("第 1 行");
+
+        // 未知字段枚举 → 400（不静默回空数组）
+        assertThat(Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/values?field=nope")
+                .get("status").asInt()).isEqualTo(400);
+    }
+
+    /**
+     * 需要本仓不存在的子系统的面：**400 + 具体原因**，不是 404，也不是静默成功。
+     *
+     * <p>最关键的是定时拉取：静默接收配置会让用户以为定时拉取已开。
+     */
+    @Test
+    void unimplementedSurfacesAreHonestRejections() throws Exception {
+        String[][] cases = {
+                {"PUT", "/api/ext-data/ext_gn_ths/pull"},
+                {"POST", "/api/ext-data/ext_gn_ths/pull/test"},
+                {"POST", "/api/ext-data/ext_gn_ths/pull/run"},
+                {"POST", "/api/ext-data/ext_gn_ths/backfill"},
+                {"PUT", "/api/ext-data/ext_gn_ths/api-key"},
+                {"POST", "/api/ext-data/detect-fields"},
+                {"GET", "/api/ext-data/ext_gn_ths/series?field=所属概念"},
+                {"POST", "/api/ext-data/ext_gn_ths/fix-symbol"},
+        };
+        for (String[] c : cases) {
+            var resp = Api.call(port, client, c[0], c[1], "{}");
+            assertThat(resp.get("status").asInt())
+                    .as("%s %s 应语义 400（非 404）", c[0], c[1]).isEqualTo(400);
+            assertThat(resp.at("/body/message").asText())
+                    .as("%s %s 必须说明缺什么", c[0], c[1]).isNotBlank();
+        }
+        // api-key GET 本仓无密钥库 → 同样拒绝，不回「未设置」（那会让用户以为可以填）
+        assertThat(Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/api-key")
+                .get("status").asInt()).isEqualTo(400);
+    }
 }

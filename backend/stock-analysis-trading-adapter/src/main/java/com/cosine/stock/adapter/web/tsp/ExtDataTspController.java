@@ -19,12 +19,20 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 扩展数据端点（概念/行业分析页数据面，dashboard-settings 后续——对照上游
- * app/api/ext_data.py 移植）：GET /api/ext-data（配置列表+同步日期）、
- * POST /api/ext-data/presets/{id}/fetch（手动拉取，「获取数据」按钮）、
- * GET /api/ext-data/{id}/rows（明细+instruments 真名 enrich）、
- * GET /api/ext-data/{id}/dimension-members（维度成员成分股）。
- * timeseries 模式表暂无本地消费（两预设均 snapshot），rows 按快照读。
+ * 扩展数据端点（概念/行业分析页数据面，对照上游 {@code app/api/ext_data.py} 移植）。
+ *
+ * <p><b>已实现（真数据面）</b>：配置列表/新建/编辑/删除、行明细（instruments 真名
+ * enrich）、维度成员、字段 schema、JSON 批量写入（ingest）、字段取值枚举、URL 探测、
+ * 内置预设手动拉取。
+ *
+ * <p><b>如实拒绝（需要本仓不存在的子系统）</b>：定时拉取全套（{@code pull} 配置 /
+ * api-key / test / run / backfill）——上游是「PullScheduler + secrets.json + 分页
+ * 扇出 + 交易日逐日回补」的可调度子系统，本仓没有调度器也没有密钥库；静默接收配置
+ * 会让用户以为定时拉取已开。上传 CSV/Excel 需 multipart 解析依赖，同批复核未纳入。
+ *
+ * <p><b>timeseries 模式</b>：本仓 storage 只读写 {@code part.parquet}（snapshot 布局），
+ * 上游的 {@code timeseries/date=xxx/part.parquet} 分区尚未移植；这些端点在 timeseries
+ * 表上如实报错而不是回空集。
  */
 @RestController
 @RequestMapping("/api/ext-data")
@@ -32,6 +40,15 @@ public class ExtDataTspController {
 
     /** 成员匹配分隔类（上游 _DIMENSION_SEPARATOR_CLASS，含 "-" 行业层级）。 */
     private static final Pattern SEP_BOUNDARY = Pattern.compile("(^|[、,，;；|/\\s-])%s($|[、,，;；|/\\s-])");
+
+    /**
+     * 拒绝类错误码：需要本仓不存在的子系统。走 {@code BizException} 而非
+     * {@code ResponseStatusException}——后者被 Spring 默认处理器接管、**不返回 message**，
+     * 前端只剩「400 Bad Request」，用户不知道缺的是什么。
+     */
+    private static final String UNSUPPORTED = "EXTDATA-501";
+    /** 形状/参数不合法（fail-closed，不做静默修正）。 */
+    private static final String BAD_SHAPE = "EXTDATA-002";
 
     private final ExtDataStore store;
     private final ExtPresetFetchExe presetFetch;
@@ -88,7 +105,7 @@ public class ExtDataTspController {
             int n = presetFetch.fetch(configId);
             return Map.of("status", "ok", "rows", n);
         } catch (IllegalStateException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "拉取失败: " + e.getMessage());
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "拉取失败: " + e.getMessage());
         }
     }
 
@@ -153,10 +170,10 @@ public class ExtDataTspController {
         require(configId);
         String normalized = value == null ? "" : value.trim();
         if (field == null || field.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "字段不能为空");
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段不能为空");
         }
         if (normalized.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "标签值不能为空");
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "标签值不能为空");
         }
         Pattern pattern = Pattern.compile(
                 "(^|[、,，;；|/\\s-])" + Pattern.quote(normalized) + "($|[、,，;；|/\\s-])");
@@ -206,7 +223,7 @@ public class ExtDataTspController {
                                                  Map<String, Object> body) {
         String url = body == null ? "" : String.valueOf(body.getOrDefault("url", ""));
         if (url.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "url is required");
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "url is required");
         }
         try {
             var resp = java.net.http.HttpClient.newHttpClient().send(
@@ -234,6 +251,532 @@ public class ExtDataTspController {
         return store.get(configId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "配置 '" + configId + "' 不存在"));
+    }
+
+    // ── 配置 CRUD（上游 create_config / update_config / delete_config / 单表导出）──
+
+    /**
+     * POST /api/ext-data：新建扩展表（上游 {@code create_config}）。
+     *
+     * <p>前端「新建扩展表」对话框的提交口。id 已存在 → 400（上游同语义，
+     * 不静默覆盖用户既有数据）。
+     */
+    @PostMapping
+    public Map<String, Object> create(@org.springframework.web.bind.annotation.RequestBody
+                                              Map<String, Object> body) {
+        String id = str(body, "id");
+        if (!ExtDataStore.VALID_ID.matcher(id).matches()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展标识只允许英文字母、数字和下划线");
+        }
+        if (store.get(id).isPresent()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "配置 '" + id + "' 已存在");
+        }
+        Map<String, Object> config = normalizeConfig(id, body, null);
+        store.writeConfig(id, config);
+        return config;
+    }
+
+    /** PUT /api/ext-data/{id}：编辑表定义（上游 {@code update_config}，只覆盖提交的字段）。 */
+    @org.springframework.web.bind.annotation.PutMapping("/{configId}")
+    public Map<String, Object> update(@PathVariable String configId,
+                                      @org.springframework.web.bind.annotation.RequestBody
+                                              Map<String, Object> body) {
+        require(configId);
+        Map<String, Object> merged = asMap(plain(store.rawConfig(configId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "配置 '" + configId + "' 不存在"))));
+        Map<String, Object> config = normalizeConfig(configId, body, merged);
+        store.writeConfig(configId, config);
+        return config;
+    }
+
+    /** DELETE /api/ext-data/{id}：删除配置（含数据目录）。 */
+    @org.springframework.web.bind.annotation.DeleteMapping("/{configId}")
+    public Map<String, Object> delete(@PathVariable String configId) {
+        require(configId);
+        if (!store.deleteConfig(configId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "配置 '" + configId + "' 不存在");
+        }
+        return Map.of("status", "deleted");
+    }
+
+    /**
+     * GET /api/ext-data/{id}/config/export：导出单表配置（ZIP，**不含数据与凭据**）。
+     *
+     * <p>上游用 {@code zipfile} 打 {@code manifest.json + ext_data/{id}/config.json}，
+     * 并剥离 URL/请求头/请求体里的凭据。本仓无密钥库，所有凭据都不在 config.json 里
+     * （pull.api_key 从来不入文件），但仍按上游口径剥掉 URL 上的敏感 query 参数。
+     */
+    @GetMapping("/{configId}/config/export")
+    public org.springframework.http.ResponseEntity<byte[]> exportConfig(@PathVariable String configId) {
+        require(configId);
+        var raw = store.rawConfig(configId).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "配置 '" + configId + "' 不存在"));
+        Map<String, Object> config = new java.util.LinkedHashMap<>(asMap(plain(raw)));
+        sanitizeForExport(config);
+
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (var zip = new java.util.zip.ZipOutputStream(bytes)) {
+            Map<String, Object> manifest = new LinkedHashMap<>();
+            manifest.put("format", "tsp-config-backup");
+            manifest.put("version", 1);
+            manifest.put("package_type", "ext-data-config");
+            manifest.put("include_secrets", false);
+            manifest.put("categories", List.of(Map.of("key", "ext_data", "label", "扩展数据集配置", "count", 1)));
+            manifest.put("warnings", List.of());
+            putZipEntry(zip, "manifest.json", toJson(manifest));
+            putZipEntry(zip, "ext_data/" + configId + "/config.json", toJson(config));
+        } catch (java.io.IOException e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "配置打包失败");
+        }
+        String filename = "tsp-ext-data-" + configId + ".zip";
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Content-Type", "application/zip")
+                .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
+                .body(bytes.toByteArray());
+    }
+
+    /**
+     * POST /api/ext-data/config/inspect：解析配置包（预览 + 重名提示），**不落盘**。
+     *
+     * <p>上游 {@code ext_config_transfer.inspect_config} 的对偶。预检三件事：
+     * 包结构（manifest + 一张表）、标识一致性、本机是否已有同名表（前端据此建议
+     * {@code _copy} 后缀）。
+     */
+    @PostMapping("/config/inspect")
+    public Map<String, Object> inspectConfigPackage(
+            @RequestParam(value = "file", required = false) org.springframework.web.multipart.MultipartFile file) {
+        Map<String, Object> config = readConfigPackage(file);
+        Map<String, Object> pull = asMap(config.get("pull"));
+        Object fields = config.get("fields");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", config.get("id"));
+        body.put("label", config.get("label"));
+        body.put("mode", config.get("mode"));
+        body.put("fields", fields);
+        body.put("field_count", fields instanceof List<?> l ? l.size() : 0);
+        body.put("conflict", store.get(String.valueOf(config.get("id"))).isPresent());
+        body.put("requires_key", !"none".equals(String.valueOf(asMap(pull.get("auth")).getOrDefault("type", "none"))));
+        body.put("has_pull", !pull.isEmpty());
+        body.put("pull_url", pull.get("url"));
+        body.put("pull_method", pull.get("method"));
+        body.put("warnings", List.of());
+        return body;
+    }
+
+    /**
+     * POST /api/ext-data/config/import：导入配置包（**只创建新表，不覆盖**）。
+     *
+     * <p>冲突 → 409（上游 {@code FileExistsError} 同语义）：现有配置、数据、Key 均保留。
+     * 导入的拉取配置一律 {@code enabled=false}——上游注释明确「新表默认关闭，
+     * 接收方显式保存启用配置后才开始调度」。
+     */
+    @PostMapping("/config/import")
+    public Map<String, Object> importConfigPackage(
+            @RequestParam(value = "file", required = false) org.springframework.web.multipart.MultipartFile file,
+            @RequestParam(value = "config_id", required = false) String configId) {
+        Map<String, Object> config = readConfigPackage(file);
+        String id = configId == null || configId.isBlank()
+                ? String.valueOf(config.get("id")) : configId.trim();
+        if (!ExtDataStore.VALID_ID.matcher(id).matches()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "导入标识只允许 1–64 位英文字母、数字和下划线");
+        }
+        if (store.get(id).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该标识已存在，请修改导入标识；现有配置、数据和 Key 均保留");
+        }
+        config.put("id", id);
+        // 导入表的定时拉取恒关闭（上游注释同口径）
+        if (config.get("pull") instanceof Map<?, ?> p && !p.isEmpty()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> pull = new java.util.LinkedHashMap<>((Map<String, Object>) p);
+            pull.put("enabled", false);
+            pull.put("last_run", null);
+            pull.put("last_status", null);
+            pull.put("last_message", null);
+            pull.put("last_rows", null);
+            pull.put("next_run", null);
+            config.put("pull", pull);
+        }
+        store.writeConfig(id, config);
+        return config;
+    }
+
+    /** GET /api/ext-data/{id}/values：字段取值枚举（去重 + 计数，按次数降序）。 */
+    @GetMapping("/{configId}/values")
+    public Map<String, Object> values(
+            @PathVariable String configId,
+            @RequestParam String field,
+            @RequestParam(defaultValue = "200") int limit) {
+        ExtDataStore.ExtConfigData config = require(configId);
+        List<Map<String, Object>> rows = store.readSnapshotRows(configId);
+        boolean present = rows.stream().anyMatch(r -> r.containsKey(field));
+        if (!present) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段不存在: " + field);
+        }
+        int capped = Math.max(1, Math.min(limit, 1000));
+        // LinkedHashMap 保插入序，最后按 count 降序 + 值升序排（上游 sort(["len", field], descending=[True, False])）
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            Object v = row.get(field);
+            if (v == null) {
+                continue;
+            }
+            counts.merge(String.valueOf(v), 1, Integer::sum);
+        }
+        List<Map<String, Object>> values = counts.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
+                        .thenComparing(Map.Entry.comparingByKey()))
+                .limit(capped)
+                .map(e -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("value", e.getKey());
+                    item.put("count", e.getValue());
+                    return item;
+                })
+                .toList();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", config.id());
+        body.put("field", field);
+        body.put("date", store.latestSyncDate(configId));
+        body.put("total", rows.size());
+        body.put("distinct", counts.size());
+        body.put("values", values);
+        return body;
+    }
+
+    /**
+     * POST /api/ext-data/{id}/ingest：JSON 批量写入（上游 {@code ingest_data}）。
+     *
+     * <p>校验口径逐条对齐上游：非市场级表逐行必带 {@code symbol}；配置声明的字段
+     * 逐行必填；{@code date} 缺省取当天。写入是**整表覆盖**（本仓 snapshot 布局），
+     * 与上游 snapshot 语义一致。
+     */
+    @PostMapping("/{configId}/ingest")
+    public Map<String, Object> ingest(@PathVariable String configId,
+                                      @org.springframework.web.bind.annotation.RequestBody
+                                              Map<String, Object> body) {
+        ExtDataStore.ExtConfigData config = require(configId);
+        if ("timeseries".equals(config.mode())) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "时序扩展表的分区存储本部署未建，仅支持快照表");
+        }
+        Object rawRows = body == null ? null : body.get("rows");
+        if (!(rawRows instanceof List<?> list) || list.isEmpty()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "rows 不能为空");
+        }
+        List<String> configured = configuredFields(config);
+        boolean marketLevel = Boolean.TRUE.equals(
+                plain(config.raw().path("market_level")) instanceof Boolean b ? b : null);
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            if (!(list.get(i) instanceof Map<?, ?> raw)) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "第 " + (i + 1) + " 行不是对象");
+            }
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            raw.forEach((k, v) -> row.put(String.valueOf(k), v));
+            if (!marketLevel && !row.containsKey("symbol")) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "第 " + (i + 1) + " 行缺少 symbol 字段");
+            }
+            List<String> missing = configured.stream()
+                    .filter(f -> !"symbol".equals(f) && !row.containsKey(f))
+                    .toList();
+            if (!missing.isEmpty()) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "第 " + (i + 1) + " 行缺少字段: " + String.join(", ", missing));
+            }
+            rows.add(row);
+        }
+        int written = store.writeSnapshotRows(configId, configured, rows);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "ok");
+        out.put("rows", written);
+        out.put("date", store.latestSyncDate(configId));
+        return out;
+    }
+
+    // ── 如实拒绝：需要本仓不存在的子系统 ──────────────────────────────
+
+    /**
+     * 定时拉取全套（配置 / api-key / test / run / backfill）与上传、序列、修复、内部字段探测。
+     *
+     * <p>逐条给出<b>缺什么</b>，而不是笼统「不支持」：
+     * <ul>
+     *   <li>{@code pull*}：上游是 PullScheduler（间隔/日历/交易日窗口/分页扇出）+ secrets.json
+     *       密钥库；本仓两者都没有。接收配置会让用户以为定时拉取已开。</li>
+     *   <li>{@code api-key}：本仓无密钥库（配置中心 user_secrets 是 LLM/数据源口径，
+     *       不是扩展表拉取凭据）。</li>
+     *   <li>{@code upload} / {@code detect-fields}：CSV/Excel 解析依赖（polars）未引入。</li>
+     *   <li>{@code series} / {@code dimension-intraday}：依赖 timeseries 分区布局。</li>
+     *   <li>{@code fix-symbol}：依赖全市场代码映射表（本仓无 build_code_lookup 对偶）。</li>
+     * </ul>
+     */
+    @org.springframework.web.bind.annotation.PutMapping("/{configId}/pull")
+    public Map<String, Object> configurePull(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "定时拉取调度器本部署未建（无 PullScheduler 与密钥库），配置不会被执行");
+    }
+
+    @GetMapping("/{configId}/api-key")
+    public Map<String, Object> pullApiKey(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "扩展表拉取密钥库本部署未建（请把凭据放在拉取 URL 中或走数据源面）");
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/{configId}/api-key")
+    public Map<String, Object> setPullApiKey(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "扩展表拉取密钥库本部署未建，无法保存 Key");
+    }
+
+    @PostMapping("/{configId}/pull/test")
+    public Map<String, Object> testPull(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "定时拉取调度器本部署未建，无拉取配置可测");
+    }
+
+    @PostMapping("/{configId}/pull/run")
+    public Map<String, Object> runPull(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "定时拉取调度器本部署未建；内置预设请用 POST /api/ext-data/presets/{id}/fetch");
+    }
+
+    @PostMapping("/{configId}/backfill")
+    public Map<String, Object> backfill(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "历史回补依赖时序分区布局与拉取调度器，本部署均未建");
+    }
+
+    @PostMapping("/{configId}/upload")
+    public Map<String, Object> upload(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "CSV/Excel 上传解析依赖本部署未引入；请用 JSON 写入 POST /api/ext-data/{id}/ingest");
+    }
+
+    @PostMapping("/detect-fields")
+    public Map<String, Object> detectFields() {
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "文件字段探测依赖 CSV/Excel 解析，本部署未引入；请手工填写字段定义");
+    }
+
+    @GetMapping("/{configId}/series")
+    public Map<String, Object> series(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "序列查询依赖时序分区布局（timeseries/date=xxx），本部署未建");
+    }
+
+    @GetMapping("/{configId}/dimension-intraday")
+    public Map<String, Object> dimensionIntraday(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "日内聚合依赖时序分区布局与本仓不存在的上一交易日收盘表");
+    }
+
+    @PostMapping("/{configId}/fix-symbol")
+    public Map<String, Object> fixSymbol(@PathVariable String configId) {
+        require(configId);
+        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "代码格式修复依赖全市场代码映射表，本部署未建");
+    }
+
+    // ── 辅助 ────────────────────────────────────────────────────────────
+
+    private static String str(Map<String, Object> body, String key) {
+        Object v = body == null ? null : body.get(key);
+        return v == null ? "" : String.valueOf(v).trim();
+    }
+
+    /**
+     * 归一化配置文档：{@code base} 为编辑时的既有文档（null = 新建）。
+     * 校验字段名唯一 + mode 白名单，补 created_at / updated_at。
+     */
+    private Map<String, Object> normalizeConfig(String id, Map<String, Object> body,
+                                                Map<String, Object> base) {
+        Map<String, Object> config = base == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(base);
+        config.put("id", id);
+
+        String label = body != null && body.containsKey("label")
+                ? str(body, "label") : String.valueOf(config.getOrDefault("label", ""));
+        if (label.isBlank()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "表名不能为空");
+        }
+        String mode = body != null && body.containsKey("mode")
+                ? str(body, "mode") : String.valueOf(config.getOrDefault("mode", "snapshot"));
+        if (!"snapshot".equals(mode) && !"timeseries".equals(mode)) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "mode 只允许 snapshot 或 timeseries");
+        }
+        Object fields = body != null && body.containsKey("fields")
+                ? body.get("fields") : config.get("fields");
+        if (!(fields instanceof List<?> fieldList) || fieldList.isEmpty()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "至少需要一个字段");
+        }
+        List<String> names = new ArrayList<>();
+        for (Object f : fieldList) {
+            if (!(f instanceof Map<?, ?> m)) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段定义必须是对象");
+            }
+            String name = String.valueOf(m.get("name") == null ? "" : m.get("name")).trim();
+            if (name.isEmpty()) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段名不能为空");
+            }
+            if (names.contains(name)) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展数据字段名不能重复: " + name);
+            }
+            names.add(name);
+        }
+
+        config.put("label", label);
+        config.put("mode", mode);
+        config.put("fields", fields);
+        for (String key : List.of("description", "symbol_map", "code_map", "market_level", "pull")) {
+            if (body != null && body.containsKey(key)) {
+                config.put(key, body.get(key));
+            }
+        }
+        String now = nowIso();
+        config.putIfAbsent("created_at", now);
+        config.put("updated_at", now);
+        return config;
+    }
+
+    /** 本地时区秒精度（与 CustomSignalTspController 同口径：前端裸字符串切片展示）。 */
+    private static String nowIso() {
+        return java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
+    }
+
+    /** 配置声明的字段顺序；无 fields 时退化为 symbol（不造假列）。 */
+    private static List<String> configuredFields(ExtDataStore.ExtConfigData config) {
+        List<String> out = new ArrayList<>();
+        var fields = config.raw().path("fields");
+        if (fields.isArray()) {
+            for (var f : fields) {
+                String name = f.path("name").asText("");
+                if (!name.isBlank()) {
+                    out.add(name);
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            out.add("symbol");
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map ? (Map<String, Object>) value : Map.of();
+    }
+
+    /** 导出前剥掉 URL 上的凭据参数（上游 _clean_url 同口径的最小实现）。 */
+    private static void sanitizeForExport(Map<String, Object> config) {
+        Object pull = config.get("pull");
+        if (!(pull instanceof Map<?, ?> p)) {
+            return;
+        }
+        Object url = p.get("url");
+        if (url instanceof String s && !s.isBlank()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> mutable = (Map<String, Object>) p;
+            mutable.put("url", stripCredentialQuery(s));
+            // 运行时状态不入包
+            for (String key : List.of("last_run", "last_status", "last_message", "last_rows", "next_run")) {
+                mutable.remove(key);
+            }
+            mutable.put("enabled", false);
+        }
+    }
+
+    /** 删掉 query 里看起来是凭据的参数（key/token/secret/password/sign/...）。 */
+    private static String stripCredentialQuery(String url) {
+        int q = url.indexOf('?');
+        if (q < 0) {
+            return url;
+        }
+        java.util.regex.Pattern cred = java.util.regex.Pattern.compile(
+                "(?i)^(key|apikey|api_key|token|access_?token|refresh_?token|secret|client_?secret|"
+                        + "password|passwd|authorization|cookie|sign|signature|sig|credential)$");
+        String query = url.substring(q + 1);
+        List<String> kept = new ArrayList<>();
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            String name = eq < 0 ? pair : pair.substring(0, eq);
+            if (!cred.matcher(name).matches()) {
+                kept.add(pair);
+            }
+        }
+        return kept.isEmpty() ? url.substring(0, q)
+                : url.substring(0, q + 1) + String.join("&", kept);
+    }
+
+    private static void putZipEntry(java.util.zip.ZipOutputStream zip, String name, String content)
+            throws java.io.IOException {
+        zip.putNextEntry(new java.util.zip.ZipEntry(name));
+        zip.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        zip.closeEntry();
+    }
+
+    private static String toJson(Object value) {
+        try {
+            return VALUE_MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(value);
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "序列化失败");
+        }
+    }
+
+    /**
+     * 解析配置 ZIP：只允许 {@code manifest.json + ext_data/{id}/config.json} 两项，
+     * 且包内 id 必须与路径一致（上游 {@code _read_config} 同口径）。
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> readConfigPackage(
+            org.springframework.web.multipart.MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "请选择扩展配置 ZIP");
+        }
+        long max = 4L * 1024 * 1024;
+        if (file.getSize() > max) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "请选择不超过 4 MiB 的扩展配置 ZIP");
+        }
+        try (var zip = new java.util.zip.ZipInputStream(file.getInputStream())) {
+            java.util.zip.ZipEntry entry;
+            Map<String, String> files = new LinkedHashMap<>();
+            int entries = 0;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (entry.isDirectory()) {
+                    continue;
+                }
+                if (++entries > 16) {
+                    throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展配置包条目过多，只允许清单和一张表的 config.json");
+                }
+                files.put(entry.getName(),
+                        new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+            if (files.size() != 2 || !files.containsKey("manifest.json")) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展配置包只允许清单和一张表的 config.json，不接收密钥或数据文件");
+            }
+            Object manifest = VALUE_MAPPER.readValue(files.get("manifest.json"), Object.class);
+            if (!(manifest instanceof Map<?, ?> m)
+                    || !"tsp-config-backup".equals(String.valueOf(m.get("format")))) {
+                        throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "不支持的扩展配置包格式或版本");
+            }
+            String path = files.keySet().stream()
+                    .filter(k -> !"manifest.json".equals(k)).findFirst().orElseThrow();
+            var matcher = java.util.regex.Pattern
+                    .compile("ext_data/([a-zA-Z0-9_]{1,64})/config\\.json").matcher(path);
+            if (!matcher.matches()) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展配置路径不合法");
+            }
+            Object parsed = VALUE_MAPPER.readValue(files.get(path), Object.class);
+            if (!(parsed instanceof Map<?, ?> config)) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "config.json 不是对象");
+            }
+            Map<String, Object> out = new LinkedHashMap<>((Map<String, Object>) config);
+            if (!matcher.group(1).equals(String.valueOf(out.get("id")))) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展配置标识与包内路径不一致");
+            }
+            return out;
+        } catch (java.io.IOException e) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "无法读取扩展配置包，请选择有效的 ZIP 文件");
+        }
     }
 
     /** 无 name 列才补 instruments 真名（对齐上游 _with_instrument_name；查不到保持原值）。 */

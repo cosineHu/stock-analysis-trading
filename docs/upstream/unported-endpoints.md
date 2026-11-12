@@ -9,7 +9,7 @@
 | **LIVE** | 有页面/组件真的调用，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **105** 条：LIVE 96 / DORMANT 9。
+合计 **88** 条：LIVE 80 / DORMANT 8。
 
 **「缺」的判定按 (方法, 路径) 二元组**。同一路径不同方法算不同端点——`GET /api/settings/preferences/{name}` 存在过，不代表 `PUT /api/settings/preferences/quote-interval` 存在；只比路径会把整族写开关判成「已实现」。
 
@@ -19,7 +19,6 @@
 
 | 族 | LIVE | DORMANT | 合计 |
 |---|---|---|---|
-| 扩展数据表（Ext Data） | 16 | 1 | 17 |
 | 模拟盘（Paper Trading） | 15 | 1 | 16 |
 | 策略守护（Guardian） | 8 | 1 | 9 |
 | 财报数据面 | 8 | 0 | 8 |
@@ -50,27 +49,6 @@
 | 数据负载 | 0 | 1 | 1 |
 
 ## LIVE（有页面调用，点了就 404）
-
-### 扩展数据表（Ext Data）
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `ext-data` | POST | components\ExtDimensionAnalysis.tsx, components\analysis-shared.tsx, components\ext-data\CreateExtDialog.tsx 等 8 处 |
-| `ext-data/{}/dimension-intraday` | GET | components\DimensionMembersDialogContent.tsx |
-| `ext-data/{}` | DELETE/PUT | components\ext-data\EditExtDialog.tsx, pages\Data.tsx |
-| `ext-data/{}/config/export` | GET | components\ext-data\ExtConfigTransfer.tsx |
-| `ext-data/config/inspect` | POST | components\ext-data\ExtConfigTransfer.tsx |
-| `ext-data/config/import` | POST | components\ext-data\ExtConfigTransfer.tsx |
-| `ext-data/{}/upload` | POST | components\ext-data\ExtDataStatCard.tsx |
-| `ext-data/{}/ingest` | POST | components\ext-data\ExtDataApiPanel.tsx |
-| `ext-data/{}/series` | GET | lib\intraday-auction.ts, pages\Screener.tsx, pages\Watchlist.tsx |
-| `ext-data/{}/pull` | PUT | components\ext-data\CreateExtDialog.tsx, components\ext-data\ExtDataPullPanel.tsx |
-| `ext-data/{}/api-key` | GET/PUT | components\ext-data\ExtDataPullPanel.tsx |
-| `ext-data/{}/pull/test` | POST | components\ext-data\ExtDataPullPanel.tsx |
-| `ext-data/{}/pull/run` | POST | components\ext-data\CreateExtDialog.tsx, components\ext-data\ExtDataPullPanel.tsx, custom\concept-analysis\Page.tsx 等 4 处 |
-| `ext-data/{}/backfill` | POST | components\ext-data\ExtDataPullPanel.tsx |
-| `ext-data/detect-fields` | POST | components\ext-data\CreateExtDialog.tsx, components\ext-data\EditExtDialog.tsx |
-| `ext-data/{}/fix-symbol` | POST | components\ext-data\ExtDataStatCard.tsx |
 
 ### 模拟盘（Paper Trading）
 
@@ -297,10 +275,6 @@
 ### K 线
 
 - `kline/sync` — POST
-
-### 扩展数据表（Ext Data）
-
-- `ext-data/{}/values` — GET
 
 ### 数据负载
 
