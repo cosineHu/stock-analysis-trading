@@ -29,8 +29,6 @@
   "financials/shares",
   "financials/sync/{}",
   "intraday/subscriptions/{}",
-  "kline/minute-gaps",
-  "kline/repair_minute_gaps",
   "market-recap/analyze",
   "market-recap/auction-benchmark",
   "market-recap/dragon-tiger",

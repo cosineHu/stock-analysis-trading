@@ -9,7 +9,7 @@
 | **LIVE** | 有页面/组件真的调用，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **77** 条：LIVE 70 / DORMANT 7。
+合计 **74** 条：LIVE 68 / DORMANT 6。
 
 **「缺」的判定按 (方法, 路径) 二元组**。同一路径不同方法算不同端点——`GET /api/settings/preferences/{name}` 存在过，不代表 `PUT /api/settings/preferences/quote-interval` 存在；只比路径会把整族写开关判成「已实现」。
 
@@ -27,7 +27,6 @@
 | 个股分析 | 3 | 0 | 3 |
 | 挖掘锁（Mining Lock） | 3 | 0 | 3 |
 | 数据完整性巡检 | 3 | 0 | 3 |
-| K 线 | 2 | 1 | 3 |
 | RPS 轮动 | 2 | 0 | 2 |
 | 策略构建流 | 2 | 0 | 2 |
 | 策略管理 | 1 | 2 | 3 |
@@ -138,13 +137,6 @@
 | `data/integrity/scan` | POST | components\data\DataIntegrityPanel.tsx |
 | `data/integrity/repair` | POST | components\data\DataIntegrityPanel.tsx |
 
-### K 线
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `kline/minute-gaps` | GET | components\data\MinuteGapPanel.tsx |
-| `kline/repair_minute_gaps` | POST | components\data\MinuteGapPanel.tsx |
-
 ### RPS 轮动
 
 | 端点 | 方法 | 调用方 |
@@ -249,10 +241,6 @@
 
 - `strategies/run` — POST
 - `strategies/run-all` — POST
-
-### K 线
-
-- `kline/sync` — POST
 
 ### 数据负载
 

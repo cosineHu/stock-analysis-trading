@@ -44,13 +44,16 @@ public class KlineTspController {
     private final KlineDailyQryExe klineDailyQryExe;
     private final MinuteKlineQryExe minuteKlineQryExe;
     private final TspInstrumentCatalog instrumentCatalog;
+    private final com.cosine.stock.app.market.executor.MinuteGapScanExe minuteGapScanExe;
 
     public KlineTspController(KlineDailyQryExe klineDailyQryExe,
                               MinuteKlineQryExe minuteKlineQryExe,
-                              TspInstrumentCatalog instrumentCatalog) {
+                              TspInstrumentCatalog instrumentCatalog,
+                              com.cosine.stock.app.market.executor.MinuteGapScanExe minuteGapScanExe) {
         this.klineDailyQryExe = klineDailyQryExe;
         this.minuteKlineQryExe = minuteKlineQryExe;
         this.instrumentCatalog = instrumentCatalog;
+        this.minuteGapScanExe = minuteGapScanExe;
     }
 
     @GetMapping("/daily")
@@ -306,5 +309,79 @@ public class KlineTspController {
     }
 
     record DailyBatchCmd(List<String> symbols, Integer days) {
+    }
+
+    /**
+     * GET /api/kline/minute-gaps：分钟数据完整性体检（上游 {@code minute_gaps} 对偶）。
+     *
+     * <p><b>只读本地分区</b>，不发网络请求——体检回答「手上的分钟数据完整吗」，
+     * 不是「源上有没有」。判据与上游同口径（整日 240 根、容差 0.9 即少于 216 根算残缺、
+     * 当日未收盘按已过分钟折算、零成交且日线无证据的标的日排除）。
+     */
+    @GetMapping("/minute-gaps")
+    public Map<String, Object> minuteGaps(@RequestParam(required = false) String symbols,
+                                          @RequestParam(required = false) String dates,
+                                          @RequestParam(defaultValue = "2000") int limit) {
+        var report = minuteGapScanExe.scan(csv(symbols), csv(dates), limit);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", report.status());
+        body.put("scanned_dates", report.scannedDates());
+        body.put("scanned_symbols", report.scannedSymbols());
+        body.put("complete_dates", report.completeDates());
+        body.put("inactive_symbol_days", report.inactiveSymbolDays());
+        List<Map<String, Object>> gaps = new ArrayList<>();
+        for (var g : report.gaps()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("symbol", g.symbol());
+            row.put("date", g.date());
+            row.put("actual_bars", g.actualBars());
+            row.put("expected_bars", g.expectedBars());
+            row.put("missing_bars", g.missingBars());
+            row.put("first_time", g.firstTime());
+            row.put("last_time", g.lastTime());
+            gaps.add(row);
+        }
+        body.put("gaps", gaps);
+        body.put("summary_by_date", report.summaryByDate());
+        body.put("truncated", report.truncated());
+        body.put("limit", report.limit());
+        return body;
+    }
+
+    /**
+     * POST /api/kline/repair_minute_gaps：按 (symbol, date) 重新拉取补齐。
+     *
+     * <p>需要分钟抓数管道（按标的按日回补 + 任务化进度），本仓只有增量落盘能力，
+     * 没有按日期回补的取数面 → 如实拒绝。体检面（GET）仍然可用，用户能看到缺什么。
+     */
+    @PostMapping("/repair_minute_gaps")
+    public Map<String, Object> repairMinuteGaps() {
+        throw new com.alibaba.cola.exception.BizException("KLINE-501",
+                "分钟缺口回补需要按日期抓数管道，本部署未建；体检结果（GET /api/kline/minute-gaps）可查");
+    }
+
+    /**
+     * POST /api/kline/sync：按标的补拉指定天数的日线。
+     *
+     * <p>本仓日线由盘后管道统一落盘，没有按标的按需回补的取数面 → 如实拒绝。
+     */
+    @PostMapping("/sync")
+    public Map<String, Object> syncDaily() {
+        throw new com.alibaba.cola.exception.BizException("KLINE-501",
+                "按标的回补日线需要按需取数面，本部署未建；日线由盘后管道统一落盘");
+    }
+
+    /** 逗号分隔 → 列表（空白与空项丢弃）。 */
+    private static List<String> csv(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (String item : raw.split(",")) {
+            if (!item.isBlank()) {
+                out.add(item.trim());
+            }
+        }
+        return out;
     }
 }
