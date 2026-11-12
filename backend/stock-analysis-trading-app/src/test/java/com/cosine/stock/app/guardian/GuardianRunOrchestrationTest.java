@@ -112,7 +112,16 @@ class GuardianRunOrchestrationTest {
     @Test
     void lifecycleQueuedRunningSucceededWithPgMirror() throws Exception {
         CountDownLatch executed = new CountDownLatch(1);
+        CountDownLatch gate = new CountDownLatch(1);
         GuardianRunExe exe = new GuardianRunExe(registry, run -> {
+            // 闸门：保证主线程能稳定观察 queued 中间态（虚拟线程可能在 submit
+            // 返回前就跑完——CI 曾因此偶发 queued→succeeded 竞态红）。
+            try {
+                assertThat(gate.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
             assertThat(run.status()).isEqualTo("running");
             registry.appendEvent(run, GuardianRunRegistry.GuardianRunEvents.PROGRESS,
                     Map.of("done", 1, "total", 1));
@@ -120,6 +129,7 @@ class GuardianRunOrchestrationTest {
         }, dataDir());
         var run = exe.submit(7L, Map.of(), "manual", null);
         assertThat(run.status()).isEqualTo("queued");
+        gate.countDown();
         assertThat(executed.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         for (int i = 0; i < 100 && !run.done(); i++) {
             Thread.sleep(20);
