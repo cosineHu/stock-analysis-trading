@@ -9,7 +9,7 @@
 | **LIVE** | 有页面/组件真的调用，用户点得到 | 点下去 404。真缺口，按族排期或补「如实拒绝」占位 |
 | **DORMANT** | 只在 `lib/api.ts` 登记、无调用方 | 当前不影响用户；一旦有页面接入即变 LIVE（埋着的雷） |
 
-合计 **74** 条：LIVE 68 / DORMANT 6。
+合计 **65** 条：LIVE 59 / DORMANT 6。
 
 **「缺」的判定按 (方法, 路径) 二元组**。同一路径不同方法算不同端点——`GET /api/settings/preferences/{name}` 存在过，不代表 `PUT /api/settings/preferences/quote-interval` 存在；只比路径会把整族写开关判成「已实现」。
 
@@ -21,13 +21,12 @@
 |---|---|---|---|
 | 模拟盘（Paper Trading） | 15 | 1 | 16 |
 | 策略守护（Guardian） | 8 | 1 | 9 |
-| 财报数据面 | 8 | 0 | 8 |
-| 复盘 | 5 | 0 | 5 |
 | 市场环境（Regime） | 5 | 0 | 5 |
-| 个股分析 | 3 | 0 | 3 |
+| 复盘 | 4 | 0 | 4 |
 | 挖掘锁（Mining Lock） | 3 | 0 | 3 |
 | 数据完整性巡检 | 3 | 0 | 3 |
 | RPS 轮动 | 2 | 0 | 2 |
+| 个股分析 | 2 | 0 | 2 |
 | 策略构建流 | 2 | 0 | 2 |
 | 策略管理 | 1 | 2 | 3 |
 | 策略 AI 迭代 | 1 | 1 | 2 |
@@ -43,6 +42,7 @@
 | 盘中流 | 1 | 0 | 1 |
 | 自选导入 | 1 | 0 | 1 |
 | 财报 AI 分析 | 1 | 0 | 1 |
+| 财报数据面 | 1 | 0 | 1 |
 | 数据负载 | 0 | 1 | 1 |
 
 ## LIVE（有页面调用，点了就 404）
@@ -80,29 +80,6 @@
 | `backtest/guardian/combinations/scan` | POST | pages\backtest\StrategyGuardian.tsx |
 | `backtest/guardian/combinations/create` | POST | pages\backtest\StrategyGuardian.tsx |
 
-### 财报数据面
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `financials/metrics` | GET | lib\useFinancials.ts |
-| `financials/income` | GET | lib\useFinancials.ts |
-| `financials/balance-sheet` | GET | lib\useFinancials.ts |
-| `financials/cash-flow` | GET | lib\useFinancials.ts |
-| `financials/shares` | GET | lib\useFinancials.ts |
-| `financials/sync/{}` | POST | lib\useFinancials.ts |
-| `financials/reports` | POST | lib\aiReportStore.ts |
-| `financials/reports/{}` | DELETE/POST | lib\aiReportStore.ts |
-
-### 复盘
-
-| 端点 | 方法 | 调用方 |
-|---|---|---|
-| `market-recap/reports` | POST | custom\review\Page.tsx |
-| `market-recap/dragon-tiger` | GET | custom\review\Page.tsx |
-| `market-recap/auction-benchmark` | GET | custom\abnormal\Page.tsx |
-| `market-recap/reports/{}` | DELETE/POST | custom\review\Page.tsx |
-| `market-recap/analyze` | DELETE/POST | custom\review\Page.tsx |
-
 ### 市场环境（Regime）
 
 | 端点 | 方法 | 调用方 |
@@ -113,13 +90,14 @@
 | `regime/phases` | GET | pages\Regime.tsx |
 | `regime/mainline` | GET | pages\Regime.tsx |
 
-### 个股分析
+### 复盘
 
 | 端点 | 方法 | 调用方 |
 |---|---|---|
-| `stock-analysis/levels` | GET | components\stock-analysis\PriceAlertDialog.tsx, custom\stock-analysis\Page.tsx |
-| `stock-analysis/reports` | POST | lib\stockAnalysisStore.ts |
-| `stock-analysis/reports/{}` | DELETE/POST | lib\stockAnalysisStore.ts |
+| `market-recap/dragon-tiger` | GET | custom\review\Page.tsx |
+| `market-recap/auction-benchmark` | GET | custom\abnormal\Page.tsx |
+| `market-recap/reports/{}` | POST | custom\review\Page.tsx |
+| `market-recap/analyze` | DELETE | custom\review\Page.tsx |
 
 ### 挖掘锁（Mining Lock）
 
@@ -144,6 +122,13 @@
 | `rps/rotation` | GET | components\RpsRotationDialog.tsx |
 | `rps/rotation-analyze` | DELETE/POST | custom\review\Page.tsx |
 
+### 个股分析
+
+| 端点 | 方法 | 调用方 |
+|---|---|---|
+| `stock-analysis/levels` | GET | components\stock-analysis\PriceAlertDialog.tsx, custom\stock-analysis\Page.tsx |
+| `stock-analysis/reports/{}` | POST | lib\stockAnalysisStore.ts |
+
 ### 策略构建流
 
 | 端点 | 方法 | 调用方 |
@@ -155,7 +140,7 @@
 
 | 端点 | 方法 | 调用方 |
 |---|---|---|
-| `stock-analysis/analyze` | DELETE/POST | lib\stockAnalysisStore.ts |
+| `stock-analysis/analyze` | DELETE | lib\stockAnalysisStore.ts |
 
 ### 其他
 
@@ -233,7 +218,13 @@
 
 | 端点 | 方法 | 调用方 |
 |---|---|---|
-| `financials/analyze` | DELETE/POST | lib\aiReportStore.ts |
+| `financials/analyze` | DELETE | lib\aiReportStore.ts |
+
+### 财报数据面
+
+| 端点 | 方法 | 调用方 |
+|---|---|---|
+| `financials/reports/{}` | POST | lib\aiReportStore.ts |
 
 ## DORMANT（仅 api.ts 声明）
 
