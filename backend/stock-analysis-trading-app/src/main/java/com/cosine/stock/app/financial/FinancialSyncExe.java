@@ -8,6 +8,7 @@ import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsReposito
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -119,6 +120,7 @@ public class FinancialSyncExe {
     private final Sleeper sleeper;
     private final AtomicBoolean syncing = new AtomicBoolean(false);
 
+    @Autowired
     public FinancialSyncExe(FuyaoClient fuyao, FinancialTableStore store,
                             ParquetInstrumentsRepository instruments, FuyaoKeyResolver fuyaoKeys) {
         this(fuyao, store, instruments, fuyaoKeys, Sleeper.threadSleep());
@@ -133,9 +135,7 @@ public class FinancialSyncExe {
         this.instruments = instruments;
         this.fuyaoKeys = fuyaoKeys;
         this.sleeper = sleeper;
-    }
-
-    /** 服务端是否正在同步（status 面防重复点击 + 刷新后仍反映服务端状态）。 */
+    }    /** 服务端是否正在同步（status 面防重复点击 + 刷新后仍反映服务端状态）。 */
     public boolean isSyncing() {
         return syncing.get();
     }
