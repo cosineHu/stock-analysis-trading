@@ -932,13 +932,32 @@ interface MiningRequestV1 {
 
 ### 2.12 扩展数据 ext-data / 分析菜单 [M6+]
 
-#### 扩展数据：本仓实现状态（2026-11-12）
+#### 扩展数据：本仓实现状态（2026-11-13）
 
 **已实现（真数据面）**：`GET /api/ext-data`、`POST`（新建）、`PUT /{id}`（编辑）、
-`DELETE /{id}`、`GET /{id}/rows`、`GET /{id}/dimension-members`、`GET /schema-all`、
-`GET /{id}/values`、`POST /{id}/ingest`、`GET /{id}/config/export`、
+`DELETE /{id}`、`GET /{id}/rows`（snapshot 与 timeseries 分区两形态）、
+`GET /{id}/dimension-members`、`GET /schema-all`、`GET /{id}/values`、
+`POST /{id}/ingest`（timeseries 按日分区合并写入）、`GET /{id}/config/export`、
 `POST /config/inspect`、`POST /config/import`、`POST /detect-url`、
-`POST /presets/{id}/fetch`。
+`POST /presets/{id}/fetch`、`POST /{id}/upload`（CSV）、`POST /detect-fields`（CSV）、
+`GET /{id}/series`（intraday/daily）、`POST /{id}/fix-symbol`。
+
+**本地面（2026-11-13 真做）**：
+
+- `POST /{id}/upload` — multipart `file` + Query `snapshot_date?` → `{status, rows, date}`。
+  CSV 侧与上游同口径：UTF-8 严格解码失败回退 GB18030 系；分隔符自动判定（`,`/`;`/Tab/`|`）；
+  列名去 `(...)` 注释并加序号去重；`symbol_map`/`code_map` 的 mapped/computed 两形态；
+  symbol 归一（instruments 维表优先 → 6 开头 `.SH` / 其余 `.SZ`）；配置声明字段缺失 → 400。
+  **Excel（`.xlsx`/`.xls`）如实拒绝**——本仓未引入解析库，文案指明另存 CSV 或走 ingest。
+  上限 50MB（上游 `_MAX_UPLOAD_BYTES` 同值）。
+- `POST /detect-fields` — multipart `file`（CSV）→ `{fields[{name,dtype,label}], rows,
+  symbol_candidates[], code_candidates[]}`；dtype ∈ int/float/bool/string（采样 200 行全匹配才定）。
+- `GET /{id}/series` — Query `field`、`date?`、`symbols?`(逗号)、`days?`(默认10, 1..60)、
+  `granularity?`(auto/intraday/daily)。时序表专属（快照表 → 400）。
+  intraday：每标的 `[HH:MM:SS, value]`，要求 `pull.time_field`；daily：近 N 个实际存在分区
+  每日一值 `[YYYY-MM-DD, value]`（同日多行取末个非空）。空值点剔除、无分区不回退其他窗口。
+- `POST /{id}/fix-symbol` → `{status, fixed_files}`：把已有数据的 symbol 归一为 `代码.交易所`
+  （维表优先）；已规范则 `fixed_files=0`（不无谓重写）。
 
 **如实拒绝（400 `EXTDATA-501` + 具体原因，不是 404）**：
 
@@ -946,9 +965,7 @@ interface MiningRequestV1 {
 |---|---|
 | `PUT /{id}/pull`、`POST /{id}/pull/test`、`POST /{id}/pull/run`、`POST /{id}/backfill` | PullScheduler（间隔/日历/交易日窗口/分页扇出）+ 密钥库 |
 | `GET/PUT /{id}/api-key` | 扩展表拉取密钥库（配置中心 `user_secrets` 是 LLM/数据源口径） |
-| `POST /{id}/upload`、`POST /detect-fields` | CSV/Excel 解析依赖（polars 未引入） |
-| `GET /{id}/series`、`GET /{id}/dimension-intraday` | `timeseries/date=xxx/part.parquet` 分区布局 |
-| `POST /{id}/fix-symbol` | 全市场代码映射表 |
+| `GET /{id}/dimension-intraday` | 板块等权分时聚合（成分股 × 当日分钟K + 上一交易日收盘基准） |
 
 **关键纪律**：定时拉取配置与 api-key **不静默接收**。上游 `configure_pull` 存下配置后
 `pull_scheduler.refresh()` 才会真的开始拉；本仓没有调度器，静默存下会让用户以为
@@ -986,7 +1003,7 @@ interface ExtDataConfig {
 - `GET /api/ext-data/{id}/rows` — Query: `date?: string; limit?: number; columns?: string`(逗号) → `ExtDataRowsResult`（见源 L3675-3684）[M6+]
 - `GET /api/ext-data/{id}/dimension-members` — Query: `field: string; value: string; date?: string; limit?: number` → `DimensionMembersResult`（见源 L3686-3695）[M6+]
 - `GET /api/ext-data/{id}/dimension-intraday` — Query: `field: string; value: string; date?: string` → `DimensionIntradayResult`（见源 L3697-3711）[M6+]
-- `POST /api/ext-data/{id}/upload` — multipart `file`; Query: `snapshot_date?: string` → `{ status: string; rows: number; date: string }` [M6+]
+- `POST /api/ext-data/{id}/upload` — multipart `file`(CSV); Query: `snapshot_date?: string` → `{ status: string; rows: number; date: string }` [M6+]
 - `POST /api/ext-data/{id}/ingest` — 体 `{ date?: string; rows: Record<string, unknown>[] }` → `{ status: string; rows: number; date: string }` [M6+]
 - `GET /api/ext-data/schema-all` → `{ items: { id: string; label: string; mode: string; columns: { name: string; type: string; label: string }[] }[] }` [M6+]
 - `PUT /api/ext-data/{id}/pull` — 体:

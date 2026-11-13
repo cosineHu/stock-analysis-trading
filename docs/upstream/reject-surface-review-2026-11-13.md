@@ -14,7 +14,7 @@
 | 3 | ✅ **已真做（2026-11-13 晚）** `WL-IMPORT-501`（仅 CSV） | `POST /api/watchlist/import-csv` | 纯本地解析 + `WatchlistExe.add`；`import-image`（OCR）保留拒绝 | 小 |
 | 4 | ✅ **已真做（2026-11-13 夜）** `KLINE-501` ×2 | `POST /api/kline/repair_minute_gaps`、`/api/kline/sync` | `MinuteGapScanExe`（缺口扫描已在）+ `ParquetMinuteKlineRepository`（落库面在）+ `MinuteKlineQryExe.fetchAndPersist`（按日回源）；补 `MinuteGapRepairExe`（按日分组批量抓取 + 任务化 + 复查计数）即点亮，日线侧复用 `DailyKlineSyncExe` | 中 |
 | 4b | ⚠️ **仍拒** `minute_fill`（分钟级回测） | `POST /api/backtest/*` 参数闸 | 取数面已随 #4 具备，但回测撮合/出场分钟级语义（`exit_fill=signal_next_minute`）是独立工程，未做。`BacktestRequests:302` 如实拒绝 | 大 |
-| 5 | `EXTDATA-501` 部分 | CSV/Excel 上传解析 + 字段探测、时序分区查询 | 纯本地解析（无外部依赖）；时序分区 = 本地建 `timeseries/date=` 布局。拉取调度器/密钥库另议（B 档） | 中 |
+| 5 | ✅ **已真做（2026-11-13 夜）** `EXTDATA-501` 部分 | `POST /api/ext-data/{id}/upload`、`/detect-fields`、`GET /{id}/series`、`POST /{id}/fix-symbol`；timeseries 分区布局 | 纯本地解析（CSV 编码回退/列名清洗/映射归一）+ 本地建 `timeseries/date=` 布局；ingest 与 rows 同步支持时序分区。**Excel 解析仍拒**（本仓无解析库，文案指明另存 CSV）。`dimension-intraday`（板块等权分时）与拉取调度器/密钥库仍拒 | 中 |
 | 6 | `INTEGRITY-501` | `POST /api/data/integrity/repair` | `IntegrityScanExe` 扫描面已在；repair 可先覆盖「本地可重建」的面（enriched 重算 / parquet 分区重建），源上问题如实拒 | 中 |
 
 ## B 档：需外部条件或产品决策（暂不动）

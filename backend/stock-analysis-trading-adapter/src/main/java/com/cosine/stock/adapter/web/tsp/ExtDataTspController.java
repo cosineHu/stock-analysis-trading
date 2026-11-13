@@ -23,16 +23,16 @@ import java.util.regex.Pattern;
  *
  * <p><b>已实现（真数据面）</b>：配置列表/新建/编辑/删除、行明细（instruments 真名
  * enrich）、维度成员、字段 schema、JSON 批量写入（ingest）、字段取值枚举、URL 探测、
- * 内置预设手动拉取。
+ * 内置预设手动拉取；以及本地面（2026-11-13 撤 EXTDATA-501 半边）：CSV 上传、
+ * 字段探测、时序分区布局（timeseries/date=xxx）与序列查询（intraday/daily）、
+ * 代码格式修复。
  *
  * <p><b>如实拒绝（需要本仓不存在的子系统）</b>：定时拉取全套（{@code pull} 配置 /
  * api-key / test / run / backfill）——上游是「PullScheduler + secrets.json + 分页
  * 扇出 + 交易日逐日回补」的可调度子系统，本仓没有调度器也没有密钥库；静默接收配置
- * 会让用户以为定时拉取已开。上传 CSV/Excel 需 multipart 解析依赖，同批复核未纳入。
- *
- * <p><b>timeseries 模式</b>：本仓 storage 只读写 {@code part.parquet}（snapshot 布局），
- * 上游的 {@code timeseries/date=xxx/part.parquet} 分区尚未移植；这些端点在 timeseries
- * 表上如实报错而不是回空集。
+ * 会让用户以为定时拉取已开。Excel（.xlsx/.xls）解析亦拒（无解析库，文案指明 CSV）。
+ * 板块等权分时（dimension-intraday）需成分股 × 当日分钟K + 上一交易日收盘基准，
+ * 该聚合未做。
  */
 @RestController
 @RequestMapping("/api/ext-data")
@@ -53,12 +53,18 @@ public class ExtDataTspController {
     private final ExtDataStore store;
     private final ExtPresetFetchExe presetFetch;
     private final ParquetInstrumentsRepository instruments;
+    private final com.cosine.stock.app.market.executor.ExtDataFileExe fileExe;
+    private final com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe;
 
     public ExtDataTspController(ExtDataStore store, ExtPresetFetchExe presetFetch,
-                                ParquetInstrumentsRepository instruments) {
+                                ParquetInstrumentsRepository instruments,
+                                com.cosine.stock.app.market.executor.ExtDataFileExe fileExe,
+                                com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe) {
         this.store = store;
         this.presetFetch = presetFetch;
         this.instruments = instruments;
+        this.fileExe = fileExe;
+        this.seriesExe = seriesExe;
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper VALUE_MAPPER =
@@ -88,7 +94,7 @@ public class ExtDataTspController {
             item.put("created_at", c.raw().path("created_at").asText(null));
             item.put("updated_at", c.raw().path("updated_at").asText(null));
             item.put("pull", plain(c.raw().path("pull")));
-            item.put("latest_sync_date", store.latestSyncDate(c.id()));
+            item.put("latest_sync_date", store.latestDataDate(c.id(), c.mode()));
             item.put("date_range", null);
             items.add(item);
         }
@@ -117,9 +123,9 @@ public class ExtDataTspController {
             @RequestParam(required = false) String columns,
             @RequestParam(defaultValue = "1000") int limit) {
         ExtDataStore.ExtConfigData config = require(configId);
-        List<Map<String, Object>> all = store.readSnapshotRows(configId);
+        List<Map<String, Object>> all = store.readRows(configId, config.mode(), date);
         enrichNames(all);
-        String activeDate = store.latestSyncDate(configId);
+        String activeDate = store.latestDataDate(configId, config.mode());
 
         String requested = columns == null ? "" : columns.trim();
         if (!requested.isEmpty()) {
@@ -167,7 +173,7 @@ public class ExtDataTspController {
             @RequestParam String value,
             @RequestParam(name = "date", required = false) String date,
             @RequestParam(defaultValue = "1000") int limit) {
-        require(configId);
+        ExtDataStore.ExtConfigData dimConfig = require(configId);
         String normalized = value == null ? "" : value.trim();
         if (field == null || field.isBlank()) {
             throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段不能为空");
@@ -179,7 +185,7 @@ public class ExtDataTspController {
                 "(^|[、,，;；|/\\s-])" + Pattern.quote(normalized) + "($|[、,，;；|/\\s-])");
 
         List<Map<String, Object>> matched = new ArrayList<>();
-        for (Map<String, Object> row : store.readSnapshotRows(configId)) {
+        for (Map<String, Object> row : store.readRows(configId, dimConfig.mode(), date)) {
             Object dim = row.get(field);
             if (dim != null && pattern.matcher(String.valueOf(dim)).find()) {
                 matched.add(row);
@@ -192,7 +198,7 @@ public class ExtDataTspController {
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("id", configId);
-        body.put("date", store.latestSyncDate(configId));
+        body.put("date", store.latestDataDate(configId, dimConfig.mode()));
         body.put("field", field);
         body.put("value", normalized);
         body.put("total", total);
@@ -409,7 +415,7 @@ public class ExtDataTspController {
             @RequestParam String field,
             @RequestParam(defaultValue = "200") int limit) {
         ExtDataStore.ExtConfigData config = require(configId);
-        List<Map<String, Object>> rows = store.readSnapshotRows(configId);
+        List<Map<String, Object>> rows = store.readRows(configId, config.mode(), null);
         boolean present = rows.stream().anyMatch(r -> r.containsKey(field));
         if (!present) {
             throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段不存在: " + field);
@@ -439,7 +445,7 @@ public class ExtDataTspController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("id", config.id());
         body.put("field", field);
-        body.put("date", store.latestSyncDate(configId));
+        body.put("date", store.latestDataDate(configId, config.mode()));
         body.put("total", rows.size());
         body.put("distinct", counts.size());
         body.put("values", values);
@@ -450,17 +456,14 @@ public class ExtDataTspController {
      * POST /api/ext-data/{id}/ingest：JSON 批量写入（上游 {@code ingest_data}）。
      *
      * <p>校验口径逐条对齐上游：非市场级表逐行必带 {@code symbol}；配置声明的字段
-     * 逐行必填；{@code date} 缺省取当天。写入是**整表覆盖**（本仓 snapshot 布局），
-     * 与上游 snapshot 语义一致。
+     * 逐行必填；{@code date} 缺省取北京当天。写入形态随表：snapshot 覆盖写整表；
+     * timeseries 写该日分区并与已有行按 symbol(+time_field) 合并去重（同日多盘叠加）。
      */
     @PostMapping("/{configId}/ingest")
     public Map<String, Object> ingest(@PathVariable String configId,
                                       @org.springframework.web.bind.annotation.RequestBody
                                               Map<String, Object> body) {
         ExtDataStore.ExtConfigData config = require(configId);
-        if ("timeseries".equals(config.mode())) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "时序扩展表的分区存储本部署未建，仅支持快照表");
-        }
         Object rawRows = body == null ? null : body.get("rows");
         if (!(rawRows instanceof List<?> list) || list.isEmpty()) {
             throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "rows 不能为空");
@@ -487,12 +490,36 @@ public class ExtDataTspController {
             }
             rows.add(row);
         }
-        int written = store.writeSnapshotRows(configId, configured, rows);
+        boolean timeseries = "timeseries".equals(config.mode());
+        rows = fileExe.prepareRows(config, rows);   // symbol/code 映射 + 归一（上游同口径）
+        String day = timeseries ? partitionDate(body.get("date")) : null;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "ok");
-        out.put("rows", written);
-        out.put("date", store.latestSyncDate(configId));
+        if (timeseries) {
+            out.put("rows", fileExe.ingestTimeseries(config, configured, rows, day));
+            out.put("date", day);
+        } else {
+            out.put("rows", store.writeSnapshotRows(configId, configured, rows));
+            out.put("date", store.latestSyncDate(configId));
+        }
         return out;
+    }
+
+    /** ingest 的 date 入参：缺省北京今日；非 ISO → 400（分区名拼路径，必须先校验）。 */
+    private static String partitionDate(Object raw) {
+        if (raw == null || String.valueOf(raw).isBlank()) {
+            return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+        }
+        String value = String.valueOf(raw).trim();
+        try {
+            var day = java.time.LocalDate.parse(value);
+            if (!day.toString().equals(value)) {
+                throw new IllegalArgumentException();
+            }
+            return value;
+        } catch (RuntimeException e) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "日期格式错误: " + value);
+        }
     }
 
     // ── 如实拒绝：需要本仓不存在的子系统 ──────────────────────────────
@@ -548,32 +575,88 @@ public class ExtDataTspController {
     }
 
     @PostMapping("/{configId}/upload")
-    public Map<String, Object> upload(@PathVariable String configId) {
+    public Map<String, Object> upload(@PathVariable String configId,
+                                      @RequestParam(value = "file", required = false)
+                                              org.springframework.web.multipart.MultipartFile file,
+                                      @RequestParam(value = "snapshot_date", required = false)
+                                              String snapshotDate) {
         require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "CSV/Excel 上传解析依赖本部署未引入；请用 JSON 写入 POST /api/ext-data/{id}/ingest");
+        if (file == null || file.isEmpty()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "请选择 CSV 文件");
+        }
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (java.io.IOException e) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "无法读取上传文件");
+        }
+        return fileExe.upload(configId, file.getOriginalFilename(), content, snapshotDate);
     }
 
+    /**
+     * POST /api/ext-data/detect-fields：上传 CSV 自动探测列名/类型与 symbol/code 候选列
+     * （「新建扩展表」上传引导消费）。
+     */
     @PostMapping("/detect-fields")
-    public Map<String, Object> detectFields() {
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "文件字段探测依赖 CSV/Excel 解析，本部署未引入；请手工填写字段定义");
+    public Map<String, Object> detectFields(
+            @RequestParam(value = "file", required = false)
+                    org.springframework.web.multipart.MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "请选择 CSV 文件");
+        }
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (java.io.IOException e) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "无法读取上传文件");
+        }
+        return fileExe.detectFields(file.getOriginalFilename(), content);
     }
 
+    /**
+     * GET /api/ext-data/{id}/series：扩展列迷你图序列（时序表；intraday/daily 两粒度）。
+     * 无分区 → items 空集（fail-closed，不回退其他窗口）。
+     */
     @GetMapping("/{configId}/series")
-    public Map<String, Object> series(@PathVariable String configId) {
+    public Map<String, Object> series(
+            @PathVariable String configId,
+            @RequestParam String field,
+            @RequestParam(name = "date", required = false) String date,
+            @RequestParam(required = false) String symbols,
+            @RequestParam(defaultValue = "10") int days,
+            @RequestParam(defaultValue = "auto") String granularity) {
         require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "序列查询依赖时序分区布局（timeseries/date=xxx），本部署未建");
+        return seriesExe.series(configId, field, date, csv(symbols), days, granularity);
+    }
+
+    /**
+     * POST /api/ext-data/{id}/fix-symbol：把已有数据 symbol 列归一为 代码.交易所
+     * （instruments 维表优先，兜底 6 开头 .SH / 其余 .SZ）；返回重写文件数。
+     */
+    @PostMapping("/{configId}/fix-symbol")
+    public Map<String, Object> fixSymbol(@PathVariable String configId) {
+        require(configId);
+        return Map.of("status", "ok", "fixed_files", fileExe.fixSymbol(configId));
+    }
+
+    /** 逗号分隔 → 列表（空白丢弃）。 */
+    private static List<String> csv(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (String item : raw.split(",")) {
+            if (!item.isBlank()) {
+                out.add(item.trim());
+            }
+        }
+        return out;
     }
 
     @GetMapping("/{configId}/dimension-intraday")
     public Map<String, Object> dimensionIntraday(@PathVariable String configId) {
         require(configId);
         throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "日内聚合依赖时序分区布局与本仓不存在的上一交易日收盘表");
-    }
-
-    @PostMapping("/{configId}/fix-symbol")
-    public Map<String, Object> fixSymbol(@PathVariable String configId) {
-        require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "代码格式修复依赖全市场代码映射表，本部署未建");
     }
 
     // ── 辅助 ────────────────────────────────────────────────────────────

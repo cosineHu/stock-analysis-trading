@@ -52,6 +52,9 @@ public class ExtDataStore {
 
     public static final Pattern VALID_ID = Pattern.compile("^[a-zA-Z0-9_]+$");
 
+    /** 分区日期白名单（分区名拼路径前必须过这一关）。 */
+    private static final Pattern ISO_DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final Path baseDir;
@@ -88,7 +91,124 @@ public class ExtDataStore {
 
     /** snapshot 数据行（part.parquet 全量；缺失 = 空）。 */
     public List<Map<String, Object>> readSnapshotRows(String configId) {
-        Path file = partFile(configId);
+        return readParquet(partFile(configId));
+    }
+
+    /**
+     * timeseries 分区日期（升序，仅含真实存在 part.parquet 的分区）。
+     * 上游 {@code timeseries/date=xxx/part.parquet} 布局；分区名一律经
+     * {@link #requireDate} 白名单校验后拼路径（上游 {@code _partition_date} 同口径，
+     * 防 {@code date=x/../../..} 路径穿越）。
+     */
+    public List<String> partitionDates(String configId) {
+        Path base = timeseriesDir(configId);
+        if (!Files.isDirectory(base)) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        try (var stream = Files.list(base)) {
+            for (Path dir : stream.sorted(Comparator.comparing(p -> p.getFileName().toString())).toList()) {
+                String name = dir.getFileName().toString();
+                if (!name.startsWith("date=")) {
+                    continue;
+                }
+                String day = name.substring(5);
+                if (!ISO_DATE.matcher(day).matches() || !Files.isRegularFile(dir.resolve("part.parquet"))) {
+                    continue;
+                }
+                out.add(day);
+            }
+        } catch (IOException e) {
+            return List.of();
+        }
+        return out;
+    }
+
+    /** 最新分区日期；无分区 = null。 */
+    public String latestPartitionDate(String configId) {
+        List<String> dates = partitionDates(configId);
+        return dates.isEmpty() ? null : dates.get(dates.size() - 1);
+    }
+
+    /**
+     * 按表形态读数据（上游 {@code _read_ext_dataframe} 的简化对偶）：
+     * snapshot → {@code part.parquet}；timeseries → 指定日分区，缺省最新分区。
+     * 分区不存在 → 空集（fail-closed，不回退其他窗口）。
+     */
+    public List<Map<String, Object>> readRows(String configId, String mode, String date) {
+        if (!"timeseries".equals(mode)) {
+            return readSnapshotRows(configId);
+        }
+        String day = date != null && !date.isBlank() ? requireDate(date) : latestPartitionDate(configId);
+        if (day == null) {
+            return List.of();
+        }
+        return readParquet(timeseriesDir(configId).resolve("date=" + day).resolve("part.parquet"));
+    }
+
+    /** 最新数据日期（snapshot = part.parquet mtime；timeseries = 最新分区）。 */
+    public String latestDataDate(String configId, String mode) {
+        return "timeseries".equals(mode) ? latestPartitionDate(configId) : latestSyncDate(configId);
+    }
+
+    /** timeseries 单日分区覆盖写（列序 = fieldOrder；值统一字符串化，null 保留）。 */
+    public int writePartitionRows(String configId, String date, List<String> fieldOrder,
+                                  List<Map<String, Object>> rows) {
+        String day = requireDate(date);
+        Path dir = timeseriesDir(configId).resolve("date=" + day);
+        return writeParquet(dir.resolve("part.parquet"), fieldOrder, rows);
+    }
+
+    /** snapshot 覆盖写（列序 = fields 顺序；值统一字符串化，null 保留）。返回行数。 */
+    public int writeSnapshotRows(String configId, List<String> fieldOrder, List<Map<String, Object>> rows) {
+        Path dir = baseDir.resolve(configId);
+        Path target = dir.resolve("part.parquet");
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new UncheckedIOException("ext snapshot dir create failed: " + configId, e);
+        }
+        return writeParquet(target, fieldOrder, rows);
+    }
+
+    private int writeParquet(Path target, List<String> fieldOrder, List<Map<String, Object>> rows) {
+        StringBuilder sb = new StringBuilder(
+                "{\"type\":\"record\",\"name\":\"ext_snapshot\",\"fields\":[");
+        for (int i = 0; i < fieldOrder.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append("{\"name\":\"").append(fieldOrder.get(i)).append("\",\"type\":[\"null\",\"string\"],\"default\":null}");
+        }
+        sb.append("]}");
+        Schema schema = new Schema.Parser().parse(sb.toString());
+
+        Path dir = target.getParent();
+        try {
+            Files.createDirectories(dir);
+            Path tmp = dir.resolve("part.parquet." + System.nanoTime() + ".tmp");
+            try (ParquetWriter<GenericRecord> writer = AvroParquetWriter.<GenericRecord>builder(
+                            new LocalOutputFile(tmp))
+                    .withSchema(schema)
+                    .config("parquet.avro.write-old-list-structure", "false")
+                    .build()) {
+                for (Map<String, Object> row : rows) {
+                    GenericRecord rec = new GenericData.Record(schema);
+                    for (String field : fieldOrder) {
+                        Object v = row.get(field);
+                        rec.put(field, v == null ? null : String.valueOf(v));
+                    }
+                    writer.write(rec);
+                }
+            }
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return rows.size();
+        } catch (IOException e) {
+            throw new UncheckedIOException("ext parquet write failed: " + target, e);
+        }
+    }
+
+    private List<Map<String, Object>> readParquet(Path file) {
         if (!Files.isRegularFile(file)) {
             return List.of();
         }
@@ -110,43 +230,24 @@ public class ExtDataStore {
         return rows;
     }
 
-    /** snapshot 覆盖写（列序 = fields 顺序；值统一字符串化，null 保留）。返回行数。 */
-    public int writeSnapshotRows(String configId, List<String> fieldOrder, List<Map<String, Object>> rows) {
-        StringBuilder sb = new StringBuilder(
-                "{\"type\":\"record\",\"name\":\"ext_snapshot\",\"fields\":[");
-        for (int i = 0; i < fieldOrder.size(); i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append("{\"name\":\"").append(fieldOrder.get(i)).append("\",\"type\":[\"null\",\"string\"],\"default\":null}");
+    private Path timeseriesDir(String configId) {
+        if (configId == null || !VALID_ID.matcher(configId).matches()) {
+            throw new IllegalArgumentException("非法 config_id: " + configId);
         }
-        sb.append("]}");
-        Schema schema = new Schema.Parser().parse(sb.toString());
+        return baseDir.resolve(configId).resolve("timeseries");
+    }
 
-        Path dir = baseDir.resolve(configId);
-        Path target = dir.resolve("part.parquet");
-        try {
-            Files.createDirectories(dir);
-            Path tmp = dir.resolve("part.parquet." + System.nanoTime() + ".tmp");
-            try (ParquetWriter<GenericRecord> writer = AvroParquetWriter.<GenericRecord>builder(
-                            new LocalOutputFile(tmp))
-                    .withSchema(schema)
-                    .config("parquet.avro.write-old-list-structure", "false")
-                    .build()) {
-                for (Map<String, Object> row : rows) {
-                    GenericRecord rec = new GenericData.Record(schema);
-                    for (String field : fieldOrder) {
-                        Object v = row.get(field);
-                        rec.put(field, v == null ? null : String.valueOf(v));
-                    }
-                    writer.write(rec);
-                }
-            }
-            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            return rows.size();
-        } catch (IOException e) {
-            throw new UncheckedIOException("ext snapshot parquet write failed: " + configId, e);
+    /** 分区日期白名单（ISO 形状）：分区名直接拼进路径，必须先校验。 */
+    private static String requireDate(String date) {
+        if (date == null || !ISO_DATE.matcher(date).matches()) {
+            throw new IllegalArgumentException("非法分区日期: " + date);
         }
+        try {
+            LocalDate.parse(date);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("非法分区日期: " + date);
+        }
+        return date;
     }
 
     /** part.parquet mtime 的日期（ISO）；无文件 = null（对齐上游 latest_sync_date 语义）。 */

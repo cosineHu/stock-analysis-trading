@@ -239,6 +239,8 @@ class ExtDataFlowTest {
      * 需要本仓不存在的子系统的面：**400 + 具体原因**，不是 404，也不是静默成功。
      *
      * <p>最关键的是定时拉取：静默接收配置会让用户以为定时拉取已开。
+     * （upload / detect-fields / series / fix-symbol 已于 2026-11-13 真做，
+     * 见 {@code ExtDataFileFlowTest}，不再在本清单里。）
      */
     @Test
     void unimplementedSurfacesAreHonestRejections() throws Exception {
@@ -248,9 +250,6 @@ class ExtDataFlowTest {
                 {"POST", "/api/ext-data/ext_gn_ths/pull/run"},
                 {"POST", "/api/ext-data/ext_gn_ths/backfill"},
                 {"PUT", "/api/ext-data/ext_gn_ths/api-key"},
-                {"POST", "/api/ext-data/detect-fields"},
-                {"GET", "/api/ext-data/ext_gn_ths/series?field=所属概念"},
-                {"POST", "/api/ext-data/ext_gn_ths/fix-symbol"},
         };
         for (String[] c : cases) {
             var resp = Api.call(port, client, c[0], c[1], "{}");
