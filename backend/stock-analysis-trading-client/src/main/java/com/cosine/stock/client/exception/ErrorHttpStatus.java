@@ -94,6 +94,11 @@ public final class ErrorHttpStatus {
         //    （上游「已有数据任务正在运行」同语义）──
         register("KLINE-403", Status.FORBIDDEN);
         register("KLINE-409", Status.CONFLICT);
+        // ── 数据完整性修补（DataIntegrityTspController repair）：报告已变化 → 409
+        //    （上游「自检报告已变化, 请重新自检后再修补」同语义）；日K能力缺失 → 403
+        //    （上游「当前日K数据源不可用」同语义）──
+        register("INTEGRITY-409", Status.CONFLICT);
+        register("INTEGRITY-403", Status.FORBIDDEN);
         // ── 模拟盘（Paper，.scratch/paper/）：账户/规则按 id 定位空集 → 404
         //    （上游 api/paper.py delete_account/auto_rules miss 同语义）；
         //    冻结/撤单 miss/参数非法沿上游 400 缺省，不登记 ──

@@ -69,6 +69,15 @@ public class IntegrityScanExe {
         return dataDir.resolve("user_data").resolve("integrity_report.json");
     }
 
+    /**
+     * 复写报告（repair 复检后追加 {@code repair_error} 用；与 {@link #save} 同一
+     * 原子 temp+move 口径）。上游 {@code run_repair} 在 run_check 之后 {@code _save}
+     * 带错误原因的报告是同一步。
+     */
+    public void saveReport(Map<String, Object> report) {
+        save(report);
+    }
+
     /** GET /integrity 的 report 段：无报告/坏值 → null（前端显示「未自检」）。 */
     public Map<String, Object> latestReport() {
         Path path = reportPath();

@@ -225,11 +225,17 @@ class ScatteredCloseoutFlowTest {
         }
     }
 
+    /** repair 已真做（2026-11-13）：report_id 形状校验 400 + 报告不一致 409。 */
     @Test
-    void integrityRepairIsNamedReject() throws Exception {
-        var res = Api.call(port, client, "POST", "/api/data/integrity/repair", "{}");
-        assertThat(res.get("status").asInt()).isEqualTo(400);
-        assertThat(res.at("/body/errCode").asText()).isEqualTo("INTEGRITY-501");
+    void integrityRepairValidatesReportId() throws Exception {
+        var badShape = Api.call(port, client, "POST", "/api/data/integrity/repair", "{}");
+        assertThat(badShape.get("status").asInt()).isEqualTo(400);
+        assertThat(badShape.at("/body/errCode").asText()).isEqualTo("INTEGRITY-002");
+
+        var stale = Api.call(port, client, "POST", "/api/data/integrity/repair",
+                "{\"report_id\":\"" + "0".repeat(32) + "\"}");
+        assertThat(stale.get("status").asInt()).isEqualTo(409);
+        assertThat(stale.at("/body/errCode").asText()).isEqualTo("INTEGRITY-409");
     }
 
     /** 自检端到端：异步 job 完成 → 报告落盘（空目录 → 全族 no_data 的诚实报告）。 */

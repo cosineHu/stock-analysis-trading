@@ -25,9 +25,8 @@ import java.util.Map;
  *   <li>POST /api/data/integrity/scan → {job_id}：异步自检任务（PipelineJobStore
  *       单飞行 + 虚拟线程），前端经既有 /api/pipeline/jobs/{id} 轮询进度；
  *       终态后前端自行失效 dataIntegrity 查询拿新报告。</li>
- *   <li>POST /api/data/integrity/repair → 如实拒绝：修复需逐日精准回补
- *       （repair_daily 子系统：按 issue 拉指定 symbol+date 再重算依赖），
- *       本仓管道只有整段回填面。</li>
+ *   <li>POST /api/data/integrity/repair → {job_id}：按报告逐日精准回补
+ *       （missing/corrupt 两类，按 (资产族, 日期) 重取当日日K后复检落新报告）。</li>
  * </ul>
  */
 @RestController
@@ -36,14 +35,18 @@ public class DataIntegrityTspController {
 
     private static final ZoneId CN = ZoneId.of("Asia/Shanghai");
     static final String JOB_NAME = "integrity-scan";
+    static final String REPAIR_JOB = "integrity-repair";
 
     private final IntegrityScanExe scanExe;
+    private final com.cosine.stock.app.data.executor.IntegrityRepairExe repairExe;
     private final PipelineJobStore jobStore;
     private final Clock clock;
 
-    public DataIntegrityTspController(IntegrityScanExe scanExe, PipelineJobStore jobStore,
-                                      Clock clock) {
+    public DataIntegrityTspController(IntegrityScanExe scanExe,
+                                      com.cosine.stock.app.data.executor.IntegrityRepairExe repairExe,
+                                      PipelineJobStore jobStore, Clock clock) {
         this.scanExe = scanExe;
+        this.repairExe = repairExe;
         this.jobStore = jobStore;
         this.clock = clock;
     }
@@ -91,12 +94,61 @@ public class DataIntegrityTspController {
         return out;
     }
 
-    /** POST /repair：逐日精准回补子系统未建 → 如实拒绝（400 + 替代路径）。 */
+    /**
+     * POST /repair：按当前自检报告逐日精准回补（撤 INTEGRITY-501）。
+     *
+     * <p>体 {@code {report_id}}（32 位十六进制，上游 pattern 同宽）。前置校验同步返回：
+     * 报告不存在或 id 不符 → <b>409</b>「自检报告已变化」；无可修补项 → 400；
+     * 日K能力缺失 → 403。通过后排异步任务（PipelineJobStore），回 {@code {job_id}}，
+     * 前端经 /api/pipeline/jobs/{id} 轮询；修完自动复检落新报告
+     * （仍有可修补项 → 任务失败并带原因，不谎报成功）。
+     */
     @PostMapping("/repair")
     public Map<String, Object> repair(@RequestBody(required = false) Map<String, Object> body) {
-        throw new BizException("INTEGRITY-501",
-                "逐日精准回补（repair_daily）本部署未建；缺失日期请重跑盘后管道"
-                        + "（数据页「获取数据」/POST /api/pipeline/run）整段补齐后重新自检");
+        Object raw = body == null ? null : body.get("report_id");
+        String reportId = raw == null ? "" : String.valueOf(raw).trim();
+        if (!reportId.matches("^[a-f0-9]{32}$")) {
+            throw new BizException("INTEGRITY-002", "report_id 必须是 32 位十六进制自检报告 id");
+        }
+        repairExe.validate(reportId);
+        LocalDate today = LocalDate.now(clock.withZone(CN));
+        jobStore.claim(REPAIR_JOB, today, true);
+        Thread.ofVirtual().name("integrity-repair-" + today).start(() -> {
+            long started = System.currentTimeMillis();
+            try {
+                Map<String, Object> report = repairExe.repair(reportId);
+                Object error = report.get("repair_error");
+                if (error != null) {
+                    jobStore.fail(REPAIR_JOB, today, System.currentTimeMillis() - started,
+                            com.cosine.stock.client.util.SafeEcho.sanitize(String.valueOf(error)));
+                } else {
+                    jobStore.succeed(REPAIR_JOB, today, System.currentTimeMillis() - started);
+                }
+            } catch (RuntimeException e) {
+                jobStore.fail(REPAIR_JOB, today, System.currentTimeMillis() - started,
+                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+            }
+        });
+        String jobId = awaitJobId(today);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("job_id", jobId != null ? jobId : REPAIR_JOB);
+        return out;
+    }
+
+    /** 短等待拿到落库行 id（与 /scan 同构；拿不到退化为任务名寻址）。 */
+    private String awaitJobId(LocalDate today) {
+        String jobId = null;
+        for (int i = 0; i < 25 && jobId == null; i++) {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            jobId = jobStore.find(REPAIR_JOB, today)
+                    .map(j -> String.valueOf(j.id())).orElse(null);
+        }
+        return jobId;
     }
 
     private static int intField(Map<String, Object> body, String field) {
