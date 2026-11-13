@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -65,8 +64,17 @@ class FinancialSyncApiFlowTest {
         fuyao.start();
     }
 
-    @TempDir
-    static Path dataDir;
+    static final Path dataDir = createTempDir();
+
+    static Path createTempDir() {
+        try {
+            // 静态 @TempDir 注入晚于 DynamicPropertySource 求值（CI 实测 dataDir=null），
+            // 与 KlineSyncRepairFlowTest 同法：Files.createTempDirectory 静态助手
+            return java.nio.file.Files.createTempDirectory("financial-sync-s1");
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry registry) {
