@@ -9,9 +9,9 @@
 
 | # | 拒面 | 端点 | 现成面 | 量级 |
 |---|---|---|---|---|
-| 1 | `AI-ANALYZE-501` ×3 | `POST /api/financials/analyze`、`/api/stock-analysis/analyze`、`/api/market-recap/analyze` | AI 基建齐全（`ModelFactory.isConfigured` / `Model.stream` / agents 提示词面 / `AiReportStore`），上游是「拼提示词 → LLM → 落报告」同构；前端是全站 AI 分析入口，**用户价值最高** | 中 |
-| 2 | `PREF-501`（webhook-test） | `POST /api/settings/preferences/webhook-test` | `WebhookNotifyGateway` 在——向用户配置的 webhook 渠道发一条测试消息回执即可 | 小 |
-| 3 | `WL-IMPORT-501`（仅 CSV） | `POST /api/watchlist/import-csv` | 纯本地解析 + `WatchlistExe.add`；`import-image`（OCR）保留拒绝 | 小 |
+| 1 | ✅ **已真做（2026-11-13 晚）** `AI-ANALYZE-501` ×3 | `POST /api/financials/analyze`、`/api/stock-analysis/analyze`、`/api/market-recap/analyze` | AI 基建齐全（`ModelFactory.isConfigured` / `Model.stream` / agents 提示词面 / `AiReportStore`），上游是「拼提示词 → LLM → 落报告」同构；前端是全站 AI 分析入口，**用户价值最高** | 中 |
+| 2 | ✅ **已真做（2026-11-13 晚）** `PREF-501`（webhook-test） | `POST /api/settings/preferences/webhook-test` | `WebhookNotifyGateway` 在——向用户配置的 webhook 渠道发一条测试消息回执即可 | 小 |
+| 3 | ✅ **已真做（2026-11-13 晚）** `WL-IMPORT-501`（仅 CSV） | `POST /api/watchlist/import-csv` | 纯本地解析 + `WatchlistExe.add`；`import-image`（OCR）保留拒绝 | 小 |
 | 4 | `KLINE-501` ×2 | `POST /api/kline/repair_minute_gaps`、`/api/kline/sync` | `MinuteGapScanExe`（缺口扫描已在）+ `ParquetMinuteKlineRepository`（落库面在）；缺的是 TickFlow 分钟 K 抓数管道——`BacktestJobExe` 的 minuteFill 依赖此面，补上即点亮分钟级回测 | 中 |
 | 5 | `EXTDATA-501` 部分 | CSV/Excel 上传解析 + 字段探测、时序分区查询 | 纯本地解析（无外部依赖）；时序分区 = 本地建 `timeseries/date=` 布局。拉取调度器/密钥库另议（B 档） | 中 |
 | 6 | `INTEGRITY-501` | `POST /api/data/integrity/repair` | `IntegrityScanExe` 扫描面已在；repair 可先覆盖「本地可重建」的面（enriched 重算 / parquet 分区重建），源上问题如实拒 | 中 |

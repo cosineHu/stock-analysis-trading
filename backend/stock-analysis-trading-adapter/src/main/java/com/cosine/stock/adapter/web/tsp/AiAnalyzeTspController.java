@@ -1,0 +1,151 @@
+package com.cosine.stock.adapter.web.tsp;
+
+import com.cosine.stock.app.ai.ModelFactory;
+import com.cosine.stock.app.ai.analyze.AiAnalyzeEvents;
+import com.cosine.stock.app.ai.analyze.AiAnalyzeExe;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * AI 按需分析三连（.scratch/ai-analyze/；撤 AI-ANALYZE-501 ×3）：
+ * NDJSON 流（application/x-ndjson + X-Accel-Buffering: no），事件协议
+ * meta → delta* → done | error（error 终态无 done），空闲 15s ping。
+ * 永远 HTTP 200——错误走 error 事件（前端逐行解析按 type 分支）。
+ * {@code ResponseBodyEmitter(0L)}（无超时——长对话不被 Tomcat 30s 掐断，
+ * AssistantTspController 先例）；虚拟线程执行 + SecurityContext 固化
+ * （userId 在请求线程先取——AGENTS.md 虚拟线程无上下文纪律）。
+ */
+@RestController
+public class AiAnalyzeTspController {
+
+    private static final long PING_INTERVAL_MS = 15_000;
+
+    private final UserContextResolver users;
+    private final AiAnalyzeExe analyzeExe;
+    private final ModelFactory modelFactory;
+    private final String aiApiKey;
+    private final String aiBaseUrl;
+    private final String aiModelName;
+
+    public AiAnalyzeTspController(UserContextResolver users, AiAnalyzeExe analyzeExe,
+                                  ModelFactory modelFactory,
+                                  @org.springframework.beans.factory.annotation.Value("${AI_API_KEY:}") String aiApiKey,
+                                  @org.springframework.beans.factory.annotation.Value("${AI_BASE_URL:}") String aiBaseUrl,
+                                  @org.springframework.beans.factory.annotation.Value("${AI_MODEL_NAME:}") String aiModelName) {
+        this.users = users;
+        this.analyzeExe = analyzeExe;
+        this.modelFactory = modelFactory;
+        this.aiApiKey = aiApiKey;
+        this.aiBaseUrl = aiBaseUrl;
+        this.aiModelName = aiModelName;
+    }
+
+    @PostMapping(value = "/api/financials/analyze", produces = "application/x-ndjson")
+    public ResponseEntity<ResponseBodyEmitter> financialAnalyze(
+            @RequestBody(required = false) Map<String, Object> body) {
+        String symbol = body == null || body.get("symbol") == null ? "" : String.valueOf(body.get("symbol")).trim();
+        String focus = body == null || body.get("focus") == null ? "" : String.valueOf(body.get("focus"));
+        return ResponseEntity.ok(stream(out -> {
+            if (symbol.isEmpty()) {
+                out.accept(line(AiAnalyzeEvents.error("symbol 不能为空")));
+                return;
+            }
+            analyzeExe.streamFinancialAnalysis(symbol, focus, out);
+        }));
+    }
+
+    @PostMapping(value = "/api/stock-analysis/analyze", produces = "application/x-ndjson")
+    public ResponseEntity<ResponseBodyEmitter> stockAnalyze(
+            @RequestBody(required = false) Map<String, Object> body) {
+        String symbol = body == null || body.get("symbol") == null ? "" : String.valueOf(body.get("symbol")).trim();
+        String focus = body == null || body.get("focus") == null ? "" : String.valueOf(body.get("focus"));
+        return ResponseEntity.ok(stream(out -> {
+            if (symbol.isEmpty()) {
+                out.accept(line(AiAnalyzeEvents.error("symbol 不能为空")));
+                return;
+            }
+            analyzeExe.streamStockAnalysis(symbol, focus, out);
+        }));
+    }
+
+    @PostMapping(value = "/api/market-recap/analyze", produces = "application/x-ndjson")
+    public ResponseEntity<ResponseBodyEmitter> recapAnalyze(
+            @RequestBody(required = false) Map<String, Object> body) {
+        String asOf = body == null || body.get("as_of") == null ? null : String.valueOf(body.get("as_of"));
+        String focus = body == null || body.get("focus") == null ? "" : String.valueOf(body.get("focus"));
+        return ResponseEntity.ok(stream(out -> analyzeExe.streamRecapAnalysis(asOf, focus, out)));
+    }
+
+    // ── 流骨架（虚拟线程 + ping 心跳） ──
+
+    private ResponseBodyEmitter stream(
+            java.util.function.Consumer<java.util.function.Consumer<String>> handler) {
+        ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
+        users.currentUserIdOrNull();   // 请求线程固化用户上下文（虚拟线程无 SecurityContext）
+        AtomicLong lastEmit = new AtomicLong(System.currentTimeMillis());
+        java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
+        emitter.onCompletion(() -> finished.set(true));
+        emitter.onError(e -> finished.set(true));
+        Thread.ofVirtual().name("ai-analyze-").start(() -> {
+            java.util.function.Consumer<String> out = line -> {
+                synchronized (emitter) {
+                    try {
+                        emitter.send(line, MediaType.APPLICATION_NDJSON);
+                    } catch (Exception e) {
+                        throw new IllegalStateException("emit failed", e);
+                    }
+                }
+                lastEmit.set(System.currentTimeMillis());
+            };
+            try {
+                // ping 心跳线程：done/error 后 emitter complete → 循环退出
+                Thread.ofVirtual().start(() -> {
+                    while (!finished.get()) {
+                        if (System.currentTimeMillis() - lastEmit.get() > PING_INTERVAL_MS) {
+                            try {
+                                out.accept(line(AiAnalyzeEvents.ping()));
+                            } catch (Exception ignored) {
+                                return;
+                            }
+                        }
+                        try {
+                            Thread.sleep(1_000);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                });
+                // AI 未配置 → error 事件（上游 RuntimeError 文案同形），永不 4xx
+                if (!modelFactory.isConfigured(aiApiKey, aiBaseUrl, aiModelName)) {
+                    out.accept(line(AiAnalyzeEvents.error("AI API Key 未配置, 请在设置页配置")));
+                    emitter.complete();
+                    return;
+                }
+                handler.accept(out);
+                emitter.complete();
+            } catch (IllegalStateException e) {
+                emitter.completeWithError(e.getCause() != null ? e.getCause() : e);
+            } catch (Exception e) {
+                emitter.completeWithError(e);
+            }
+        });
+        return emitter;
+    }
+
+    private static String line(Map<String, Object> event) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(event);
+        } catch (Exception e) {
+            throw new IllegalStateException("json serialize failed", e);
+        }
+    }
+}

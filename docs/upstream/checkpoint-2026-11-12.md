@@ -192,3 +192,29 @@ exit 通道 + 扇出数学含 reserved + 幂等 token + 风控最高阈值优先
 阈值表/扇出 reserved/token 幂等）+ start 层 PaperExecutionFlowTest 4 用例
 （5 路由契约逐键/绑定往返/日闸诚实 waiting/启停）。**A 档拒面清零，
 PAPER-EXEC-501 撤销**；api-contract §2.16 更新。
+
+
+## 九、同日第七程：A 档拒面真做三连（webhook-test / import-csv / AI 分析）
+
+拒面评审 A 档前三项落地（`.scratch/ai-analyze/` spec + 两小项直改）：
+
+- **webhook-test**（撤 PREF-501）：本仓化落点 = 通知渠道面（偏好键 feishu-
+  webhook 等在 PreferenceWriteExe 显式无落点），`{channel}` → 类型映射取
+  首条同类型渠道复用渠道 testSend；**永远 200 {ok, detail}**（上游刻意
+  不抛 4xx——前端红绿渲染靠 detail），未配置/失败/成功三文案族逐字。
+- **import-csv**（CSV 半边撤 WL-IMPORT-501；image/OCR 保留拒绝）：multipart
+  + UTF-8(-sig)→GB18030 编码回退 + Tab/逗号自动检测 + 6 位码正则
+  `(?<!\d)(\d{6})(?!\d)` + 名称反查（instruments 双向映射）；候选形状与
+  import-codes 同构（provider="csv"），**不写自选**（前端 /batch 确认提交）。
+- **AI 分析三连**（撤 AI-ANALYZE-501 ×3；`.scratch/ai-analyze/`）：三个
+  system prompt 逐字移植（resources/ai_analyze/*.md）+ build_focus_instruction
+  /_FOCUS_BLOCKLIST 逐字；NDJSON 协议 meta→delta*→done|error + 15s ping；
+  个股上下文 = KlineDailyQryExe 90 日全指标行 + PriceLevels 11 组 + 财务
+  Free 文案 + paper 持仓段；财务 = 新 FinancialTableStore（5 表 4 期，
+  GenericRecord 通用读，空目录 → 上游同文案 error 事件）；复盘 = 指数段
+  （情绪/家数无面省略，null 不造数）；AI 未配置 → error 事件（上游同文案）
+  永不 4xx。ResponseEntity<ResponseBodyEmitter>（AssistantTspController 先例）。
+
+测试：RejectSurfaceLiftFlowTest 3 用例（webhook 契约/CSV 解析/拒绝族）+
+AiAnalyzeFlowTest 3 用例（NDJSON 协议逐键/未配 AI error 终态/三端点）。
+**A 档剩：分钟抓数管道 / EXTDATA 本地面 / integrity repair（见评审文档）。**

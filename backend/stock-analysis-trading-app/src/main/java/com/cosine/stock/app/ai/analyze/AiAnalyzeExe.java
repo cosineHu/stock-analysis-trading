@@ -1,0 +1,353 @@
+package com.cosine.stock.app.ai.analyze;
+
+import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
+import com.cosine.stock.app.paper.PaperAccountStore;
+import com.cosine.stock.app.paper.PaperLedger;
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.indicator.PriceLevels;
+import com.cosine.stock.domain.indicator.TrendBasicIndicators;
+import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.SystemMessage;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.UserMessage;
+import io.agentscope.core.model.ChatResponse;
+import io.agentscope.core.model.Model;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * AI 按需分析执行器（票02/03；上游 financial_analyzer / stock_analyzer /
+ * market_recap 三流统一）：
+ *
+ * <ul>
+ *   <li><b>流协议</b>：meta → delta* → done | error（error 终态）；
+ *       AI 未配置 → error 事件（上游 RuntimeError 同文案），永不 4xx；</li>
+ *   <li><b>个股上下文</b>：KlineDailyQryExe 90 日全指标行（列投影对齐上游
+ *       _KLINE_KEEP_COLS 族）+ PriceLevels 11 组 + 财务 Free 文案（本仓财务
+ *       目录恒空）+ paper 持仓段（上游同注入）；</li>
+ *   <li><b>财务上下文</b>：FinancialTableStore 5 表 4 期；空 → error 事件
+ *       （上游同文案同行为）；</li>
+ *   <li><b>复盘上下文</b>：指数报价段（有面）；涨跌家数/情绪无面 → 段落
+ *       省略（prompt「数据不支持直言」兜底），emotion null 不造数。</li>
+ * </ul>
+ */
+@Component
+public class AiAnalyzeExe {
+
+    private static final Logger log = LoggerFactory.getLogger(AiAnalyzeExe.class);
+    private static final int KLINE_WINDOW = 90;
+    private static final int FIN_MAX_PERIODS = 4;
+
+    private final Model model;
+    private final KlineDailyQryExe klineQry;
+    private final ParquetEnrichedRepository enriched;
+    private final FinancialTableStore financials;
+    private final PaperAccountStore paperAccounts;
+    private final PaperLedger paperLedger;
+    private final com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes;
+
+    public AiAnalyzeExe(Model model, KlineDailyQryExe klineQry,
+                        ParquetEnrichedRepository enriched, FinancialTableStore financials,
+                        PaperAccountStore paperAccounts, PaperLedger paperLedger,
+                        com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes) {
+        this.model = model;
+        this.klineQry = klineQry;
+        this.enriched = enriched;
+        this.financials = financials;
+        this.paperAccounts = paperAccounts;
+        this.paperLedger = paperLedger;
+        this.indexQuotes = indexQuotes;
+    }
+
+    // ── 财务分析 ──
+
+    public void streamFinancialAnalysis(String symbol, String focus, Consumer<String> out) {
+        Map<String, List<Map<String, Object>>> fins = financials.latestBySymbol(symbol, FIN_MAX_PERIODS);
+        boolean any = fins.values().stream().anyMatch(v -> !v.isEmpty());
+        if (!any) {
+            emit(out, AiAnalyzeEvents.error("标的 " + symbol + " 暂无任何财务数据,请先同步财务表"));
+            return;
+        }
+        int periods = fins.values().stream().mapToInt(List::size).sum();
+        emit(out, AiAnalyzeEvents.metaFinancial(symbol, summarizeFinancials(fins), periods));
+        String userPrompt = financialUserPrompt(fins, symbol, focus);
+        runStream(systemPrompt("financial"), userPrompt, 0.4, out);
+    }
+
+    // ── 个股分析 ──
+
+    public void streamStockAnalysis(String symbol, String focus, Consumer<String> out) {
+        var kline = klineQry.query(symbol, KLINE_WINDOW);
+        if (kline.rows().isEmpty()) {
+            emit(out, AiAnalyzeEvents.error("标的 " + symbol + " 暂无日 K 数据,请先同步"));
+            return;
+        }
+        List<Map<String, Object>> klineTail = projectKline(kline.rows());
+        var levelsResult = computeLevels(symbol);
+        Map<String, Object> levels = levelsResult != null
+                ? new LinkedHashMap<>(levelsResult.levels()) : new LinkedHashMap<>();
+        Double close = levelsResult != null ? levelsResult.close() : null;
+        String summary = levelsResult != null ? levelsResult.summary() : "";
+        emit(out, AiAnalyzeEvents.metaStock(symbol, summary, levels, close));
+
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("标的标准代码: ").append(symbol).append('\n');
+        prompt.append("关键价位概览: ").append(summary).append("\n\n");
+        prompt.append("以下是该标的最近日 K 数据(JSON,含 OHLCV 与已计算的技术指标。")
+                .append("最近 ").append(KLINE_WINDOW).append(" 个交易日,升序):\n```json\n")
+                .append(toJson(klineTail)).append("\n```\n");
+        // 本仓财务面恒空 → Free 文案段（上游无数据分支逐字）
+        prompt.append("\n(该标的暂无财务数据:当前为 Free 模式或尚未同步财务报表。")
+                .append("请按系统提示词第 4 节的说明,在基本面/财务面维度给出\"接入中\"的友好提示,不要编造数据。)");
+        String focusInstruction = AiFocusBuilder.build(focus, "个股分析报告");
+        if (!focusInstruction.isEmpty()) {
+            prompt.append('\n').append(focusInstruction);
+        }
+        String paperPart = paperPositionPart(symbol);
+        if (!paperPart.isEmpty()) {
+            prompt.append('\n').append(paperPart);
+        }
+        runStream(systemPrompt("stock"), prompt.toString(), 0.5, out);
+    }
+
+    // ── 复盘分析 ──
+
+    public void streamRecapAnalysis(String asOfRaw, String focus, Consumer<String> out) {
+        String asOf = asOfRaw;
+        if (asOf == null || asOf.isBlank()) {
+            LocalDate latest = enriched.latestPartitionDate();
+            asOf = latest == null ? LocalDate.now().toString() : latest.toString();
+        }
+        try {
+            LocalDate.parse(asOf);
+        } catch (Exception e) {
+            emit(out, AiAnalyzeEvents.error("as_of 格式应为 YYYY-MM-DD,收到: " + asOfRaw));
+            return;
+        }
+        String indicesSection = indicesSection(asOf);
+        if (indicesSection.isEmpty()) {
+            emit(out, AiAnalyzeEvents.error("暂无市场数据,请先在「数据」页同步日 K 与指数后再复盘"));
+            return;
+        }
+        StringBuilder summary = new StringBuilder("三大指数数据在位;涨跌家数/情绪/板块面本部署无数据段");
+        emit(out, AiAnalyzeEvents.metaRecap(asOf, null, null, summary.toString()));
+
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("复盘日期: ").append(asOf).append('\n');
+        prompt.append(indicesSection);
+        prompt.append("\n(涨跌家数、涨停梯队、板块排名、市场情绪等维度本部署暂无数据;"
+                + "数据不支持时直言无法判断,不要编造数字。)\n");
+        String focusInstruction = AiFocusBuilder.build(focus, "复盘报告");
+        if (!focusInstruction.isEmpty()) {
+            prompt.append('\n').append(focusInstruction);
+        }
+        runStream(systemPrompt("recap"), prompt.toString(), 0.5, out);
+    }
+
+    // ── LLM 流（协议逐字） ──
+
+    void runStream(String systemPrompt, String userPrompt, double temperature, Consumer<String> out) {
+        List<Msg> messages = List.of(
+                new SystemMessage(systemPrompt),
+                new UserMessage(userPrompt));
+        StringBuilder text = new StringBuilder();
+        try {
+            List<ChatResponse> responses = model.stream(messages, null, null)
+                    .collectList()
+                    .block(java.time.Duration.ofMinutes(3));
+            if (responses != null) {
+                for (ChatResponse response : responses) {
+                    if (response.getContent() == null) {
+                        continue;
+                    }
+                    for (ContentBlock block : response.getContent()) {
+                        if (block instanceof TextBlock t && t.getText() != null && !t.getText().isEmpty()) {
+                            text.append(t.getText());
+                            emit(out, AiAnalyzeEvents.delta(t.getText()));
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            emit(out, AiAnalyzeEvents.error("AI 分析失败: "
+                    + com.cosine.stock.client.util.SafeEcho.sanitize(e.getMessage() == null
+                    ? e.toString() : e.getMessage())));
+            return;
+        }
+        if (text.isEmpty()) {
+            emit(out, AiAnalyzeEvents.error("AI 未返回正文(输出被截断), 请重试"));
+            return;
+        }
+        emit(out, AiAnalyzeEvents.done());
+    }
+
+    // ── 上下文组装 helpers ──
+
+    /** 上游 _KLINE_KEEP_COLS 列族投影（本仓指标集对偶，null 保留不补零）。 */
+    private List<Map<String, Object>> projectKline(List<KlineDailyQryExe.Row> rows) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (var row : rows) {
+            KlineRow k = row.kline();
+            TrendBasicIndicators t = row.trend();
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("date", k.date().toString());
+            item.put("open", k.open());
+            item.put("high", k.high());
+            item.put("low", k.low());
+            item.put("close", k.close());
+            item.put("volume", k.volume());
+            item.put("change_pct", t != null ? t.changePct() : null);
+            item.put("ma5", t != null ? t.ma5() : null);
+            item.put("ma10", t != null ? t.ma10() : null);
+            item.put("ma20", t != null ? t.ma20() : null);
+            item.put("ma60", t != null ? t.ma60() : null);
+            item.put("vol_ratio_5d", t != null ? t.volRatio5d() : null);
+            var osc = row.oscillator();
+            item.put("macd_dif", osc != null ? osc.macdDif() : null);
+            item.put("macd_dea", osc != null ? osc.macdDea() : null);
+            item.put("macd_hist", osc != null ? osc.macdHist() : null);
+            item.put("kdj_k", osc != null ? osc.kdjK() : null);
+            item.put("kdj_d", osc != null ? osc.kdjD() : null);
+            item.put("kdj_j", osc != null ? osc.kdjJ() : null);
+            item.put("rsi_6", osc != null ? osc.rsi6() : null);
+            item.put("rsi_14", osc != null ? osc.rsi14() : null);
+            item.put("rsi_24", osc != null ? osc.rsi24() : null);
+            item.put("boll_upper", osc != null ? osc.bollUpper() : null);
+            item.put("boll_lower", osc != null ? osc.bollLower() : null);
+            item.put("atr_14", osc != null ? osc.atr14() : null);
+            out.add(item);
+        }
+        return out;
+    }
+
+    private PriceLevels.Result computeLevels(String symbol) {
+        try {
+            List<EnrichedRow> rows = enriched.readDaily(symbol, KLINE_WINDOW);
+            if (rows.isEmpty()) {
+                return null;
+            }
+            return PriceLevels.compute(rows);
+        } catch (Exception e) {
+            log.warn("levels compute failed {}: {}",
+                    symbol, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+            return null;
+        }
+    }
+
+    /** paper 持仓段（上游 _paper_position_part 同语义：有持仓才注入）。 */
+    private String paperPositionPart(String symbol) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (Long userId : paperAccounts.listUserIds()) {
+                for (String accountId : paperAccounts.listAccountIds(userId)) {
+                    var ov = paperLedger.overview(userId, accountId, null);
+                    if (!Boolean.TRUE.equals(ov.get("initialized"))) {
+                        continue;
+                    }
+                    for (var holding : (List<?>) ov.getOrDefault("holdings", List.of())) {
+                        if (holding instanceof Map<?, ?> h && symbol.equals(h.get("symbol"))) {
+                            sb.append("模拟盘持仓参考: 账户 ").append(ov.get("account_name"))
+                                    .append(" 持有 ").append(h.get("qty")).append(" 股")
+                                    .append(",成本 ").append(h.get("avg_cost"))
+                                    .append(",浮动盈亏 ").append(h.get("pnl")).append("。\n");
+                        }
+                    }
+                }
+            }
+            return sb.toString().strip();
+        } catch (Exception e) {
+            return "";   // 持仓面失败不阻断分析（上游同语义）
+        }
+    }
+
+    private String financialUserPrompt(Map<String, List<Map<String, Object>>> fins,
+                                       String symbol, String focus) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("标的标准代码: ").append(symbol).append('\n');
+        sb.append("数据概览: ").append(summarizeFinancials(fins)).append("\n\n");
+        sb.append("以下是该标的最新财务数据(JSON 格式,金额单位为元,比率类指标为百分点):\n```json\n")
+                .append(toJson(fins)).append("\n```\n");
+        String focusInstruction = AiFocusBuilder.build(focus, "财务分析报告");
+        if (!focusInstruction.isEmpty()) {
+            sb.append('\n').append(focusInstruction);
+        }
+        return sb.toString();
+    }
+
+    /** 上游 _summarize（:60-70）："metrics: 4期 (2024-12-31, ...)" 族。 */
+    private static String summarizeFinancials(Map<String, List<Map<String, Object>>> fins) {
+        StringBuilder sb = new StringBuilder();
+        for (var e : fins.entrySet()) {
+            if (e.getValue().isEmpty()) {
+                continue;
+            }
+            List<String> dates = e.getValue().stream()
+                    .map(r -> String.valueOf(r.getOrDefault("period_end", ""))).limit(4).toList();
+            sb.append(sb.isEmpty() ? "" : "; ").append(e.getKey()).append(": ")
+                    .append(e.getValue().size()).append("期 (").append(String.join(", ", dates)).append(")");
+        }
+        return sb.isEmpty() ? "无数据" : sb.toString();
+    }
+
+    /** 指数段（复盘；指数报价面在位才产段）。 */
+    private String indicesSection(String asOf) {
+        try {
+            var quotes = indexQuotes.quotes(java.util.List.of("000001.SH", "399001.SZ", "399006.SZ"));
+            StringBuilder sb = new StringBuilder("## 主要指数\n");
+            int count = 0;
+            for (var q : quotes) {
+                if (q.get("close") == null) {
+                    continue;
+                }
+                sb.append(q.get("name")).append(' ').append(q.get("close"));
+                if (q.get("change_pct") != null) {
+                    sb.append(' ').append(q.get("change_pct")).append('%');
+                }
+                sb.append('\n');
+                count++;
+            }
+            return count > 0 ? sb.toString() : "";
+        } catch (Exception e) {
+            log.warn("recap indices failed: {}",
+                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+            return "";
+        }
+    }
+
+    private String systemPrompt(String name) {
+        try {
+            return new String(getClass().getClassLoader()
+                    .getResourceAsStream("ai_analyze/" + name + "_system.md").readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException("system prompt resource missing: " + name, e);
+        }
+    }
+
+    private static void emit(Consumer<String> out, Map<String, Object> event) {
+        out.accept(toJson(event));
+    }
+
+    private static String toJson(Object value) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException("json serialize failed", e);
+        }
+    }
+
+}
