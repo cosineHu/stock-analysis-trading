@@ -16,7 +16,7 @@ sidecars:                        # 运行时容器（本地构建/镜像）
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
     repo: https://github.com/shy3130/tick-stock-panel
-    pinned_commit: a7868b783  # subtree squash 基线（2026-11-12 pull 5f18fa9c1→a7868b783，3 commits v0.3.35+→v0.3.36：侧栏菜单一级分类〔nav_layout 偏好 v1 + MenuSettings 重写 + navigation.ts 统一宿主/分析/扩展三源〕、AI 矩阵策略信号标签兼容〔matrix_native 信号标签来自 compute_signals 协议不经列信号注册表——本仓 MiningCandidatePromotionExe 生成 matrix_native 候选的发布障碍随 sidecar 直跑原码自动解除〕、v0.3.36 版本号。后端承接：PreferenceWriteExe 增 nav-layout〔validate_nav_layout 逐条对偶 + nav_order 平铺派生 + nav_hidden 同笔原子写〕与 ui-prefs〔17 键白名单/只收标量/null 删除/16KB 上限/theme 枚举/strategy_pool JSON 文本校验〕；GET preferences 缺省补 nav_layout/ui_prefs〔前端 hydrateUiPrefs 靠 ui_prefs 键存在与否决定回填〕；策略池写路径补 ui_prefs.strategy_pool 影子〔上轮登记偏差关闭〕。我方 10 文件冲突：版本 5 文件取上游；api.ts/WatchlistGroups 保我方 position 面（双方同点新增双侧保留）；MenuSettings 取上游重写（本仓 227796c4d 扩展导航纳入被上游 navigation.ts getFrontendExtensionNavigation 原生吸收）；vendor tsc 绿、pull-delta 新增 46 缺失 0）
+    pinned_commit: f9cb383c5  # subtree squash 基线（2026-11-14 核账：vendor 树已随 11-13 subtree merge ed5a3fa8f 带到 f9cb383c5/v0.3.37，lock 钉陈旧未更——本轮逐字核对 navLayout.ts 与 VERSION 双一致后补记。f9cb383c5 = a7868b783（v0.3.36：侧栏菜单一级分类 nav_layout/ui_prefs、AI 矩阵策略信号标签兼容）+ c4f4d5109（恢复侧栏底部固定设置入口，Layout/navLayout/navigation/MenuSettings + 测试）+ 144f921b8（pipeline 任务状态轮询不再被长计算阻塞——上游后端自有面，vendor 只读）+ f9cb383c5（v0.3.37 版本号）。pull-delta 新增 46 缺失 0、基线核查 0 新增、vendor tsc 归 CI 探测）
     verify:
       - vendor 前端 tsc（CI 路径过滤探测——push/PR 触及 external/tick-stock-panel 即跑）
       - python scripts/dev/check-pull-endpoint-delta.py（增量端点对表：pull 新增的前端 /api/* 调用中后端缺失项须为 0——mid-round 两次踩到「vendor 前端已调、后端无端点 → 功能回退」，本脚本把该面机械化为可复现检查）
