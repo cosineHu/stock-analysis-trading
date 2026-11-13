@@ -217,6 +217,29 @@ interface PriceLimitInfo { rate: number; limit_up: number | null; limit_down: nu
 interface MinuteKlineSession { date: string; prev_close: number | null; rows: MinuteKlineRow[] }
 ```
 
+#### `GET /api/kline/minute-gaps` [M1]（分钟数据完整性体检，只读本地分区）
+- Query: `symbols?: string`（逗号连接）; `dates?: string`（逗号连接）; `limit?: number`（默认 2000，上限 2000）
+- 响应: `{ status, scanned_dates, scanned_symbols, complete_dates: string[], inactive_symbol_days, gaps: MinuteGapRow[], summary_by_date, truncated: boolean, limit: number }`
+```ts
+interface MinuteGapRow {
+  symbol: string; date: string
+  actual_bars: number; expected_bars: number; missing_bars: number
+  first_time: string | null; last_time: string | null
+}
+```
+
+#### `POST /api/kline/repair_minute_gaps` [M1]（缺口定向补拉，任务化）
+- 体（二选一）: `{ targets: { symbol: string; date: string }[] }`（1..2000 条）或 legacy `{ symbols: string[] }`（1..2000 条，最近 10 天窗口）
+- 响应: `{ status: 'started'; job_id: string }` —— 进度经 `GET /api/pipeline/jobs/{job_id}` 轮询
+- 400 族（文案对齐上游）: `targets`/`symbols` 与对方并传或条数越界、标的空白、日期非 `YYYY-MM-DD` 或为未来日期、非股票标的（ETF/指数）
+- 403: 当前档位无 `kline.minute.batch` 能力（分钟K为付费能力）
+- 409: 已有数据任务正在运行
+- 语义：源窗口外的历史缺口补不回来，以复查结果为准（不承诺补齐）
+
+#### `POST /api/kline/sync` [M1]（按标的按需回补日线）
+- Query: `symbol: string; days: number`（默认 250，范围 10..2000；越界 400）
+- 响应: `{ symbol: string; rows_written: number }`（同步执行；key 走 SYSTEM 链 env → 凭证池 → free-api）
+
 #### `GET /api/index/daily` [M1]
 - Query: `symbol: string`; `days: number`（默认 120）或 `start_date`+`end_date`
 - 响应: `{ symbol: string; name?: string; index_info?: IndexInstrument; rows: KlineRow[]; source?: string }`
@@ -286,7 +309,7 @@ interface CapabilityLimits { rpm: number | null; batch: number | null; subscribe
 - 响应: `{ version: string }`
 
 #### K线数据同步/维护任务 [later]
-- `POST /api/kline/sync` — Query: `symbol: string; days: number`(默认250) → `{ symbol: string; rows_written: number }` [later]
+- `POST /api/kline/sync` — ✅ 已真做（见 §2.3 `POST /api/kline/sync`）
 - `POST /api/kline/sync_minute` — 体: `{ days?: number; extend?: true }` → `{ status: string; job_id: string }` [later]
 - `POST /api/kline/sync_minute_single` — 体: `{ symbol: string; days?: number }` → `{ status: string; symbol: string; rows: number }` [later]
 - `POST /api/kline/clear_minute` — 体: `{ confirm: true }` → `{ status: string; removed: number }` [later]

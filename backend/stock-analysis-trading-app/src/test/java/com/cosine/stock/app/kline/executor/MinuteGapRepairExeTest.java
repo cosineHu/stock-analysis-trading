@@ -1,0 +1,115 @@
+package com.cosine.stock.app.kline.executor;
+
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.market.executor.MinuteGapScanExe;
+import com.cosine.stock.app.setting.executor.UserSecretProvider;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.domain.market.RateLimitRule;
+import com.cosine.stock.domain.market.RateLimitTierTable;
+import com.cosine.stock.infrastructure.config.DataProperties;
+import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
+import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
+
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 分钟缺口补拉的任务闸门（.scratch/kline-repair/）：档位能力预检（403）+ 单飞行（409）。
+ *
+ * <p>只测闸门分支——真抓取/落盘/复查在 {@code KlineSyncRepairFlowTest} 走 HTTP 端到端
+ * （WireMock 假 TickFlow）。这里刻意不发网络请求：预检与单飞行都在抓数之前返回。
+ */
+final class MinuteGapRepairExeTest {
+
+    private static final ZoneId CN = ZoneId.of("Asia/Shanghai");
+
+    /** 空管道存储：find 恒空（无 RUNNING 行 → 单飞行闸放行）；claim 记内存。 */
+    private static PipelineJobStore emptyJobStore(boolean running) {
+        return new PipelineJobStore(null) {
+            @Override
+            public java.util.Optional<PipelineJob> find(String jobName, LocalDate tradeDate) {
+                return running
+                        ? java.util.Optional.of(new PipelineJob(1L, jobName, tradeDate,
+                                PipelineJobStore.STATUS_RUNNING, null, null, null, null))
+                        : java.util.Optional.empty();
+            }
+
+            @Override
+            public boolean claim(String jobName, LocalDate tradeDate, boolean forced) {
+                return true;
+            }
+        };
+    }
+
+    private static TickFlowClient clientWithMinuteCapability(boolean hasMinute) {
+        RateLimitTierTable tiers = RateLimitTierTable.of(Map.of(
+                "test", hasMinute
+                        ? Map.of(TickFlowClient.CAP_KLINE_MINUTE_BATCH, new RateLimitRule(30, 100))
+                        : Map.of(TickFlowClient.CAP_KLINE_DAILY_BATCH, new RateLimitRule(60, 100))));
+        return new TickFlowClient(WebClient.builder().baseUrl("http://127.0.0.1:1").build(),
+                tiers, "test", Clock.system(CN));
+    }
+
+    private static MinuteGapRepairExe exe(TickFlowClient client, PipelineJobStore jobs) {
+        DataProperties props = new DataProperties();
+        props.setDir(Path.of("build", "unused").toAbsolutePath().toString());
+        return new MinuteGapRepairExe(client, new ParquetMinuteKlineRepository(props.getDir()),
+                new MinuteGapScanExe(props), jobs,
+                new UserSecretProvider() {
+                    @Override
+                    public java.util.Optional<String> plainValue(long userId, String providerKey) {
+                        return java.util.Optional.empty();
+                    }
+                },
+                new UserContextResolver(null) {
+                    @Override
+                    public long currentUserId() {
+                        throw new IllegalStateException("no user context in unit test");
+                    }
+
+                    @Override
+                    public Long currentUserIdOrNull() {
+                        return null;
+                    }
+                },
+                Clock.system(CN));
+    }
+
+    /** 档位无 kline.minute.batch → 403（上游 _minute_allowed HTTPException(403) 同语义）。 */
+    @Test
+    void missingMinuteCapabilityRejectsWith403() {
+        MinuteGapRepairExe exe = exe(clientWithMinuteCapability(false), emptyJobStore(false));
+        assertThatThrownBy(() -> exe.startRecentRepair(List.of("600519.SH")))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("当前分钟数据源不可用");
+    }
+
+    /** 已有 RUNNING 补拉任务 → 409（上游「已有数据任务正在运行」同语义）。 */
+    @Test
+    void concurrentRepairRejectsWith409() {
+        MinuteGapRepairExe exe = exe(clientWithMinuteCapability(true), emptyJobStore(true));
+        assertThatThrownBy(() -> exe.startTargetedRepair(
+                Map.of(LocalDate.now(CN).minusDays(1), List.of("600519.SH"))))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已有数据任务正在运行");
+    }
+
+    /** 两条闸门都在抓数之前返回——不该有网络异常混入（证明预检顺序正确）。 */
+    @Test
+    void gatesRunBeforeAnyNetworkIo() {
+        MinuteGapRepairExe exe = exe(clientWithMinuteCapability(false), emptyJobStore(false));
+        assertThatThrownBy(() -> exe.startRecentRepair(List.of("600519.SH")))
+                .satisfies(e -> assertThat(e).isNotInstanceOf(java.io.UncheckedIOException.class))
+                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("Connection refused"));
+    }
+}

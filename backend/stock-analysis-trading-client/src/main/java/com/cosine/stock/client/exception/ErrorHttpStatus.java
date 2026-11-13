@@ -89,6 +89,11 @@ public final class ErrorHttpStatus {
         register(GuardianErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
         register(GuardianErrors.PROFILE_NOT_FOUND, Status.NOT_FOUND);
         register(GuardianErrors.ACTIVE_RUN_EXISTS, Status.CONFLICT);
+        // ── 分钟缺口补拉（KlineTspController repair_minute_gaps）：档位无分钟K能力 → 403
+        //    （上游 _minute_allowed HTTPException(403) 同语义）；补拉任务单飞行冲突 → 409
+        //    （上游「已有数据任务正在运行」同语义）──
+        register("KLINE-403", Status.FORBIDDEN);
+        register("KLINE-409", Status.CONFLICT);
         // ── 模拟盘（Paper，.scratch/paper/）：账户/规则按 id 定位空集 → 404
         //    （上游 api/paper.py delete_account/auto_rules miss 同语义）；
         //    冻结/撤单 miss/参数非法沿上游 400 缺省，不登记 ──

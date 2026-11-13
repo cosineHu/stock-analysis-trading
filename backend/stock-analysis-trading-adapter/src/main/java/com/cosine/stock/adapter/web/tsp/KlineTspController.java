@@ -30,6 +30,9 @@ import java.util.Map;
  * POST /api/kline/minute-batch  体 {symbols, date?, prefer_local?, since?}
  * GET  /api/kline/minute?symbol=&date?=&live?   （票19；live 仅兼容透传，行为同本地优先）
  * GET  /api/kline/minute-range?symbol=&days=10  （票19，仅本地分区）
+ * GET  /api/kline/minute-gaps                    （分钟数据完整性体检，只读本地分区）
+ * POST /api/kline/repair_minute_gaps             体 {targets:[{symbol,date}]} | {symbols:[]}（分钟缺口定向补拉，任务化）
+ * POST /api/kline/sync?symbol=&days=250          （按标的按需回补日线）
  * GET  /api/kline/instruments/search?q=&limit=20&asset_types?（票19，名称以 symbol 兜底）
  * POST /api/kline/instruments/names 体 [symbol...]（票19）
  * 响应形状见 docs/api-contract.md §2.3；symbol 出入参均为 thscode。
@@ -45,15 +48,24 @@ public class KlineTspController {
     private final MinuteKlineQryExe minuteKlineQryExe;
     private final TspInstrumentCatalog instrumentCatalog;
     private final com.cosine.stock.app.market.executor.MinuteGapScanExe minuteGapScanExe;
+    private final com.cosine.stock.app.kline.executor.DailyKlineSyncExe dailyKlineSync;
+    private final com.cosine.stock.app.kline.executor.MinuteGapRepairExe minuteGapRepair;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
 
     public KlineTspController(KlineDailyQryExe klineDailyQryExe,
                               MinuteKlineQryExe minuteKlineQryExe,
                               TspInstrumentCatalog instrumentCatalog,
-                              com.cosine.stock.app.market.executor.MinuteGapScanExe minuteGapScanExe) {
+                              com.cosine.stock.app.market.executor.MinuteGapScanExe minuteGapScanExe,
+                              com.cosine.stock.app.kline.executor.DailyKlineSyncExe dailyKlineSync,
+                              com.cosine.stock.app.kline.executor.MinuteGapRepairExe minuteGapRepair,
+                              com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
         this.klineDailyQryExe = klineDailyQryExe;
         this.minuteKlineQryExe = minuteKlineQryExe;
         this.instrumentCatalog = instrumentCatalog;
         this.minuteGapScanExe = minuteGapScanExe;
+        this.dailyKlineSync = dailyKlineSync;
+        this.minuteGapRepair = minuteGapRepair;
+        this.instruments = instruments;
     }
 
     @GetMapping("/daily")
@@ -349,26 +361,103 @@ public class KlineTspController {
     }
 
     /**
-     * POST /api/kline/repair_minute_gaps：按 (symbol, date) 重新拉取补齐。
+     * POST /api/kline/repair_minute_gaps：定向批量补拉缺口（撤 KLINE-501 repair 半边）。
      *
-     * <p>需要分钟抓数管道（按标的按日回补 + 任务化进度），本仓只有增量落盘能力，
-     * 没有按日期回补的取数面 → 如实拒绝。体检面（GET）仍然可用，用户能看到缺什么。
+     * <p>体 {@code {targets:[{symbol,date}]}}（1..2000 条）或 legacy {@code {symbols:[...]}}
+     * （最近 10 天窗口）。体形状校验逐条对齐上游 api/kline.py repair_minute_gaps
+     * （400 文案逐字），通过后任务化执行（{@link com.cosine.stock.app.kline.executor.MinuteGapRepairExe}，
+     * PipelineJobStore 单飞行）回 {@code {status:"started", job_id}}——前端 invalidate
+     * pipelineJobs 后走 GET /api/pipeline/jobs 轮询。源窗口外的历史缺口补不回来，
+     * 以复查结果为准（上游同语义，不承诺补齐）。
      */
     @PostMapping("/repair_minute_gaps")
-    public Map<String, Object> repairMinuteGaps() {
-        throw new com.alibaba.cola.exception.BizException("KLINE-501",
-                "分钟缺口回补需要按日期抓数管道，本部署未建；体检结果（GET /api/kline/minute-gaps）可查");
+    public Map<String, Object> repairMinuteGaps(
+            @RequestBody(required = false) Map<String, Object> body) {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        int maxRows = com.cosine.stock.app.kline.executor.MinuteGapRepairExe.MAX_GAP_ROWS;
+        List<String> symbols;
+        Map<LocalDate, List<String>> targets = null;
+        if (body != null && body.containsKey("targets")) {
+            Object rawTargets = body.get("targets");
+            if (body.containsKey("symbols") || !(rawTargets instanceof List<?> list)
+                    || list.isEmpty() || list.size() > maxRows) {
+                throw new com.alibaba.cola.exception.BizException("KLINE-004",
+                        "targets 必须单独传入 1 至 " + maxRows + " 条缺口");
+            }
+            targets = new LinkedHashMap<>();
+            for (Object raw : list) {
+                if (!(raw instanceof Map<?, ?> target) || !(target.get("symbol") instanceof String symbol)
+                        || symbol.isBlank()) {
+                    throw new com.alibaba.cola.exception.BizException("KLINE-004", "缺口必须包含有效标的代码");
+                }
+                Object rawDate = target.get("date");
+                String value = rawDate instanceof String text ? text : null;
+                LocalDate day;
+                try {
+                    day = LocalDate.parse(value == null ? "" : value);
+                } catch (RuntimeException e) {
+                    throw new com.alibaba.cola.exception.BizException("KLINE-004", "缺口日期必须为 YYYY-MM-DD");
+                }
+                if (!day.toString().equals(value) || day.isAfter(today)) {
+                    throw new com.alibaba.cola.exception.BizException("KLINE-004",
+                            "缺口日期必须为 YYYY-MM-DD 且不能在未来");
+                }
+                targets.computeIfAbsent(day, d -> new ArrayList<>()).add(symbol.trim());
+            }
+            // 组内去重（上游 dict.fromkeys 保序同语义）
+            targets.replaceAll((d, group) -> group.stream().distinct().toList());
+            symbols = targets.values().stream().flatMap(List::stream).distinct().toList();
+        } else {
+            Object rawSymbols = body == null ? null : body.get("symbols");
+            if (!(rawSymbols instanceof List<?> list) || list.isEmpty() || list.size() > maxRows) {
+                throw new com.alibaba.cola.exception.BizException("KLINE-004",
+                        "symbols 必须是 1 至 " + maxRows + " 只标的的列表");
+            }
+            List<String> parsed = new ArrayList<>();
+            for (Object item : list) {
+                if (!(item instanceof String symbol) || symbol.isBlank()) {
+                    throw new com.alibaba.cola.exception.BizException("KLINE-004", "标的代码必须是非空字符串");
+                }
+                parsed.add(symbol.trim());
+            }
+            symbols = parsed.stream().distinct().toList();
+        }
+        requireStockOnly(symbols);
+        return targets != null
+                ? minuteGapRepair.startTargetedRepair(targets)
+                : minuteGapRepair.startRecentRepair(symbols);
     }
 
     /**
-     * POST /api/kline/sync：按标的补拉指定天数的日线。
+     * POST /api/kline/sync?symbol=&days=250：按标的按需回补日线（撤 KLINE-501 sync 半边）。
      *
-     * <p>本仓日线由盘后管道统一落盘，没有按标的按需回补的取数面 → 如实拒绝。
+     * <p>复用 {@link com.cosine.stock.app.kline.executor.DailyKlineSyncExe}（SYSTEM 链
+     * key：env → 凭证池 → free-api 通道），同步执行回 {@code {symbol, rows_written}}
+     * （上游 api/kline.py sync_symbol 同形；days 上下限同 FastAPI ge=10 le=2000）。
      */
     @PostMapping("/sync")
-    public Map<String, Object> syncDaily() {
-        throw new com.alibaba.cola.exception.BizException("KLINE-501",
-                "按标的回补日线需要按需取数面，本部署未建；日线由盘后管道统一落盘");
+    public Map<String, Object> syncDaily(@RequestParam String symbol,
+                                         @RequestParam(defaultValue = "250") int days) {
+        if (days < 10 || days > 2000) {
+            throw new com.alibaba.cola.exception.BizException("KLINE-006", "days 取值范围为 10 至 2000");
+        }
+        int rows = dailyKlineSync.sync(List.of(symbol), days);
+        return Map.of("symbol", symbol, "rows_written", rows);
+    }
+
+    /** 分钟缺口补拉仅支持股票（上游 resolve_asset_type 同语义；目录面缺失按前缀规则兜底）。 */
+    private void requireStockOnly(List<String> symbols) {
+        Map<String, com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository.InstrumentRow>
+                catalog = instruments.all();
+        for (String symbol : symbols) {
+            var row = catalog.get(symbol);
+            String type = row != null && row.type() != null && !row.type().isBlank()
+                    ? row.type() : com.cosine.stock.app.paper.PaperRules.assetTypeOf(symbol);
+            if (!"stock".equals(type)) {
+                throw new com.alibaba.cola.exception.BizException("KLINE-005",
+                        "分钟缺口补拉仅支持股票, ETF 和指数请使用各自的数据入口");
+            }
+        }
     }
 
     /** 逗号分隔 → 列表（空白与空项丢弃）。 */
