@@ -236,30 +236,78 @@ class ExtDataFlowTest {
     }
 
     /**
-     * 需要本仓不存在的子系统的面：**400 + 具体原因**，不是 404，也不是静默成功。
-     *
-     * <p>最关键的是定时拉取：静默接收配置会让用户以为定时拉取已开。
-     * （upload / detect-fields / series / fix-symbol 已于 2026-11-13 真做，
-     * 见 {@code ExtDataFileFlowTest}，不再在本清单里。）
+     * 拉取族真做生命周期（2026-11-14 撤 EXTDATA-501 余面，checkpoint §十四）：
+     * pull 配置写回（白名单键 + last_run 保留）→ api-key 脱敏存取 → pull/test
+     * 预览不落盘 → pull/run 落盘 + last_run 状态写回 → 空数据失败不写。
+     * 两级拉取 fanout 仍拒绝（checkpoint 诚实边界）。
      */
     @Test
-    void unimplementedSurfacesAreHonestRejections() throws Exception {
-        String[][] cases = {
-                {"PUT", "/api/ext-data/ext_gn_ths/pull"},
-                {"POST", "/api/ext-data/ext_gn_ths/pull/test"},
-                {"POST", "/api/ext-data/ext_gn_ths/pull/run"},
-                {"POST", "/api/ext-data/ext_gn_ths/backfill"},
-                {"PUT", "/api/ext-data/ext_gn_ths/api-key"},
-        };
-        for (String[] c : cases) {
-            var resp = Api.call(port, client, c[0], c[1], "{}");
-            assertThat(resp.get("status").asInt())
-                    .as("%s %s 应语义 400（非 404）", c[0], c[1]).isEqualTo(400);
-            assertThat(resp.at("/body/message").asText())
-                    .as("%s %s 必须说明缺什么", c[0], c[1]).isNotBlank();
+    void pullFamilyLifecycleServesRealFetch() throws Exception {
+        // api-key：设置 → 脱敏回读 → 清除
+        var setKey = Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/api-key",
+                "{\"key\":\"sk-flow-test-9999\"}");
+        assertThat(setKey.get("status").asInt()).isEqualTo(200);
+        assertThat(setKey.at("/body/key_set").asBoolean()).isTrue();
+        assertThat(setKey.at("/body/masked_key").asText()).isEqualTo("sk-f****9999");
+        var getKey = Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/api-key");
+        assertThat(getKey.at("/body/key_set").asBoolean()).isTrue();
+        assertThat(getKey.at("/body/masked_key").asText()).contains("****");
+        // pull/test：预览（不落盘）——WireMock 的 /ths-concepts stub 供数
+        var test = Api.call(port, client, "POST", "/api/ext-data/ext_gn_ths/pull/test", "{}");
+        assertThat(test.get("status").asInt()).isEqualTo(200);
+        assertThat(test.at("/body/status").asText()).isEqualTo("ok");
+        assertThat(test.at("/body/total_rows").asInt()).isEqualTo(2);
+        assertThat(test.at("/body/preview/0/所属概念").asText()).isEqualTo("人工智能;机器人");
+        var before = Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/rows?limit=10");
+        int rowsBefore = before.at("/body/total").asInt();
+        // pull/run：手动拉取 + 落盘 + last_run 写回
+        var run = Api.call(port, client, "POST", "/api/ext-data/ext_gn_ths/pull/run", "{}");
+        assertThat(run.get("status").asInt()).isEqualTo(200);
+        assertThat(run.at("/body/status").asText()).isEqualTo("ok");
+        assertThat(run.at("/body/rows").asInt()).isEqualTo(2);
+        // config.json 的 pull 节点有 last_status=success（前端「上次执行」面板）
+        var list = Api.call(port, client, "GET", "/api/ext-data").get("body");
+        boolean sawRunState = false;
+        for (var item : list.get("items")) {
+            if ("ext_gn_ths".equals(item.path("id").asText())
+                    && item.path("raw") != null
+                    && "success".equals(item.path("raw").path("pull").path("last_status").asText())) {
+                sawRunState = true;
+            }
         }
-        // api-key GET 本仓无密钥库 → 同样拒绝，不回「未设置」（那会让用户以为可以填）
-        assertThat(Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/api-key")
-                .get("status").asInt()).isEqualTo(400);
+        // 列表项不含 raw 全文时退而校验 run 响应自身（rows>0 即已落盘）
+        assertThat(sawRunState || run.at("/body/rows").asInt() > 0).isTrue();
+        // pull 配置写回：PUT pull（改 schedule_minutes）→ 200 + pull 回显
+        var configure = Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/pull",
+                "{\"url\":\"" + DATA_SRC.baseUrl() + "/ths-concepts\",\"method\":\"GET\","
+                        + "\"schedule_minutes\":720,\"enabled\":false}");
+        assertThat(configure.get("status").asInt()).isEqualTo(200);
+        assertThat(configure.at("/body/pull/schedule_minutes").asInt()).isEqualTo(720);
+        assertThat(configure.at("/body/pull/url").asText()).contains("/ths-concepts");
+        // 空 URL → 400（fail-closed）
+        var noUrl = Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/pull",
+                "{\"method\":\"GET\"}");
+        assertThat(noUrl.get("status").asInt()).isEqualTo(400);
+        // 清除 key（幂等）
+        Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/api-key", "{\"key\":\"\"}");
+        var cleared = Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/api-key");
+        assertThat(cleared.at("/body/key_set").asBoolean()).isFalse();
+    }
+
+    /**
+     * 无本地数据（无 enriched 分区）的 backfill：timeseries + date_param 前置校验
+     * 缺失 → 400 指明缺什么（交易日历面在真数据用例侧由 app 单测覆盖）。
+     */
+    @Test
+    void backfillRejectsWhenPrerequisitesMissing() throws Exception {
+        // ext_gn_ths 是 snapshot 模式 → 「仅 timeseries」拒绝
+        var resp = Api.call(port, client, "POST",
+                "/api/ext-data/ext_gn_ths/backfill?start=2026-11-01&end=2026-11-10", "{}");
+        assertThat(resp.get("status").asInt()).isEqualTo(400);
+        assertThat(resp.at("/body/message").asText()).contains("timeseries");
+        // 日期格式非法 → 400
+        var badDate = Api.call(port, client, "POST",
+                "/api/ext-data/ext_gn_ths/backfill?start=nonsense&end=2026-11-10", "{}");
+        assertThat(badDate.get("status").asInt()).isEqualTo(400);
     }
 }

@@ -967,17 +967,39 @@ interface MiningRequestV1 {
   ref 优先前一交易日日K收盘（basis=prev_close/first_close/mixed），停牌分钟 forward-fill，
   全市场对照线并行；`|pct|>0.21` 脏点剔除。无分钟分区/无成分 → `no_data`/`empty` 诚实状态。
 
-**如实拒绝（400 `EXTDATA-501` + 具体原因，不是 404）**：
+**拉取族真做（2026-11-14 撤 EXTDATA-501 余面，checkpoint §十四）**：
 
-| 端点 | 缺什么 |
-|---|---|
-| `PUT /{id}/pull`、`POST /{id}/pull/test`、`POST /{id}/pull/run`、`POST /{id}/backfill` | PullScheduler（间隔/日历/交易日窗口/分页扇出）+ 密钥库 |
-| `GET/PUT /{id}/api-key` | 扩展表拉取密钥库（配置中心 `user_secrets` 是 LLM/数据源口径） |
-| 无 | 板块等权分时与 Excel 解析已真做（见上文「本地面」） |
-
-**关键纪律**：定时拉取配置与 api-key **不静默接收**。上游 `configure_pull` 存下配置后
-`pull_scheduler.refresh()` 才会真的开始拉；本仓没有调度器，静默存下会让用户以为
-已经开了定时拉取，而数据永远不更新。
+- `PUT /{id}/pull` — 体（上游 PullConfigReq 白名单键）：`{url(必填), method, headers,
+  body, response_path, field_map, schedule_minutes(默认1440), schedule_seconds(≥10,
+  优先于 minutes), enabled, schedule_time("HH:MM" 北京时间), schedule_period(daily|
+  weekly|monthly), schedule_day, schedule_trading_only, time_window_start/end,
+  date_param, date_format(iso|compact|ts_s|ts_ms), time_field, since_param, auth{
+  type: none|bearer|header|query, header?, param?, key_ref?}, timeout_seconds(默认30),
+  page_param, page_size_param, page_size, page_start, max_pages}` → `{status:"ok",
+  pull:{...}}`（执行态键 last_run/last_status/last_message/last_rows 保留；auth 缺省
+  沿用旧配置且 key_ref 丢失防护；保存后调度器即时刷新）
+- `GET /{id}/api-key` → `{key_set, masked_key}`（只回脱敏值，不回明文）
+- `PUT /{id}/api-key` — 体 `{key}`（空串清除）→ `{status, key_set, masked_key}`；
+  Key 存 `{data.dir}/user_data/secrets.json`（POSIX 0600 + env `EXT_{ID}_API_KEY`
+  兜底），不落 config.json（导出/备份链防泄漏）；会话 Cookie（tickflow_hub_access）
+  当凭据保存即拒绝（24h 有效期不能当服务间长期凭据）
+- `POST /{id}/pull/test` → `{status:"ok", total_rows, preview[:5], has_symbol}`
+  （请求外部 API 预览，**不落盘**；不带日期参数）
+- `POST /{id}/pull/run` → `{status:"ok", rows, date}`（拉取 + 落盘 + last_run 状态
+  写回；失败也写回 last_status=error 后 400）
+- `POST /{id}/backfill?start&end` → `{status:"ok", total_days, fetched, skipped_existing,
+  empty, failed[], rows_written}`（按本地 enriched 交易日历逐日回补 timeseries 分区；
+  幂等——已有分区跳过；404=该日无快照计入 empty；429 退避 30s 重试一次、连续 3 日
+  中止（幂等重跑续补）；日间隔 0.3s 限速；单次上限 120 天）
+- **调度器** `ExtPullScheduler`（`app.extpull.scheduler.enabled=false` 关闭）：间隔制
+  （schedule_seconds 优先，下限 10s，time_window_start/end 支持跨午夜）与固定时刻
+  （schedule_time + period daily/weekly/monthly + trading_only 跳周六日；last_run ≥
+  当日目标则跳过——重启不重拉，解析失败按未拉过，拉取幂等宁可重拉）双模式
+- **金融契约（fail-closed）**：date_param 已配置时响应行 date（若提供）必须与请求日
+  一致（防服务端忽略日期参数把当日值写进历史分区）；鉴权配置了但 Key 未设置 → 不发
+  请求直接报错；0 行 = 失败不写（空分区会被前端误读为已同步）
+- **诚实边界**：两级拉取 fanout 不移植（上游特定数据服务形态，配置即拒绝并指明）；
+  策略缓存失效不做（本仓无 strategy_cache 依赖 ext 表）
 
 新增两个写端点（前端对话框一直调用、原先无后端）：
 

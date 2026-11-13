@@ -407,3 +407,54 @@ javadoc 早已声明的次序（「参数解析/校验失败 → 400；连接数
 **B 档再清一项。剩余 B 档：FIN 财务源（外部凭据）、RPS/SECTOR（成分映射
 数据维度）、EXTDATA 调度+密钥库（产品决策）、STRATEGY AI 环（大工程）——
 全部等明确需求信号。C 档永久拒。**
+
+## 十四、次日首程（2026-11-14）：EXTDATA-501 拉取族真做——B 档再清一项
+
+**撤面**：`PUT /{id}/pull`、`GET/PUT /{id}/api-key`、`POST /{id}/pull/test`、
+`POST /{id}/pull/run`、`POST /{id}/backfill` 五路由具名拒绝（「无 PullScheduler
+与密钥库」）→ 真做。前置面已备（detect-url/ingest/timeseries 分区/交易日历/
+本地面），本程补齐「可调度拉取子系统」的执行体与密钥库两件。
+
+- **infrastructure**：`ExtSecretsStore`（上游 secrets_store.py 对偶：`{data.dir}/
+  user_data/secrets.json` 单文件 + 进程内锁 + 原子写 + POSIX 0600（非 POSIX
+  文件系统静默跳过）；`getEnvBacked` env 大写兜底；mask 前 4 + **** + 后 4）。
+  Key 不落 config.json——配置会进导出/备份链，凭据随配置导出是泄漏面。
+- **app**：`ExtPullService`（上游 ext_pull.py 直移）：PullConfig 类型化视图
+  （config.json pull 节点全字段 + 上游缺省）；`_extract_rows` dot-path 提取
+  （中间值缺失 fail-closed 指名）+ field_map 映射；鉴权三型注入（bearer/header/
+  query；key_ref 复用凭据；配置了鉴权但 Key 未设置 → 不发请求直接报错）；
+  会话 Cookie（tickflow_hub_access）三处拒绝（保存配置/保存 Key/发请求）；
+  date_param 四格式（iso/compact/ts_s/ts_ms 北京时区）；分页循环（仅 GET，
+  空页/短页停/max_pages 上限）；since_param 增量游标（本地分区 time_field
+  最大值，缺口感知回退全量）；401/403 友好错误 + 404/429 保留状态码分流；
+  金融契约：date_param 配置时响应 date 必须与请求日一致（脏历史分区防线）；
+  落盘复用 ExtDataFileExe 链（prepareRows 映射归一 + timeseries 合并去重 /
+  snapshot 覆盖写）；backfill（本地 enriched 交易日历逐日，幂等跳过已有分区，
+  404=该日无快照，429 退避重试一次连续 3 日中止，0.3s 限速，上限 120 天）；
+  last_run 状态写回（执行态键保留其余配置）。
+  `ExtPullScheduler`（上游 PullScheduler 的 Java 形态）：单线程 60s 分片轮询
+  重读启用配置（改配置一分钟内生效 + PUT pull 即时 refresh）；间隔制
+  （schedule_seconds 优先，下限 10s，time_window 支持跨午夜）与固定时刻
+  （schedule_time 北京时间 + daily/weekly/monthly + trading_only 跳周六日）
+  双模式；last_run ≥ 当日目标跳过（重启防重拉，解析失败按未拉过——拉取幂等
+  宁可重拉）；单飞去重（运行中配置不重排）；虚拟线程派发；
+  `app.extpull.scheduler.enabled=false` 关闭（测试防出站）。
+- **adapter**：五路由接线（PUT pull 白名单键写回 + auth key_ref 丢失防护；
+  api-key 脱敏存取；test 预览不落盘；run + last_run 写回；backfill start/end
+  解析 400）。`EXTDATA-501` 错误码在 ext-data 域内仅剩 fanout 拒绝语义
+  （两级拉取配方 = 上游特定数据服务形态，配置即拒绝并指明）。
+- **测试**：app `ExtPullServiceTest` ×13（本地 HttpServer 真拉：test 预览
+  不落盘/response_path fail-closed/run 落盘 + last_run 写回 + 0 行失败不写/
+  分页短页停 + 参数逐页携带/鉴权缺 Key fail-closed + Bearer 注入/会话 Cookie
+  拒绝/密钥库脱敏与清除/date 一致性拒绝脏分区/backfill 前置校验 + 交易日历
+  缺失拒绝 + 幂等重跑 + empty 计数/调度器周期与时间窗口纯函数）；FlowTest
+  `ExtDataFlowTest` 翻面：拒面清单 → 拉取族生命周期真跑（api-key 脱敏往返 +
+  pull/test 预览 + pull/run 落盘 + pull 配置写回 + 空 URL 400 + backfill
+  前置 400）。测试开发中揪出 handler null 授权头 NPE 级联（测试夹具缺陷）
+  与 last_run 写回点路径前导斜杠伪节点 bug（真 bug，已修）。
+- **诚实边界**：fanout 两级拉取不移植；策略缓存失效不做（本仓无依赖）；
+  非 POSIX 文件系统权限位静默跳过；法定节假日无法离线判定（trading_only
+  仍会按期尝试，拉取幂等）。
+
+**B 档再清一项。剩余 B 档：FIN 财务源（外部凭据决策）、RPS/SECTOR（成分
+映射数据维度）、STRATEGY AI 环（大工程）——全部等明确需求信号。C 档永久拒。**

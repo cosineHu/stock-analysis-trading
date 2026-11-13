@@ -23,14 +23,16 @@ import java.util.regex.Pattern;
  *
  * <p><b>已实现（真数据面）</b>：配置列表/新建/编辑/删除、行明细（instruments 真名
  * enrich）、维度成员、字段 schema、JSON 批量写入（ingest）、字段取值枚举、URL 探测、
- * 内置预设手动拉取；以及本地面（2026-11-13 撤 EXTDATA-501）：CSV / Excel 上传
+ * 内置预设手动拉取；本地面（2026-11-13 撤 EXTDATA-501）：CSV / Excel 上传
  * （Apache POI）、字段探测、时序分区布局与序列查询（intraday/daily）、代码格式修复、
- * 板块等权分时（成分股 × 当日分钟K + 前一交易日收盘基准）。
+ * 板块等权分时（成分股 × 当日分钟K + 前一交易日收盘基准）；拉取族（2026-11-14
+ * 撤 EXTDATA-501 余面，checkpoint §十四）：{@code pull} 配置 / api-key（secrets.json
+ * 脱敏存取）/ pull/test（预览不落盘）/ pull/run（手动拉取 + last_run 状态写回）/
+ * backfill（本地交易日逐日回补）+ {@code ExtPullScheduler} 定时调度（间隔制与
+ * 固定时刻双模式）。
  *
- * <p><b>如实拒绝（需要本仓不存在的子系统）</b>：定时拉取全套（{@code pull} 配置 /
- * api-key / test / run / backfill）——上游是「PullScheduler + secrets.json + 分页
- * 扇出 + 交易日逐日回补」的可调度子系统，本仓没有调度器也没有密钥库；静默接收配置
- * 会让用户以为定时拉取已开。
+ * <p><b>如实拒绝（需要本仓不存在的子系统）</b>：两级拉取（fanout 目录→明细配方，
+ * 上游特定数据服务形态）——配置了 fanout 的 pull 在 test/run 侧拒绝并指明。
  */
 @RestController
 @RequestMapping("/api/ext-data")
@@ -54,18 +56,29 @@ public class ExtDataTspController {
     private final com.cosine.stock.app.market.executor.ExtDataFileExe fileExe;
     private final com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe;
     private final com.cosine.stock.app.market.executor.DimensionIntradayExe dimensionIntradayExe;
+    private final com.cosine.stock.app.market.executor.ExtPullService extPullService;
+    private final com.cosine.stock.app.market.executor.ExtPullScheduler pullScheduler;
+    private final com.cosine.stock.infrastructure.storage.market.ExtSecretsStore secrets;
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
 
     public ExtDataTspController(ExtDataStore store, ExtPresetFetchExe presetFetch,
                                 ParquetInstrumentsRepository instruments,
                                 com.cosine.stock.app.market.executor.ExtDataFileExe fileExe,
                                 com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe,
-                                com.cosine.stock.app.market.executor.DimensionIntradayExe dimensionIntradayExe) {
+                                com.cosine.stock.app.market.executor.DimensionIntradayExe dimensionIntradayExe,
+                                com.cosine.stock.app.market.executor.ExtPullService extPullService,
+                                com.cosine.stock.app.market.executor.ExtPullScheduler pullScheduler,
+                                com.cosine.stock.infrastructure.storage.market.ExtSecretsStore secrets) {
         this.store = store;
         this.presetFetch = presetFetch;
         this.instruments = instruments;
         this.fileExe = fileExe;
         this.seriesExe = seriesExe;
         this.dimensionIntradayExe = dimensionIntradayExe;
+        this.extPullService = extPullService;
+        this.pullScheduler = pullScheduler;
+        this.secrets = secrets;
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper VALUE_MAPPER =
@@ -523,56 +536,138 @@ public class ExtDataTspController {
         }
     }
 
-    // ── 如实拒绝：需要本仓不存在的子系统 ──────────────────────────────
+    // ── 拉取族（2026-11-14 真做，checkpoint §十四；上游 api/ext_data.py pull 族直移） ──
 
     /**
-     * 定时拉取全套（配置 / api-key / test / run / backfill）与上传、序列、修复、内部字段探测。
-     *
-     * <p>逐条给出<b>缺什么</b>，而不是笼统「不支持」：
-     * <ul>
-     *   <li>{@code pull*}：上游是 PullScheduler（间隔/日历/交易日窗口/分页扇出）+ secrets.json
-     *       密钥库；本仓两者都没有。接收配置会让用户以为定时拉取已开。</li>
-     *   <li>{@code api-key}：本仓无密钥库（配置中心 user_secrets 是 LLM/数据源口径，
-     *       不是扩展表拉取凭据）。</li>
-     *   <li>{@code upload} / {@code detect-fields}：CSV/Excel 解析依赖（polars）未引入。</li>
-     *   <li>{@code series} / {@code dimension-intraday}：依赖 timeseries 分区布局。</li>
-     *   <li>{@code fix-symbol}：依赖全市场代码映射表（本仓无 build_code_lookup 对偶）。</li>
-     * </ul>
+     * PUT /{configId}/pull：配置（或更新）定时拉取。字段白名单逐键写入（未知键
+     * 丢弃，上游 PullConfigReq 同口径）；last_run/last_status 等执行态键保留；
+     * auth 缺省沿用旧配置（key_ref 丢失防护），关闭鉴权需显式传 {"type":"none"}；
+     * 保存后调度器即时刷新。返回 {status, pull}。
      */
     @org.springframework.web.bind.annotation.PutMapping("/{configId}/pull")
-    public Map<String, Object> configurePull(@PathVariable String configId) {
-        require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "定时拉取调度器本部署未建（无 PullScheduler 与密钥库），配置不会被执行");
+    public Map<String, Object> configurePull(@PathVariable String configId,
+                                             @org.springframework.web.bind.annotation.RequestBody
+                                             Map<String, Object> body) {
+        ExtDataStore.ExtConfigData config = require(configId);
+        if (body == null || String.valueOf(body.get("url")).isBlank()) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "url is required");
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode raw =
+                (com.fasterxml.jackson.databind.node.ObjectNode) store.rawConfig(configId).orElseThrow();
+        com.fasterxml.jackson.databind.node.ObjectNode oldPull = raw.path("pull").isObject()
+                ? (com.fasterxml.jackson.databind.node.ObjectNode) raw.path("pull") : JSON.createObjectNode();
+        com.fasterxml.jackson.databind.node.ObjectNode pullNode = oldPull.deepCopy();
+        for (String key : new String[]{"url", "method", "body", "response_path", "headers",
+                "field_map", "schedule_minutes", "schedule_seconds", "enabled", "schedule_time",
+                "schedule_period", "schedule_day", "schedule_trading_only", "time_window_start",
+                "time_window_end", "date_param", "date_format", "time_field", "since_param",
+                "timeout_seconds", "page_param", "page_size_param", "page_size", "page_start",
+                "max_pages"}) {
+            if (body.containsKey(key)) {
+                pullNode.set(key, JSON.valueToTree(body.get(key)));
+            }
+        }
+        // auth：缺省沿用旧值；显式传 = 覆盖（key_ref 丢失防护：新值没带而旧值有 → 沿用）
+        if (body.containsKey("auth")) {
+            Object authBody = body.get("auth");
+            if (authBody instanceof Map<?, ?> authMap) {
+                com.fasterxml.jackson.databind.node.ObjectNode newAuth = JSON.createObjectNode();
+                authMap.forEach((k, v) -> newAuth.set(String.valueOf(k), JSON.valueToTree(v)));
+                if (oldPull.path("auth").hasNonNull("key_ref")
+                        && !newAuth.hasNonNull("key_ref")) {
+                    newAuth.set("key_ref", oldPull.path("auth").get("key_ref"));
+                }
+                pullNode.set("auth", newAuth);
+            } else if (authBody == null) {
+                pullNode.set("auth", JSON.nullNode());
+            }
+        }
+        Map<String, Object> doc = JSON.convertValue(raw.set("pull", pullNode),
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
+                });
+        store.writeConfig(configId, doc);
+        pullScheduler.refresh();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "ok");
+        out.put("pull", plain(pullNode));
+        return out;
     }
 
+    /** GET /{configId}/api-key：只回脱敏值与 key_set，不回明文。 */
     @GetMapping("/{configId}/api-key")
     public Map<String, Object> pullApiKey(@PathVariable String configId) {
         require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "扩展表拉取密钥库本部署未建（请把凭据放在拉取 URL 中或走数据源面）");
+        String key = secrets.getEnvBacked(com.cosine.stock.infrastructure.storage.market
+                .ExtSecretsStore.extApiKeyField(configId));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("key_set", key != null && !key.isEmpty());
+        out.put("masked_key", key == null ? "" : com.cosine.stock.infrastructure.storage.market
+                .ExtSecretsStore.mask(key));
+        return out;
     }
 
+    /** PUT /{configId}/api-key：设置（空串清除）拉取 API Key（存 secrets.json）。 */
     @org.springframework.web.bind.annotation.PutMapping("/{configId}/api-key")
-    public Map<String, Object> setPullApiKey(@PathVariable String configId) {
+    public Map<String, Object> setPullApiKey(@PathVariable String configId,
+                                             @org.springframework.web.bind.annotation.RequestBody
+                                             Map<String, Object> body) {
         require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "扩展表拉取密钥库本部署未建，无法保存 Key");
+        String value = body == null || body.get("key") == null
+                ? "" : String.valueOf(body.get("key")).trim();
+        String field = com.cosine.stock.infrastructure.storage.market.ExtSecretsStore
+                .extApiKeyField(configId);
+        if (value.isEmpty()) {
+            secrets.clear(field);
+        } else {
+            // 会话 Cookie 当长期凭据：保存时就拒绝（让问题在配置阶段暴露）
+            ExtDataStore.ExtConfigData config = store.get(configId).orElseThrow();
+            String rejection = com.cosine.stock.app.market.executor.ExtPullService
+                    .sessionCookieRejection(
+                            extPullService.parsePull(config).auth()
+                                    .getOrDefault("header", "Authorization"), value);
+            if (rejection != null) {
+                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, rejection);
+            }
+            secrets.save(Map.of(field, value));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "ok");
+        out.put("key_set", !value.isEmpty());
+        out.put("masked_key", com.cosine.stock.infrastructure.storage.market.ExtSecretsStore
+                .mask(value));
+        return out;
     }
 
+    /** POST /{configId}/pull/test：请求外部 API 返回预览，不写入。 */
     @PostMapping("/{configId}/pull/test")
     public Map<String, Object> testPull(@PathVariable String configId) {
-        require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "定时拉取调度器本部署未建，无拉取配置可测");
+        ExtDataStore.ExtConfigData config = require(configId);
+        return extPullService.testPull(config, extPullService.parsePull(config));
     }
 
+    /** POST /{configId}/pull/run：手动触发一次拉取并写入（last_run 状态写回）。 */
     @PostMapping("/{configId}/pull/run")
     public Map<String, Object> runPull(@PathVariable String configId) {
-        require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "定时拉取调度器本部署未建；内置预设请用 POST /api/ext-data/presets/{id}/fetch");
+        ExtDataStore.ExtConfigData config = require(configId);
+        return extPullService.runPull(config, null);
     }
 
+    /** POST /{configId}/backfill?start&end：按本地交易日逐日回补 timeseries 历史分区。 */
     @PostMapping("/{configId}/backfill")
-    public Map<String, Object> backfill(@PathVariable String configId) {
-        require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "历史回补依赖时序分区布局与拉取调度器，本部署均未建");
+    public Map<String, Object> backfill(@PathVariable String configId,
+                                        @RequestParam String start,
+                                        @RequestParam String end) {
+        ExtDataStore.ExtConfigData config = require(configId);
+        java.time.LocalDate startDay;
+        java.time.LocalDate endDay;
+        try {
+            startDay = java.time.LocalDate.parse(start.trim());
+            endDay = java.time.LocalDate.parse(end.trim());
+        } catch (RuntimeException e) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE,
+                    "日期格式错误 (应为 YYYY-MM-DD)");
+        }
+        return extPullService.backfill(config, extPullService.parsePull(config), startDay, endDay);
     }
 
     @PostMapping("/{configId}/upload")
