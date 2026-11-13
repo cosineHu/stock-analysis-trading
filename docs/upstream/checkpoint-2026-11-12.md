@@ -218,3 +218,34 @@ PAPER-EXEC-501 撤销**；api-contract §2.16 更新。
 测试：RejectSurfaceLiftFlowTest 3 用例（webhook 契约/CSV 解析/拒绝族）+
 AiAnalyzeFlowTest 3 用例（NDJSON 协议逐键/未配 AI error 终态/三端点）。
 **A 档剩：分钟抓数管道 / EXTDATA 本地面 / integrity repair（见评审文档）。**
+
+## 十、同日第八程：A 档收官——KLINE / EXTDATA / INTEGRITY 全部真做（A 档清零）
+
+- **KLINE-501 ×2**（0e06efd3a；CI 43343543977 绿）：`POST /api/kline/sync`
+  按标的按需回补日线（复用 DailyKlineSyncExe，SYSTEM 链 key，days 10..2000
+  越界 400）；`POST /api/kline/repair_minute_gaps` 定向补拉任务化
+  （MinuteGapRepairExe：targets 1..2000 按日分组合批 + legacy symbols 最近 10 天
+  窗口 + 上游 400 文案逐字 + 403 无分钟能力 + 409 单飞行 + 复查计数不承诺补齐）。
+  另修正 4b 条表述：取数面已具备 ≠ minute_fill 点亮（回测撮合仍拒，独立工程）。
+- **EXTDATA-501 本地面**（8430b95ba → b4d1a0ef6 → 5450d615f；CI 全绿）：
+  ExtDataStore 补 timeseries/date= 分区布局（分区名白名单防穿越），
+  rows/values/dimension-members/list 按表形态读；CSV 上传（编码回退/分隔符
+  自动判定/列名清洗去重/映射归一）+ detect-fields + series（intraday/daily）
+  + fix-symbol + ingest 时序合并写。续程：Apache POI poi-ooxml 5.4.1 撤 Excel
+  拒面（WorkbookFactory 兼容 xlsx/xls，公式取缓存值、空白 null 不补零）；
+  DimensionIntradayExe 板块等权分时（成分股 × 分钟K + 前收盘 ref + 停牌 ffill
+  + 全市场对照线 + |pct|>0.21 脏点剔除 + no_data/empty 诚实状态）。
+  一轮 CI 修正：Excel 用例 510300 按上游规则归 .SZ（实现一致），期望改 600519。
+- **INTEGRITY-501 repair**（69e771c54）：IntegrityRepairExe 按报告 (资产族, 日期)
+  逐日重取日K upsert（corrupt 先清 0 字节空文件）→ 自动复检落新报告；409 报告
+  已变化 / 400 无可修补 / 403 能力缺失；与扫描面同宽（missing/corrupt 两类），
+  upsert 合并故不建备份目录；未完全成功 → repair_error + 任务失败不谎报。
+- **同路径残留清理**（cab84b6ed）：ReportsRegimeTspController 三个 AI-ANALYZE-501
+  旧拒面与已真做的 AiAnalyzeTspController 同路径双映射 → 撤除；
+  AiAnalyzeFlowTest 补「无 Accept 头仍命中 NDJSON 流」断言（前端 fetch 真实形态）。
+
+测试增量：KlineSyncRepairFlowTest 6 + MinuteGapRepairExeTest 3 +
+ExtDataFileFlowTest 10 + ExtDataFileExeTest 10 + IntegrityRepairFlowTest 1 +
+ScatteredCloseoutFlowTest 断言更新 + AiAnalyzeFlowTest +1。
+**A 档 6/6 全清；余量 = 4b minute_fill（如实登记仍拒）+ B 档（等需求信号）+
+C 档（部署形态，永久拒）。**
