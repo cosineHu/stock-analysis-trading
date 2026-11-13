@@ -22,7 +22,9 @@ import java.util.Map;
  * <p>三类 AI 报告存 data/user_data/ai_*.json（上游 JsonReportStore 布局，按
  * created_at 降序、上限裁剪）：market-recap→ai_market_recaps.json、
  * stock-analysis→ai_stock_reports.json、financials→ai_reports.json。
- * 本仓无 AI 报告生成面（M5 日报走 reports 域）→ 文件缺失=诚实空表。
+ * 报告列表/删除/保存为静态产物面；按需 AI 分析流（NDJSON）在
+ * {@code AiAnalyzeTspController} 真做，本控制器不重复挂载同路径路由
+ * （曾留过三个 AI-ANALYZE-501 旧拒面，2026-11-13 撤除，避免同路径双映射歧义）。
  * financials：扫 {dataDir}/financials/{table}/*.parquet 计行（本机目录为空 →
  * available=false 如实）。regime/coverage：market_indicators 真实行数/区间。
  */
@@ -301,31 +303,6 @@ public class ReportsRegimeTspController {
     public Map<String, Object> deleteRecapReport(
             @org.springframework.web.bind.annotation.PathVariable String id) {
         return deleted(com.cosine.stock.app.ai.executor.AiReportStore.Kind.MARKET_RECAP, id);
-    }
-
-    /**
-     * 三类 AI 分析流（financials/analyze、stock-analysis/analyze、market-recap/analyze）：
-     * 需要「按标的/按日组织财务或行情上下文 + 专用提示词 + NDJSON 流式生成」。
-     *
-     * <p>本仓只有 M5 日报（reports 域，走固定模板与盘后调度），不是这套按需分析流。
-     * 如实拒绝——回一条空流会让前端把对话框停在「正在分析…」。
-     */
-    @PostMapping("/api/financials/analyze")
-    public Map<String, Object> burstFinancialAnalyze() {
-        throw new com.alibaba.cola.exception.BizException("AI-ANALYZE-501",
-                "按需财务 AI 分析流本部署未建；AI 助手（/api/custom/assistant/chat）可替代问答");
-    }
-
-    @PostMapping("/api/stock-analysis/analyze")
-    public Map<String, Object> burstStockAnalyze() {
-        throw new com.alibaba.cola.exception.BizException("AI-ANALYZE-501",
-                "按需个股 AI 分析流本部署未建；AI 助手可替代问答");
-    }
-
-    @PostMapping("/api/market-recap/analyze")
-    public Map<String, Object> burstRecapAnalyze() {
-        throw new com.alibaba.cola.exception.BizException("AI-ANALYZE-501",
-                "按需复盘 AI 分析流本部署未建；AI 助手可替代问答");
     }
 
     private Map<String, Object> saved(com.cosine.stock.app.ai.executor.AiReportStore.Kind kind,

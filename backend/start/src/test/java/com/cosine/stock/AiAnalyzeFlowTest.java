@@ -103,6 +103,28 @@ class AiAnalyzeFlowTest {
     }
 
     @Test
+    void noAcceptHeaderStillHitsNdjsonStream() throws Exception {
+        // vendor 前端 fetch 不带 Accept（api.ts:4548 同形）：同路径上曾残留旧
+        // AI-ANALYZE-501 拒面路由，撤除后必须稳定命中 NDJSON 流（HTTP 200 + error 事件）
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + "/api/financials/analyze"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"symbol\":\"600519.SH\"}"))
+                .build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"type\":\"error\"");
+        // 逐行解析（未配 AI 只发 error 一行；ping 心跳在 15s 后才可能插入）
+        for (String line : response.body().split("\\n")) {
+            if (!line.isBlank()) {
+                var node = Api.JSON.readTree(line);
+                assertThat(node.get("type").asText()).isEqualTo("error");
+                assertThat(node.get("message").asText()).contains("AI API Key 未配置");
+            }
+        }
+    }
+
+    @Test
     void emptySymbolStillErrorEventUnderUnconfiguredAi() throws Exception {
         // 空 symbol：上游 400；本仓「错误走事件、HTTP 恒 200」。未配 AI 环境
         // 一律先命中「AI 未配置」拦截（更前置层）——空 symbol 分支仅配钥环境可达。
