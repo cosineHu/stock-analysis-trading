@@ -1065,6 +1065,8 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 - `GET /api/regime/mainline` — Query: `top: number`(默认10); `kind: 'concept'|'industry'`(默认concept); `start?; end?` → `MainlineResult`（见源 L618-623）[M6+]
 - `POST /api/regime/mainline/recompute` → `{ ok: boolean; rows: number }` [M6+]
 
+**真做面（2026-11-13 深夜，checkpoint §十三）**：history/latest/states/phases/recompute 五端点真做——enriched 个股面板按日聚合（上游 regime_builder.py 直移：涨跌家数/涨跌幅分布/涨跌停计数/断板/梯队指标/晋级率/MA20 上方占比）→ `RegimeMath` 4 维评分（赚钱 0.35/投机 0.25/抗跌 0.20/趋势 0.20，p15/p85 校准阈值）→ 五档 state；`MarketPhase` 情绪周期六相（冰点/启动/主升/高潮/退潮/修复）全序重标（EMA α=1/3 + 连续 2 日确认 + 大盘弱档否决）。落档 `{data.dir}/regime_history/history.json`（区间重算合并区间外行）；recompute 单飞（并发 400 REGIME-RECOMPUTE-BUSY）；limit/days 越界 400。**诚实边界**：index_pct 恒 0（无指数日K面——趋势维 0.50 权重取中性，不伪造看多看空）；无 ST 剔除（无 instruments 名称面）；mainline 两端点保持 REGIME-ML-001 拒绝；/phases 段 top_mainlines 恒空表。
+
 ### 2.14 零散收尾族（TSP v0.3.35/v0.3.36 回移面）[本轮]
 
 判定与偏离总账见 `docs/scattered-endpoint-closeout-2026-11-12.md`；

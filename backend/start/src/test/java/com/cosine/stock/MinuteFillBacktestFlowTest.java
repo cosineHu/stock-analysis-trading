@@ -294,6 +294,46 @@ class MinuteFillBacktestFlowTest {
         assertThat(message.get("message").asText()).contains("2020-01-01");
     }
 
+    /**
+     * REGIME 族 HTTP 契约（recompute → latest/states/history）：enriched 种子
+     * （seed() 已落盘）→ 全量重算 36 日 → 聚合键/子分/phase 在位 → 查询面真值。
+     */
+    @Test
+    @Timeout(120)
+    void regimeRecomputeAndQueriesServeFromEnrichedSeed() throws Exception {
+        HttpClient c = loginClient("mfbt3");
+        JsonNode recompute = call(c, "POST", "/api/regime/recompute", null);
+        assertThat(recompute.get("status").asInt()).isEqualTo(200);
+        assertThat(recompute.at("/body/ok").asBoolean()).isTrue();
+        assertThat(recompute.at("/body/computed").asInt()).isEqualTo(DAYS.size());
+        assertThat(recompute.at("/body/phase_days").asInt()).isEqualTo(DAYS.size());
+        assertThat(recompute.at("/body/mainline_rows").asInt()).isZero();
+        // /latest：聚合键抽验（涨停日 i=34：STREAK 2 连板 → limit_up=1）
+        JsonNode latest = call(c, "GET", "/api/regime/latest", null);
+        assertThat(latest.get("status").asInt()).isEqualTo(200);
+        JsonNode row = latest.at("/body/row");
+        assertThat(row.isObject()).isTrue();
+        assertThat(row.get("score").asInt()).isBetween(0, 100);
+        assertThat(row.has("profit_score")).isTrue();
+        assertThat(row.get("phase").asText())
+                .isIn("ice", "ignite", "rally", "climax", "ebb", "repair");
+        // /states：36 日分布
+        JsonNode states = call(c, "GET", "/api/regime/states?days=60", null);
+        assertThat(states.at("/body/days").asInt()).isEqualTo(DAYS.size());
+        assertThat(states.at("/body/distribution").isArray()).isTrue();
+        // /history：limit 截取「最近 N 天」模式 + 日期窗口模式
+        JsonNode recent = call(c, "GET", "/api/regime/history?limit=5", null);
+        assertThat(recent.at("/body/total").asInt()).isEqualTo(5);
+        JsonNode windowed = call(c, "GET", "/api/regime/history?start=" + FIRST + "&end=" + LAST,
+                null);
+        assertThat(windowed.at("/body/total").asInt()).isEqualTo(DAYS.size());
+        // 越界参数 400
+        assertThat(call(c, "GET", "/api/regime/history?limit=0", null).get("status").asInt())
+                .isEqualTo(400);
+        assertThat(call(c, "GET", "/api/regime/states?days=1001", null).get("status").asInt())
+                .isEqualTo(400);
+    }
+
     private static org.assertj.core.data.Offset<Double> within(double value) {
         return org.assertj.core.data.Offset.offset(value);
     }

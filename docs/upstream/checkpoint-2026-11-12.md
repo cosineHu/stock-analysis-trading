@@ -363,3 +363,47 @@ javadoc 早已声明的次序（「参数解析/校验失败 → 400；连接数
 
 **B 档首项清零。剩余 B 档（FIN/REGIME 族/EXTDATA 调度/STRATEGY AI 环）全部
 等明确需求信号；C 档永久拒。**
+
+## 十三、同日第十一程：REGIME-501 市场环境真做——B 档再清一项
+
+**撤面**：`GET /api/regime/{history,states,phases}` + `POST /api/regime/recompute`
+四路由具名拒绝（「状态机计算面本部署未建」）→ 真做（`GET /latest` 同轮从空形
+升真实现）。上游轮动域三拒面（REGIME/RPS/SECTOR）中唯一不依赖外部决策的一项：
+聚合输入 = enriched 个股面板（本仓已备），index_pct 上游本就 fail-open 退 0。
+
+- **domain**：`RegimeDayRow`（日级行 schema，上游 regime_history 列名逐键对齐
+  含 4 维子分/梯队/晋级率/phase）；`RegimeMath`（score 线性归一钳制 + 非有限
+  输入中性 50——上游 2026-09-15 停牌补零中断修复口径；4 维子分权重
+  0.35/0.25/0.20/0.20、p15/p85 校准阈值直移；五档 70/55/45/30）；`MarketPhase`
+  （梯队整理——完整度=非空档位/(height−1)、晋级率池<10 记 null；EMA α=1/3
+  ffill/回填/全缺失全 0；六相规则判定阈值直移——高潮>主升>冰点>退潮>启动>
+  修复兜底，冰点优先于退潮防长期死寂误标；连续 2 日确认切换 + 大盘弱档否决
+  正面阶段）。
+- **app**：`RegimeBuilderExe`（enriched 分区流式聚合：per-symbol 全序派生
+  change_pct/ma20/断板前旗标 → (date,symbol) 平铺 → LimitLockFlags 同口径
+  现算涨跌停 → 逐日聚合评分；区间模式 start 前 20 分区预热（首正式日的昨日值
+  在位，不跨批泄漏）；`{data.dir}/regime_history/history.json` 落档 + 区间
+  重算合并区间外行 + 全序 phase 重标；recompute 单飞 400；四查询面 latest/
+  history（窗口+最近 N 天双模式）/states（count 降序）/phases（连续同段合段
+  + 段内均值））。
+- **adapter**：`RegimeTspController` 五端点接线（limit/days 越界 400）；
+  `CapabilityGapsTspController` 撤四路由（REGIME-ML-001 mainline 拒面保留）。
+- **测试**：domain `RegimeMathTest` ×15（归一钳制/中性 50/4 维手算 golden/
+  五档边界/分布 pct/梯队整理/EMA 三纪律/六相判定——冰点死寂、高潮极端宽度、
+  主升三阈值齐备与缺一、EMA 阶跃响应数学（target≥3×thresh−2×start）、
+  确认延迟切换、单日毛刺不切换、弱档否决）；app `RegimeBuilderExeTest` ×5
+  （parquet 种子 → recompute 全量/区间预热/合并幂等/空数据诚实/涨停计数
+  抽验）；FlowTest `MinuteFillBacktestFlowTest` 增 `regimeRecomputeAndQueries`
+  （HTTP 契约：recompute 36 日 → latest/states/history 两模式/越界 400）。
+- **诚实边界**：index_pct 恒 0（无指数日K面——趋势维半失真，上游 fail-open
+  同款）；无 ST 剔除（无 instruments 名称面，涨跌停宽度可能被 ST 略抬——
+  上游注释记录的同款偏差方向）；mainline 两端点保持 REGIME-ML-001 拒；
+  /phases 段 top_mainlines 恒空表；落档 JSON 非 parquet（日级行数以千计，
+  单文件足够）；无 TTL 缓存（loadRows 直读，文件级足够快）。
+- **顺手修真 bug**：区间重算的 formalSet 子列表起点用 scan 相对索引误配
+  ascending 绝对索引——预热段后半被误并入正式区间（computed 翻倍）；
+  app 测试抽验揪出，已修。
+
+**B 档再清一项。剩余 B 档：FIN 财务源（外部凭据）、RPS/SECTOR（成分映射
+数据维度）、EXTDATA 调度+密钥库（产品决策）、STRATEGY AI 环（大工程）——
+全部等明确需求信号。C 档永久拒。**

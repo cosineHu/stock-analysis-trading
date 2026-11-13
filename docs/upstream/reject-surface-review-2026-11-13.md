@@ -22,7 +22,7 @@
 | 拒面 | 阻塞点 |
 |---|---|
 | `FIN-501`（financials/sync） | 本仓无财务数据源客户端（provider/ 无 financial 面），需外部 API + 凭据决策 |
-| `REGIME-501` / `RPS-501` / `SECTOR-501` | 上游轮动/市场环境策略域移植（纯策略内容，量大，价值取决于产品方向） |
+| `REGIME-501` / `RPS-501` / `SECTOR-501` | REGIME-501 ✅ **已真做（2026-11-13 深夜，checkpoint §十三）** history/latest/states/phases/recompute 五端点——enriched 面板日聚合（上游 regime_builder.py 直移）+ 4 维评分五档 state（RegimeMath）+ 情绪周期六相全序重标（MarketPhase：EMA/确认切换/弱档否决）；index_pct 恒 0（无指数面）与 mainline 拒面保留为诚实边界。RPS-501/SECTOR-501 仍拒：行业/概念成分映射数据维度缺失，等需求信号 |
 | `EXTDATA-501`（仅拉取调度器/密钥库） | 需密钥库 + 调度面产品决策；内置预设 fetch 与全部本地面已真做 |
 | `STRATEGY-501`（build/build/stream/ai/test/ai/iterate） | LLM 策略代码生成循环，工程大且 correctness-sensitive |
 | `COMBO-501` | ✅ **已真做（2026-11-13 深夜，checkpoint §十二）** composite 策略执行语义全链：`CompositeStrategy`/`CompositeMerge`（entry 并/交 min_confirm、exit 来源投影 maxHold 封顶 250、score 排名归一加权——回测与选股同一口径）+ `CompositeStrategyStore` JSON 落档 + `GuardianCombinationExe` create（建议对 fail-closed/幂等/50 上限/基线旁路落）+ 回测/选股/守护轮换/策略目录四消费面接线 |

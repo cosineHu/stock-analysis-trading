@@ -1,28 +1,76 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.regime.RegimeBuilderExe;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.LinkedHashMap;
+import java.time.LocalDate;
 import java.util.Map;
 
 /**
- * 市场环境（regime）只读空形（票 M4.5 遗留顺路；TSP api/regime.py /latest 的
- * 空历史同形状）。本仓无 regime 数据面（ADR-0007：挖掘 require_regime=false
- * 恒定、regime_history 不建——worker 环境分组合法为空），此端点如实回
- * {@code {"row": null}}，消除 vendored 前端 MiningWorkbench 页对
- * {@code /api/regime/latest} 的 404 噪音（No static resource toast）。
- * 环境分组计算面（regime_history 落盘）归后续评估，不在本仓现状内。
+ * 市场环境（regime）API 面（REGIME 族真做；TSP api/regime.py 同构）：
+ * /latest（最新一日）+ /history（时序查询，窗口/最近 N 天双模式）+
+ * /states（状态分布统计）+ /phases（情绪周期阶段段）+ /recompute（手动重算，
+ * 全量或区间）。计算面见 {@link RegimeBuilderExe}（诚实边界：index_pct 恒 0、
+ * 无 ST 剔除、主线面未接入——{@link CapabilityGapsTspController} 的
+ * REGIME-ML-001 拒面保留）。
  */
 @RestController
 @RequestMapping("/api/regime")
 public class RegimeTspController {
 
+    private final RegimeBuilderExe regimeBuilderExe;
+
+    public RegimeTspController(RegimeBuilderExe regimeBuilderExe) {
+        this.regimeBuilderExe = regimeBuilderExe;
+    }
+
+    /** GET /latest：最新一日环境（轻量；空历史 {row:null} 上游同形）。 */
     @GetMapping("/latest")
     public Map<String, Object> latest() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("row", null);
-        return body;
+        return regimeBuilderExe.latestQuery();
+    }
+
+    /** GET /history：历史环境时序。limit 仅在「最近 N 天」模式（未传 start/end）生效。 */
+    @GetMapping("/history")
+    public Map<String, Object> history(@RequestParam(required = false) LocalDate start,
+                                       @RequestParam(required = false) LocalDate end,
+                                       @RequestParam(defaultValue = "120") int limit) {
+        requireWithin(limit, 1, 1000, "limit");
+        return regimeBuilderExe.historyQuery(start, end, limit);
+    }
+
+    /** GET /states：状态分布统计（各状态天数/占比，默认最近 60 日）。 */
+    @GetMapping("/states")
+    public Map<String, Object> states(@RequestParam(defaultValue = "60") int days) {
+        requireWithin(days, 1, 1000, "days");
+        return regimeBuilderExe.statesQuery(days);
+    }
+
+    /** GET /phases：情绪周期阶段段列表（连续同阶段合段 + 段内均值指标）。 */
+    @GetMapping("/phases")
+    public Map<String, Object> phases(@RequestParam(required = false) LocalDate start,
+                                      @RequestParam(required = false) LocalDate end) {
+        return regimeBuilderExe.phasesQuery(start, end);
+    }
+
+    /**
+     * POST /recompute：手动触发重算（全量或指定区间）。不传 start = 从最早分区
+     * 强制全量重算（上游同语义——与管道增量补差不同，面向「我要重新算一遍」）。
+     */
+    @PostMapping("/recompute")
+    public Map<String, Object> recompute(@RequestParam(required = false) LocalDate start,
+                                         @RequestParam(required = false) LocalDate end) {
+        return regimeBuilderExe.recompute(start, end);
+    }
+
+    private static void requireWithin(int value, int min, int max, String name) {
+        if (value < min || value > max) {
+            throw new BizException("REGIME-001", name + " 须在 " + min + ".." + max + ": " + value);
+        }
     }
 }

@@ -19,9 +19,9 @@ import java.util.Map;
  * 不是「服务坏了」。
  *
  * <p>与 DORMANT/占位的边界：本族全部是上游<b>依赖未接入的数据维度</b>
- * （regime 状态机、行业/概念成分、板块映射、盘中订阅租约、 Guardian 实验室），
- * 不是「有数据面但没接线」。逐条判定依据见
- * docs/scattered-endpoint-closeout-2026-11-12.md。
+ * （行业/概念成分、板块映射、盘中订阅租约、Guardian 实验室；regime 计算面
+ * 已于 REGIME 族真做轮迁出——仅主线轮动的 rank 面仍拒），不是「有数据面但
+ * 没接线」。逐条判定依据见 docs/scattered-endpoint-closeout-2026-11-12.md。
  *
  * <p>注册表纪律：BizException 错误码未注册即缺省 400（GlobalExceptionHandler），
  * 本族全部走该缺省——它们是「能力不存在」而非「资源不存在」，语义同 400。
@@ -29,44 +29,15 @@ import java.util.Map;
 @RestController
 public class CapabilityGapsTspController {
 
-    // ── 市场环境（regime）：ADR-0007——环境分组计算面（regime_history 落盘）
-    //    本仓未建；/latest 与 /coverage 保持既有诚实形状，计算/查询面拒绝 ──
-
-    /** GET /api/regime/history：状态历史未落盘 → 具名拒绝（区别于「查询成功但为空」）。 */
-    @GetMapping("/api/regime/history")
-    public Map<String, Object> regimeHistory() {
-        throw regimeMissing();
-    }
-
-    /** GET /api/regime/states：同上。 */
-    @GetMapping("/api/regime/states")
-    public Map<String, Object> regimeStates() {
-        throw regimeMissing();
-    }
-
-    /** GET /api/regime/phases：相位切分依赖 regime 状态序列，同上。 */
-    @GetMapping("/api/regime/phases")
-    public Map<String, Object> regimePhases() {
-        throw regimeMissing();
-    }
+    // ── 市场环境（regime）：history/states/phases/recompute/latest 已真做
+    //    （RegimeTspController + RegimeBuilderExe）；主线轮动（concept/industry
+    //    rank 面）未接入 → 具名拒绝保留 ──
 
     /** GET /api/regime/mainline：主线轮动依赖 concept/industry rank 面，未接入。 */
     @GetMapping("/api/regime/mainline")
     public Map<String, Object> regimeMainline() {
         throw new BizException("REGIME-ML-001",
                 "主线轮动依赖 concept/industry rank 面，本部署未接入");
-    }
-
-    /** POST /api/regime/recompute：无计算面可重算 → 具名拒绝（前端按钮给出原因）。 */
-    @PostMapping("/api/regime/recompute")
-    public Map<String, Object> regimeRecompute() {
-        throw regimeMissing();
-    }
-
-    private static BizException regimeMissing() {
-        return new BizException("REGIME-501",
-                "市场环境（regime）状态机计算面本部署未建（ADR-0007：挖掘链路"
-                        + " require_regime=false 恒定运行）；行情总览与个股分析不受影响");
     }
 
     // ── RPS 轮动 / 板块轮动：依赖行业/概念维度表与板块成分映射，
