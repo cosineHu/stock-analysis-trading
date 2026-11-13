@@ -744,7 +744,9 @@ class WatchlistApiFlowTest {
         assertThat(ocr.get("provider").asText()).isEqualTo("none");
         assertThat(Api.call(port, alice, "POST", "/api/watchlist/import-image", null)
                 .get("status").asInt()).isEqualTo(400);
+        // import-csv 已真做（multipart 消费面）——JSON POST 不再 400 拒面而是 415
+        // （Unsupported Media Type；真流在 RejectSurfaceLiftFlowTest multipart 面覆盖）
         assertThat(Api.call(port, alice, "POST", "/api/watchlist/import-csv", null)
-                .get("status").asInt()).isEqualTo(400);
+                .get("status").asInt()).isEqualTo(415);
     }
 }

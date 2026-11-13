@@ -336,9 +336,12 @@ class ParitySweepFlowTest {
         assertThat(Api.call(port, client, "POST",
                 "/api/settings/preferences/limit-ladder-monitor/run").get("status").asInt())
                 .isEqualTo(400);
-        assertThat(Api.call(port, client, "POST",
-                "/api/settings/preferences/webhook-test", "{\"channel\":\"feishu\"}")
-                .get("status").asInt()).isEqualTo(400);
+        // webhook-test 已真做（渠道面复用）：永远 200 {ok, detail}——无渠道 → 诚实未配置
+        var webhookTest = Api.call(port, client, "POST",
+                "/api/settings/preferences/webhook-test", "{\"channel\":\"feishu\"}");
+        assertThat(webhookTest.get("status").asInt()).isEqualTo(200);
+        assertThat(webhookTest.at("/body/ok").asBoolean()).isFalse();
+        assertThat(webhookTest.at("/body/detail").asText()).contains("尚未配置");
     }
 
     /** change-password 真实链：错旧密码拒绝、对新密码改密成功。 */
