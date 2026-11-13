@@ -412,6 +412,22 @@ public class FuyaoClient {
                 .queryParam("limit", Math.max(1, Math.min(20, limit))));
     }
 
+    /** 资产负债表多期（endpoints-financials.md §2）：与 incomeStatements 同形，路径不同。 */
+    public Optional<JsonNode> balanceSheets(String apiKey, String thscode, String period, int limit) {
+        return get(apiKey, uri -> uri.path("/api/a-share/financials/balance-sheets")
+                .queryParam("thscode", thscode)
+                .queryParam("period", period)
+                .queryParam("limit", Math.max(1, Math.min(20, limit))));
+    }
+
+    /** 现金流量表多期（endpoints-financials.md §3）：与 incomeStatements 同形，路径不同。 */
+    public Optional<JsonNode> cashFlowStatements(String apiKey, String thscode, String period, int limit) {
+        return get(apiKey, uri -> uri.path("/api/a-share/financials/cash-flow-statements")
+                .queryParam("thscode", thscode)
+                .queryParam("period", period)
+                .queryParam("limit", Math.max(1, Math.min(20, limit))));
+    }
+
     private Optional<JsonNode> get(String apiKey, Consumer<UriBuilder> uri) {
         WebClient.RequestHeadersSpec<?> spec = webClient.get()
                 .uri(uriBuilder -> {

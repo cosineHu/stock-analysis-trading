@@ -458,3 +458,44 @@ javadoc 早已声明的次序（「参数解析/校验失败 → 400；连接数
 
 **B 档再清一项。剩余 B 档：FIN 财务源（外部凭据决策）、RPS/SECTOR（成分
 映射数据维度）、STRATEGY AI 环（大工程）——全部等明确需求信号。C 档永久拒。**
+
+---
+
+## 十五、同日二程（2026-11-14）：FIN-501 财务同步真做——B 档再清一项
+
+FIN-501 的两个所谓「阻塞」其实都已有解：数据源——权威面早在
+`FuyaoClient`（income/indicators 本就在，补 balanceSheets/cashFlowStatements
+两个同形方法即四端点齐）；凭据——`FuyaoKeyResolver` 用户链
+（user_secrets(fuyao) → env → SYSTEM 池）2026-09 就已收敛。缺的只是
+取数管道本体。
+
+- **app**：`FinancialSyncExe`（上游 services/financial_sync.py +
+  plugins/fuyao/provider.py financial 面直移）：报表历史累积同步
+  （`_sync_history_table_for_symbols` 语义：存量标的只拉最新期、新标的补
+  8 期季报，防「latest_only 全量覆盖冲掉历史各期 → 财务因子永远单期快照」
+  的未来函数）；`_merge_report_history` 直移（(symbol,period_end) 分组、
+  各值列 announce_date 最新非空胜出、无公告日行不压过带公告日行）；
+  metrics 恒单期链（income limit=1 反查披露期 → indicators abilities 映射
+  index_id→canonical，bps=price/pb_mrq 估值+行情快照推导）；shares 扶摇
+  无股本接口→诚实空转；单标的 120ms 节流、快照批 100；trigger 单飞 +
+  key 触发线程解析（虚拟线程后台只消费 key 字符串，不桥接 SecurityContext）。
+- **infra**：`FuyaoClient` +balanceSheets/cashFlowStatements；
+  `FinancialTableStore` +写面（动态 Avro schema 全列扫描推断——稀疏列采样
+  推断会静默丢列（上游 #458 同修）；原子覆盖 part.parquet；空集不写保留旧表）。
+- **adapter**：POST /api/financials/sync/{table} 撤 FIN-501 拒面（真做）；
+  非法表名 400（上游 invalid table 同语义）；started=false+reason 诚实降级；
+  GET /status 的 syncing 接单飞标志（原恒 false）。
+- **测试**：app `FinancialSyncExeTest` ×15（本地 HttpServer 真拉：字段映射
+  + 上海零点 ms→ISO + 数值透传、历史累积（存量 limit=1/新标的 limit=8 +
+  合并）、merge 覆盖/填空/无公告日三态、metrics 链（report 反解 +
+  index_id 映射 + 未知 id 透传 + bps=10 推导）、shares/未知表诚实零写、
+  trigger 无 key fail-closed + 空宇宙 fail-closed + 后台真落盘、静态助手
+  三件套）；FlowTest `FinancialSyncApiFlowTest`（WireMock 假扶摇：400 门 +
+  income 生命周期（用户密钥链 → started → 轮询落盘 → 读面 canonical 回读
+  → status 行数/syncing）+ shares 空转零远端验证）。本地 Docker 死，
+  FlowTest 编译验证、CI 容器验证。
+
+**B 档再清一项。剩余 B 档：RPS/SECTOR（成分映射数据维度）、STRATEGY AI 环
+（大工程）——等明确需求信号。C 档永久拒。**
+
+另：EXTDATA 轮 CI 二验通过（d0451b193 Build & Test 全绿），该轮闭合。

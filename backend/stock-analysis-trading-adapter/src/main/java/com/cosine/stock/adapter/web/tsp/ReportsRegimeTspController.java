@@ -35,15 +35,18 @@ public class ReportsRegimeTspController {
     private final Path financialsDir;
     private final ParquetMarketIndicatorsRepository marketIndicators;
     private final com.cosine.stock.app.ai.executor.AiReportStore reportStore;
+    private final com.cosine.stock.app.financial.FinancialSyncExe financialSync;
 
     public ReportsRegimeTspController(
             @Value("${app.data.dir}") String dataDir,
             ParquetMarketIndicatorsRepository marketIndicators,
-            com.cosine.stock.app.ai.executor.AiReportStore reportStore) {
+            com.cosine.stock.app.ai.executor.AiReportStore reportStore,
+            com.cosine.stock.app.financial.FinancialSyncExe financialSync) {
         this.userDataDir = Paths.get(dataDir, "user_data");
         this.financialsDir = Paths.get(dataDir, "financials");
         this.marketIndicators = marketIndicators;
         this.reportStore = reportStore;
+        this.financialSync = financialSync;
     }
 
     @GetMapping("/api/market-recap/reports")
@@ -112,7 +115,7 @@ public class ReportsRegimeTspController {
         body.put("available", totalRows > 0);
         body.put("tables", tables);
         body.put("last_sync", lastSync);
-        body.put("syncing", false);
+        body.put("syncing", financialSync.isSyncing());
         return body;
     }
 
@@ -248,17 +251,34 @@ public class ReportsRegimeTspController {
     }
 
     /**
-     * POST /api/financials/sync/{table}：触发财务表同步。
+     * POST /api/financials/sync/{table}：触发财务表同步（FIN-501 真做）。
      *
-     * <p>需要按表抓取财报数据的取数管道（上游 {@code financial_sync} + 独立调度器），
-     * 本仓没有 → 如实拒绝。回 {@code started:true} 会让用户等一个永远不来的同步。
+     * <p>上游同语义：立即返回 {@code {status:"ok", synced:{started, reason?}}}，
+     * 同步后台虚拟线程执行，前端轮询 GET /status 的 syncing 字段观察进度。
+     * table ∈ metrics/income/balance_sheet/cash_flow/shares/all，其余 400（上游
+     * HTTPException(400, invalid table) 同语义）。started=false + reason 为诚实
+     * 降级（无 key/无标的/单飞冲突），前端据此提示而非傻等。
      */
     @PostMapping("/api/financials/sync/{table}")
     public Map<String, Object> financialSync(
             @org.springframework.web.bind.annotation.PathVariable String table) {
-        throw new com.alibaba.cola.exception.BizException("FIN-501",
-                "财务数据同步管道本部署未建（无 financial_sync 取数面与调度器）；"
-                        + "现有表数据可读，缺失的表为空");
+        java.util.Set<String> valid = new java.util.HashSet<>(
+                com.cosine.stock.infrastructure.storage.financial.FinancialTableStore.TABLES);
+        valid.add("all");
+        if (!valid.contains(table)) {
+            throw new com.alibaba.cola.exception.BizException("BAD_SHAPE",
+                    "invalid table: " + table + ", expected one of " + valid);
+        }
+        var result = financialSync.trigger("all".equals(table) ? null : table);
+        Map<String, Object> synced = new LinkedHashMap<>();
+        synced.put("started", result.started());
+        if (result.reason() != null) {
+            synced.put("reason", result.reason());
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "ok");
+        body.put("synced", synced);
+        return body;
     }
 
     // ── AI 报告 CRUD（三类报告共用 AiReportStore）──────────────────────────

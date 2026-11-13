@@ -21,7 +21,7 @@
 
 | 拒面 | 阻塞点 |
 |---|---|
-| `FIN-501`（financials/sync） | 本仓无财务数据源客户端（provider/ 无 financial 面），需外部 API + 凭据决策 |
+| `FIN-501`（financials/sync） | ✅ **已真做（2026-11-14，checkpoint §十五）** `FinancialSyncExe`：扶摇财务四端点直连（FuyaoClient 补 balance-sheets/cash-flow-statements；income/indicators 本就在）+ `FinancialTableStore` 写面（动态 schema 全量覆盖 part.parquet + `_merge_report_history` 直移：覆盖/填空区分）；历史累积同步（存量只拉最新期/新标的补 8 期）+ metrics 指标链（income 反查披露期 → abilities 映射，bps 快照推导）+ shares 扶摇无股本→诚实空转；key 走 FuyaoKeyResolver 用户链（凭据决策既有：user_secrets→env→SYSTEM 池） |
 | `REGIME-501` / `RPS-501` / `SECTOR-501` | REGIME-501 ✅ **已真做（2026-11-13 深夜，checkpoint §十三）** history/latest/states/phases/recompute 五端点——enriched 面板日聚合（上游 regime_builder.py 直移）+ 4 维评分五档 state（RegimeMath）+ 情绪周期六相全序重标（MarketPhase：EMA/确认切换/弱档否决）；index_pct 恒 0（无指数面）与 mainline 拒面保留为诚实边界。RPS-501/SECTOR-501 仍拒：行业/概念成分映射数据维度缺失，等需求信号 |
 | `EXTDATA-501`（仅拉取调度器/密钥库） | ✅ **已真做（2026-11-14，checkpoint §十四）** 拉取族全链：`ExtPullService`（HTTP 拉取/响应提取/字段映射/鉴权三型注入/分页循环/date 一致性契约）+ `ExtSecretsStore`（secrets.json 0600 + env 兜底，脱敏存取）+ `ExtPullScheduler`（间隔制/固定时刻双模式，60s 分片轮询即时生效）+ 五路由（pull 配置/api-key/test/run/backfill 交易日逐日回补）；fanout 两级拉取保持拒绝（诚实边界） |
 | `STRATEGY-501`（build/build/stream/ai/test/ai/iterate） | LLM 策略代码生成循环，工程大且 correctness-sensitive |

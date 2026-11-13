@@ -780,14 +780,20 @@ interface MiningRequestV1 {
 
 ### 2.9 AI 报告（财务 / 个股 / 复盘 / 轮动）[M5]
 
-#### 财务数据面 [M6+]
-- `GET /api/financials/status` → `FinancialStatus`（见源 L68-74）[M6+]
-- `GET /api/financials/metrics` — Query: `symbol?: string` → `{ data: FinancialMetricRecord[] }`（见源 L76-95，含 `[key: string]: any`）[M6+]
-- `GET /api/financials/income` — 同上 → `{ data: FinancialIncomeRecord[] }` [M6+]
-- `GET /api/financials/balance-sheet` — 同上 → `{ data: FinancialBalanceSheetRecord[] }` [M6+]
-- `GET /api/financials/cash-flow` — 同上 → `{ data: FinancialCashFlowRecord[] }` [M6+]
-- `GET /api/financials/shares` — 同上 → `{ data: FinancialSharesRecord[] }` [M6+]
-- `POST /api/financials/sync/{table}`（后台异步）→ `{ status: string; synced: { started: boolean; reason?: string } }` [M6+]
+#### 财务数据面 [M6+]（FIN-501 真做 2026-11-14）
+- `GET /api/financials/status` → `FinancialStatus`：`{available, tables:{table:{rows,symbols}}, last_sync, syncing}`（syncing 接 FinancialSyncExe 单飞标志）
+- `GET /api/financials/metrics` — Query: `symbol?: string` → `{ data: FinancialMetricRecord[] }`（见源 L76-95，含 `[key: string]: any`）
+- `GET /api/financials/income` — 同上 → `{ data: FinancialIncomeRecord[] }`
+- `GET /api/financials/balance-sheet` — 同上 → `{ data: FinancialBalanceSheetRecord[] }`
+- `GET /api/financials/cash-flow` — 同上 → `{ data: FinancialCashFlowRecord[] }`
+- `GET /api/financials/shares` — 同上 → `{ data: FinancialSharesRecord[] }`
+- `POST /api/financials/sync/{table}`（后台异步）→ `{ status:"ok", synced:{started, reason?} }`；
+  table ∈ metrics/income/balance_sheet/cash_flow/shares/all，其余 **400**（上游 invalid table 同语义）。
+  数据源=扶摇财务四端点（三大报表 + indicators），key 走用户密钥链（user_secrets(fuyao) → env → SYSTEM 池）；
+  语义=上游 financial_sync 直移：**历史累积同步**（存量表只拉最新期、新标的补 8 期季报，按 (symbol,period_end)
+  合并、各值列 announce_date 最新非空胜出——「覆盖/填空」区分）；metrics 恒单期（income limit=1 反查披露期 →
+  indicators abilities 映射，bps=price/pb_mrq 快照推导）；shares 扶摇无股本接口→诚实空转（存量保留）；
+  started=false+reason 为诚实降级（无 key/无标的/单飞冲突），前端轮询 /status 的 syncing 观察进度
 
 #### AI 财务分析 [M5]
 - `GET /api/financials/reports` → `{ reports: AiFinancialReport[] }`（见源 L147-156）[M5]
