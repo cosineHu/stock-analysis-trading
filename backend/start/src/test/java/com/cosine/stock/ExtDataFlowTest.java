@@ -84,6 +84,13 @@ class ExtDataFlowTest {
                 .willReturn(aResponse().withHeader("Content-Type", "application/json")
                         .withBody("{\"list\":[{\"symbol\":\"600001.SH\",\"name\":\"演示股份\","
                                 + "\"industries\":[\"基础化工\",\"化工-化肥\"]}]}")));
+        // 拉取族生命周期用纯数组 stub（通用拉取链不拆信封——上游同语义）
+        DATA_SRC.stubFor(get(urlPathEqualTo("/plain-rows"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("[{\"股票代码\":\"600001.SH\",\"股票简称\":\"演示股份\","
+                                + "\"所属概念\":\"人工智能\"},"
+                                + "{\"股票代码\":\"300001.SZ\",\"股票简称\":\"演示创科\","
+                                + "\"所属概念\":\"机器人\"}]")));
         // 预设 config.json（pull.url 指向 WireMock；fields/目录结构照真实 ext_gn_ths）
         Path cfgDir = dataDir.resolve("ext_data").resolve("ext_gn_ths");
         Files.createDirectories(cfgDir);
@@ -243,6 +250,18 @@ class ExtDataFlowTest {
      */
     @Test
     void pullFamilyLifecycleServesRealFetch() throws Exception {
+        // 先 PUT pull 重配到纯数组 stub（通用拉取链不拆信封——上游同语义；预设链
+        // 的信封解包在 ExtPresetFetchExe 内），一并验证配置写回与回显
+        var configure = Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/pull",
+                "{\"url\":\"" + DATA_SRC.baseUrl() + "/plain-rows\",\"method\":\"GET\","
+                        + "\"schedule_minutes\":720,\"enabled\":false}");
+        assertThat(configure.get("status").asInt()).isEqualTo(200);
+        assertThat(configure.at("/body/pull/schedule_minutes").asInt()).isEqualTo(720);
+        assertThat(configure.at("/body/pull/url").asText()).contains("/plain-rows");
+        // 空 URL → 400（fail-closed）
+        var noUrl = Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/pull",
+                "{\"method\":\"GET\"}");
+        assertThat(noUrl.get("status").asInt()).isEqualTo(400);
         // api-key：设置 → 脱敏回读 → 清除
         var setKey = Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/api-key",
                 "{\"key\":\"sk-flow-test-9999\"}");
@@ -252,42 +271,22 @@ class ExtDataFlowTest {
         var getKey = Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/api-key");
         assertThat(getKey.at("/body/key_set").asBoolean()).isTrue();
         assertThat(getKey.at("/body/masked_key").asText()).contains("****");
-        // pull/test：预览（不落盘）——WireMock 的 /ths-concepts stub 供数
+        // pull/test：预览（不落盘）——纯数组 stub 供数
         var test = Api.call(port, client, "POST", "/api/ext-data/ext_gn_ths/pull/test", "{}");
         assertThat(test.get("status").asInt()).isEqualTo(200);
         assertThat(test.at("/body/status").asText()).isEqualTo("ok");
         assertThat(test.at("/body/total_rows").asInt()).isEqualTo(2);
-        assertThat(test.at("/body/preview/0/所属概念").asText()).isEqualTo("人工智能;机器人");
-        var before = Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/rows?limit=10");
-        int rowsBefore = before.at("/body/total").asInt();
+        assertThat(test.at("/body/preview/0/所属概念").asText()).isEqualTo("人工智能");
         // pull/run：手动拉取 + 落盘 + last_run 写回
         var run = Api.call(port, client, "POST", "/api/ext-data/ext_gn_ths/pull/run", "{}");
         assertThat(run.get("status").asInt()).isEqualTo(200);
         assertThat(run.at("/body/status").asText()).isEqualTo("ok");
         assertThat(run.at("/body/rows").asInt()).isEqualTo(2);
-        // config.json 的 pull 节点有 last_status=success（前端「上次执行」面板）
-        var list = Api.call(port, client, "GET", "/api/ext-data").get("body");
-        boolean sawRunState = false;
-        for (var item : list.get("items")) {
-            if ("ext_gn_ths".equals(item.path("id").asText())
-                    && item.path("raw") != null
-                    && "success".equals(item.path("raw").path("pull").path("last_status").asText())) {
-                sawRunState = true;
-            }
-        }
-        // 列表项不含 raw 全文时退而校验 run 响应自身（rows>0 即已落盘）
-        assertThat(sawRunState || run.at("/body/rows").asInt() > 0).isTrue();
-        // pull 配置写回：PUT pull（改 schedule_minutes）→ 200 + pull 回显
-        var configure = Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/pull",
-                "{\"url\":\"" + DATA_SRC.baseUrl() + "/ths-concepts\",\"method\":\"GET\","
-                        + "\"schedule_minutes\":720,\"enabled\":false}");
-        assertThat(configure.get("status").asInt()).isEqualTo(200);
-        assertThat(configure.at("/body/pull/schedule_minutes").asInt()).isEqualTo(720);
-        assertThat(configure.at("/body/pull/url").asText()).contains("/ths-concepts");
-        // 空 URL → 400（fail-closed）
-        var noUrl = Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/pull",
-                "{\"method\":\"GET\"}");
-        assertThat(noUrl.get("status").asInt()).isEqualTo(400);
+        // 落盘证据：rows 端点出现 stub 的行（symbol_map 经 股票代码 归一）
+        var rows = Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/rows?limit=10");
+        assertThat(rows.at("/body/total").asInt()).isEqualTo(2);
+        assertThat(rows.at("/body/rows/0/symbol").asText()).isEqualTo("600001.SH");
+        assertThat(rows.at("/body/rows/0/所属概念").asText()).isEqualTo("人工智能");
         // 清除 key（幂等）
         Api.call(port, client, "PUT", "/api/ext-data/ext_gn_ths/api-key", "{\"key\":\"\"}");
         var cleared = Api.call(port, client, "GET", "/api/ext-data/ext_gn_ths/api-key");

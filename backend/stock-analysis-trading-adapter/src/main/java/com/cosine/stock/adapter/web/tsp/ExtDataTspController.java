@@ -642,14 +642,28 @@ public class ExtDataTspController {
     @PostMapping("/{configId}/pull/test")
     public Map<String, Object> testPull(@PathVariable String configId) {
         ExtDataStore.ExtConfigData config = require(configId);
-        return extPullService.testPull(config, extPullService.parsePull(config));
+        try {
+            return extPullService.testPull(config, extPullService.parsePull(config));
+        } catch (com.alibaba.cola.exception.BizException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // 上游 ValueError → HTTPException 400 同语义：拉取侧的形状/契约错误
+            // 是 400 不是 500（GlobalExceptionHandler 只认 BizException）
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, e.getMessage());
+        }
     }
 
     /** POST /{configId}/pull/run：手动触发一次拉取并写入（last_run 状态写回）。 */
     @PostMapping("/{configId}/pull/run")
     public Map<String, Object> runPull(@PathVariable String configId) {
         ExtDataStore.ExtConfigData config = require(configId);
-        return extPullService.runPull(config, null);
+        try {
+            return extPullService.runPull(config, null);
+        } catch (com.alibaba.cola.exception.BizException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, e.getMessage());
+        }
     }
 
     /** POST /{configId}/backfill?start&end：按本地交易日逐日回补 timeseries 历史分区。 */
@@ -667,7 +681,14 @@ public class ExtDataTspController {
             throw new com.alibaba.cola.exception.BizException(BAD_SHAPE,
                     "日期格式错误 (应为 YYYY-MM-DD)");
         }
-        return extPullService.backfill(config, extPullService.parsePull(config), startDay, endDay);
+        try {
+            return extPullService.backfill(config, extPullService.parsePull(config),
+                    startDay, endDay);
+        } catch (com.alibaba.cola.exception.BizException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, e.getMessage());
+        }
     }
 
     @PostMapping("/{configId}/upload")
