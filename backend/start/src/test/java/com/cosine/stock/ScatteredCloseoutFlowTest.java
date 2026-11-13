@@ -26,7 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ol>
  *   <li><b>levels 空数据是 200 诚实空形</b>——前端按 summary 渲染副标题，
  *       返 4xx/5xx 会整页崩；days 越界走 BizException 缺省 400；</li>
- *   <li><b>能力缺口族状态语义</b>——「能力不存在」400（REGIME/RPS/SECTOR/LAB），
+ *   <li><b>能力缺口族状态语义</b>——「能力不存在」400（RPS/SECTOR/mainline；
+ *       REGIME 四面已真做迁出，另验空历史诚实 200 形状），
  *       「按名定位空集」404（SOURCE-PKG-404 必须显式登记，未登记退化 400）；</li>
  *   <li><b>盘中订阅租约成功空形</b>——lease_seconds=0 是成功响应不是错误
  *       （前端 catch 静默容错，弹错比空租约更不诚实）。</li>
@@ -127,10 +128,8 @@ class ScatteredCloseoutFlowTest {
         record Expect(String method, String path, String errCode) {
         }
         for (Expect e : new Expect[]{
-                new Expect("GET", "/api/regime/history", "REGIME-501"),
-                new Expect("GET", "/api/regime/states", "REGIME-501"),
-                new Expect("GET", "/api/regime/phases", "REGIME-501"),
-                new Expect("POST", "/api/regime/recompute", "REGIME-501"),
+                // regime 四面已真做（RegimeTspController，REGIME 族真做轮迁出）；
+                // mainline 的 rank 面仍拒
                 new Expect("GET", "/api/regime/mainline", "REGIME-ML-001"),
                 new Expect("GET", "/api/rps/rotation", "RPS-501"),
                 new Expect("POST", "/api/rps/rotation-analyze", "RPS-501"),
@@ -145,6 +144,32 @@ class ScatteredCloseoutFlowTest {
                     .as("%s %s 错误码", e.method(), e.path())
                     .isEqualTo(e.errCode());
         }
+    }
+
+    /** regime 查询面真做后的空历史诚实形状（200 + 空 rows/{row:null}）。 */
+    @Test
+    void regimeQueriesServeHonestEmptyShapes() throws Exception {
+        var latest = Api.call(port, client, "GET", "/api/regime/latest");
+        assertThat(latest.get("status").asInt()).isEqualTo(200);
+        assertThat(latest.at("/body/row").isNull()).isTrue();
+        var history = Api.call(port, client, "GET", "/api/regime/history?limit=10");
+        assertThat(history.get("status").asInt()).isEqualTo(200);
+        assertThat(history.at("/body/rows").isArray()).isTrue();
+        assertThat(history.at("/body/total").asInt()).isZero();
+        var states = Api.call(port, client, "GET", "/api/regime/states?days=10");
+        assertThat(states.get("status").asInt()).isEqualTo(200);
+        assertThat(states.at("/body/days").asInt()).isZero();
+        var phases = Api.call(port, client, "GET", "/api/regime/phases");
+        assertThat(phases.get("status").asInt()).isEqualTo(200);
+        assertThat(phases.at("/body/segments").isArray()).isTrue();
+        assertThat(phases.at("/body/total").asInt()).isZero();
+        // 空数据 recompute：computed=0（不造数）
+        var recompute = Api.call(port, client, "POST", "/api/regime/recompute", "{}");
+        assertThat(recompute.get("status").asInt()).isEqualTo(200);
+        assertThat(recompute.at("/body/computed").asInt()).isZero();
+        // 越界参数 400
+        assertThat(Api.call(port, client, "GET",
+                "/api/regime/history?limit=0").get("status").asInt()).isEqualTo(400);
     }
 
     /** 空集定位：SOURCE-PKG-404 显式登记 404（未登记码缺省 400 会偏离语义）。 */
