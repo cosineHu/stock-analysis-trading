@@ -46,6 +46,13 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-thymeleaf</artifactId>
         </dependency>
+        <!--扩展数据 Excel 上传（ext-data upload / detect-fields）：上游 polars read_excel
+            对偶；ooxml-lite 只含常用 schema，够读 .xlsx/.xls 单元格，不引全量 schemas jar-->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>5.4.1</version>
+        </dependency>
         <!--test（版本由 spring-boot-dependencies 管理；不向下游泄漏）-->
         <dependency>
             <groupId>org.junit.jupiter</groupId>

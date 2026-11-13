@@ -23,16 +23,14 @@ import java.util.regex.Pattern;
  *
  * <p><b>已实现（真数据面）</b>：配置列表/新建/编辑/删除、行明细（instruments 真名
  * enrich）、维度成员、字段 schema、JSON 批量写入（ingest）、字段取值枚举、URL 探测、
- * 内置预设手动拉取；以及本地面（2026-11-13 撤 EXTDATA-501 半边）：CSV 上传、
- * 字段探测、时序分区布局（timeseries/date=xxx）与序列查询（intraday/daily）、
- * 代码格式修复。
+ * 内置预设手动拉取；以及本地面（2026-11-13 撤 EXTDATA-501）：CSV / Excel 上传
+ * （Apache POI）、字段探测、时序分区布局与序列查询（intraday/daily）、代码格式修复、
+ * 板块等权分时（成分股 × 当日分钟K + 前一交易日收盘基准）。
  *
  * <p><b>如实拒绝（需要本仓不存在的子系统）</b>：定时拉取全套（{@code pull} 配置 /
  * api-key / test / run / backfill）——上游是「PullScheduler + secrets.json + 分页
  * 扇出 + 交易日逐日回补」的可调度子系统，本仓没有调度器也没有密钥库；静默接收配置
- * 会让用户以为定时拉取已开。Excel（.xlsx/.xls）解析亦拒（无解析库，文案指明 CSV）。
- * 板块等权分时（dimension-intraday）需成分股 × 当日分钟K + 上一交易日收盘基准，
- * 该聚合未做。
+ * 会让用户以为定时拉取已开。
  */
 @RestController
 @RequestMapping("/api/ext-data")
@@ -55,16 +53,19 @@ public class ExtDataTspController {
     private final ParquetInstrumentsRepository instruments;
     private final com.cosine.stock.app.market.executor.ExtDataFileExe fileExe;
     private final com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe;
+    private final com.cosine.stock.app.market.executor.DimensionIntradayExe dimensionIntradayExe;
 
     public ExtDataTspController(ExtDataStore store, ExtPresetFetchExe presetFetch,
                                 ParquetInstrumentsRepository instruments,
                                 com.cosine.stock.app.market.executor.ExtDataFileExe fileExe,
-                                com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe) {
+                                com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe,
+                                com.cosine.stock.app.market.executor.DimensionIntradayExe dimensionIntradayExe) {
         this.store = store;
         this.presetFetch = presetFetch;
         this.instruments = instruments;
         this.fileExe = fileExe;
         this.seriesExe = seriesExe;
+        this.dimensionIntradayExe = dimensionIntradayExe;
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper VALUE_MAPPER =
@@ -653,10 +654,19 @@ public class ExtDataTspController {
         return out;
     }
 
+    /**
+     * GET /api/ext-data/{id}/dimension-intraday：板块等权分时（撤 EXTDATA-501 半边）。
+     * 成分股 × 当日分钟K聚合（ref 优先前一交易日日K收盘 → 首根分钟 close 兜底），
+     * 全市场对照线并行输出；无分钟分区/无成分 → 诚实 no_data/empty 状态。
+     */
     @GetMapping("/{configId}/dimension-intraday")
-    public Map<String, Object> dimensionIntraday(@PathVariable String configId) {
+    public Map<String, Object> dimensionIntraday(
+            @PathVariable String configId,
+            @RequestParam String field,
+            @RequestParam String value,
+            @RequestParam(name = "date", required = false) String date) {
         require(configId);
-        throw new com.alibaba.cola.exception.BizException(UNSUPPORTED, "日内聚合依赖时序分区布局与本仓不存在的上一交易日收盘表");
+        return dimensionIntradayExe.compute(configId, field, value, date);
     }
 
     // ── 辅助 ────────────────────────────────────────────────────────────

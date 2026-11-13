@@ -1,7 +1,13 @@
 package com.cosine.stock.app.market.executor;
 
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -87,5 +93,62 @@ final class ExtDataFileExeTest {
             row.put(String.valueOf(kv[i]), kv[i + 1]);
         }
         return row;
+    }
+
+    @Test
+    void parsesXlsxAndXlsIntoSameRowShape() throws Exception {
+        for (boolean xlsx : new boolean[]{true, false}) {
+            Workbook wb = xlsx ? new XSSFWorkbook() : new HSSFWorkbook();
+            Sheet sheet = wb.createSheet("Sheet1");
+            Row headerRow = sheet.createRow(0);
+            headerRow.createCell(0).setCellValue("股票代码");
+            headerRow.createCell(1).setCellValue("净流入(万元)");
+            Row r1 = sheet.createRow(1);
+            r1.createCell(0).setCellValue("600519");
+            r1.createCell(1).setCellValue(1234.5);
+            Row r2 = sheet.createRow(2);
+            r2.createCell(0).setCellValue("000001");
+            r2.createCell(1).setCellValue(-88);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            wb.write(out);
+            wb.close();
+
+            List<String> header = new ArrayList<>();
+            List<List<String>> rows = ExtDataFileExe.parseTable(
+                    xlsx ? ".xlsx" : ".xls", out.toByteArray(), header);
+            assertThat(header).containsExactly("股票代码", "净流入(万元)");
+            assertThat(rows).hasSize(2);
+            assertThat(rows.get(0).get(0)).isEqualTo("600519");
+            assertThat(rows.get(0).get(1)).isEqualTo("1234.5");
+            assertThat(rows.get(1).get(0)).isEqualTo("000001");
+        }
+    }
+
+    @Test
+    void excelBlankCellStaysNullNotZero() throws Exception {
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet();
+            Row headerRow = sheet.createRow(0);
+            headerRow.createCell(0).setCellValue("code");
+            headerRow.createCell(1).setCellValue("amount");
+            Row row = sheet.createRow(1);
+            row.createCell(0).setCellValue("600519");
+            // 第 1 列不创建（缺单元格）
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            wb.write(out);
+
+            List<String> cols = new ArrayList<>();
+            List<List<String>> rows = ExtDataFileExe.parseTable(".xlsx", out.toByteArray(), cols);
+            assertThat(rows.get(0).get(1)).isNull();
+        }
+    }
+
+    @Test
+    void corruptExcelIsHonestBadShape() {
+        byte[] junk = "not an excel file".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> ExtDataFileExe.parseTable(".xlsx", junk, new ArrayList<>()))
+                .isInstanceOf(com.alibaba.cola.exception.BizException.class)
+                .hasMessageContaining("Excel 解析失败");
     }
 }

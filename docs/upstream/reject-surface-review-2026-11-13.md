@@ -14,7 +14,7 @@
 | 3 | ✅ **已真做（2026-11-13 晚）** `WL-IMPORT-501`（仅 CSV） | `POST /api/watchlist/import-csv` | 纯本地解析 + `WatchlistExe.add`；`import-image`（OCR）保留拒绝 | 小 |
 | 4 | ✅ **已真做（2026-11-13 夜）** `KLINE-501` ×2 | `POST /api/kline/repair_minute_gaps`、`/api/kline/sync` | `MinuteGapScanExe`（缺口扫描已在）+ `ParquetMinuteKlineRepository`（落库面在）+ `MinuteKlineQryExe.fetchAndPersist`（按日回源）；补 `MinuteGapRepairExe`（按日分组批量抓取 + 任务化 + 复查计数）即点亮，日线侧复用 `DailyKlineSyncExe` | 中 |
 | 4b | ⚠️ **仍拒** `minute_fill`（分钟级回测） | `POST /api/backtest/*` 参数闸 | 取数面已随 #4 具备，但回测撮合/出场分钟级语义（`exit_fill=signal_next_minute`）是独立工程，未做。`BacktestRequests:302` 如实拒绝 | 大 |
-| 5 | ✅ **已真做（2026-11-13 夜）** `EXTDATA-501` 部分 | `POST /api/ext-data/{id}/upload`、`/detect-fields`、`GET /{id}/series`、`POST /{id}/fix-symbol`；timeseries 分区布局 | 纯本地解析（CSV 编码回退/列名清洗/映射归一）+ 本地建 `timeseries/date=` 布局；ingest 与 rows 同步支持时序分区。**Excel 解析仍拒**（本仓无解析库，文案指明另存 CSV）。`dimension-intraday`（板块等权分时）与拉取调度器/密钥库仍拒 | 中 |
+| 5 | ✅ **已真做（2026-11-13）** `EXTDATA-501` 本地面全清 | `POST /api/ext-data/{id}/upload`、`/detect-fields`、`GET /{id}/series`、`POST /{id}/fix-symbol`、`GET /{id}/dimension-intraday`；timeseries 分区布局 | CSV 解析 + Apache POI 读 `.xlsx/.xls`（共用清洗/映射/落盘链）+ `timeseries/date=` 布局 + 板块等权分时（成分股 × 分钟K + 前收盘 ref + ffill + 市场对照线）。**仅剩**拉取调度器/密钥库（B 档） | 中 |
 | 6 | ✅ **已真做（2026-11-13 夜）** `INTEGRITY-501` | `POST /api/data/integrity/repair` | `IntegrityScanExe` 扫描面已在（missing/corrupt 两类可判可修）；补 `IntegrityRepairExe`：按 (资产族, 日期) 重取当日日K upsert → 自动复检落新报告。前置校验 409（报告已变化）/400（无可修补）/403（日K能力缺失）；写入为 upsert 合并故不建备份目录。**与扫描面同宽**：snapshot/invalid/unconfirmed 三类与依赖表重算仍未做 | 中 |
 
 ## B 档：需外部条件或产品决策（暂不动）
@@ -23,7 +23,7 @@
 |---|---|
 | `FIN-501`（financials/sync） | 本仓无财务数据源客户端（provider/ 无 financial 面），需外部 API + 凭据决策 |
 | `REGIME-501` / `RPS-501` / `SECTOR-501` | 上游轮动/市场环境策略域移植（纯策略内容，量大，价值取决于产品方向） |
-| `EXTDATA-501`（拉取调度器/密钥库） | 需密钥库 + 调度面产品决策；内置预设 fetch 已真做 |
+| `EXTDATA-501`（仅拉取调度器/密钥库） | 需密钥库 + 调度面产品决策；内置预设 fetch 与全部本地面已真做 |
 | `STRATEGY-501`（build/build/stream/ai/test/ai/iterate） | LLM 策略代码生成循环，工程大且 correctness-sensitive |
 | `COMBO-501` | composite 策略执行语义（Guardian 轮登记的后续项） |
 | `PAPER-EXEC-501` | **已于 2026-11-13 真做撤销**（checkpoint §八；5 路由真做） |
@@ -37,8 +37,10 @@
 | `MINING-LOCK-501`（force-release） | 有替代路径（对具体任务 cancel），语义上就不该有全局强释放 |
 | `STRATEGY-501`（publish research_only） | research_only 策略是编译期内置，无「草稿→公开」状态机可迁 |
 
-## 建议
+## 建议 / 收敛状态（2026-11-13 夜）
 
-A 档 1（AI 分析三连）+ 2（webhook-test）是下一轮最高性价比组合：一个点亮
-全站 AI 分析入口，一个是十分钟级的小补。4（分钟抓数管道）在「分钟级回测」
-成为需求时再立项。B 档全部等明确需求信号，不预做。
+A 档 1–6 全部真做完毕：AI 分析三连、webhook-test、import-csv、KLINE ×2、
+EXTDATA 本地面（含 Excel 与板块等权分时）、INTEGRITY repair。
+另如实登记的余量：4b `minute_fill`（分钟级回测撮合，独立工程，仍拒）。
+
+B 档全部等明确需求信号，不预做；C 档为部署形态差异，永久保留拒绝。

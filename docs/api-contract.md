@@ -948,9 +948,10 @@ interface MiningRequestV1 {
   CSV 侧与上游同口径：UTF-8 严格解码失败回退 GB18030 系；分隔符自动判定（`,`/`;`/Tab/`|`）；
   列名去 `(...)` 注释并加序号去重；`symbol_map`/`code_map` 的 mapped/computed 两形态；
   symbol 归一（instruments 维表优先 → 6 开头 `.SH` / 其余 `.SZ`）；配置声明字段缺失 → 400。
-  **Excel（`.xlsx`/`.xls`）如实拒绝**——本仓未引入解析库，文案指明另存 CSV 或走 ingest。
+  **Excel（`.xlsx`/`.xls`）亦真做**（Apache POI `WorkbookFactory`，公式取缓存值、
+  空白单元格保留 null 不补零），与 CSV 共用同一条清洗/映射/落盘链；损坏文件 → 400 具体原因。
   上限 50MB（上游 `_MAX_UPLOAD_BYTES` 同值）。
-- `POST /detect-fields` — multipart `file`（CSV）→ `{fields[{name,dtype,label}], rows,
+- `POST /detect-fields` — multipart `file`（CSV / Excel）→ `{fields[{name,dtype,label}], rows,
   symbol_candidates[], code_candidates[]}`；dtype ∈ int/float/bool/string（采样 200 行全匹配才定）。
 - `GET /{id}/series` — Query `field`、`date?`、`symbols?`(逗号)、`days?`(默认10, 1..60)、
   `granularity?`(auto/intraday/daily)。时序表专属（快照表 → 400）。
@@ -958,6 +959,12 @@ interface MiningRequestV1 {
   每日一值 `[YYYY-MM-DD, value]`（同日多行取末个非空）。空值点剔除、无分区不回退其他窗口。
 - `POST /{id}/fix-symbol` → `{status, fixed_files}`：把已有数据的 symbol 归一为 `代码.交易所`
   （维表优先）；已规范则 `fixed_files=0`（不无谓重写）。
+- `GET /{id}/dimension-intraday` — Query `field`、`value`、`date?` →
+  `{ status; reason?; date; basis?; member_count?; members_with_minute?;
+  points: [{ time: 'HH:mm'; sector: number|null; market: number|null }] }`。
+  板块等权分时：成分股（维度标签分隔边界完整匹配）× 当日分钟K，
+  ref 优先前一交易日日K收盘（basis=prev_close/first_close/mixed），停牌分钟 forward-fill，
+  全市场对照线并行；`|pct|>0.21` 脏点剔除。无分钟分区/无成分 → `no_data`/`empty` 诚实状态。
 
 **如实拒绝（400 `EXTDATA-501` + 具体原因，不是 404）**：
 
@@ -965,7 +972,7 @@ interface MiningRequestV1 {
 |---|---|
 | `PUT /{id}/pull`、`POST /{id}/pull/test`、`POST /{id}/pull/run`、`POST /{id}/backfill` | PullScheduler（间隔/日历/交易日窗口/分页扇出）+ 密钥库 |
 | `GET/PUT /{id}/api-key` | 扩展表拉取密钥库（配置中心 `user_secrets` 是 LLM/数据源口径） |
-| `GET /{id}/dimension-intraday` | 板块等权分时聚合（成分股 × 当日分钟K + 上一交易日收盘基准） |
+| 无 | 板块等权分时与 Excel 解析已真做（见上文「本地面」） |
 
 **关键纪律**：定时拉取配置与 api-key **不静默接收**。上游 `configure_pull` 存下配置后
 `pull_scheduler.refresh()` 才会真的开始拉；本仓没有调度器，静默存下会让用户以为

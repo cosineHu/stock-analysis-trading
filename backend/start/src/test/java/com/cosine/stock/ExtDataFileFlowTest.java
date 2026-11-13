@@ -1,6 +1,14 @@
 package com.cosine.stock;
 
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.MinuteKlineRow;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import com.cosine.stock.testsupport.Api;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -9,6 +17,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -19,6 +28,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -26,6 +36,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -81,6 +92,13 @@ class ExtDataFileFlowTest {
     @Autowired
     com.cosine.stock.infrastructure.storage.market.ExtDataStore extDataStore;
 
+    @Autowired
+    @Qualifier("parquetKlineRepository")
+    ParquetKlineRepository dailyRepo;
+
+    @Autowired
+    ParquetMinuteKlineRepository minuteRepo;
+
     HttpClient client;
 
     @BeforeAll
@@ -116,11 +134,22 @@ class ExtDataFileFlowTest {
 
     @Test
     @Order(2)
-    void uploadRejectsExcelAndMissingFields() throws Exception {
-        // Excel 如实拒绝并指明 CSV 路径
-        Multipart excel = postMultipart("/api/ext-data/ext_upload/upload", "data.xlsx", "not really excel");
-        assertThat(excel.status()).isEqualTo(400);
-        assertThat(excel.json().at("/errMessage").asText()).contains("Excel 解析依赖本部署未引入");
+    void uploadExcelAndRejectsBadShapes() throws Exception {
+        // .xlsx 真做：列名带括号注释 + 数值单元格 + symbol 归一，与 CSV 同一条写入链
+        byte[] xlsx = xlsx("股票代码", "名称", "净流入(万元)", "510300", "沪深300ETF", 66.5);
+        Multipart excel = postMultipartBytes("/api/ext-data/ext_upload/upload", "data.xlsx", xlsx);
+        assertThat(excel.status()).isEqualTo(200);
+        assertThat(excel.json().get("rows").asInt()).isEqualTo(1);
+        var rows = Api.call(port, client, "GET", "/api/ext-data/ext_upload/rows?limit=10").get("body");
+        assertThat(rows.get("total").asInt()).isEqualTo(1);
+        assertThat(rows.at("/rows/0/symbol").asText()).isEqualTo("510300.SH");
+        assertThat(rows.at("/rows/0/净流入").asText()).isEqualTo("66.5");
+
+        // 损坏 Excel → 400 具体原因（不是 500）
+        Multipart corrupt = postMultipartBytes("/api/ext-data/ext_upload/upload", "bad.xlsx",
+                "not an excel file".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(corrupt.status()).isEqualTo(400);
+        assertThat(corrupt.json().at("/errMessage").asText()).contains("Excel 解析失败");
 
         // 缺配置声明的字段
         Multipart missing = postMultipart("/api/ext-data/ext_upload/upload", "data.csv",
@@ -150,10 +179,12 @@ class ExtDataFileFlowTest {
         assertThat(fields.get(0).get("name").asText()).isEqualTo("代码");
         assertThat(fields.get(0).get("label").asText()).isEqualTo("代码");
         assertThat(fields.get(3).get("dtype").asText()).isEqualTo("float");
-        // Excel 同样如实拒绝
-        Multipart excel = postMultipart("/api/ext-data/detect-fields", "probe.xlsx", "x");
-        assertThat(excel.status()).isEqualTo(400);
-        assertThat(excel.json().at("/errMessage").asText()).contains("Excel 解析依赖本部署未引入");
+        // .xlsx 字段探测同样真做（数值列推断为 float）
+        byte[] xlsx = xlsx("代码", "数值", "600519", 12.5);
+        Multipart excel = postMultipartBytes("/api/ext-data/detect-fields", "probe.xlsx", xlsx);
+        assertThat(excel.status()).isEqualTo(200);
+        assertThat(excel.json().get("rows").asInt()).isEqualTo(1);
+        assertThat(excel.json().get("fields").get(1).get("dtype").asText()).isEqualTo("float");
     }
 
     @Test
@@ -245,6 +276,61 @@ class ExtDataFileFlowTest {
         assertThat(again.get("fixed_files").asInt()).isZero();
     }
 
+    @Test
+    @Order(7)
+    void dimensionIntradayComputesSectorAndMarketLines() throws Exception {
+        // 扩展表：两只成员标的一个维度标签「人工智能」（另一只不匹配）
+        createConfig("ext_dim", "维度表", "snapshot",
+                "[{\"name\":\"symbol\"},{\"name\":\"概念\"}]", null);
+        Api.call(port, client, "POST", "/api/ext-data/ext_dim/ingest",
+                "{\"rows\":[{\"symbol\":\"600519\",\"概念\":\"人工智能\"},"
+                        + "{\"symbol\":\"000001\",\"概念\":\"人工智能;机器人\"},"
+                        + "{\"symbol\":\"300001\",\"概念\":\"机器人\"}]}");
+
+        // 前一交易日日K（ref 基准）+ 当日分钟K（两只成员 + 一只非成员）
+        LocalDate day = LocalDate.of(2026, 1, 8);
+        dailyRepo.upsert(List.of(
+                new KlineRow("600519.SH", day.minusDays(1), 10.0, 10.5, 9.9, 10.0, 100.0, 1000.0),
+                new KlineRow("000001.SZ", day.minusDays(1), 20.0, 20.5, 19.8, 20.0, 200.0, 2000.0),
+                new KlineRow("300001.SZ", day.minusDays(1), 30.0, 30.5, 29.8, 30.0, 300.0, 3000.0)));
+        minuteRepo.upsert(List.of(
+                new MinuteKlineRow("600519.SH", day.atTime(9, 31), 10.0, 10.2, 9.9, 10.2, 1.0, 10.0),
+                new MinuteKlineRow("600519.SH", day.atTime(9, 32), 10.2, 10.4, 10.1, 10.4, 1.0, 10.0),
+                new MinuteKlineRow("000001.SZ", day.atTime(9, 31), 20.0, 20.2, 19.9, 20.2, 1.0, 20.0),
+                // 300001 非成员：只进市场线，不进板块线
+                new MinuteKlineRow("300001.SZ", day.atTime(9, 31), 30.0, 30.3, 29.9, 30.3, 1.0, 30.0)));
+
+        var res = Api.call(port, client, "GET",
+                "/api/ext-data/ext_dim/dimension-intraday?field=概念&value=人工智能&date=2026-01-08")
+                .get("body");
+        assertThat(res.get("status").asText()).isEqualTo("ok");
+        assertThat(res.get("basis").asText()).isEqualTo("prev_close");
+        assertThat(res.get("member_count").asInt()).isEqualTo(2);
+        assertThat(res.get("members_with_minute").asInt()).isEqualTo(2);
+        var points = res.get("points");
+        assertThat(points.size()).isEqualTo(2);
+        // 09:31：成员 pct = +2% 与 +1% → 等权 1.5%；市场线三只 (+2,+1,+1)% → 1.3333%
+        assertThat(points.at("/0/time").asText()).isEqualTo("09:31");
+        assertThat(points.at("/0/sector").asDouble()).isEqualTo(0.015);
+        assertThat(points.at("/0/market").asDouble()).isEqualTo(0.0133);
+        // 09:32：000001 停牌无新分钟 → ffill 保持 +1%，600519 +4% → 等权 2.5%
+        assertThat(points.at("/1/sector").asDouble()).isEqualTo(0.025);
+        assertThat(points.at("/1/market").asDouble()).isEqualTo(0.04);
+    }
+
+    @Test
+    @Order(8)
+    void dimensionIntradayNoMinutePartitionIsHonestNoData() throws Exception {
+        createConfig("ext_dim_empty", "空维度表", "snapshot",
+                "[{\"name\":\"symbol\"},{\"name\":\"概念\"}]", null);
+        var res = Api.call(port, client, "GET",
+                "/api/ext-data/ext_dim_empty/dimension-intraday?field=概念&value=不存在&date=2099-01-01")
+                .get("body");
+        assertThat(res.get("status").asText()).isEqualTo("no_data");
+        assertThat(res.get("reason").asText()).isEqualTo("minute_missing");
+        assertThat(res.get("points").isEmpty()).isTrue();
+    }
+
     // ── helpers ──
 
     private void createConfig(String id, String label, String mode, String fields, String pullJson)
@@ -285,5 +371,61 @@ class ExtDataFileFlowTest {
             json = Api.JSON.createObjectNode().put("raw", response.body());
         }
         return new Multipart(response.statusCode(), json);
+    }
+
+    private Multipart postMultipartBytes(String path, String filename, byte[] content) throws Exception {
+        String boundary = "----junit" + System.nanoTime();
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        body.write(("--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(content);
+        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + path))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
+                .build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        com.fasterxml.jackson.databind.JsonNode json;
+        try {
+            json = Api.JSON.readTree(response.body());
+        } catch (Exception e) {
+            json = Api.JSON.createObjectNode().put("raw", response.body());
+        }
+        return new Multipart(response.statusCode(), json);
+    }
+
+    /** 内存生成最小 .xlsx（首行表头 + 一行数据；数值单元格按 double 写入）。 */
+    private static byte[] xlsx(String h1, String h2, String h3, String v1, String v2, double v3)
+            throws Exception {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet("Sheet1");
+            Row header = sheet.createRow(0);
+            header.createCell(0).setCellValue(h1);
+            header.createCell(1).setCellValue(h2);
+            header.createCell(2).setCellValue(h3);
+            Row row = sheet.createRow(1);
+            row.createCell(0).setCellValue(v1);
+            row.createCell(1).setCellValue(v2);
+            row.createCell(2).setCellValue(v3);
+            wb.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    /** 两列形态（字段探测用）。 */
+    private static byte[] xlsx(String h1, String h2, String v1, double v2) throws Exception {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet("Sheet1");
+            Row header = sheet.createRow(0);
+            header.createCell(0).setCellValue(h1);
+            header.createCell(1).setCellValue(h2);
+            Row row = sheet.createRow(1);
+            row.createCell(0).setCellValue(v1);
+            row.createCell(1).setCellValue(v2);
+            wb.write(out);
+            return out.toByteArray();
+        }
     }
 }

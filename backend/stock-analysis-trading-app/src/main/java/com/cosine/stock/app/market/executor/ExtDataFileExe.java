@@ -3,8 +3,16 @@ package com.cosine.stock.app.market.executor;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
@@ -26,8 +34,9 @@ import java.util.regex.Pattern;
  * CSV 解析 → 列名清洗 → symbol/code 映射归一 → 按配置字段裁剪 → 落盘
  * （snapshot 覆盖写 / timeseries 按日分区）。
  *
- * <p><b>与上游的边界</b>：上游用 polars 读 CSV/Excel。本仓没有 Excel 解析库，
- * {@code .xlsx/.xls} 如实拒绝并指明 CSV 路径（不是静默失败）；CSV 侧与上游同口径——
+ * <p><b>与上游的边界</b>：上游用 polars 读 CSV/Excel；本仓用原生 CSV 解析 +
+ * Apache POI（poi-ooxml 5.4.1，{@code WorkbookFactory} 兼容 .xlsx/.xls）读 Excel，
+ * 两条路径共用列名清洗 / 映射归一 / 裁剪 / 落盘链。CSV 侧与上游同口径——
  * UTF-8 优先、GB18030 系兜底解码、{@code (...) } 注释列名清洗加序号去重、
  * symbol_map/code_map 的 mapped/computed 两形态、instruments code→symbol 维表优先
  * 再 6 开头 .SH / 其余 .SZ 兜底。
@@ -72,12 +81,6 @@ public class ExtDataFileExe {
         if (!suffix.equals(".csv") && !suffix.equals(".xlsx") && !suffix.equals(".xls")) {
             throw new BizException("EXTDATA-002", "仅支持 CSV / Excel 文件");
         }
-        if (!suffix.equals(".csv")) {
-            // 本仓无 Excel 解析依赖（polars read_excel 无对偶）→ 如实拒，指明替代路径
-            throw new BizException("EXTDATA-501",
-                    "Excel 解析依赖本部署未引入；请另存为 CSV 后上传，或走 JSON 写入 POST /api/ext-data/"
-                            + configId + "/ingest");
-        }
         if (content == null || content.length == 0) {
             throw new BizException("EXTDATA-002", "文件为空");
         }
@@ -87,7 +90,7 @@ public class ExtDataFileExe {
         }
 
         List<String> header = new ArrayList<>();
-        List<List<String>> raw = parseCsv(decode(content), header);
+        List<List<String>> raw = parseTable(suffix, content, header);
         List<String> columns = cleanColumnNames(header);
         List<Map<String, Object>> rows = toRowMaps(columns, raw);
         rows = applyConfigMapping(config, rows);
@@ -137,15 +140,15 @@ public class ExtDataFileExe {
         if (!suffix.equals(".csv") && !suffix.equals(".xlsx") && !suffix.equals(".xls")) {
             throw new BizException("EXTDATA-002", "仅支持 CSV / Excel 文件");
         }
-        if (!suffix.equals(".csv")) {
-            throw new BizException("EXTDATA-501",
-                    "Excel 解析依赖本部署未引入；请另存为 CSV 后上传，或手工填写字段定义");
-        }
         if (content == null || content.length == 0) {
             throw new BizException("EXTDATA-002", "文件为空");
         }
+        if (content.length > MAX_UPLOAD_BYTES) {
+            throw new BizException("EXTDATA-002",
+                    "文件过大(上限 " + (MAX_UPLOAD_BYTES / (1024 * 1024)) + "MB)");
+        }
         List<String> header = new ArrayList<>();
-        List<List<String>> raw = parseCsv(decode(content), header);
+        List<List<String>> raw = parseTable(suffix, content, header);
         List<String> columns = cleanColumnNames(header);
         List<Map<String, Object>> rows = toRowMaps(columns, raw);
 
@@ -333,6 +336,86 @@ public class ExtDataFileExe {
         String name = filename == null ? "" : filename.trim();
         int dot = name.lastIndexOf('.');
         return dot < 0 ? "" : name.substring(dot).toLowerCase(Locale.ROOT);
+    }
+
+    /** CSV / Excel 统一入口：首行写 headerOut，其余为数据记录（全字符串化）。 */
+    static List<List<String>> parseTable(String suffix, byte[] content, List<String> headerOut) {
+        if (".csv".equals(suffix)) {
+            return parseCsv(decode(content), headerOut);
+        }
+        return parseExcel(content, headerOut);
+    }
+
+    /**
+     * Excel 读取（上游 polars read_excel 对偶）：只取第一个 sheet，首行表头，
+     * 单元格按 DataFormatter 取显示值（数值不丢精度、日期按单元格格式串化），
+     * 公式取缓存值、空白/BLANK → null（不补零不补空串）。
+     *
+     * <p>{@code WorkbookFactory} 同时兼容 OOXML(.xlsx) 与 BIFF8(.xls)；
+     * 损坏/加密/非表格内容 → 400 具体原因，不静默回空表。
+     */
+    static List<List<String>> parseExcel(byte[] content, List<String> headerOut) {
+        DataFormatter formatter = new DataFormatter(java.util.Locale.ROOT);
+        try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(content))) {
+            Sheet sheet = workbook.getNumberOfSheets() > 0 ? workbook.getSheetAt(0) : null;
+            if (sheet == null || sheet.getLastRowNum() < 0) {
+                throw new BizException("EXTDATA-002", "Excel 文件没有工作表或为空");
+            }
+            int firstRow = sheet.getFirstRowNum();
+            Row header = sheet.getRow(firstRow);
+            if (header == null) {
+                throw new BizException("EXTDATA-002", "Excel 首行表头为空");
+            }
+            int lastCol = header.getLastCellNum();
+            if (lastCol <= 0) {
+                throw new BizException("EXTDATA-002", "Excel 首行表头为空");
+            }
+            for (int c = 0; c < lastCol; c++) {
+                headerOut.add(cellText(header.getCell(c), formatter));
+            }
+            List<List<String>> rows = new ArrayList<>();
+            for (int r = firstRow + 1; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    rows.add(blankRow(lastCol));
+                    continue;
+                }
+                List<String> record = new ArrayList<>();
+                boolean any = false;
+                for (int c = 0; c < lastCol; c++) {
+                    String text = cellText(row.getCell(c), formatter);
+                    record.add(text);
+                    if (text != null && !text.isBlank()) {
+                        any = true;
+                    }
+                }
+                rows.add(any ? record : blankRow(lastCol));
+            }
+            return rows;
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BizException("EXTDATA-002",
+                    "Excel 解析失败: " + com.cosine.stock.client.util.SafeEcho.sanitize(
+                            e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        }
+    }
+
+    private static List<String> blankRow(int width) {
+        List<String> row = new ArrayList<>(width);
+        for (int i = 0; i < width; i++) {
+            row.add(null);
+        }
+        return row;
+    }
+
+    private static String cellText(Cell cell, DataFormatter formatter) {
+        if (cell == null || cell.getCellType() == CellType.BLANK) {
+            return null;
+        }
+        // FORMULA 单元格 formatCellValue 返回缓存的计算结果（上游 polars 亦读计算值）
+        String text = formatter.formatCellValue(cell);
+        return text == null || text.isEmpty() ? null : text;
     }
 
     /**

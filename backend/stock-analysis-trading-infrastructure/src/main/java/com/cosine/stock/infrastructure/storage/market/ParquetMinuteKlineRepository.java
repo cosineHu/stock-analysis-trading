@@ -65,6 +65,15 @@ public class ParquetMinuteKlineRepository {
         return written;
     }
 
+    /** 某交易日全部标的的分钟K（板块等权分时聚合用；分区缺失 = 空集）。 */
+    public List<MinuteKlineRow> readPartitionAll(java.time.LocalDate date) {
+        Path file = klineDir.resolve("date=" + date).resolve("part.parquet");
+        if (!Files.exists(file)) {
+            return List.of();
+        }
+        return readPartitionFile(file, null);
+    }
+
     /** 某交易日某标的的分钟K（按时间升序）。 */
     public List<MinuteKlineRow> readDay(String thscode, java.time.LocalDate date) {
         Path partition = klineDir.resolve("date=" + date);
