@@ -1098,10 +1098,10 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 - `GET /api/backtest/guardian/runs/{runId}` → run 投影（succeeded 族附 summary）
 - `GET /api/backtest/guardian/runs/{runId}/events` — SSE（Last-Event-ID 续传 + 15s 心跳；queued/running/cancelling/progress/终态）
 - `POST /api/backtest/guardian/combinations/scan` → `{ok, run_id}`（healthy 两两 corr≤0.7 出建议，落 combinations.json；只产建议不自动建组合）
-- `POST /api/backtest/guardian/combinations/create` → 400 COMBO-501（composite 执行语义未建，诚实拒绝）
+- `POST /api/backtest/guardian/combinations/create` — 体 `{a, b}`（策略 id 对）→ `{ok, strategy_id, created}`（票08 真做：composite 组合落地。fail-closed：建议对必须在最近一次扫描结果中（无序对匹配）→ GUARDIAN-001 400「不在最新组合建议中」；enriched 日历锚缺失 → 400；子策略须为在册叶子（嵌套 composite / 未知 id → 400）；幂等（已存在 → created:false）；累计上限 50。落地 = `user_data/strategies/composite/{id}.json` 组合定义（id = `guardian_combo_<sha256 前 16 hex>`，无序对派生幂等；上游 blake2b-8B 的同位替代）+ trailing_reference 基线旁路落（provenance=guardian_combination，objective=sharpe）。组合可跑：回测（`strategy_id=combo` 经 composite 执行语义——children 展开评估、entry 并/交 merge_mode+min_confirm、exit 来源投影 maxHold 封顶 250、score 排名归一加权 ×100；`strategy_info.source=composite`）与选股（`/api/screener/run_preset`，融合分合并）与守护复验轮换；`/api/screener/strategies` 目录含组合条目）
 - `GET/PATCH /api/backtest/guardian/config` → 5 键 `{guardian_schedule_enabled, guardian_watch_pct, guardian_retire_pct, guardian_k_max, guardian_lab_mined_slot_limit}`；PATCH 局部合并，watch≥retire 联动重置 0.2/0.5
 
-错误码：GUARDIAN-NF 404（run 隔离谓词）、GUARDIAN-PF 404（档案定位）、GUARDIAN-ACTIVE 409（全局单飞）、GUARDIAN-OBJ 400（objective 白名单外）、COMBO-501 400。挖掘发布（`/api/backtest/mining/.../publish`）成功后旁路落 mining_gate 基线 + `lab_mined_slot_limit` 名额门（满则发布 409）。
+错误码：GUARDIAN-NF 404（run 隔离谓词）、GUARDIAN-PF 404（档案定位）、GUARDIAN-ACTIVE 409（全局单飞）、GUARDIAN-OBJ 400（objective 白名单外）。挖掘发布（`/api/backtest/mining/.../publish`）成功后旁路落 mining_gate 基线 + `lab_mined_slot_limit` 名额门（满则发布 409）。
 
 ### 2.16 模拟盘 Paper Trading（.scratch/paper/，2026-11-12 真做）
 

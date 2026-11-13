@@ -1,5 +1,6 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.app.screener.ScreenerFields;
 import com.cosine.stock.app.screener.ScreenerMarketQryExe;
 import com.cosine.stock.app.screener.ScreenerQueryExe;
@@ -8,6 +9,7 @@ import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.screener.ScreenerRunExe.ScreenerRunResult;
 import com.cosine.stock.app.screener.ScreenerStage1Exe;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyParam;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
@@ -54,17 +56,20 @@ public class ScreenerTspController {
     private final ScreenerQueryExe queryExe;
     private final ScreenerMarketQryExe marketQryExe;
     private final StrategyRegistry registry;
+    private final CompositeStrategyStore compositeStore;
 
     public ScreenerTspController(ScreenerRunExe runExe,
                                  ScreenerRunAllExe runAllExe,
                                  ScreenerQueryExe queryExe,
                                  ScreenerMarketQryExe marketQryExe,
-                                 StrategyRegistry registry) {
+                                 StrategyRegistry registry,
+                                 CompositeStrategyStore compositeStore) {
         this.runExe = runExe;
         this.runAllExe = runAllExe;
         this.queryExe = queryExe;
         this.marketQryExe = marketQryExe;
         this.registry = registry;
+        this.compositeStore = compositeStore;
     }
 
     // --------------------------------------------------------------- 目录
@@ -73,7 +78,8 @@ public class ScreenerTspController {
      * 策略目录（TSP /api/screener/strategies 兼容形状 {presets, load_errors}；
      * 条目为 api-contract §2.6 StrategyDetail 中票07 可用的字段子集——tags/scoring
      * 等 Java 侧 META 未接线的元数据给合理默认值）。TSP 同语义：<b>research_only
-     * 策略不入目录</b>（截面研究策略，无默认参数不可直接运行）。
+     * 策略不入目录</b>（截面研究策略，无默认参数不可直接运行）。composite 组合
+     * （守护冠军组合等）按上游引擎「all 含 composite」语义追加在 builtin 之后。
      */
     @GetMapping("/strategies")
     public Map<String, Object> strategies() {
@@ -83,6 +89,9 @@ public class ScreenerTspController {
                 continue;   // TSP 同语义：research_only 不入目录
             }
             presets.add(presetEntry(strategy));
+        }
+        for (CompositeStrategy combo : compositeStore.list()) {
+            presets.add(compositeEntry(combo));
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("presets", presets);
@@ -142,6 +151,61 @@ public class ScreenerTspController {
         entry.put("order_by", "score");                     // META order_by 缺省
         entry.put("descending", true);
         entry.put("limit", ScreenerRunExe.PRESET_ROW_LIMIT);
+        return entry;
+    }
+
+    /** composite 组合目录条目（presetEntry 形状同构；source/backend 标 composite）。 */
+    static Map<String, Object> compositeEntry(CompositeStrategy combo) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("id", combo.id());
+        entry.put("name", combo.name());
+        entry.put("description", combo.description());
+        entry.put("tags", List.of());
+        entry.put("source", "composite");
+        entry.put("execution_backend", "composite");
+        entry.put("asset_types", List.of("stock"));
+        entry.put("timeframes", List.of("1d"));
+        entry.put("version", "1.0.0");
+        Map<String, Object> basicFilter = new LinkedHashMap<>();
+        basicFilter.put("price_min", ScreenerFields.PRICE_MIN);
+        basicFilter.put("price_max", ScreenerFields.PRICE_MAX);
+        basicFilter.put("amount_min", ScreenerFields.AMOUNT_MIN);
+        basicFilter.put("exclude_st", true);
+        basicFilter.put("exclude_halted", true);
+        entry.put("basic_filter", basicFilter);
+        List<Map<String, Object>> params = new ArrayList<>();
+        Map<String, Object> defaults = new LinkedHashMap<>();
+        for (StrategyParam p : combo.paramsSchema()) {
+            Map<String, Object> def = new LinkedHashMap<>();
+            def.put("id", p.id());
+            def.put("label", p.label());
+            def.put("type", p.type().name().toLowerCase(Locale.ROOT));
+            def.put("default", p.required() ? null : p.defaultValue());
+            if (p.min() != null) {
+                def.put("min", p.min());
+            }
+            if (p.max() != null) {
+                def.put("max", p.max());
+            }
+            if (p.step() != null) {
+                def.put("step", p.step());
+            }
+            params.add(def);
+            if (!p.required()) {
+                defaults.put(p.id(), p.defaultValue());
+            }
+        }
+        entry.put("params", params);
+        entry.put("params_defaults", defaults);
+        entry.put("scoring", Map.of());
+        entry.put("research_only", false);
+        entry.put("order_by", "score");
+        entry.put("descending", true);
+        entry.put("limit", ScreenerRunExe.PRESET_ROW_LIMIT);
+        entry.put("children", combo.children().stream()
+                .map(child -> Map.of("strategy_id", child.strategyId(),
+                        "weight", child.weight()))
+                .toList());
         return entry;
     }
 

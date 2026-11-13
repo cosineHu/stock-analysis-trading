@@ -305,3 +305,61 @@ javadoc 早已声明的次序（「参数解析/校验失败 → 400；连接数
 代码此前没跟上自己的注释。副产物：坏参数刷请求不会再把用户挤成 429（生产
 面同享）。同范式排查 `AssistantTspController`：增计数后到 submit 之间纯内存
 构造、`finally release` 完整，无此泄漏。
+
+## 十二、同日第十程：COMBO-501 composite 组合策略真做——B 档首项清零
+
+**撤面**：`POST /api/backtest/guardian/combinations/create` 具名拒绝
+（「组合策略落地依赖 composite 执行语义…本部署未建」）→ 真做。B 档唯一
+仓内登记的后续项（Guardian 轮），不依赖外部凭据/产品拍板，扫描面
+（combinations/scan，票07）已先行真做，本轮补齐执行语义 + 落地面。
+
+- **domain**：`CompositeStrategy`（children/weight 定义 + 引擎期校验同构上游
+  两阶段引用：1..8 子、去重、weight≥0、禁嵌套 composite；守护组合 id =
+  `guardian_combo_` + 无序对 SHA-256 前 16 hex——上游 blake2b-8B 的同位替代，
+  JDK 无此算法，幂等与无序性一致；参数面 merge_mode/min_confirm 与上游 META
+  同构）；`CompositeMerge`（上游 app/strategy/composite.py 双入口直移：
+  回测合并 `mergeSignals`——entry union/intersect（min_confirm≤0 视为全部）、
+  **exit 来源投影**（子 exit 仅在自己持仓窗口内生效，窗口 maxHold 封顶缺省
+  250，前向填充按 symbol 边界截断）防「B 平掉 A 的仓位」幽灵平仓、score 逐日
+  截面排名归一（最优=1、单候选/无分=中性 0.5）+ 命中子间权重融合 ×100、
+  零总权重退化分支沿用上游各自实现（回测=0 分 / 选股=均等）；选股合并
+  `mergeResults`——排名归一加权 round4、无分命中中性、并/交准入）；未知
+  merge_mode 本仓 fail-closed 拒（上游静默退 union——显式报错暴露缺陷面）。
+  `StrategyBacktestService` 组合解析缝：request 增 `CompositeLookup` 函数接口
+  （app 注入 store::find，纯 Java 边界不破——MinuteFillLoader 同款模式）；
+  组合 id 不走 builtin 评估，展开 children 逐日评估后合并回填组合命名列，
+  面板 score 首胜语义保持（组合按 entry 清单位置以融合分参与）。param 机制
+  增 STRING 类型（对齐 TSP select）。
+- **app**：`CompositeStrategyStore`（`{data.dir}/user_data/strategies/
+  composite/{id}.json` 组合定义落档——上游落 .py 源文件，本仓不执行 Python；
+  原子写 + id 校验 + 损坏档跳过 + 50 上限常量）；`GuardianCombinationExe`
+  （create 全链：建议对必须在最近扫描结果中（无序对匹配）→ enriched 日历锚
+  → 子策略前置校验（在册叶子；上游写档后校验失败 500，本仓前置 fail-closed
+  400）→ 幂等 → 上限 → 落档 + trailing_reference 基线旁路落
+  （provenance=guardian_combination，上游 _ensure_guardian_profile 同构））。
+  接线：`BacktestJobExe`（executeStrategy/executeBasic 组合解析缝 + 组合参数
+  同链 schema 校验 + strategy_info source/execution_backend=composite +
+  children 键）；`ScreenerRunExe`（run_preset 组合路径：子策略共享 stage1
+  候选集与窗口 → mergeResults 融合 → 行取首个命中子展示字段 + 融合分降序截
+  100）；`/api/screener/strategies` 目录追加组合条目；守护 adopt 校验组合感知。
+- **测试**：domain `CompositeMergeTest` ×16（并/交/投影窗口封顶/symbol 边界/
+  融合分 golden/中性分/零权重退化两分支/稳定排名/守护 id 无序幂等/校验拒/
+  effectiveMaxHold 上游回退）；`CompositeBacktestServiceTest` ×7（矩阵级融合
+  分与归因、跨日并集、截面排名展开、**引擎级退出源投影**——幽灵平仓以
+  exitReason end/signal 分辨、intersect 参数覆盖、嵌套与未知子 fail-closed）；
+  app `GuardianCombinationExeTest` ×7（建议对/enriched 锚/未知子/嵌套/上限/
+  落档+基线+幂等/store 往返损坏跳过）；FlowTest `GuardianFlowTest` Order(8)
+  翻面——COMBO-501 断言替换为全链真跑：建议对 fail-closed → create
+  （幂等 id）→ 重复 create created=false → overview 组合档案（provenance）
+  → 组合 id 跑 /strategy/run（strategy_info.source=composite）→ screener
+  目录含组合。扫描面相关性判定依赖真实曲线波动，直写 combinations.json
+  夹具保证确定性（扫描机制由 Order(9) 覆盖）。
+- **诚实边界**：`run_all` 批量不含组合（上游 run_all 引擎 all 含 composite
+  ——本仓批量面后续接线）；模拟盘 paper 不识别组合 id（上游 paper_execution
+  支持 composite，本仓后续票）；组合内信号归因单列（上游 entry_signal_ids
+  = composite:{child} 逐子编码，本仓矩阵归因到组合命名列——TradeRecord
+  归因粒度差异）；组合无删除端点（上游经通用策略删除面——50 满时 fail-closed
+  提示清理，删除面后续票）；守护 id 摘要算法 blake2b→SHA-256（幂等性等价）。
+
+**B 档首项清零。剩余 B 档（FIN/REGIME 族/EXTDATA 调度/STRATEGY AI 环）全部
+等明确需求信号；C 档永久拒。**

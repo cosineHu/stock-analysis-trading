@@ -111,6 +111,7 @@ public class ScreenerRunExe {
     private final StrategyRegistry registry;
     private final ValuationQueryExe valuationQuery;
     private final ValuationRefreshExe valuationRefresh;
+    private final CompositeStrategyStore compositeStore;
 
     public ScreenerRunExe(ScreenerStage1Exe stage1Exe,
                           ScreenerMarketView marketView,
@@ -119,13 +120,15 @@ public class ScreenerRunExe {
                           UserContextResolver userContext,
                           StrategyRegistry registry,
                           ValuationQueryExe valuationQuery,
-                          ValuationRefreshExe valuationRefresh) {
+                          ValuationRefreshExe valuationRefresh,
+                          CompositeStrategyStore compositeStore) {
         this.stage1Exe = stage1Exe;
         this.marketView = marketView;
         this.runRepository = runRepository;
         this.queryExe = queryExe;
         this.userContext = userContext;
         this.registry = registry;
+        this.compositeStore = compositeStore;
         this.valuationQuery = valuationQuery;
         this.valuationRefresh = valuationRefresh;
     }
@@ -134,11 +137,78 @@ public class ScreenerRunExe {
 
     /** preset 策略运行（run_preset 端点入口；默认参数）。 */
     public ScreenerRunResult runPreset(String strategyId, Collection<String> pool, LocalDate asOf) {
+        // composite 组合先行解析（组合 id 不在 registry）：子策略共享同一候选集
+        // 与窗口（上游 _run_composite_strategy 共享 context 同构），融合口径见
+        // {@link com.cosine.stock.domain.strategy.CompositeMerge#mergeResults}
+        var combo = compositeStore.find(strategyId);
+        if (combo.isPresent()) {
+            return runComposite(combo.get(), pool, asOf);
+        }
         BuiltinStrategy strategy = registry.find(strategyId)
                 .orElseThrow(() -> new BizException("SCREENER-001", "unknown strategy id: " + strategyId));
         StrategyParams params = defaultParams(strategy);
         ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool);
         return runStrategy(strategy, params, stage1, windowsFor(stage1), userContext.currentUserId());
+    }
+
+    /**
+     * composite 组合选股运行：子策略各跑同一 stage1 候选集 → 按 symbol 聚合
+     * {@code mergeResults}（排名归一加权融合 + 并/交准入）→ 行取首个命中子的
+     * 展示字段 + 融合分（上游 _run_composite_strategy 展示行同构）。
+     */
+    private ScreenerRunResult runComposite(com.cosine.stock.domain.strategy.CompositeStrategy combo,
+                                           Collection<String> pool, LocalDate asOf) {
+        long t0 = System.nanoTime();
+        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool);
+        if (!stage1.ready()) {
+            // 优雅降级同 builtin 路径：enriched 未就绪 → 0 行，不落快照
+            return new ScreenerRunResult(iso(stage1.asOf()), combo.id(), List.of(), 0,
+                    elapsedMs(t0));
+        }
+        var windows = windowsFor(stage1);
+        StrategyParams comboParams = StrategyParams.defaults(combo.paramsSchema());
+        List<Map<String, Double>> childScores = new ArrayList<>();
+        double[] weights = new double[combo.children().size()];
+        Map<String, Map<String, Object>> rowBySymbol = new LinkedHashMap<>();
+        for (int i = 0; i < combo.children().size(); i++) {
+            var child = combo.children().get(i);
+            weights[i] = child.weight();
+            BuiltinStrategy strategy = registry.find(child.strategyId())
+                    .orElseThrow(() -> new BizException("SCREENER-001",
+                            "组合子策略不可用: " + child.strategyId()));
+            List<Map<String, Object>> rows = evaluate(strategy,
+                    StrategyParams.defaults(strategy.paramsSchema()), stage1, windows);
+            Map<String, Double> scores = new LinkedHashMap<>();
+            for (Map<String, Object> row : rows) {
+                String symbol = String.valueOf(row.get("symbol"));
+                scores.put(symbol, row.get("score") instanceof Number n
+                        ? n.doubleValue() : null);
+                // 展示行：首个命中子的字段（融合分统一覆写）
+                rowBySymbol.putIfAbsent(symbol, row);
+            }
+            childScores.add(scores);
+        }
+        Map<String, Double> fused = com.cosine.stock.domain.strategy.CompositeMerge.mergeResults(
+                childScores, weights,
+                comboParams.string("merge_mode"), comboParams.integer("min_confirm"));
+        List<Map<String, Object>> mergedRows = new ArrayList<>();
+        fused.entrySet().stream()
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .forEach(entry -> {
+                    Map<String, Object> row = rowBySymbol.get(entry.getKey());
+                    if (row == null) {
+                        return;   // 无展示字段的命中子（理论不可达：命中必有行）
+                    }
+                    Map<String, Object> merged = new LinkedHashMap<>(row);
+                    merged.put("score", entry.getValue());
+                    mergedRows.add(merged);
+                });
+        List<Map<String, Object>> rows = mergedRows.size() > PRESET_ROW_LIMIT
+                ? new ArrayList<>(mergedRows.subList(0, PRESET_ROW_LIMIT)) : mergedRows;
+        ScreenerRunResult result = new ScreenerRunResult(
+                iso(stage1.asOf()), combo.id(), rows, rows.size(), elapsedMs(t0));
+        persist(combo.id(), comboParams.asMap(), result, userContext.currentUserId());
+        return result;
     }
 
     /**

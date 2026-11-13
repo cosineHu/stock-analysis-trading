@@ -62,19 +62,22 @@ public class BacktestJobExe {
     private final UserContextResolver users;
     private final ParquetMinuteKlineRepository minuteRepo;
     private final TickFlowClient tickFlow;
+    private final com.cosine.stock.app.screener.CompositeStrategyStore compositeStore;
     private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
     /** 虚拟线程执行器（任务自身 CPU 密集但以 IO 等待/长循环为主；上限由配额闸约束）。 */
     private final ExecutorService executor;
 
     public BacktestJobExe(BacktestJobRegistry registry, BacktestMarketView marketView,
                           BacktestQuotaService quota, UserContextResolver users,
-                          ParquetMinuteKlineRepository minuteRepo, TickFlowClient tickFlow) {
+                          ParquetMinuteKlineRepository minuteRepo, TickFlowClient tickFlow,
+                          com.cosine.stock.app.screener.CompositeStrategyStore compositeStore) {
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
         this.users = users;
         this.minuteRepo = minuteRepo;
         this.tickFlow = tickFlow;
+        this.compositeStore = compositeStore;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-run-", 0).factory();
         this.executor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -199,12 +202,23 @@ public class BacktestJobExe {
                                 ? StrategyBacktestService.Path.INDEPENDENT
                                 : StrategyBacktestService.Path.PORTFOLIO)
                         .minuteFillLoader(params.minuteFill() ? minuteFillLoader() : null)
+                        // composite 组合解析缝：组合 id 不在 registry，经组合库解析
+                        .compositeLookup(id -> compositeStore.find(id).orElse(null))
                         .build();
         long t0 = System.nanoTime();
         SimResult sim = StrategyBacktestService.run(request, progress, cancel);
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
-        BuiltinStrategy strategy = strategyRegistry.get(params.strategyId());
-        return assembleStrategyResult(params, window, matcher, sim, strategy, elapsedMs);
+        BuiltinStrategy strategy = compositeStore.find(params.strategyId()).isPresent()
+                ? null : strategyRegistry.get(params.strategyId());
+        Map<String, Object> result = assembleStrategyResult(params, window, matcher, sim,
+                strategy, elapsedMs);
+        if (strategy == null) {
+            // composite 组合的 strategy_info：id/name/description + source/backend 标注
+            com.cosine.stock.domain.strategy.CompositeStrategy combo =
+                    compositeStore.find(params.strategyId()).orElseThrow();
+            result.put("strategy_info", compositeInfo(combo, params, matcher));
+        }
+        return result;
     }
 
     /** 基础回测：entries/exits 直入编排（同一 matrix 引擎、同一结果装配）。 */
@@ -229,6 +243,7 @@ public class BacktestJobExe {
                         .exitStrategies(exits.toArray(new String[0]))
                         .range(new StrategyBacktestService.Range(window.start(), window.end()))
                         .matcher(matcher)
+                        .compositeLookup(id -> compositeStore.find(id).orElse(null))
                         .build();
         long t0 = System.nanoTime();
         SimResult sim = StrategyBacktestService.run(request);
@@ -345,8 +360,16 @@ public class BacktestJobExe {
             return Map.of();
         }
         Map<String, StrategyParams> out = new LinkedHashMap<>();
-        raw.forEach((id, values) -> strategyRegistry.find(id).ifPresent(strategy ->
-                out.put(id, StrategyParams.of(strategy.paramsSchema(), values))));
+        raw.forEach((id, values) -> {
+            var builtin = strategyRegistry.find(id);
+            if (builtin.isPresent()) {
+                out.put(id, StrategyParams.of(builtin.get().paramsSchema(), values));
+                return;
+            }
+            // composite 组合参数（merge_mode / min_confirm）同链 fail-closed 校验
+            compositeStore.find(id).ifPresent(combo ->
+                    out.put(id, StrategyParams.of(combo.paramsSchema(), values)));
+        });
         return out;
     }
 
@@ -542,6 +565,35 @@ public class BacktestJobExe {
         info.put("score_max", overrides.get("score_max"));
         info.put("source", "builtin_java");
         info.put("execution_backend", "matrix_native");
+        return info;
+    }
+
+    /** composite 组合的 strategy_info（builtin 形状同构；source/backend 标注 composite）。 */
+    private static Map<String, Object> compositeInfo(
+            com.cosine.stock.domain.strategy.CompositeStrategy combo,
+            BacktestRequests.StrategyParams params,
+            MatcherConfig matcher) {
+        Map<String, Object> overrides = params.overridesMap();
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("id", combo.id());
+        info.put("name", combo.name());
+        info.put("description", combo.description());
+        info.put("entry_signals", List.of(combo.id()));
+        info.put("exit_signals", List.of(combo.id()));
+        info.put("stop_loss", matcher.stopLossPct());
+        info.put("take_profit", matcher.takeProfitPct());
+        info.put("trailing_stop", matcher.trailingStopPct());
+        info.put("trailing_take_profit_activate", matcher.trailingTakeProfitActivatePct());
+        info.put("trailing_take_profit_drawdown", matcher.trailingTakeProfitDrawdownPct());
+        info.put("max_hold_days", matcher.maxHoldDays());
+        info.put("score_min", overrides.get("score_min"));
+        info.put("score_max", overrides.get("score_max"));
+        info.put("source", "composite");
+        info.put("execution_backend", "composite");
+        info.put("children", combo.children().stream()
+                .map(child -> Map.of("strategy_id", child.strategyId(),
+                        "weight", child.weight()))
+                .toList());
         return info;
     }
 }

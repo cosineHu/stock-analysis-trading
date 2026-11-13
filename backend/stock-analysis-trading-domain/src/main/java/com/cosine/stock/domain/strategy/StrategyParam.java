@@ -53,6 +53,12 @@ public record StrategyParam(
         return new StrategyParam(id, label, StrategyParamType.FLOAT, false, defaultValue, min, max, step);
     }
 
+    /** string 参数（对齐 TSP type=select；取值合法性由使用方 fail-closed）。 */
+    public static StrategyParam string(String id, String label, String defaultValue) {
+        return new StrategyParam(id, label, StrategyParamType.STRING, false, defaultValue,
+                null, null, null);
+    }
+
     /** 必填 map 参数（本侧扩展：factor_rank_research 的 scoring/directions）。 */
     public static StrategyParam requiredMap(String id, String label) {
         return new StrategyParam(id, label, StrategyParamType.MAP, true, null, null, null, null);

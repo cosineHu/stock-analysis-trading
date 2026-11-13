@@ -1,6 +1,8 @@
 package com.cosine.stock.domain.backtest;
 
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CompositeMerge;
+import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
@@ -103,7 +105,18 @@ public final class StrategyBacktestService {
             Integer rawCandidates,
             MatcherConfig matcher,
             SimulationOptions options,
-            BacktestEngine.MinuteFillLoader minuteFillLoader) {
+            BacktestEngine.MinuteFillLoader minuteFillLoader,
+            CompositeLookup compositeLookup) {
+
+        /**
+         * composite 组合解析缝（P2d：app 层注入 {@code store::find}；返回 null =
+         * 非 composite id，走 registry builtin 路径）。domain 不持有组合存储面，
+         * 纯 Java 边界不破。
+         */
+        @FunctionalInterface
+        public interface CompositeLookup {
+            CompositeStrategy lookup(String id);
+        }
 
         public StrategyBacktestRequest {
             entryStrategies = entryStrategies == null ? List.of() : List.copyOf(entryStrategies);
@@ -128,6 +141,7 @@ public final class StrategyBacktestService {
             private MatcherConfig matcher;
             private SimulationOptions options;
             private BacktestEngine.MinuteFillLoader minuteFillLoader;
+            private CompositeLookup compositeLookup;
 
             public Builder data(PanelData data) {
                 this.data = data;
@@ -186,6 +200,12 @@ public final class StrategyBacktestService {
                 return this;
             }
 
+            /** composite 组合解析缝（缺省 null = 全 builtin 请求，组合路径不激活）。 */
+            public Builder compositeLookup(CompositeLookup lookup) {
+                this.compositeLookup = lookup;
+                return this;
+            }
+
             public StrategyBacktestRequest build() {
                 if (data == null) {
                     throw new IllegalArgumentException("PanelData is required");
@@ -195,7 +215,7 @@ public final class StrategyBacktestService {
                 }
                 return new StrategyBacktestRequest(data, registry, entryStrategies, exitStrategies,
                         params, range, path == null ? Path.PORTFOLIO : path, rawCandidates,
-                        matcher, options, minuteFillLoader);
+                        matcher, options, minuteFillLoader, compositeLookup);
             }
         }
     }
@@ -420,7 +440,12 @@ public final class StrategyBacktestService {
     /**
      * 逐日前缀窗口评估（窗口按 symbol 升序、末日对齐——截面策略资产轴序语义；
      * 截面/单标的分派与 StrategySignalsGoldenTest 同款）。
-     * score 列 = entry 清单中评分策略的当日分（缺省 0，TSP nan_to_num 口径）。
+     * score 列 = entry 清单序首个评分策略的当日分（缺省 0，TSP nan_to_num 口径；
+     * composite 组合按其在 entry 清单中的位置以融合分参与首胜竞争）。
+     *
+     * <p>composite 解析（{@link CompositeLookup}）：组合 id 不走 builtin 评估，
+     * 展开 children（叶子、禁止嵌套）逐日评估后经 {@link CompositeMerge} 合并
+     * 回填组合命名列（entry 并/交、exit 来源投影、score 排名归一加权）。
      */
     private static SignalColumns loadSignals(StrategyBacktestRequest request, List<Row> rows) {
         List<String> involved = new ArrayList<>(request.entryStrategies());
@@ -429,21 +454,58 @@ public final class StrategyBacktestService {
                 involved.add(id);
             }
         }
+        // 组合展开：involved 序保持（children 插在其组合位后，去重）；叶子才可入
+        Map<String, CompositeStrategy> composites = new LinkedHashMap<>();
+        List<String> expanded = new ArrayList<>();
+        for (String id : involved) {
+            CompositeStrategy combo = request.compositeLookup() != null
+                    ? request.compositeLookup().lookup(id) : null;
+            expanded.add(id);
+            if (combo == null) {
+                continue;
+            }
+            composites.put(id, combo);
+            for (CompositeStrategy.Child child : combo.children()) {
+                String cid = child.strategyId();
+                if (request.compositeLookup().lookup(cid) != null) {
+                    // 上游两阶段引用校验同款：composite 子策略必须是叶子
+                    throw new IllegalArgumentException(
+                            "composite must not nest composite children: " + cid);
+                }
+                if (!expanded.contains(cid)) {
+                    expanded.add(cid);
+                }
+            }
+        }
         Map<String, BuiltinStrategy> strategies = new LinkedHashMap<>();
         Map<String, StrategyParams> params = new HashMap<>();
-        for (String id : involved) {
-            BuiltinStrategy strategy = request.registry().get(id); // fail-closed
-            strategies.put(id, strategy);
+        for (String id : expanded) {
+            CompositeStrategy combo = composites.get(id);
             StrategyParams resolved = request.params().get(id);
-            params.put(id, resolved != null
-                    ? resolved : StrategyParams.defaults(strategy.paramsSchema()));
+            if (combo != null) {
+                params.put(id, resolved != null
+                        ? resolved : StrategyParams.defaults(combo.paramsSchema()));
+            } else {
+                BuiltinStrategy strategy = request.registry().get(id); // fail-closed
+                strategies.put(id, strategy);
+                params.put(id, resolved != null
+                        ? resolved : StrategyParams.defaults(strategy.paramsSchema()));
+            }
         }
         int rowCount = rows.size();
         Map<String, boolean[]> entryColumns = new LinkedHashMap<>();
         Map<String, boolean[]> exitColumns = new LinkedHashMap<>();
-        for (String id : involved) {
+        for (String id : expanded) {
             entryColumns.put(SignalMaskBuilder.resolveColumnName(id), new boolean[rowCount]);
             exitColumns.put(SignalMaskBuilder.resolveColumnName(id), new boolean[rowCount]);
+        }
+        // 逐 id score 捕获（组合融合分子需要；面板 score 在合并后按首胜物化）
+        Map<String, double[]> scoreById = new LinkedHashMap<>();
+        Map<String, boolean[]> scoreWrittenById = new LinkedHashMap<>();
+        for (String id : expanded) {
+            double[] idScore = new double[rowCount];
+            scoreById.put(id, idScore);
+            scoreWrittenById.put(id, new boolean[rowCount]);
         }
         double[] score = new double[rowCount];
         boolean[] scoreWritten = new boolean[rowCount];
@@ -462,8 +524,11 @@ public final class StrategyBacktestService {
 
         // 逐日分组行号（行序 (date, symbol) 升序 → 组内天然 symbol 升序）
         Map<LocalDate, List<Integer>> rowsByDate = new LinkedHashMap<>();
+        Map<String, List<Integer>> rowIndicesBySymbol = new LinkedHashMap<>();
         for (int row = 0; row < rowCount; row++) {
             rowsByDate.computeIfAbsent(rows.get(row).bar.date(), k -> new ArrayList<>()).add(row);
+            rowIndicesBySymbol.computeIfAbsent(rows.get(row).symbol, k -> new ArrayList<>())
+                    .add(row);
         }
         for (List<Integer> dayRows : rowsByDate.values()) {
             List<StrategyWindow> windows = new ArrayList<>(dayRows.size());
@@ -479,9 +544,8 @@ public final class StrategyBacktestService {
                 BuiltinStrategy strategy = entry.getValue();
                 boolean[] entryColumn = entryColumns.get(SignalMaskBuilder.resolveColumnName(id));
                 boolean[] exitColumn = exitColumns.get(SignalMaskBuilder.resolveColumnName(id));
-                boolean scores = request.entryStrategies().contains(id);
-                double[] scoreTarget = scores ? score : null;
-                boolean[] written = scores ? scoreWritten : null;
+                double[] idScore = scoreById.get(id);
+                boolean[] idWritten = scoreWrittenById.get(id);
                 if (strategy instanceof CrossSectionalStrategy cs) {
                     List<StrategySignal> signals = cs.evaluateCrossSection(windows, params.get(id));
                     if (signals.size() != windows.size()) {
@@ -492,14 +556,65 @@ public final class StrategyBacktestService {
                     }
                     for (int i = 0; i < signals.size(); i++) {
                         recordSignal(dayRows.get(i), signals.get(i), entryColumn, exitColumn,
-                                scoreTarget, written);
+                                idScore, idWritten);
                     }
                 } else {
                     for (int i = 0; i < windows.size(); i++) {
                         StrategySignal signal = strategy.evaluate(windows.get(i), params.get(id));
                         recordSignal(dayRows.get(i), signal, entryColumn, exitColumn,
-                                scoreTarget, written);
+                                idScore, idWritten);
                     }
+                }
+            }
+        }
+
+        // composite 合并回填（involved 序；children 列已完备）
+        for (Map.Entry<String, CompositeStrategy> entry : composites.entrySet()) {
+            String id = entry.getKey();
+            CompositeStrategy combo = entry.getValue();
+            List<boolean[]> childEntries = new ArrayList<>();
+            List<boolean[]> childExits = new ArrayList<>();
+            List<double[]> childScores = new ArrayList<>();
+            double[] weights = new double[combo.children().size()];
+            for (int i = 0; i < combo.children().size(); i++) {
+                CompositeStrategy.Child child = combo.children().get(i);
+                String colName = SignalMaskBuilder.resolveColumnName(child.strategyId());
+                boolean[] childEntry = entryColumns.get(colName);
+                boolean[] childExit = exitColumns.get(colName);
+                if (childEntry == null || childExit == null) {
+                    // registry.get 已对未知 id fail-closed；此处防御组合子列缺失
+                    throw new IllegalStateException(
+                            "composite child column missing: " + child.strategyId());
+                }
+                childEntries.add(childEntry);
+                childExits.add(childExit);
+                childScores.add(scoreById.get(child.strategyId()));
+                weights[i] = child.weight();
+            }
+            StrategyParams cp = params.get(id);
+            CompositeMerge.MergedSignals merged = CompositeMerge.mergeSignals(rowCount,
+                    childEntries, childExits, childScores, weights,
+                    cp.string("merge_mode"), cp.integer("min_confirm"),
+                    combo.effectiveMaxHold(), rowIndicesBySymbol,
+                    new ArrayList<>(rowsByDate.values()));
+            entryColumns.put(SignalMaskBuilder.resolveColumnName(id), merged.entry());
+            exitColumns.put(SignalMaskBuilder.resolveColumnName(id), merged.exit());
+            scoreById.put(id, merged.score());
+            scoreWrittenById.put(id, merged.entry());   // 组合有分格 = merged entry 格
+        }
+
+        // 面板 score 物化：expanded 序（= entry 清单序在前）首个「有分」策略胜——
+        // builtin 有分格 = 评估期写过分；组合有分格 = merged entry 格
+        for (int row = 0; row < rowCount; row++) {
+            for (String id : expanded) {
+                if (!request.entryStrategies().contains(id)) {
+                    continue;
+                }
+                boolean[] written = scoreWrittenById.get(id);
+                if (written[row]) {
+                    score[row] = scoreById.get(id)[row];
+                    scoreWritten[row] = true;
+                    break;
                 }
             }
         }
@@ -510,9 +625,9 @@ public final class StrategyBacktestService {
                                      boolean[] exitColumn, double[] score, boolean[] scoreWritten) {
         entryColumn[row] |= signal.hit();
         exitColumn[row] |= signal.exit();
-        // 多策略同评：entry 清单序首个评分策略胜（involved 序 = entry 清单序在前），
-        // 后续策略不覆写——port-trace 声明口径
-        if (score != null && signal.score() != null && !scoreWritten[row]) {
+        // 多策略同评：逐 id 捕获（面板 score 物化在合并后按 expanded 序首胜）；
+        // 同一 id 单评单写，覆写不发生
+        if (score != null && signal.score() != null) {
             score[row] = signal.score();
             scoreWritten[row] = true;
         }

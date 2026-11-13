@@ -87,6 +87,12 @@ public final class StrategyParams {
                 }
                 return m;
             }
+            case STRING -> {
+                if (!(value instanceof String s) || s.isEmpty()) {
+                    throw typeMismatch(p, value);
+                }
+                return s;
+            }
             default -> throw new IllegalStateException("unhandled param type " + p.type());
         }
     }
@@ -137,6 +143,10 @@ public final class StrategyParams {
     @SuppressWarnings("unchecked")
     public Map<String, Object> map(String id) {
         return (Map<String, Object>) values.get(id);
+    }
+
+    public String string(String id) {
+        return (String) values.get(id);
     }
 
     /** 只读值视图（ticket 07 screener 透传展示用）。 */

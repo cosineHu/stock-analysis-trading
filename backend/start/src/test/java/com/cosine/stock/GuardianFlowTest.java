@@ -1,5 +1,6 @@
 package com.cosine.stock;
 
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.testsupport.Api;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -23,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,6 +86,9 @@ class GuardianFlowTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    ParquetEnrichedRepository enrichedRepository;
 
     HttpClient client;
 
@@ -244,16 +250,138 @@ class GuardianFlowTest {
 
     @Test
     @Order(8)
-    void combinationCreateIsNamedReject() throws Exception {
-        var valid = Api.call(port, client, "POST",
-                "/api/backtest/guardian/combinations/create",
-                "{\"a\":\"ma_golden_cross\",\"b\":\"strong_open\"}");
-        assertThat(valid.get("status").asInt()).isEqualTo(400);
-        assertThat(valid.at("/body/errCode").asText()).isEqualTo("COMBO-501");
-        assertThat(valid.at("/body/errMessage").asText()).contains("composite");
+    void combinationCreateCompositeLifecycle() throws Exception {
+        // 组合落地全链（票08 真做）：combinations.json 直播建议对（扫描面机制已由
+        // Order(9) 覆盖——此处聚焦 create 的 fail-closed 校验 + 幂等 + 入护 +
+        // 组合可跑回测）。扫描的相关性判定依赖真实曲线波动，直写建议对保证确定性。
+        seedEnrichedDirs(40);
+        seedCombinationSuggestion("ma_golden_cross", "strong_open");
         var invalid = Api.call(port, client, "POST",
                 "/api/backtest/guardian/combinations/create", "{\"a\":\"\"}");
         assertThat(invalid.get("status").asInt()).isEqualTo(400);
+        // fail-closed：不在最新建议中的对 → 400（GUARDIAN-001，诚实拒绝非 501）
+        var notSuggested = Api.call(port, client, "POST",
+                "/api/backtest/guardian/combinations/create",
+                "{\"a\":\"consecutive_limit_ups\",\"b\":\"strong_open\"}");
+        assertThat(notSuggested.get("status").asInt()).isEqualTo(400);
+        assertThat(notSuggested.at("/body/errMessage").asText()).contains("不在最新组合建议中");
+        // 创建：幂等 id 派生 + 入护基线（provenance=guardian_combination）
+        var create = Api.call(port, client, "POST",
+                "/api/backtest/guardian/combinations/create",
+                "{\"a\":\"ma_golden_cross\",\"b\":\"strong_open\"}");
+        assertThat(create.get("status").asInt()).isEqualTo(200);
+        assertThat(create.at("/body/ok").asBoolean()).isTrue();
+        assertThat(create.at("/body/created").asBoolean()).isTrue();
+        String comboId = create.at("/body/strategy_id").asText();
+        assertThat(comboId).startsWith("guardian_combo_");
+        // 幂等：同对重创建 → created:false
+        var again = Api.call(port, client, "POST",
+                "/api/backtest/guardian/combinations/create",
+                "{\"a\":\"strong_open\",\"b\":\"ma_golden_cross\"}");
+        assertThat(again.at("/body/created").asBoolean()).isFalse();
+        assertThat(again.at("/body/strategy_id").asText()).isEqualTo(comboId);
+        // overview 出现组合档案（自动入护：pending + trailing_reference 基线）
+        var overview = Api.call(port, client, "GET", "/api/backtest/guardian/overview");
+        com.fasterxml.jackson.databind.JsonNode comboItem = null;
+        for (com.fasterxml.jackson.databind.JsonNode item : overview.at("/body/items")) {
+            if (comboId.equals(item.path("strategy_id").asText())) {
+                comboItem = item;
+                break;
+            }
+        }
+        assertThat(comboItem).as("组合档案应在 overview").isNotNull();
+        assertThat(comboItem.path("baseline").path("provenance").path("kind").asText())
+                .isEqualTo("guardian_combination");
+        // 组合可跑回测（composite 执行语义全链：children 展开评估 → 合并 → 引擎）
+        seedStreakPanel(comboId);
+        var runBody = "{\"strategy_id\":\"" + comboId + "\",\"symbols\":[\"600001.SH\"],"
+                + "\"params\":{},\"start\":\"" + latestSeededDate().substring(0, 4) + "-01-01\","
+                + "\"end\":\"" + latestSeededDate() + "\"}";
+        var run = awaitStrategyRun(runBody);
+        assertThat(run.at("/error").isNull()).isTrue();
+        assertThat(run.at("/strategy_info/source").asText()).isEqualTo("composite");
+        assertThat(run.at("/strategy_info/execution_backend").asText()).isEqualTo("composite");
+        // 策略目录含组合（source=composite，前端可直跑）
+        var strategies = Api.call(port, client, "GET", "/api/screener/strategies");
+        com.fasterxml.jackson.databind.JsonNode comboEntry = null;
+        for (com.fasterxml.jackson.databind.JsonNode preset : strategies.at("/body/presets")) {
+            if (comboId.equals(preset.path("id").asText())) {
+                comboEntry = preset;
+                break;
+            }
+        }
+        assertThat(comboEntry).as("策略目录应含组合").isNotNull();
+        assertThat(comboEntry.path("source").asText()).isEqualTo("composite");
+        assertThat(comboEntry.path("execution_backend").asText()).isEqualTo("composite");
+    }
+
+    /** combinations.json 直写单建议对（create 的 fail-closed 校验夹具）。 */
+    private static void seedCombinationSuggestion(String a, String b) throws Exception {
+        Path root = dataDir.resolve("user_data").resolve("strategy_guardian");
+        Files.createDirectories(root);
+        String doc = "{\"schema_version\":1,\"generated_at\":\"" + Instant.now() + "\","
+                + "\"window_start\":\"2026-01-05\",\"window_end\":\"2026-03-01\","
+                + "\"pairs_evaluated\":1,\"suggestions\":[{\"a\":\"" + a + "\",\"b\":\"" + b
+                + "\",\"corr\":-0.5,\"common_days\":40}]}";
+        Files.writeString(root.resolve("combinations.json"), doc, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 连板序列面板（MinuteFillBacktestFlowTest 同款夹具）：600001.SH 平盘 30 日后
+     * 1/2/3/4 连板——ma_golden_cross（ma5 上穿 ma20）、strong_open（+10% 高开大阳）、
+     * consecutive_limit_ups（streak≥2）在末端窗口各自确定触发。
+     */
+    private void seedStreakPanel(String comboId) throws Exception {
+        List<java.time.LocalDate> dates = new java.util.ArrayList<>();
+        java.time.LocalDate day = java.time.LocalDate.of(2026, 1, 5);
+        while (dates.size() < 34) {
+            if (day.getDayOfWeek().getValue() <= 5) {
+                dates.add(day);
+            }
+            day = day.plusDays(1);
+        }
+        java.time.LocalDate[] streakDates = dates.subList(30, 34)
+                .toArray(new java.time.LocalDate[0]);
+        double[] streakCloses = {11.0, 12.1, 13.31, 14.64};
+        int[] streaks = {1, 2, 3, 4};
+        List<com.cosine.stock.domain.indicator.EnrichedRow> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            java.time.LocalDate date = dates.get(i);
+            var raw = new com.cosine.stock.domain.market.KlineRow("600001.SH", date,
+                    9.95, 10.1, 9.9, 10.0, 1_000_000.0, 8e8);
+            rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
+                    .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+                    .turnoverRate(5.0)
+                    .build());
+        }
+        for (int i = 0; i < 4; i++) {
+            java.time.LocalDate date = streakDates[i];
+            double close = streakCloses[i];
+            double prevClose = i == 0 ? 10.0 : streakCloses[i - 1];
+            // 涨停形态：高开 3%+、收盘=最高（涨停锁板由矩阵锁标志按 close/raw_close 现算）
+            var raw = new com.cosine.stock.domain.market.KlineRow("600001.SH", date,
+                    prevClose * 1.05, close, prevClose * 1.02, close, 2_000_000.0, 1.6e9);
+            rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
+                    .streaks(new com.cosine.stock.domain.indicator.LimitStreak(streaks[i], 0))
+                    .turnoverRate(8.0)
+                    .build());
+        }
+        enrichedRepository.upsert(rows);
+    }
+
+    /** /strategy/run 异步发起 → 轮询至 done，回终态 result。 */
+    private com.fasterxml.jackson.databind.JsonNode awaitStrategyRun(String body)
+            throws Exception {
+        for (int i = 0; i < 120; i++) {
+            var resp = Api.call(port, client, "POST", "/api/backtest/strategy/run", body);
+            if (resp.get("status").asInt() == 200
+                    && !"running".equals(resp.at("/body/status").asText())) {
+                assertThat(resp.at("/body/status").asText()).isEqualTo("done");
+                return resp.at("/body/result");
+            }
+            Thread.sleep(500);
+        }
+        throw new AssertionError("strategy run did not finish in 60s");
     }
 
     @Test

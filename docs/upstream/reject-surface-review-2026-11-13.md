@@ -25,7 +25,7 @@
 | `REGIME-501` / `RPS-501` / `SECTOR-501` | 上游轮动/市场环境策略域移植（纯策略内容，量大，价值取决于产品方向） |
 | `EXTDATA-501`（仅拉取调度器/密钥库） | 需密钥库 + 调度面产品决策；内置预设 fetch 与全部本地面已真做 |
 | `STRATEGY-501`（build/build/stream/ai/test/ai/iterate） | LLM 策略代码生成循环，工程大且 correctness-sensitive |
-| `COMBO-501` | composite 策略执行语义（Guardian 轮登记的后续项） |
+| `COMBO-501` | ✅ **已真做（2026-11-13 深夜，checkpoint §十二）** composite 策略执行语义全链：`CompositeStrategy`/`CompositeMerge`（entry 并/交 min_confirm、exit 来源投影 maxHold 封顶 250、score 排名归一加权——回测与选股同一口径）+ `CompositeStrategyStore` JSON 落档 + `GuardianCombinationExe` create（建议对 fail-closed/幂等/50 上限/基线旁路落）+ 回测/选股/守护轮换/策略目录四消费面接线 |
 | `PAPER-EXEC-501` | **已于 2026-11-13 真做撤销**（checkpoint §八；5 路由真做） |
 
 ## C 档：部署形态差异，永久保留拒绝（不改）
@@ -44,4 +44,5 @@ EXTDATA 本地面（含 Excel 与板块等权分时）、INTEGRITY repair、**mi
 分钟级回测撮合（含 `exit_fill=signal_next_minute` 触发出场）**。
 A 档无残留余量。
 
-B 档全部等明确需求信号，不预做；C 档为部署形态差异，永久保留拒绝。
+B 档首项 `COMBO-501` 已真做（不依赖外部凭据/产品拍板，Guardian 轮仓内登记
+的后续项）；其余 B 档等明确需求信号，不预做；C 档为部署形态差异，永久保留拒绝。

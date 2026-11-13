@@ -4,6 +4,7 @@ import com.cosine.stock.adapter.web.realtime.SseBufferPump;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.GuardianErrors;
 import com.cosine.stock.app.guardian.GuardianCheckPolicy;
+import com.cosine.stock.app.guardian.GuardianCombinationExe;
 import com.cosine.stock.app.guardian.GuardianConfigExe;
 import com.cosine.stock.app.guardian.GuardianProfileStore;
 import com.cosine.stock.app.guardian.GuardianRunExe;
@@ -51,7 +52,8 @@ import java.util.concurrent.ThreadFactory;
  *   <li>lab/report 聚合只读视图（每段数据源独立降级）；</li>
  *   <li>单飞 409「已有守护复验任务在运行」、隔离谓词 404（GUARDIAN-NF）、
  *       objective 白名单外 400（GUARDIAN-OBJ——本部署 stats 不产的指标不造数）；
- *       combinations/create 具名拒绝（COMBO-501，composite 执行语义未建）。</li>
+ *       combinations/create 真做（票08：composite 执行语义，建议对 fail-closed
+ *       校验 + 幂等 + 50 上限 + trailing_reference 基线旁路落）。</li>
  * </ul>
  *
  * <p>snake 契约键：投影 map 直用 snake 字面键（无 camel record 序列化面）。
@@ -70,6 +72,8 @@ public class GuardianTspController {
     private final GuardianRunExe runExe;
     private final GuardianProfileStore profiles;
     private final GuardianConfigExe config;
+    private final GuardianCombinationExe combinationExe;
+    private final com.cosine.stock.app.screener.CompositeStrategyStore compositeStore;
     private final UserContextResolver users;
     private final MiningRunIndexRepository miningRuns;
     private final com.cosine.stock.infrastructure.config.DataProperties dataProperties;
@@ -78,12 +82,16 @@ public class GuardianTspController {
 
     public GuardianTspController(GuardianRunRegistry registry, GuardianRunExe runExe,
                                  GuardianProfileStore profiles, GuardianConfigExe config,
+                                 GuardianCombinationExe combinationExe,
+                                 com.cosine.stock.app.screener.CompositeStrategyStore compositeStore,
                                  UserContextResolver users, MiningRunIndexRepository miningRuns,
                                  com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
         this.registry = registry;
         this.runExe = runExe;
         this.profiles = profiles;
         this.config = config;
+        this.combinationExe = combinationExe;
+        this.compositeStore = compositeStore;
         this.users = users;
         this.miningRuns = miningRuns;
         this.dataProperties = dataProperties;
@@ -230,7 +238,11 @@ public class GuardianTspController {
         return Map.of("ok", true, "run_id", run.runId());
     }
 
-    /** POST /guardian/combinations/create：composite 执行语义未建 → 具名拒绝（票08）。 */
+    /**
+     * POST /guardian/combinations/create：按组合建议创建 composite 组合并入护
+     * （票08 真做面；上游 api/guardian.py combinations/create 同构——响应
+     * {ok, strategy_id, created}，fail-closed 建议对校验 → GUARDIAN-001 400）。
+     */
     @PostMapping("/guardian/combinations/create")
     public Map<String, Object> createCombination(@RequestBody(required = false)
                                                  Map<String, Object> body) {
@@ -241,9 +253,8 @@ public class GuardianTspController {
                         key + " 须为 1~120 字符的策略 id");
             }
         }
-        throw new BizException("COMBO-501", "组合策略落地依赖 composite 执行语义"
-                + "（children/weight/merge_mode 的 Java 回测引擎支持），本部署未建；"
-                + "组合建议（/combinations/scan）已可用，建议清单不受影响");
+        return combinationExe.create(String.valueOf(body.get("a")),
+                String.valueOf(body.get("b")));
     }
 
     // ── config ──
@@ -560,8 +571,9 @@ public class GuardianTspController {
     }
 
     private void requireStrategy(String strategyId) {
-        Optional<BuiltinStrategy> strategy = strategyRegistry.find(strategyId);
-        if (strategy.isEmpty()) {
+        // composite 组合同为可入护策略面（守护冠军组合创建即入护，允许 rerun 一致操作）
+        if (strategyRegistry.find(strategyId).isEmpty()
+                && compositeStore.find(strategyId).isEmpty()) {
             throw new BizException(GuardianErrors.PROFILE_NOT_FOUND,
                     "策略不存在: " + strategyId);
         }
