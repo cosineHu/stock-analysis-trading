@@ -290,8 +290,11 @@ class GuardianFlowTest {
             }
         }
         assertThat(comboItem).as("组合档案应在 overview").isNotNull();
-        assertThat(comboItem.path("baseline").path("provenance").path("kind").asText())
-                .isEqualTo("guardian_combination");
+        // 投影契约键（provenance 面不进 overview 投影——存储层由 app 单测直验）
+        assertThat(comboItem.path("status").asText()).isEqualTo("pending");
+        assertThat(comboItem.path("baseline").path("kind").asText())
+                .isEqualTo("trailing_reference");
+        assertThat(comboItem.path("baseline").path("objective").asText()).isEqualTo("sharpe");
         // 组合可跑回测（composite 执行语义全链：children 展开评估 → 合并 → 引擎）
         seedStreakPanel(comboId);
         var runBody = "{\"strategy_id\":\"" + comboId + "\",\"symbols\":[\"600001.SH\"],"
