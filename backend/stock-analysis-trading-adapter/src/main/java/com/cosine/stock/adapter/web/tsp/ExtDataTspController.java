@@ -549,7 +549,9 @@ public class ExtDataTspController {
                                              @org.springframework.web.bind.annotation.RequestBody
                                              Map<String, Object> body) {
         ExtDataStore.ExtConfigData config = require(configId);
-        if (body == null || String.valueOf(body.get("url")).isBlank()) {
+        // 注意 String.valueOf(null) = "null"：缺键必须显式判 null（CI 实测绕过）
+        if (body == null || body.get("url") == null
+                || String.valueOf(body.get("url")).isBlank()) {
             throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "url is required");
         }
         com.fasterxml.jackson.databind.node.ObjectNode raw =
