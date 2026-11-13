@@ -40,6 +40,17 @@ public final class MarketMatrixBuilder {
      * @param exitDelayBars  出场信号右移行数（同上，可与入场独立配置）
      */
     public static MarketMatrix build(BacktestPanel panel, int entryDelayBars, int exitDelayBars) {
+        return build(panel, entryDelayBars, exitDelayBars, false);
+    }
+
+    /**
+     * @param minuteExitTrigger {@code exit_fill=signal_next_minute} → 出场信号格参考列
+     *                          用反解触发线覆写（TSP build_market_matrix_from_signals
+     *                          的 minute_exit_trigger 分支；仅 signal_ma*_breakdown /
+     *                          signal_ma_dead_5_20 四信号可回放，其余格保留 stripped-MA）
+     */
+    public static MarketMatrix build(BacktestPanel panel, int entryDelayBars, int exitDelayBars,
+                                     boolean minuteExitTrigger) {
         if (panel.rowCount() == 0) {
             throw new IllegalArgumentException("cannot build MarketMatrix from an empty panel");
         }
@@ -143,6 +154,39 @@ public final class MarketMatrixBuilder {
         }
 
         boolean[] tradable = deriveTradable(open, high, low, close, volume);
+
+        // 分钟触发出场参考线：exit_fill=signal_next_minute 时，出场信号格的反解
+        // 触发线覆写 stripped-MA 参考列（TSP trigger_mask = signals.exit != 0，
+        // 原始信号格、右移前；结果须有限正值，未命中/缺均线格保留原参考）
+        if (minuteExitTrigger) {
+            int rowCount = panel.rowCount();
+            double[] closeRows = new double[rowCount];
+            double[] ma5 = null;
+            double[] ma10 = null;
+            double[] ma20 = null;
+            for (int c = 0; c < panel.referenceColumnCount(); c++) {
+                switch (panel.referenceName(c)) {
+                    case "ma5" -> ma5 = panel.referenceColumnRaw(c);
+                    case "ma10" -> ma10 = panel.referenceColumnRaw(c);
+                    case "ma20" -> ma20 = panel.referenceColumnRaw(c);
+                    default -> {
+                    }
+                }
+            }
+            for (int row = 0; row < rowCount; row++) {
+                closeRows[row] = (double) close[timeIndex.get(panel.date(row)) * assetCount
+                        + assetIndex.get(panel.symbol(row))];
+            }
+            double[] trigger = MinuteTriggerReference.buildExitTriggerReference(closeRows,
+                    ma5, ma10, ma20, rawExitCode, panel.exitSignalIds().toArray(new String[0]));
+            for (int row = 0; row < rowCount; row++) {
+                if (Double.isFinite(trigger[row]) && trigger[row] > 0) {
+                    int idx = timeIndex.get(panel.date(row)) * assetCount
+                            + assetIndex.get(panel.symbol(row));
+                    reference[idx] = (float) trigger[row];
+                }
+            }
+        }
 
         // 信号右移（_delay_signal_matrix：在有行情行之间移位，signal_time/code 记信号源）
         int[] entrySignalTime = new int[cellCount];

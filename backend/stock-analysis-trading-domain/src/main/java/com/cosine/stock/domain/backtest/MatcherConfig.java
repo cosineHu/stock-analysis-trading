@@ -11,8 +11,11 @@ package com.cosine.stock.domain.backtest;
  * commission 未显式给出时回退 fees_pct 作为双边佣金（无印花税，向后兼容）；
  * 滑点默认 5bps。
  *
- * <p>裁量：TSP 的 {@code exit_fill="signal_next_minute"}（分钟K精确成交）属 M4
- * out-of-scope（spec「分钟级：minute_fill 不移植」），本类不建模该口径。
+ * <p>分钟级精确成交（TSP minute_fill / {@code exit_fill="signal_next_minute"}）：
+ * {@code minuteFill=true} 时引擎按当日分钟K细化成交价（穿越参考线 / VWAP 退化），
+ * {@code SIGNAL_NEXT_MINUTE} 出场口径按分钟收盘穿越后的<b>下一分钟开盘</b>成交
+ * （引擎侧消费 {@code MinuteFillLoader} 注入的分钟K——本类只建模口径开关，
+ * 数据面属引擎编排）。
  */
 public record MatcherConfig(
         FillPolicy matching,
@@ -33,14 +36,17 @@ public record MatcherConfig(
         Double scoreMin,
         Double scoreMax,
         double initialCapital,
-        PositionSizing positionSizing) {
+        PositionSizing positionSizing,
+        boolean minuteFill) {
 
-    /** 成交口径（TSP Literal["close_t", "open_t+1"]；signal_next_minute 不移植）。 */
+    /** 成交口径（TSP Literal["close_t", "open_t+1", "signal_next_minute"]；末者仅限出场）。 */
     public enum FillPolicy {
         /** 信号当日收盘成交。 */
         CLOSE_T,
         /** 信号右移一日、次日开盘成交。 */
-        OPEN_T_PLUS_1
+        OPEN_T_PLUS_1,
+        /** 分钟触发出场：分钟收盘向下穿越触发线 → 下一分钟开盘成交（仅 exitFill 合法）。 */
+        SIGNAL_NEXT_MINUTE
     }
 
     /** 仓位分配（TSP Literal["equal", "score_weight"]）。 */
@@ -96,6 +102,7 @@ public record MatcherConfig(
         private Double scoreMax;
         private double initialCapital = 1_000_000.0;
         private PositionSizing positionSizing = PositionSizing.EQUAL;
+        private boolean minuteFill;
 
         private Builder() {
         }
@@ -192,6 +199,12 @@ public record MatcherConfig(
             return this;
         }
 
+        /** 分钟级精确成交开关（TSP minute_fill；引擎按注入的分钟K细化成交价）。 */
+        public Builder minuteFill(boolean minuteFill) {
+            this.minuteFill = minuteFill;
+            return this;
+        }
+
         public MatcherConfig build() {
             // 移动止盈「回撤 > 激活涨幅」显式报错（TSP strategy.py L1395-1407 同款）：
             // 旧实现静默钳制会把用户填的回撤改写成激活值，配置不生效却无提示
@@ -201,13 +214,20 @@ public record MatcherConfig(
                         "移动止盈回撤(%.0f%%)不能大于激活涨幅(%.0f%%), 请调整后再试",
                         trailingTakeProfitDrawdownPct * 100, trailingTakeProfitActivatePct * 100));
             }
+            // signal_next_minute 仅限出场口径（TSP Literal：matching/entry_fill 只收
+            // close_t/open_t+1）；fallback 到 matching 时 matching 不会取该值
+            if (matching == FillPolicy.SIGNAL_NEXT_MINUTE
+                    || entryFill == FillPolicy.SIGNAL_NEXT_MINUTE) {
+                throw new IllegalArgumentException(
+                        "signal_next_minute is only valid as exit_fill");
+            }
             FillPolicy entry = entryFill != null ? entryFill : matching;
             FillPolicy exit = exitFill != null ? exitFill : matching;
             return new MatcherConfig(matching, entry, exit, feesPct, commissionPct, stampTaxPct,
                     slippageBps, stopLossPct, takeProfitPct, trailingStopPct,
                     trailingTakeProfitActivatePct, trailingTakeProfitDrawdownPct,
                     maxHoldDays, maxPositions, maxExposurePct, scoreMin, scoreMax,
-                    initialCapital, positionSizing);
+                    initialCapital, positionSizing, minuteFill);
         }
     }
 }

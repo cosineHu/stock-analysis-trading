@@ -21,9 +21,10 @@ import java.util.Map;
  *
  * <p>解析纪律（连接前 4xx 预检约定）：非法 JSON params/overrides、坏日期、未知
  * 枚举值 → 400（{@code detail} 同 message，GlobalExceptionHandler 映射）；
- * {@code minute_fill=true} / {@code exit_fill=signal_next_minute}（分钟级，spec
- * out-of-scope）与非空 {@code regime_filter}（行情仓库 regime 数据面未接入）
- * fail-closed 400。
+ * {@code signal_next_minute} 仅限 exit_fill 且须先开 {@code minute_fill=true}
+ * （TSP strategy.py 同校验）；非空 {@code regime_filter}（行情仓库 regime 数据面
+ * 未接入）fail-closed 400。{@code minute_fill=true} 的运行期闸门（Pro+ 能力、
+ * 本地分钟K覆盖）在 {@code BacktestJobExe} 执行期前置。
  *
  * <p>job key 摘要：TSP _make_job_key 同字段序 {@code |} 连接后 md5 前 12 位
  * （数值字段经统一格式化——stream 侧解析值与 cancel 侧重解析值必须同形）。
@@ -33,7 +34,7 @@ public final class BacktestRequests {
     /** 端点参数校验错误码（GlobalExceptionHandler 映射 400）。 */
     public static final String ERR_PARAM = BacktestErrors.PARAM_INVALID;
 
-    /** 成交口径（TSP Literal["close_t","open_t+1"]；signal_next_minute 不移植）。 */
+    /** 成交口径（TSP Literal["close_t","open_t+1","signal_next_minute"]；末者仅限 exit_fill）。 */
     public record FillPolicy(String value) {
         public boolean isOpenTPlus1() {
             return "open_t+1".equals(value);
@@ -282,11 +283,19 @@ public final class BacktestRequests {
             if (value == null || "close_t".equals(value) || "open_t+1".equals(value)) {
                 continue;
             }
-            if ("signal_next_minute".equals(value) && "exit_fill".equals(pair[1])) {
+            if ("signal_next_minute".equals(value)) {
+                if ("exit_fill".equals(pair[1])) {
+                    continue;
+                }
                 throw new BizException(ERR_PARAM,
-                        "signal_next_minute（分钟级成交）不在本仓支持范围（M4 out-of-scope）");
+                        pair[1] + " must be close_t or open_t+1: " + value);
             }
             throw new BizException(ERR_PARAM, pair[1] + " must be close_t or open_t+1: " + value);
+        }
+        // 分钟触发出场须先开分钟精确成交（TSP strategy.py 同校验：
+        // 「触发后下一分钟成交需要先开启分钟成交」）
+        if ("signal_next_minute".equals(exitFill) && !minuteFill) {
+            throw new BizException(ERR_PARAM, "触发后下一分钟成交需要先开启分钟成交");
         }
         if (!"equal".equals(positionSizing) && !"score_weight".equals(positionSizing)) {
             throw new BizException(ERR_PARAM,
@@ -297,9 +306,6 @@ public final class BacktestRequests {
         }
         if (maxPositions < 1) {
             throw new BizException(ERR_PARAM, "max_positions must be >= 1");
-        }
-        if (minuteFill) {
-            throw new BizException(ERR_PARAM, "minute_fill（分钟级回测）不在本仓支持范围");
         }
         if (regimeJson != null && !"null".equals(regimeJson)) {
             Map<String, Object> regime = parseJsonObject(regimeJson);

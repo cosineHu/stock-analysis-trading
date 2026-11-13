@@ -1,15 +1,19 @@
 package com.cosine.stock.domain.backtest;
 
+import com.cosine.stock.domain.market.MinuteKlineRow;
+
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -34,8 +38,13 @@ import java.util.function.BooleanSupplier;
  * 拒单。
  * 无显式「当日买不可当日卖」检查——由成交口径表达（TSP 语义）。
  *
- * <p>分钟级精确成交（minute_fill / signal_next_minute）属 out-of-scope 不移植；
- * 相关分支（_refill/_minute_trigger）与 entry_price 逐格覆盖均省略。
+ * <p>分钟级精确成交（TSP minute_fill / {@code exit_fill=signal_next_minute}）：
+ * {@code MinuteFillLoader} 注入触发日的分钟K（app 层实现，引擎只消费内存行）——
+ * 有参考线（ma 剔除当根）按分钟穿越成交（开盘已越线按开盘、盘中触线按线价、
+ * 未穿越按收盘），无参考线按 VWAP（Σamount/(Σvolume×100)，#387），无分钟数据
+ * 诚实退日K价；{@code SIGNAL_NEXT_MINUTE} 出场仅 signal 理由生效，分钟收盘向下
+ * 穿越触发线 → 下一分钟开盘成交，未穿越/无下一分钟 → pending_exit + 次日开盘
+ * 续卖（pending_exit_next_open）。entry_price 逐格覆盖（分钟策略专用）仍不移植。
  *
  * <p>纯 Java、无 Spring/IO 依赖：输入内存矩阵 + 配置，输出结果对象。
  */
@@ -54,6 +63,16 @@ public final class BacktestEngine {
         void onProgress(int day, int total, String date, double equity);
     }
 
+    /**
+     * 分钟K注入缝（minute_fill 数据面）：按 (symbol, date) 取当日分钟K
+     * （时间升序），无数据返回 null/空表——引擎按缓存缺失诚实退日K口径。
+     * app 层实现须自备 per-date 分区缓存（引擎会对触发 (symbol,date) 对高频调用）。
+     */
+    @FunctionalInterface
+    public interface MinuteFillLoader {
+        List<MinuteKlineRow> load(String symbol, LocalDate date);
+    }
+
     public BacktestEngine() {
     }
 
@@ -68,12 +87,21 @@ public final class BacktestEngine {
     public SimResult simulateIndependentMarketMatrix(
             MarketMatrix matrix, int rawCandidates, MatcherConfig config, SimulationOptions options,
             ProgressListener progress, BooleanSupplier cancel) {
+        return simulateIndependentMarketMatrix(matrix, rawCandidates, config, options,
+                progress, cancel, null);
+    }
+
+    public SimResult simulateIndependentMarketMatrix(
+            MarketMatrix matrix, int rawCandidates, MatcherConfig config, SimulationOptions options,
+            ProgressListener progress, BooleanSupplier cancel, MinuteFillLoader minuteLoader) {
         options = options == null ? SimulationOptions.DEFAULT : options;
         double buyCostPct = config.buyCostPct();
         double sellCostPct = config.sellCostPct();
         List<TradeRecord> trades = new ArrayList<>();
         Map<String, Long> execution = independentExecutionStats(
                 Math.max((long) rawCandidates - matrix.entryCount(), 0L));
+        Map<String, Map<LocalDate, List<MinuteKlineRow>>>
+                minuteCache = loadMinuteFillCache(matrix, config, minuteLoader);
 
         // 候选顺序：np.nonzero(行主) 后按 (asset, time) 字典序（np.lexsort）
         List<int[]> candidates = new ArrayList<>();
@@ -122,7 +150,8 @@ public final class BacktestEngine {
                 execution.merge("sell_no_future", 1L, Long::sum);
                 continue;
             }
-            double entryPrice = entryPrice(matrix, config, timeId, assetId);
+            double entryPrice = refill(matrix, config, minuteCache, timeId, assetId, "buy",
+                    entryPrice(matrix, config, timeId, assetId));
             String entryDate = matrix.timestampLabel(timeId);
             double highAtEntry = matrix.high(timeId, assetId);
             IndependentPosition pos = new IndependentPosition();
@@ -135,9 +164,10 @@ public final class BacktestEngine {
             pos.holdDays = 0;
             // close_t 收盘成交：当日 high 发生在建仓之前，不得进入移动止损峰值
             // （峰值虚高会把风控线整体上移、退出提前——时间口径错误）；open 成交
-            // 建仓后冲高合法仍计入（Python max(entry_price, high)：high 为 NaN 时
-            // 比较为假、取 entry_price）。分钟级盘中成交（_intraday_entry）不移植。
+            // 与 minute_fill 盘中细化成交（_intraday_entry：建仓后冲高合法）仍计入
+            //（Python max(entry_price, high)：high 为 NaN 时比较为假、取 entry_price）。
             pos.maxHigh = config.entryFill() == MatcherConfig.FillPolicy.CLOSE_T
+                    && !intradayEntry(config, minuteCache)
                     ? entryPrice
                     : (Double.isFinite(highAtEntry) && highAtEntry > entryPrice
                             ? highAtEntry : entryPrice);
@@ -153,8 +183,8 @@ public final class BacktestEngine {
                 String dateText = matrix.timestampLabel(future);
                 RiskExit risk = riskExit(matrix, config, pos.entryTime, pos.entryPrice, pos.maxHigh,
                         pos.pendingExitReason != null, future, assetId);
-                if (risk != null && tryCloseIndependent(matrix, config, pos, future, assetId,
-                        risk.reason(), risk.override(), dateText, trades, execution,
+                if (risk != null && tryCloseIndependent(matrix, config, minuteCache, pos, future,
+                        assetId, risk.reason(), risk.override(), dateText, trades, execution,
                         buyCostPct, sellCostPct, false)) {
                     closed = true;
                     break;
@@ -173,9 +203,9 @@ public final class BacktestEngine {
                 } else if (futurePos == futureTimes.size() - 1) {
                     reason = "end";
                 }
-                if (reason != null && tryCloseIndependent(matrix, config, pos, future, assetId,
-                        reason, null, exitSignalDate, trades, execution, buyCostPct, sellCostPct,
-                        false)) {
+                if (reason != null && tryCloseIndependent(matrix, config, minuteCache, pos,
+                        future, assetId, reason, null, exitSignalDate, trades, execution,
+                        buyCostPct, sellCostPct, false)) {
                     closed = true;
                     break;
                 }
@@ -189,7 +219,7 @@ public final class BacktestEngine {
             // 保留「曾受阻」；未受阻则按末日 end 平仓（TSP 同款防御分支）
             if (!closed && !futureTimes.isEmpty()) {
                 int lastTime = futureTimes.get(futureTimes.size() - 1);
-                tryCloseIndependent(matrix, config, pos, lastTime, assetId,
+                tryCloseIndependent(matrix, config, minuteCache, pos, lastTime, assetId,
                         pos.pendingExitReason != null ? pos.pendingExitReason : "end", null,
                         matrix.timestampLabel(lastTime), trades, execution, buyCostPct,
                         sellCostPct, true);
@@ -199,15 +229,42 @@ public final class BacktestEngine {
         return calcIndependentCandidateResult(trades, rawCandidates, execution, matrix, options);
     }
 
-    /** _try_close（independent）：受阻挂 pending，成功记逐笔；minute 分支不移植。
-     * force=true 期末强制落账——已无未来数据可等，跳过可卖性闸门按末日价格记录。 */
+    /** _try_close（independent）：分钟触发（signal_next_minute，仅 signal 理由）→
+     * 分钟收盘穿越后下一分钟开盘成交，未穿越挂 pending + 次日开盘续卖；
+     * 其余出场经 _refill 细化。force=true 期末强制落账——已无未来数据可等，
+     * 跳过可卖性闸门按末日价格记录（force 分支不做分钟触发）。 */
     private boolean tryCloseIndependent(MarketMatrix matrix, MatcherConfig config,
+                                        Map<String, Map<LocalDate, List<MinuteKlineRow>>> minuteCache,
                                         IndependentPosition pos, int timeId, int assetId,
                                         String reason, Double overridePrice, String signalDate,
                                         List<TradeRecord> trades, Map<String, Long> execution,
                                         double buyCostPct, double sellCostPct, boolean force) {
         String signalId = "signal".equals(reason)
                 ? matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)) : null;
+        boolean minuteTrigger = config.exitFill() == MatcherConfig.FillPolicy.SIGNAL_NEXT_MINUTE
+                && "signal".equals(reason);
+        if (!force && minuteTrigger && overridePrice == null) {
+            if (pos.pendingExitNextOpen) {
+                // 次日开盘续卖（上游不验价，交由 _can_sell 拦无效价）
+                double openPrice = matrix.open(timeId, assetId);
+                overridePrice = validPrice(openPrice) ? openPrice : null;
+            } else {
+                Double trigger = minuteTriggerPrice(matrix, config, minuteCache, timeId, assetId);
+                if (trigger == null) {
+                    if (pos.pendingExitReason == null) {
+                        pos.pendingExitReason = reason;
+                        pos.pendingExitSignalDate = signalDate;
+                        pos.pendingExitSignalId = signalId;
+                        execution.merge("pending_exit", 1L, Long::sum);
+                    }
+                    pos.pendingExitNextOpen = true;
+                    pos.blockedExitDays++;
+                    execution.merge("sell_minute_trigger_fallback", 1L, Long::sum);
+                    return false;
+                }
+                overridePrice = trigger;
+            }
+        }
         String blocked = force ? null : canSell(matrix, config, timeId, assetId, overridePrice);
         if (blocked != null) {
             if (pos.pendingExitReason == null) {
@@ -216,12 +273,16 @@ public final class BacktestEngine {
                 pos.pendingExitSignalId = signalId;
                 execution.merge("pending_exit", 1L, Long::sum);
             }
+            if (minuteTrigger) {
+                pos.pendingExitNextOpen = true;
+            }
             pos.blockedExitDays++;
             execution.merge(blocked, 1L, Long::sum);
             return false;
         }
-        double exitPrice = overridePrice != null
-                ? overridePrice : exitPrice(matrix, config, timeId, assetId);
+        double exitPrice = overridePrice != null ? overridePrice
+                : refill(matrix, config, minuteCache, timeId, assetId, "sell",
+                        exitPrice(matrix, config, timeId, assetId));
         double shares = 100.0;
         double entryValue = shares * pos.entryPrice * (1 + buyCostPct);
         double exitValue = shares * exitPrice * (1 - sellCostPct);
@@ -362,11 +423,19 @@ public final class BacktestEngine {
     public SimResult simulateMarketMatrix(MarketMatrix matrix, MatcherConfig config,
                                           SimulationOptions options, ProgressListener progress,
                                           BooleanSupplier cancel) {
+        return simulateMarketMatrix(matrix, config, options, progress, cancel, null);
+    }
+
+    public SimResult simulateMarketMatrix(MarketMatrix matrix, MatcherConfig config,
+                                          SimulationOptions options, ProgressListener progress,
+                                          BooleanSupplier cancel, MinuteFillLoader minuteLoader) {
         options = options == null ? SimulationOptions.DEFAULT : options;
         if (!matrix.hasAnyEntry()) {
             return emptyResult();
         }
-        PortfolioRun run = new PortfolioRun(matrix, config, options);
+        Map<String, Map<LocalDate, List<MinuteKlineRow>>>
+                minuteCache = loadMinuteFillCache(matrix, config, minuteLoader);
+        PortfolioRun run = new PortfolioRun(matrix, config, options, minuteCache);
         int timeCount = matrix.timeCount();
         for (int timeId = 0; timeId < timeCount; timeId++) {
             String dateText = matrix.timestampLabel(timeId);
@@ -442,10 +511,16 @@ public final class BacktestEngine {
 
             run.processEntries(timeId, soldToday);
 
-            // 峰值价推进（含当日新建仓）+ 最新收盘缓存
+            // 峰值价推进（含当日新建仓）+ 最新收盘缓存：close_t 且收盘价成交的当日
+            // 建仓不进峰值（当日 high 在建仓之前——峰值虚高会把风控线整体上移）；
+            // minute_fill 盘中细化成交与 open 成交仍计入（TSP 同款条件）
             for (Map.Entry<Integer, Position> entry : run.positions.entrySet()) {
                 double highPrice = matrix.high(timeId, entry.getKey());
-                if (Double.isFinite(highPrice) && highPrice > entry.getValue().maxHigh) {
+                boolean closeTEntryToday = config.entryFill() == MatcherConfig.FillPolicy.CLOSE_T
+                        && !run.intradayEntry(timeId, entry.getKey())
+                        && entry.getValue().entryDate.equals(dateText);
+                if (Double.isFinite(highPrice) && !closeTEntryToday
+                        && highPrice > entry.getValue().maxHigh) {
                     entry.getValue().maxHigh = highPrice;
                 }
             }
@@ -501,6 +576,8 @@ public final class BacktestEngine {
         private final double sellCostPct;
         private final int maxPositions;
         private final double maxExposurePct;
+        private final Map<String, Map<LocalDate, List<MinuteKlineRow>>>
+                minuteCache;
         private double cash;
         private double peak;
         private final Map<Integer, Position> positions = new LinkedHashMap<>();
@@ -512,10 +589,12 @@ public final class BacktestEngine {
         private final List<Double> exposureValues = new ArrayList<>();
         private final Map<String, Long> execution = portfolioExecutionStats();
 
-        private PortfolioRun(MarketMatrix matrix, MatcherConfig config, SimulationOptions options) {
+        private PortfolioRun(MarketMatrix matrix, MatcherConfig config, SimulationOptions options,
+                             Map<String, Map<LocalDate, List<MinuteKlineRow>>> minuteCache) {
             this.matrix = matrix;
             this.config = config;
             this.options = options;
+            this.minuteCache = minuteCache;
             this.buyCostPct = config.buyCostPct();
             this.sellCostPct = config.sellCostPct();
             this.maxPositions = Math.max(config.maxPositions(), 0);
@@ -524,6 +603,37 @@ public final class BacktestEngine {
             this.peak = config.initialCapital();
             this.lastClose = new double[matrix.assetCount()];
             Arrays.fill(lastClose, Double.NaN);
+        }
+
+        /** _refill_price：minute_fill 细化（穿越参考线/VWAP），无分钟数据退日K价。 */
+        private double refillPrice(int timeId, int assetId, String side, double dailyPrice) {
+            return refill(matrix, config, minuteCache, timeId, assetId, side, dailyPrice);
+        }
+
+        /** _minute_trigger_price：分钟收盘向下穿越触发线 → 下一分钟开盘价。 */
+        private Double minuteTriggerPrice(int timeId, int assetId) {
+            return BacktestEngine.minuteTriggerPrice(matrix, config, minuteCache, timeId, assetId);
+        }
+
+        /** _intraday_entry：minute_fill 且有分钟数据 → 建仓视为盘中成交。 */
+        private boolean intradayEntry(int timeId, int assetId) {
+            return config.minuteFill() && !minuteCache.isEmpty();
+        }
+
+        /** _mark_pending：首阻记 pending + blocked 递增；next_open 置次日开盘续卖。 */
+        private void markPending(int assetId, String reason, String signalDate,
+                                 String signalId, boolean nextOpen) {
+            Position pos = positions.get(assetId);
+            if (pos.pendingExitReason == null) {
+                pos.pendingExitReason = reason;
+                pos.pendingExitSignalDate = signalDate;
+                pos.pendingExitSignalId = signalId;
+                execution.merge("pending_exit", 1L, Long::sum);
+            }
+            if (nextOpen) {
+                pos.pendingExitNextOpen = true;
+            }
+            pos.blockedExitDays++;
         }
 
         /** _market_value：最新收盘估值，缺价回落成本价（按仓位开立顺序累加）。 */
@@ -624,7 +734,8 @@ public final class BacktestEngine {
                     execution.merge("buy_exposure", 1L, Long::sum);
                     continue;
                 }
-                double entryPrice = entryPrice(matrix, config, timeId, assetId);
+                double entryPrice = refillPrice(timeId, assetId, "buy",
+                        entryPrice(matrix, config, timeId, assetId));
                 double shares = Math.floor(allocation / (entryPrice * (1 + buyCostPct)) / 100) * 100;
                 double entryValue = shares * entryPrice * (1 + buyCostPct);
                 if (shares <= 0) {
@@ -656,25 +767,39 @@ public final class BacktestEngine {
                 pos.pendingExitReason = null;
                 pos.pendingExitSignalDate = null;
                 pos.pendingExitSignalId = null;
+                pos.pendingExitNextOpen = false;
                 pos.blockedExitDays = 0;
                 positions.put(assetId, pos);
             }
         }
 
-        /** _mark_pending + _try_sell（portfolio）：受阻挂单（首阻记 pending_exit、逐日计 blocked）。 */
+        /** _mark_pending + _try_sell（portfolio）：分钟触发（signal_next_minute，仅
+         * signal 理由）→ 穿越后下一分钟开盘成交，未穿越挂 pending + 次日开盘续卖；
+         * 其余受阻挂单（首阻记 pending_exit、逐日计 blocked）。 */
         private boolean trySell(int timeId, int assetId, String reason, String signalDate,
                                 Set<Integer> soldToday, Double overridePrice) {
+            String signalId = "signal".equals(reason)
+                    ? matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)) : null;
+            boolean minuteTrigger = config.exitFill() == MatcherConfig.FillPolicy.SIGNAL_NEXT_MINUTE
+                    && "signal".equals(reason);
+            if (minuteTrigger && overridePrice == null) {
+                Position pos = positions.get(assetId);
+                if (pos.pendingExitNextOpen) {
+                    // 次日开盘续卖（上游不验价，交由 _can_sell 拦无效价）
+                    overridePrice = matrix.open(timeId, assetId);
+                } else {
+                    Double trigger = minuteTriggerPrice(timeId, assetId);
+                    if (trigger == null) {
+                        markPending(assetId, reason, signalDate, signalId, true);
+                        execution.merge("sell_minute_trigger_fallback", 1L, Long::sum);
+                        return false;
+                    }
+                    overridePrice = trigger;
+                }
+            }
             String blocked = canSell(matrix, config, timeId, assetId, overridePrice);
             if (blocked != null) {
-                Position pos = positions.get(assetId);
-                if (pos.pendingExitReason == null) {
-                    pos.pendingExitReason = reason;
-                    pos.pendingExitSignalDate = signalDate;
-                    pos.pendingExitSignalId = "signal".equals(reason)
-                            ? matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)) : null;
-                    execution.merge("pending_exit", 1L, Long::sum);
-                }
-                pos.blockedExitDays++;
+                markPending(assetId, reason, signalDate, signalId, minuteTrigger);
                 execution.merge(blocked, 1L, Long::sum);
                 return false;
             }
@@ -682,12 +807,14 @@ public final class BacktestEngine {
             return true;
         }
 
-        /** _sell（portfolio）：落账 + 记逐笔（exit 价 = 口径价或风控 override）。 */
+        /** _sell（portfolio）：落账 + 记逐笔（exit 价 = 口径价、风控 override 或
+         * minute_fill 细化价）。 */
         private void sell(int timeId, int assetId, String reason, String signalDate,
                           Set<Integer> soldToday, Double overridePrice) {
             Position pos = positions.remove(assetId);
             double exitPrice = overridePrice != null ? overridePrice
-                    : exitPrice(matrix, config, timeId, assetId);
+                    : refillPrice(timeId, assetId, "sell",
+                            exitPrice(matrix, config, timeId, assetId));
             double exitValue = pos.shares * exitPrice * (1 - sellCostPct);
             cash += exitValue;
             double pnlAmount = exitValue - pos.entryValue;
@@ -992,6 +1119,183 @@ public final class BacktestEngine {
 
     // ── 撮合共用谓词 ──────────────────────────────────────────────────
 
+    /**
+     * 分钟K缓存预加载（TSP _load_minute_for_fills 对偶）：只加载触发格
+     * （entry|exit）涉及的 (symbol, date) 对——与回测区间长度解耦，随触发日数量
+     * 增长。loader 缺数据返回 null/空表 → 缓存缺席 → 撮合诚实退日K口径。
+     */
+    private static Map<String, Map<LocalDate, List<MinuteKlineRow>>>
+            loadMinuteFillCache(MarketMatrix matrix, MatcherConfig config,
+                                MinuteFillLoader loader) {
+        if (!config.minuteFill() || loader == null) {
+            return Map.of();
+        }
+        Set<LocalDate> dates = new TreeSet<>();
+        Set<String> symbols = new TreeSet<>();
+        for (int t = 0; t < matrix.timeCount(); t++) {
+            for (int a = 0; a < matrix.assetCount(); a++) {
+                if (matrix.entry(t, a) || matrix.exit(t, a)) {
+                    dates.add(LocalDate.parse(matrix.timestampLabel(t)));
+                    symbols.add(matrix.symbol(a));
+                }
+            }
+        }
+        if (dates.isEmpty() || symbols.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Map<LocalDate, List<MinuteKlineRow>>> cache =
+                new LinkedHashMap<>();
+        for (String symbol : symbols) {
+            for (LocalDate date : dates) {
+                List<MinuteKlineRow> rows = loader.load(symbol, date);
+                if (rows == null || rows.isEmpty()) {
+                    continue;
+                }
+                cache.computeIfAbsent(symbol, k -> new HashMap<>())
+                        .put(date, List.copyOf(rows));
+            }
+        }
+        return cache;
+    }
+
+    /** _refill：minute_fill 细化成交价（穿越参考线/VWAP），缓存缺席诚实退日K价。 */
+    private static double refill(MarketMatrix matrix, MatcherConfig config,
+                                 Map<String, Map<LocalDate, List<MinuteKlineRow>>> minuteCache,
+                                 int timeId, int assetId, String side, double dailyPrice) {
+        if (!config.minuteFill() || minuteCache.isEmpty()) {
+            return dailyPrice;
+        }
+        Map<LocalDate, List<MinuteKlineRow>> byDate =
+                minuteCache.get(matrix.symbol(assetId));
+        if (byDate == null) {
+            return dailyPrice;
+        }
+        List<MinuteKlineRow> rows =
+                byDate.get(LocalDate.parse(matrix.timestampLabel(timeId)));
+        if (rows == null) {
+            return dailyPrice;
+        }
+        double reference = matrix.referencePrice(timeId, assetId);
+        Double precise = resolveMinuteFill(rows, validPrice(reference) ? reference : null, side);
+        return precise != null ? precise : dailyPrice;
+    }
+
+    /** _minute_trigger_price：分钟收盘向下穿越触发线 → 下一分钟开盘价；无 → null。 */
+    private static Double minuteTriggerPrice(MarketMatrix matrix, MatcherConfig config,
+                                             Map<String, Map<LocalDate, List<MinuteKlineRow>>> minuteCache,
+                                             int timeId, int assetId) {
+        if (!config.minuteFill() || minuteCache.isEmpty()) {
+            return null;
+        }
+        Map<LocalDate, List<MinuteKlineRow>> byDate =
+                minuteCache.get(matrix.symbol(assetId));
+        if (byDate == null) {
+            return null;
+        }
+        List<MinuteKlineRow> rows =
+                byDate.get(LocalDate.parse(matrix.timestampLabel(timeId)));
+        if (rows == null) {
+            return null;
+        }
+        double reference = matrix.referencePrice(timeId, assetId);
+        return resolveMinuteExitTrigger(rows, validPrice(reference) ? reference : null);
+    }
+
+    /** 该格建仓是否盘中成交（_intraday_entry；entry_price 逐格覆盖不移植）：
+     * minute_fill 且分钟缓存非空 → 盘中——方向保守（多计入峰值 → 早退出）。 */
+    private static boolean intradayEntry(MatcherConfig config,
+                                         Map<String, Map<LocalDate, List<MinuteKlineRow>>> minuteCache) {
+        return config.minuteFill() && !minuteCache.isEmpty();
+    }
+
+    /**
+     * _resolve_minute_fill：用当日分钟K确定精确成交价；无法确定返回 null（降级日K）。
+     * rows 须按时间升序。volume 单位手、amount 单位元 → VWAP = Σamount/(Σvolume×100)
+     * （#387：缺 ×100 会放大 100 倍）。
+     */
+    public static Double resolveMinuteFill(List<MinuteKlineRow> rows,
+                                           Double refPrice, String side) {
+        if (rows == null || rows.isEmpty()) {
+            return null;
+        }
+        MinuteKlineRow first = rows.get(0);
+        MinuteKlineRow last = rows.get(rows.size() - 1);
+        // 有参考线 → 穿越价成交（逻辑同止损：找价格穿越参考线的时刻）
+        if (refPrice != null && Double.isFinite(refPrice) && refPrice > 0) {
+            if ("sell".equals(side)) {
+                // 卖出：价格跌破参考线 → 开盘已低于则按开盘；否则按参考线（低点触及）
+                if (isFinitePos(first.open()) && first.open() <= refPrice) {
+                    return first.open();
+                }
+                for (MinuteKlineRow bar : rows) {
+                    if (bar.low() <= refPrice) {
+                        return refPrice;
+                    }
+                }
+            } else {
+                // 买入：价格涨破参考线 → 开盘已高于则按开盘；否则按参考线（高点触及）
+                if (isFinitePos(first.open()) && first.open() >= refPrice) {
+                    return first.open();
+                }
+                for (MinuteKlineRow bar : rows) {
+                    if (bar.high() >= refPrice) {
+                        return refPrice;
+                    }
+                }
+            }
+            // 参考线存在但当日分钟K未穿越 → 用收盘（信号确认）
+            return Double.isFinite(last.close()) ? last.close() : null;
+        }
+        // 无参考线 → VWAP（成交额/成交量×100），退化到收盘价
+        double totalVolume = 0;
+        double totalAmount = 0;
+        for (MinuteKlineRow bar : rows) {
+            if (bar.volume() != null && Double.isFinite(bar.volume())) {
+                totalVolume += bar.volume();
+            }
+            if (bar.amount() != null && Double.isFinite(bar.amount())) {
+                totalAmount += bar.amount();
+            }
+        }
+        if (totalVolume > 0 && totalAmount > 0) {
+            return totalAmount / (totalVolume * 100.0);
+        }
+        return Double.isFinite(last.close()) ? last.close() : null;
+    }
+
+    /**
+     * _resolve_minute_exit_trigger：分钟收盘向下穿越参考线（前一分 ≥ 线、当分 &lt; 线）
+     * 后，返回下一分钟开盘价；无穿越/无下一分钟 → null。
+     */
+    public static Double resolveMinuteExitTrigger(
+            List<MinuteKlineRow> rows, Double refPrice) {
+        if (rows == null || rows.size() < 2 || refPrice == null
+                || !Double.isFinite(refPrice) || refPrice <= 0) {
+            return null;
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            double close = rows.get(i).close();
+            // below & previous_above；previous_above[0] = True（上游 np 数组首元同语义）
+            boolean below = Double.isFinite(close) && close < refPrice;
+            boolean previousAbove = i == 0 || (Double.isFinite(rows.get(i - 1).close())
+                    && rows.get(i - 1).close() >= refPrice);
+            if (below && previousAbove) {
+                int next = i + 1;
+                if (next >= rows.size()) {
+                    return null;
+                }
+                Double open = rows.get(next).open();
+                return isFinitePos(open) ? open : null;
+            }
+        }
+        return null;
+    }
+
+    /** _valid_price 同式（可空包装）：有限且 &gt; 0。 */
+    private static boolean isFinitePos(Double value) {
+        return value != null && Double.isFinite(value) && value > 0;
+    }
+
     /** _matrix_entry_score：信号源行的 score（无信号源记 0）。 */
     private static double entryScore(MarketMatrix matrix, int timeId, int assetId) {
         int sourceTime = matrix.entrySignalTime(timeId, assetId);
@@ -1269,6 +1573,7 @@ public final class BacktestEngine {
         execution.put("sell_limit_down", 0L);
         execution.put("sell_no_future", 0L);
         execution.put("pending_exit", 0L);
+        execution.put("sell_minute_trigger_fallback", 0L);
         return execution;
     }
 
@@ -1287,6 +1592,7 @@ public final class BacktestEngine {
         execution.put("sell_suspended", 0L);
         execution.put("sell_limit_down", 0L);
         execution.put("pending_exit", 0L);
+        execution.put("sell_minute_trigger_fallback", 0L);
         return execution;
     }
 
@@ -1311,6 +1617,7 @@ public final class BacktestEngine {
         String pendingExitReason;
         String pendingExitSignalDate;
         String pendingExitSignalId;
+        boolean pendingExitNextOpen;
         int blockedExitDays;
     }
 
@@ -1327,6 +1634,7 @@ public final class BacktestEngine {
         String pendingExitReason;
         String pendingExitSignalDate;
         String pendingExitSignalId;
+        boolean pendingExitNextOpen;
         int blockedExitDays;
     }
 }

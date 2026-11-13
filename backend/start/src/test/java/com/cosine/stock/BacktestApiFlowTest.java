@@ -53,7 +53,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ol>
  *   <li>未登录 401（SSE 连接级鉴权）；</li>
  *   <li>/status 形状（available + quota/panel_cache 面板）；</li>
- *   <li>连接前 4xx 预检：坏 params JSON 400 {detail}、minute_fill 400、
+ *   <li>连接前 4xx 预检：坏 params JSON 400 {detail}、signal_next_minute 需先开
+ *       minute_fill 400；minute_fill=true 的 Pro+ 闸在任务线程 → 200 + error 事件、
  *       regime_filter 400（数据面未接入 fail-closed）；</li>
  *   <li>SSE 全流程：run → progress（day/total/date/equity，day 单调）→ done
  *       （StrategyBacktestResult 形状全键）；</li>
@@ -408,11 +409,21 @@ class BacktestApiFlowTest {
                 "/api/backtest/strategy/stream?strategy_id=x&params=%7Bbad", null);
         assertThat(bad.get("status").asInt()).isEqualTo(400);
         assertThat(bad.at("/body/detail").asText()).contains("JSON");
-        // 分钟级 fail-closed（spec out-of-scope）
-        JsonNode minute = call(c, "GET",
-                "/api/backtest/strategy/stream?strategy_id=x&minute_fill=true", null);
-        assertThat(minute.get("status").asInt()).isEqualTo(400);
-        assertThat(minute.at("/body/detail").asText()).contains("分钟");
+        // signal_next_minute 仅限 exit_fill 且须先开 minute_fill（参数级 400 预检）
+        JsonNode trigger = call(c, "GET",
+                "/api/backtest/strategy/stream?strategy_id=x&exit_fill=signal_next_minute", null);
+        assertThat(trigger.get("status").asInt()).isEqualTo(400);
+        assertThat(trigger.at("/body/detail").asText()).contains("分钟");
+        JsonNode entryTrigger = call(c, "GET",
+                "/api/backtest/strategy/stream?strategy_id=x&entry_fill=signal_next_minute", null);
+        assertThat(entryTrigger.get("status").asInt()).isEqualTo(400);
+        assertThat(entryTrigger.at("/body/detail").asText()).contains("entry_fill");
+        // 分钟级闸门已移到任务线程（TSP SSE error 同语义）：Pro+ 门控 → 200 连接
+        // + error 事件（测试环境无 tickflow 档位 → 无 kline.minute.batch 能力）
+        SseConnect minute = openStream(c, "?strategy_id=x&minute_fill=true");
+        assertThat(minute.status()).isEqualTo(200);
+        minute.body().awaitLine(l -> l.startsWith("event:error"), Duration.ofSeconds(20));
+        minute.body().cancel();
         // regime_filter 数据面未接入
         JsonNode regime = call(c, "GET",
                 "/api/backtest/strategy/stream?strategy_id=x&regime_filter="

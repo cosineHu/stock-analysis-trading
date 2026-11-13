@@ -13,7 +13,7 @@
 | 2 | ✅ **已真做（2026-11-13 晚）** `PREF-501`（webhook-test） | `POST /api/settings/preferences/webhook-test` | `WebhookNotifyGateway` 在——向用户配置的 webhook 渠道发一条测试消息回执即可 | 小 |
 | 3 | ✅ **已真做（2026-11-13 晚）** `WL-IMPORT-501`（仅 CSV） | `POST /api/watchlist/import-csv` | 纯本地解析 + `WatchlistExe.add`；`import-image`（OCR）保留拒绝 | 小 |
 | 4 | ✅ **已真做（2026-11-13 夜）** `KLINE-501` ×2 | `POST /api/kline/repair_minute_gaps`、`/api/kline/sync` | `MinuteGapScanExe`（缺口扫描已在）+ `ParquetMinuteKlineRepository`（落库面在）+ `MinuteKlineQryExe.fetchAndPersist`（按日回源）；补 `MinuteGapRepairExe`（按日分组批量抓取 + 任务化 + 复查计数）即点亮，日线侧复用 `DailyKlineSyncExe` | 中 |
-| 4b | ⚠️ **仍拒** `minute_fill`（分钟级回测） | `POST /api/backtest/*` 参数闸 | 取数面已随 #4 具备，但回测撮合/出场分钟级语义（`exit_fill=signal_next_minute`）是独立工程，未做。`BacktestRequests:302` 如实拒绝 | 大 |
+| 4b | ✅ **已真做（2026-11-13 深夜）** `minute_fill`（分钟级回测） | `POST /api/backtest/*` 参数闸 | 取数面随 #4 具备后，引擎侧全链补齐：`BacktestEngine` 分钟K细化（`MinuteFillLoader` 注入触发日分钟K——穿越参考线/`VWAP`、无数据诚实退日K）+ `exit_fill=signal_next_minute`（分钟收盘下穿触发线 → 下一分钟开盘，未穿越 pending + 次日开盘续卖，`sell_minute_trigger_fallback` 计数）+ `MinuteTriggerReference`（ma*_breakdown/dead_5_20 反解触发线，#388 剔除当根）+ 运行期闸门（Pro+ 能力 403 / 本地分钟K覆盖 400）。上游 golden 直移（`MinuteFillEngineTest` ×16 全绿）；`matching/entry_fill` 仍仅收 close_t/open_t+1；entry_price 逐格覆盖（分钟策略专用）仍不移植 | 大 |
 | 5 | ✅ **已真做（2026-11-13）** `EXTDATA-501` 本地面全清 | `POST /api/ext-data/{id}/upload`、`/detect-fields`、`GET /{id}/series`、`POST /{id}/fix-symbol`、`GET /{id}/dimension-intraday`；timeseries 分区布局 | CSV 解析 + Apache POI 读 `.xlsx/.xls`（共用清洗/映射/落盘链）+ `timeseries/date=` 布局 + 板块等权分时（成分股 × 分钟K + 前收盘 ref + ffill + 市场对照线）。**仅剩**拉取调度器/密钥库（B 档） | 中 |
 | 6 | ✅ **已真做（2026-11-13 夜）** `INTEGRITY-501` | `POST /api/data/integrity/repair` | `IntegrityScanExe` 扫描面已在（missing/corrupt 两类可判可修）；补 `IntegrityRepairExe`：按 (资产族, 日期) 重取当日日K upsert → 自动复检落新报告。前置校验 409（报告已变化）/400（无可修补）/403（日K能力缺失）；写入为 upsert 合并故不建备份目录。**与扫描面同宽**：snapshot/invalid/unconfirmed 三类与依赖表重算仍未做 | 中 |
 
@@ -37,10 +37,11 @@
 | `MINING-LOCK-501`（force-release） | 有替代路径（对具体任务 cancel），语义上就不该有全局强释放 |
 | `STRATEGY-501`（publish research_only） | research_only 策略是编译期内置，无「草稿→公开」状态机可迁 |
 
-## 建议 / 收敛状态（2026-11-13 夜）
+## 建议 / 收敛状态（2026-11-13 深夜）
 
-A 档 1–6 全部真做完毕：AI 分析三连、webhook-test、import-csv、KLINE ×2、
-EXTDATA 本地面（含 Excel 与板块等权分时）、INTEGRITY repair。
-另如实登记的余量：4b `minute_fill`（分钟级回测撮合，独立工程，仍拒）。
+A 档含 4b 全部真做完毕：AI 分析三连、webhook-test、import-csv、KLINE ×2、
+EXTDATA 本地面（含 Excel 与板块等权分时）、INTEGRITY repair、**minute_fill
+分钟级回测撮合（含 `exit_fill=signal_next_minute` 触发出场）**。
+A 档无残留余量。
 
 B 档全部等明确需求信号，不预做；C 档为部署形态差异，永久保留拒绝。

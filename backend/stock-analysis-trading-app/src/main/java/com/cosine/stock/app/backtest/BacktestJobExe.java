@@ -1,5 +1,6 @@
 package com.cosine.stock.app.backtest;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.backtest.BacktestEngine;
 import com.cosine.stock.domain.backtest.MatcherConfig;
@@ -10,6 +11,8 @@ import com.cosine.stock.domain.backtest.TradeRecord;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -57,16 +60,21 @@ public class BacktestJobExe {
     private final BacktestMarketView marketView;
     private final BacktestQuotaService quota;
     private final UserContextResolver users;
+    private final ParquetMinuteKlineRepository minuteRepo;
+    private final TickFlowClient tickFlow;
     private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
     /** 虚拟线程执行器（任务自身 CPU 密集但以 IO 等待/长循环为主；上限由配额闸约束）。 */
     private final ExecutorService executor;
 
     public BacktestJobExe(BacktestJobRegistry registry, BacktestMarketView marketView,
-                          BacktestQuotaService quota, UserContextResolver users) {
+                          BacktestQuotaService quota, UserContextResolver users,
+                          ParquetMinuteKlineRepository minuteRepo, TickFlowClient tickFlow) {
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
         this.users = users;
+        this.minuteRepo = minuteRepo;
+        this.tickFlow = tickFlow;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-run-", 0).factory();
         this.executor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -172,6 +180,7 @@ public class BacktestJobExe {
                                                 BacktestEngine.ProgressListener progress,
                                                 BooleanSupplier cancel) {
         ResolvedWindow window = resolveWindow(params.start(), params.end());
+        checkMinuteFillSupport(params, window);
         StrategyBacktestService.PanelData panel = marketView.load(
                 params.symbols(), window.start(), window.end());
         MatcherConfig matcher = matcherOf(params);
@@ -189,6 +198,7 @@ public class BacktestJobExe {
                         .path("full".equalsIgnoreCase(params.mode())
                                 ? StrategyBacktestService.Path.INDEPENDENT
                                 : StrategyBacktestService.Path.PORTFOLIO)
+                        .minuteFillLoader(params.minuteFill() ? minuteFillLoader() : null)
                         .build();
         long t0 = System.nanoTime();
         SimResult sim = StrategyBacktestService.run(request, progress, cancel);
@@ -270,7 +280,8 @@ public class BacktestJobExe {
                 .initialCapital(params.initialCapital())
                 .positionSizing("score_weight".equals(params.positionSizing())
                         ? MatcherConfig.PositionSizing.SCORE_WEIGHT
-                        : MatcherConfig.PositionSizing.EQUAL);
+                        : MatcherConfig.PositionSizing.EQUAL)
+                .minuteFill(params.minuteFill());
         Object scoreMin = overrides.get("score_min");
         Object scoreMax = overrides.get("score_max");
         if (scoreMin instanceof Number n) {
@@ -280,6 +291,51 @@ public class BacktestJobExe {
             builder.scoreMax(n.doubleValue());
         }
         return builder.build();
+    }
+
+    private static MatcherConfig.FillPolicy fill(String value) {
+        if (value == null) {
+            return MatcherConfig.FillPolicy.CLOSE_T;
+        }
+        return switch (value) {
+            case "open_t+1" -> MatcherConfig.FillPolicy.OPEN_T_PLUS_1;
+            case "signal_next_minute" -> MatcherConfig.FillPolicy.SIGNAL_NEXT_MINUTE;
+            default -> MatcherConfig.FillPolicy.CLOSE_T;
+        };
+    }
+
+    // ── minute_fill 运行期闸门 + 分钟K装载（上游 SSE error 前置的对偶） ── */
+
+    /**
+     * minute_fill 前置闸（TSP strategy_stream 分钟K精确回测门控同款）：
+     * Pro+ 能力（kline.minute.batch）→ 403；本地分钟K覆盖回测起始日 → 400
+     * （消息逐字对齐上游——用户可先「扩展分钟K历史」再跑，或缩小区间）。
+     * 非 minute_fill 请求零开销直通。
+     */
+    private void checkMinuteFillSupport(BacktestRequests.StrategyParams params,
+                                        ResolvedWindow window) {
+        if (!params.minuteFill()) {
+            return;
+        }
+        if (!tickFlow.hasCapability(TickFlowClient.CAP_KLINE_MINUTE_BATCH)) {
+            throw new BizException("KLINE-403",
+                    "分钟K精确回测需要 Pro+ 权限 (kline.minute.batch)");
+        }
+        LocalDate earliest = minuteRepo.earliestMinuteDate();
+        if (earliest != null && window.start().isBefore(earliest)) {
+            throw new BizException(BacktestRequests.ERR_PARAM,
+                    "本地分钟K历史最早到 " + earliest + ", 无法覆盖回测起始日 " + window.start()
+                            + "。请先用「扩展分钟K历史」功能拉取更多数据, 或缩小回测区间。");
+        }
+    }
+
+    /**
+     * minute_fill 分钟K装载缝：分区惰性索引（同日只读一次分区文件）→
+     * (symbol, date) 查行；无分区/无标的行返回 null → 引擎诚实退日K口径。
+     */
+    private BacktestEngine.MinuteFillLoader minuteFillLoader() {
+        var indexByDate = minuteRepo.partitionIndexer();
+        return (symbol, date) -> indexByDate.apply(date).get(symbol);
     }
 
     /** per-strategy 参数：请求 params JSON 的策略 id 键 → StrategyParams；缺省走 schema 默认。 */
@@ -292,11 +348,6 @@ public class BacktestJobExe {
         raw.forEach((id, values) -> strategyRegistry.find(id).ifPresent(strategy ->
                 out.put(id, StrategyParams.of(strategy.paramsSchema(), values))));
         return out;
-    }
-
-    private static MatcherConfig.FillPolicy fill(String value) {
-        return value != null && value.equals("open_t+1")
-                ? MatcherConfig.FillPolicy.OPEN_T_PLUS_1 : MatcherConfig.FillPolicy.CLOSE_T;
     }
 
     // ── 结果负载（StrategyBacktestResult 契约形状，snake_case 对齐 TSP） ── */

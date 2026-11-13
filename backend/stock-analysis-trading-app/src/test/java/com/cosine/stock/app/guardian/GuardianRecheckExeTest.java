@@ -38,7 +38,7 @@ class GuardianRecheckExeTest {
         final List<Call> calls = new java.util.ArrayList<>();
 
         StubBacktest(List<Map<String, Object>> script) {
-            super(null, null, null, null);
+            super(null, null, null, null, null, null);
             this.script = script;
         }
 

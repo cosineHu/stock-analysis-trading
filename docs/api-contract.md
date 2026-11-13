@@ -690,6 +690,7 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
   position_sizing?: 'equal' | 'score_weight'; asset_type?: 'stock' | 'etf' | 'index'; minute_fill?: boolean }
 ```
   **本仓实现为异步发起（偏离 TSP 同步契约，工单授权）**：→ `{ ok: true; run_id: string; job_key: string; status: 'running'|'done'|'error'[, result: StrategyBacktestResult][, error: string] }`（命中已完成任务直接回存 result）。**双 run_id 语义**：此处的 `run_id`/`job_key` = 全参数摘要 md5 前 12 位（job 标识）；done 负载内 `run_id` = 每次结果的 uuid 短码（TSP 同款）——两者不同源。超限 429 `{detail}` [M4]
+  **分钟级精确成交（minute_fill / signal_next_minute，撤 M4 拒面）**：`minute_fill=true` 按当日分钟K细化成交价——有参考线（ma 剔除当根，当日开盘即已知）按分钟穿越成交（开盘已越线按开盘、盘中触线按线价、未穿越按收盘）、无参考线按 VWAP（Σamount/(Σvolume×100)）、无分钟数据诚实退日K口径；`exit_fill='signal_next_minute'` 仅 signal 理由出场生效：分钟收盘向下穿越触发线 → **下一分钟开盘**成交，未穿越/无下一分钟 → pending_exit + 次日开盘续卖（`sell_minute_trigger_fallback` 计数）。运行期闸门（TSP SSE error 同语义）：Pro+ 能力 `kline.minute.batch`（403）+ 本地分钟K覆盖回测起始日（400，消息指引先用「扩展分钟K历史」）；参数级校验：`signal_next_minute` 仅限 exit_fill 且须先开 `minute_fill=true`（400）。
 - `GET /api/backtest/strategy/stream` — **SSE**；Query（全部可省略，params/overrides/regime_filter 为 JSON 字符串）:
   `strategy_id, symbols(逗号), start, end, matching, entry_fill, exit_fill, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, params, overrides, mode('position'|'full'), holding_days, asset_type, minute_fill, regime_filter` [M4]
   SSE 事件:

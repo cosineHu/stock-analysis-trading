@@ -102,7 +102,8 @@ public final class StrategyBacktestService {
             Path path,
             Integer rawCandidates,
             MatcherConfig matcher,
-            SimulationOptions options) {
+            SimulationOptions options,
+            BacktestEngine.MinuteFillLoader minuteFillLoader) {
 
         public StrategyBacktestRequest {
             entryStrategies = entryStrategies == null ? List.of() : List.copyOf(entryStrategies);
@@ -126,6 +127,7 @@ public final class StrategyBacktestService {
             private Integer rawCandidates;
             private MatcherConfig matcher;
             private SimulationOptions options;
+            private BacktestEngine.MinuteFillLoader minuteFillLoader;
 
             public Builder data(PanelData data) {
                 this.data = data;
@@ -178,6 +180,12 @@ public final class StrategyBacktestService {
                 return this;
             }
 
+            /** 分钟K注入缝（minute_fill 数据面；缺省 null = 无分钟数据 → 退日K口径）。 */
+            public Builder minuteFillLoader(BacktestEngine.MinuteFillLoader loader) {
+                this.minuteFillLoader = loader;
+                return this;
+            }
+
             public StrategyBacktestRequest build() {
                 if (data == null) {
                     throw new IllegalArgumentException("PanelData is required");
@@ -187,7 +195,7 @@ public final class StrategyBacktestService {
                 }
                 return new StrategyBacktestRequest(data, registry, entryStrategies, exitStrategies,
                         params, range, path == null ? Path.PORTFOLIO : path, rawCandidates,
-                        matcher, options);
+                        matcher, options, minuteFillLoader);
             }
         }
     }
@@ -288,18 +296,23 @@ public final class StrategyBacktestService {
         BacktestPanel panel = assemblePanel(rows, columns, mergedEntry, mergedExit, locks);
         int entryDelay = matcher.entryFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1 ? 1 : 0;
         int exitDelay = matcher.exitFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1 ? 1 : 0;
-        MarketMatrix matrix = MarketMatrixBuilder.build(panel, entryDelay, exitDelay);
+        // signal_next_minute 出场：出场信号格参考列用反解触发线覆写（minute_exit_trigger）
+        boolean minuteExitTrigger =
+                matcher.exitFill() == MatcherConfig.FillPolicy.SIGNAL_NEXT_MINUTE;
+        MarketMatrix matrix = MarketMatrixBuilder.build(panel, entryDelay, exitDelay,
+                minuteExitTrigger);
 
-        // 5. 引擎执行（进度/取消直通）
+        // 5. 引擎执行（进度/取消直通 + minute_fill 分钟K注入）
         SimResult result;
         if (request.path() == Path.INDEPENDENT) {
             int rawCandidates = request.rawCandidates() != null
                     ? request.rawCandidates() : countTrue(mergedEntry);
             result = new BacktestEngine().simulateIndependentMarketMatrix(
-                    matrix, rawCandidates, matcher, options, progress, cancel);
+                    matrix, rawCandidates, matcher, options, progress, cancel,
+                    request.minuteFillLoader());
         } else {
             result = new BacktestEngine().simulateMarketMatrix(matrix, matcher, options,
-                    progress, cancel);
+                    progress, cancel, request.minuteFillLoader());
         }
         return new Execution(matrix, result);
     }

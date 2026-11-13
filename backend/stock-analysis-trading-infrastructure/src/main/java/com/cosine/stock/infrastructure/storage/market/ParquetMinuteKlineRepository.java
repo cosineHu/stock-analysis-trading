@@ -109,6 +109,29 @@ public class ParquetMinuteKlineRepository {
         }
     }
 
+    /** 最早分钟分区日期（回测 minute_fill 覆盖预检；无分区 = null）。 */
+    public java.time.LocalDate earliestMinuteDate() {
+        List<java.time.LocalDate> dates = partitionDatesDesc();
+        return dates.isEmpty() ? null : dates.get(dates.size() - 1);
+    }
+
+    /**
+     * minute_fill 装载缝（BacktestJobExe 用）：按日期惰性索引分区 → (symbol → 行)。
+     * 同一回测对同日多标的只读一次分区文件；日期无分区返回空表（诚实退日K口径）。
+     */
+    public java.util.function.Function<java.time.LocalDate,
+            Map<String, List<MinuteKlineRow>>> partitionIndexer() {
+        Map<java.time.LocalDate, Map<String, List<MinuteKlineRow>>> memo =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        return date -> memo.computeIfAbsent(date, d -> {
+            Map<String, List<MinuteKlineRow>> bySymbol = new java.util.LinkedHashMap<>();
+            for (MinuteKlineRow row : readPartitionAll(d)) {
+                bySymbol.computeIfAbsent(row.symbol(), k -> new ArrayList<>()).add(row);
+            }
+            return bySymbol;
+        });
+    }
+
     private int upsertPartition(java.time.LocalDate date, List<MinuteKlineRow> incoming) {
         Path partition = klineDir.resolve("date=" + date);
         Path target = partition.resolve("part.parquet");

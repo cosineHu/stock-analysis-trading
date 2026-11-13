@@ -249,3 +249,41 @@ ExtDataFileFlowTest 10 + ExtDataFileExeTest 10 + IntegrityRepairFlowTest 1 +
 ScatteredCloseoutFlowTest 断言更新 + AiAnalyzeFlowTest +1。
 **A 档 6/6 全清；余量 = 4b minute_fill（如实登记仍拒）+ B 档（等需求信号）+
 C 档（部署形态，永久拒）。**
+
+## 十一、同日第九程：minute_fill 分钟级回测真做——撤最后一处 A 档余量（4b）
+
+`BacktestRequests` 的 `minute_fill` 400 闸撤除（commit 见 git log 本轮）：取数面
+已随 KLINE-501 具备（分钟分区 + 缺口补拉），本轮补齐引擎撮合语义，上游
+`_resolve_minute_fill` / `_resolve_minute_exit_trigger` / `minute_trigger.py`
+全链移植：
+
+- **domain**：`MatcherConfig` 增 `minuteFill` 开关与 `SIGNAL_NEXT_MINUTE` 出场口径
+  （仅限 exit_fill，matching/entry_fill 显式报错）；`MinuteTriggerReference`
+  （ma5/10/20_breakdown 与 ma_dead_5_20 反解触发线，#388 剔除当根纪律）；
+  `MarketMatrixBuilder` 四参 overload——signal_next_minute 时出场格参考列用反解
+  线覆写 stripped-MA；`BacktestEngine` 增 `MinuteFillLoader` 注入缝与带 loader 的
+  simulate overload：`_refill`（穿越参考线按开盘/线价/收盘确认、无参考线 VWAP=
+  Σamount/(Σvolume×100)、缓存缺席诚实退日K）+ 分钟触发出场（下穿 → 下一分钟
+  开盘，未穿越 pending + 次日开盘续卖）+ `_intraday_entry`（minute_fill 时
+  close_t 建仓日 high 照计峰值——portfolio 峰值推进补齐上游同款 close_t 当日
+  跳过条件）；`StrategyBacktestService` 矩阵构建带 minuteExitTrigger、引擎调用
+  透传 loader。
+- **app**：`BacktestRequests` 撤 minute_fill 拒面（`signal_next_minute` 仅限
+  exit_fill 且须先开 minute_fill，TSP strategy.py 同文 400）；`BacktestJobExe`
+  运行期闸门（Pro+ 能力 403「分钟K精确回测需要 Pro+ 权限
+  (kline.minute.batch)」+ 本地分钟K覆盖 400，消息逐字对齐上游 SSE error）+
+  分钟装载缝（`ParquetMinuteKlineRepository.partitionIndexer` 按日期惰性索引
+  分区 + `earliestMinuteDate`）。
+- **测试**：domain `MinuteFillEngineTest` ×16（TSP test_minute_fill.py golden
+  直移：穿越买卖两侧/VWAP ×100 量纲/收盘确认/触发线反解/「成交价不随当日收盘
+  漂移」性质回归/signal_next_minute 触发与次日开盘续卖/无分钟数据诚实退化/
+  independent VWAP 细化/矩阵触发线覆写）；FlowTest `MinuteFillBacktestFlowTest`
+  （Pro 档全链真跑 + 入场价=分钟价断言 + 覆盖闸 error 事件）；
+  `BacktestApiFlowTest` 预检断言更新（signal_next_minute 校验 + minute_fill
+  Pro+ 闸 → 200 + error 事件）。
+- **诚实边界**：`matching`/`entry_fill` 仍仅收 close_t/open_t+1（上游 Literal
+  同宽）；entry_price 逐格覆盖（分钟策略专用）不移植；asset_type 分钟分区路由
+  （上游 stock/etf/index 分库）本仓单库按 symbol 直查——ETF 分钟数据在库即用，
+  无上游「ETF 高精度静默失效」缺陷。
+
+**至此 A 档含 4b 全清，拒面清点无残留余量：B 档等需求信号、C 档永久拒。**
