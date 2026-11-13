@@ -136,13 +136,13 @@ class ExtDataFileFlowTest {
     @Order(2)
     void uploadExcelAndRejectsBadShapes() throws Exception {
         // .xlsx 真做：列名带括号注释 + 数值单元格 + symbol 归一，与 CSV 同一条写入链
-        byte[] xlsx = xlsx("股票代码", "名称", "净流入(万元)", "510300", "沪深300ETF", 66.5);
+        byte[] xlsx = xlsx("股票代码", "名称", "净流入(万元)", "600519", "贵州茅台", 66.5);
         Multipart excel = postMultipartBytes("/api/ext-data/ext_upload/upload", "data.xlsx", xlsx);
         assertThat(excel.status()).isEqualTo(200);
         assertThat(excel.json().get("rows").asInt()).isEqualTo(1);
         var rows = Api.call(port, client, "GET", "/api/ext-data/ext_upload/rows?limit=10").get("body");
         assertThat(rows.get("total").asInt()).isEqualTo(1);
-        assertThat(rows.at("/rows/0/symbol").asText()).isEqualTo("510300.SH");
+        assertThat(rows.at("/rows/0/symbol").asText()).isEqualTo("600519.SH");
         assertThat(rows.at("/rows/0/净流入").asText()).isEqualTo("66.5");
 
         // 损坏 Excel → 400 具体原因（不是 500）
