@@ -204,7 +204,9 @@ class FinancialSyncApiFlowTest {
     @Test
     @Order(3)
     void sharesSyncIsHonestNoop() throws Exception {
-        HttpClient user = loginClient("finuser2");
+        // 复用 finuser（Order(2) 已配 fuyao 密钥）——新用户无 key 会 fail-closed 成
+        // started=false，那是另一条语义（无 key 拒面，单测已覆盖）
+        HttpClient user = loginClient("finuser");
         Resp sync = call(user, "POST", "/api/financials/sync/shares", null);
         assertThat(sync.status()).isEqualTo(200);
         assertThat(sync.body().path("synced").path("started").asBoolean()).isTrue();
