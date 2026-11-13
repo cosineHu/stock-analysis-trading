@@ -177,14 +177,16 @@ public class BacktestTspController {
     @GetMapping("/strategy/stream")
     public SseEmitter strategyStream(@RequestParam Map<String, String> query) {
         String user = users.currentUsername();
-        // 连接前 4xx 预检：参数解析/校验失败 → 400 {detail}；连接数/配额超限 → 429
+        // 连接前 4xx 预检：参数解析/校验失败 → 400 {detail}（先于计数闸——否则每笔
+        // 坏参数请求永久漏占一个 SSE 槽位，积攒后把合法请求也挤成 429，CI 实测泄漏路径）；
+        // 随后连接数/配额超限 → 429
+        BacktestRequests.StrategyParams params = BacktestRequests.fromQuery(query);
         if (openStreams.compute(user, (k, open) -> open == null ? 1 : open + 1)
                 > MAX_STREAMS_PER_USER) {
             openStreams.compute(user, (k, open) -> open == null ? 0 : open - 1);
             throw new BizException(BacktestErrors.QUOTA_EXCEEDED,
                     "SSE 连接数超限（每用户 ≤ " + MAX_STREAMS_PER_USER + "）");
         }
-        BacktestRequests.StrategyParams params = BacktestRequests.fromQuery(query);
         BacktestJobExe.Launch launch;
         try {
             launch = jobExe.launchStrategy(params, params.force());

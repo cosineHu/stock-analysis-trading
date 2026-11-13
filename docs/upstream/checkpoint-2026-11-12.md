@@ -287,3 +287,21 @@ C 档（部署形态，永久拒）。**
   无上游「ETF 高精度静默失效」缺陷。
 
 **至此 A 档含 4b 全清，拒面清点无残留余量：B 档等需求信号、C 档永久拒。**
+
+### 十一·补：CI 首验揪出一处既有泄漏（同日）
+
+minute_fill 提交（1b7499533）CI 首跑失败——`BacktestApiFlowTest
+.preflightRejectsBadParamsWith400Detail` 期望 400 实得 429。根因不在本提交
+功能面（domain ×16、MinuteFillBacktestFlowTest 全链真跑 CI 皆绿），而是新
+增的两个参数级 400 预检把 `BacktestTspController.strategyStream` 的既有
+**SSE 槽位泄漏**推过了阈值：`openStreams` 计数在方法最顶部 `+1`，而
+`fromQuery` 参数校验抛 400 的路径不回退计数（catch 只包住 `launchStrategy`）
+——每笔坏参数流请求永久占一个槽位（每用户上限 4）。此前测试只有一笔坏参数
+调用故未触顶；补两笔后「3 次永久泄漏 + error 事件后 dispose 未及回退的瞬态
+计数」恰好在 `regime_filter` 断言处越过 4。
+
+**修复**（5450d615f 后续提交）：`fromQuery` 挪到计数闸之前——这正是该
+javadoc 早已声明的次序（「参数解析/校验失败 → 400；连接数/配额超限 → 429」），
+代码此前没跟上自己的注释。副产物：坏参数刷请求不会再把用户挤成 429（生产
+面同享）。同范式排查 `AssistantTspController`：增计数后到 submit 之间纯内存
+构造、`finally release` 完整，无此泄漏。
