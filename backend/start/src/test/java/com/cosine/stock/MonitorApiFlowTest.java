@@ -189,7 +189,7 @@ class MonitorApiFlowTest {
             customKeys.add(s.get("key").asText());
             assertThat(s.get("label").isTextual()).isTrue();
         });
-        assertThat(customKeys).containsExactly("csg_csg_test_on");
+        assertThat(customKeys).containsExactly("csg_test_on");
         assertThat(body.at("/intraday_signal_support/available").asBoolean()).isFalse();
         assertThat(body.at("/intraday_signal_support/source").isNull()).isTrue();
         assertThat(body.at("/intraday_signal_support/max_symbols").asInt()).isZero();
