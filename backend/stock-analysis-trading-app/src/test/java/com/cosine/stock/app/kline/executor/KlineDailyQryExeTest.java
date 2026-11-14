@@ -46,6 +46,11 @@ class KlineDailyQryExeTest {
     ParquetKlineRepository klineRepo;
     ParquetEnrichedRepository enrichedRepo;
     ParquetAdjFactorRepository adjRepo;
+    ParquetKlineRepository etfKlineRepo;
+    ParquetEnrichedRepository etfEnrichedRepo;
+    ParquetAdjFactorRepository etfAdjRepo;
+    ParquetInstrumentsRepository etfInstruments;
+    ParquetInstrumentsRepository indexInstruments;
     KlineDailyQryExe exe;
     EnrichedUpdateExe enrichedUpdate;
 
@@ -54,7 +59,18 @@ class KlineDailyQryExeTest {
         klineRepo = new ParquetKlineRepository(dataDir.toString());
         enrichedRepo = new ParquetEnrichedRepository(dataDir.toString());
         adjRepo = new ParquetAdjFactorRepository(dataDir.toString());
-        exe = new KlineDailyQryExe(klineRepo, enrichedRepo, adjRepo);
+        etfKlineRepo = new ParquetKlineRepository(dataDir.toString(), "kline_etf_daily");
+        etfEnrichedRepo = new ParquetEnrichedRepository(dataDir.toString(), "kline_etf_enriched");
+        etfAdjRepo = new ParquetAdjFactorRepository(dataDir.toString(), "adj_factor_etf");
+        // 空目录 resolver：全部 symbol 判 stock——既有用例语义不变（etf 路由另测）
+        etfInstruments = new ParquetInstrumentsRepository(dataDir.toString(), "instruments_etf");
+        indexInstruments = new ParquetInstrumentsRepository(dataDir.toString(), "instruments_index");
+        AssetTypeResolver resolver = new AssetTypeResolver(etfInstruments, indexInstruments);
+        IndexDailyQryExe indexQry = new IndexDailyQryExe(
+                new ParquetKlineRepository(dataDir.toString(), "kline_index_daily"),
+                indexInstruments);
+        exe = new KlineDailyQryExe(klineRepo, enrichedRepo, adjRepo,
+                etfKlineRepo, etfEnrichedRepo, etfAdjRepo, resolver, indexQry);
         enrichedUpdate = new EnrichedUpdateExe(klineRepo, adjRepo, enrichedRepo,
                 new ParquetInstrumentsRepository(dataDir.toString()));
     }
@@ -231,5 +247,51 @@ class KlineDailyQryExeTest {
         KlineDailyQryExe.Result result = exe.query(SYMBOL, 10);
         assertThat(result.rows()).isEmpty();
         assertThat(result.symbol()).isEqualTo(SYMBOL);
+    }
+
+    // ------------------------------------- 资产三路路由（checkpoint §三十六）
+
+    static final String ETF_SYMBOL = "510300.SH";
+
+    @Test
+    void etfSymbolRoutesToEtfFacesWithAdjustment() {
+        // 目录档 + etf 原始行情 + etf 因子 → 路由 kline_etf_daily/enriched 面，
+        // 前复权生效（除权日前历史价改写），个股表行情不串面
+        etfInstruments.upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                ETF_SYMBOL, "沪深300ETF", "510300", "SH", "etf")));
+        List<KlineRow> raw = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            raw.add(new KlineRow(ETF_SYMBOL, day(i), 4.0 + i, 4.2 + i, 3.9 + i,
+                    4.1 + i, 1_000_000.0, 4.1e7));
+        }
+        etfKlineRepo.upsert(raw);
+        etfAdjRepo.upsert(List.of(new AdjustmentFactor(ETF_SYMBOL, day(2), 0.5)));
+        // 个股面故意同名无数据（不同 symbol 域）——路由错面即空
+
+        KlineDailyQryExe.Result result = exe.query(ETF_SYMBOL, 3);
+        assertThat(result.rows()).hasSize(3);
+        assertThat(result.rows().get(0).kline().close()).isEqualTo(4.1 * 2);   // 前复权 ×2
+        assertThat(result.rows().get(1).kline().close()).isEqualTo(5.1 * 2);
+        assertThat(result.rows().get(2).kline().close()).isEqualTo(6.1);       // 除权日当日不动
+        assertThat(result.rows().get(0).trend()).isNotNull();                  // 指标照常现算
+    }
+
+    @Test
+    void indexSymbolDelegatesToIndexFace() {
+        indexInstruments.upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                "000300.SH", "沪深300", "000300", "SH", "index")));
+        ParquetKlineRepository indexKline =
+                new ParquetKlineRepository(dataDir.toString(), "kline_index_daily");
+        List<KlineRow> raw = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            raw.add(new KlineRow("000300.SH", day(i), 4000 + i, 4020 + i,
+                    3990 + i, 4010 + i, 100_000_000.0, 4.0e11));
+        }
+        indexKline.upsert(raw);
+
+        KlineDailyQryExe.Result result = exe.query("000300.SH", 4);
+        assertThat(result.rows()).hasSize(4);
+        assertThat(result.rows().get(3).kline().close()).isEqualTo(4013.0);
+        assertThat(result.rows().get(0).trend()).isNotNull();   // IndexDailyQryExe 现算复用
     }
 }

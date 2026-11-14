@@ -156,6 +156,13 @@ interface KlineRow {
   （封顶于本地可用历史）。注意：enriched 路径的预热深度取决于 enriched
   分区自身的覆盖史——首次全量管道跑完后与回退路径逐位一致；灰度初期若
   enriched 分区短于窗口+回看，指标预热可能浅于回退路径（已知限制）。
+- **资产三路路由（2026-11-14，checkpoint §三十六）**：按 `resolve_asset_type`
+  目录判定（∈ instruments_etf → etf / ∈ instruments_index → index / 否则 stock，
+  上游同名方法对偶；目录缺档 → stock 缺省 = 查询落空面不误路由）分流：**etf**
+  → kline_etf_daily ∪ kline_etf_enriched 同构双路径（因子取 adj_factor_etf——
+  §三十五 enriched 面直读，图表除权缺口消除）；**index** → 委托 /api/index/daily
+  同一查询链（kline_index_daily + 指标现算复用，不另造第二套计算）；stock 现行为
+  不变。`daily/latest`、`daily-batch` 同路由。
 
 #### `GET /api/kline/daily/latest` [M1]
 - Query: `symbol: string`
@@ -180,6 +187,10 @@ interface MinuteKlineRow {
 #### `GET /api/kline/instruments/search` [M1]
 - Query: `q: string; limit: number`（默认 20）; `asset_types?: string`
 - 响应: `{ results: { symbol: string; name: string; code: string; asset_type?: string }[] }`
+- **asset_types 已落地（2026-11-14，checkpoint §三十六）**：目录含 ETF/指数全量
+  （instruments_etf / instruments_index，asset_type 如实标注——自选搜索
+  `asset_types=stock,etf` 可一并搜出 ETF）；缺省 `stock` 保持既有调用方行为
+  （上游「默认只搜股票」同语义）；非法值白名单外剔除（全非法 → stock 缺省）。
 
 #### `POST /api/kline/instruments/names` [M1]
 - 请求体: `string[]`（裸 symbol 数组）
@@ -216,6 +227,12 @@ interface PriceLimitInfo { rate: number; limit_up: number | null; limit_down: nu
 }
 interface MinuteKlineSession { date: string; prev_close: number | null; rows: MinuteKlineRow[] }
 ```
+- **ETF 分钟分表路由（2026-11-14，checkpoint §三十六）**：`minute` / `minute-range`
+  / `minute-batch` / `minute-gaps 修复落盘` 按目录判定路由——etf symbol 读写
+  kline_etf_minute 分表（上游 asset_type 拆表同语义），stock 现行为不变；目录缺档
+  → 个股表（诚实缺目录）。分钟行 raw 直用（票19 既立边界，ETF 同边界——上游
+  事实层同为原始价，读取侧复权投影随票排期）；上游无指数分钟表（复核 §三十六），
+  指数 symbol 分钟面落空即终态。
 
 #### `GET /api/kline/minute-gaps` [M1]（分钟数据完整性体检，只读本地分区）
 - Query: `symbols?: string`（逗号连接）; `dates?: string`（逗号连接）; `limit?: number`（默认 2000，上限 2000）

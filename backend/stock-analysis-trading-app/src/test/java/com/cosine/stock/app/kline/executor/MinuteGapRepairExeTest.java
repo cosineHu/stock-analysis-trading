@@ -8,6 +8,7 @@ import com.cosine.stock.domain.market.RateLimitRule;
 import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
 
@@ -66,7 +67,13 @@ final class MinuteGapRepairExeTest {
     private static MinuteGapRepairExe exe(TickFlowClient client, PipelineJobStore jobs) {
         DataProperties props = new DataProperties();
         props.setDir(Path.of("build", "unused").toAbsolutePath().toString());
+        // 空目录 resolver：全部 symbol 判 stock——闸门用例语义不变
+        AssetTypeResolver resolver = new AssetTypeResolver(
+                new ParquetInstrumentsRepository(props.getDir(), "instruments_etf"),
+                new ParquetInstrumentsRepository(props.getDir(), "instruments_index"));
         return new MinuteGapRepairExe(client, new ParquetMinuteKlineRepository(props.getDir()),
+                new ParquetMinuteKlineRepository(props.getDir(), "kline_etf_minute"),
+                resolver,
                 new MinuteGapScanExe(props), jobs,
                 new UserSecretProvider() {
                     @Override

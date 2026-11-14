@@ -57,7 +57,12 @@ public class ParquetMinuteKlineRepository {
     private final Path klineDir;
 
     public ParquetMinuteKlineRepository(String dataDir) {
-        this.klineDir = Paths.get(dataDir, "kline_minute");
+        this(dataDir, "kline_minute");
+    }
+
+    /** 子目录变体（checkpoint §三十六：ETF 独立 kline_etf_minute 分区，上游同布局）。 */
+    public ParquetMinuteKlineRepository(String dataDir, String subdirectory) {
+        this.klineDir = Paths.get(dataDir, subdirectory);
     }
 
     /** 追加/覆盖写入；按 (symbol,ts_ms) 去重，返回分区文件最终行数合计。 */

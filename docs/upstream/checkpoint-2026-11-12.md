@@ -1124,3 +1124,37 @@ index_sync._persist_etf_frame + ScreenerService enriched_dirname(asset_type)
   ScreenerAssetFaceRoutingTest ×4（分表互不可见/窗口路由/冷启动/归一门）、
   ScreenerApiFlowTest 增 Order(14) etf 面（目录 13 条裁剪 + 面隔离互证 +
   stock-only 自然 0 行 + run_all 默认集恰 13 键）。
+
+## 三十六、同日廿三程（2026-11-14）：查询面 resolve_asset_type 路由——ETF 看板票本体
+
+§三十五 enriched 面的消费侧收口：查询端点此前全走个股表——ETF symbol 画不出图、
+搜索搜不出 ETF、分钟错落个股表（上游 KlineRepository.resolve_asset_type +
+get_minute_batch asset_type 拆分 + search asset_types 对偶）：
+
+- **权威**：AssetTypeResolver（app/kline）——目录法判定（∈ instruments_etf →
+  etf / ∈ instruments_index → index / 否则 stock），上游同名方法对偶（上游也是
+  维表集合判定而非代码段猜测）；60s TTL memo（上游 memo 集合同语义——目录日更，
+  秒级陈旧无诚实性问题）。**目录缺档 → stock 缺省 = 查询落空面**（未同步部署
+  不误路由，不造数）。
+- **daily 三路路由**（KlineDailyQryExe）：stock 现行为不变；etf → 同构双路径
+  （kline_etf_daily ∪ kline_etf_enriched 分区视野，回退路径因子取
+  adj_factor_etf——§三十五 enriched 直读，图表除权缺口消除）；index → 委托
+  IndexDailyQryExe（读时现算路径复用，Row 同构映射——不另造第二套指标计算）。
+  daily/latest / daily-batch 同路由。
+- **分钟分表路由**（MinuteKlineQryExe + MinuteGapRepairExe）：etf symbol 读写
+  kline_etf_minute（repair 按行拆组落表）；MinuteKlineQryExeTest 首个单测
+  （etf 落表/读回串面互证 + range 路由 + 缺目录退个股表）。**分钟行 raw 直用**
+  （票19 既立边界，ETF 同边界——上游事实层同为原始价，读取侧复权投影随票排期）。
+  **指数分钟空面 = 上游对齐终态**（复核：上游分钟表仅 kline_minute +
+  kline_etf_minute，无指数分钟表——此前「随分钟源票排期」的表述勘误为「上游无此面」）。
+- **搜索入册**（TspInstrumentCatalog + /instruments/search）：ETF/指数目录全量
+  追加（asset_type 如实标注——自选搜索 asset_types=stock,etf 可一并搜出 ETF，
+  看板/分时闭环入口）；`asset_types` 过滤落地（缺省 stock 保持既有调用方行为，
+  上游同语义；非法值剔除、全非法 → stock 缺省）。
+- **测试**：AssetTypeResolverTest ×3（目录判定/缺档退 stock/memo 新档生效）+
+  KlineDailyQryExeTest +2（etf 路由含前复权改写/index 委托）+
+  MinuteKlineQryExeRoutingTest ×3 + KlineApiFlowTest Order(9)（etf /daily 前复权
+  行 + 搜索 stock 缺省不串/stock,etf 出 ETF 条目）。既有 rig 适配：空目录
+  resolver 注入保持全 stock 判定语义不变。
+- **教训复用**：本地 `-pl` 不带 `-am` 二次踩中 stale ~/.m2 jar（§三十三 已记录
+  在案）——两参 subdir ctor 测试编译假红。纪律重申：app/adapter 层验证一律带 -am。

@@ -83,9 +83,20 @@ public class TickFlowBeans {
         return new ExtDataStore(properties.getDir());
     }
 
+    /**
+     * 分钟K存储（票12，{dir}/kline_minute/date= 分区）。
+     * @Primary：既有消费方（MinuteKlineQryExe/GapRepair/Scan）均指个股面，无 qualifier 注入。
+     */
     @Bean
+    @Primary
     public ParquetMinuteKlineRepository parquetMinuteKlineRepository(DataProperties properties) {
         return new ParquetMinuteKlineRepository(properties.getDir());
+    }
+
+    /** ETF 分钟K分表（checkpoint §三十六；上游 kline_etf_minute/date= 同布局）。 */
+    @Bean
+    public ParquetMinuteKlineRepository parquetEtfMinuteKlineRepository(DataProperties properties) {
+        return new ParquetMinuteKlineRepository(properties.getDir(), "kline_etf_minute");
     }
 
     /**

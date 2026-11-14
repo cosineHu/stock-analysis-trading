@@ -31,6 +31,12 @@ import org.springframework.stereotype.Component;
  * MINUTE_KLINE=TickFlow 独有（路由矩阵 fail-fast 校验）。
  * prefer_local → 本地 Parquet 优先，命中即不回源；未命中回源拉取并落盘。
  * since 增量：只回 datetime >= since 的行（含形成中动态最后一根）。
+ *
+ * <p><b>资产分表路由（checkpoint §三十六）</b>：{@link com.cosine.stock.app.kline.executor.AssetTypeResolver}
+ * 目录判定 → etf symbol 读写 kline_etf_minute 分表（上游 get_minute_batch
+ * asset_type 拆分同语义；指数无上游分钟表——目录判 index 亦落空面），stock
+ * 现行为不变。分钟行 raw 直用（票19 既立边界，ETF 同边界——上游事实层同为
+ * raw，读取侧复权投影随票排期）。
  */
 @Component
 public class MinuteKlineQryExe {
@@ -44,16 +50,29 @@ public class MinuteKlineQryExe {
 
     private final TickFlowClient tickFlow;
     private final ParquetMinuteKlineRepository repository;
+    private final ParquetMinuteKlineRepository etfRepository;
+    private final com.cosine.stock.app.kline.executor.AssetTypeResolver assetTypeResolver;
     private final UserSecretProvider userSecrets;
     private final UserContextResolver userContext;
     private final TickFlowMinuteNormalizer normalizer = new TickFlowMinuteNormalizer();
 
     public MinuteKlineQryExe(TickFlowClient tickFlow, ParquetMinuteKlineRepository repository,
+                             @org.springframework.beans.factory.annotation.Qualifier("parquetEtfMinuteKlineRepository")
+                             ParquetMinuteKlineRepository etfRepository,
+                             com.cosine.stock.app.kline.executor.AssetTypeResolver assetTypeResolver,
                              UserSecretProvider userSecrets, UserContextResolver userContext) {
         this.tickFlow = tickFlow;
         this.repository = repository;
+        this.etfRepository = etfRepository;
+        this.assetTypeResolver = assetTypeResolver;
         this.userSecrets = userSecrets;
         this.userContext = userContext;
+    }
+
+    /** 资产分表路由：etf → kline_etf_minute，其余（stock/index）→ 个股面。 */
+    private ParquetMinuteKlineRepository repoFor(String thscode) {
+        return com.cosine.stock.app.kline.executor.AssetTypeResolver.ETF
+                .equals(assetTypeResolver.resolve(thscode)) ? etfRepository : repository;
     }
 
     public Result batch(List<String> symbols, LocalDate date, boolean preferLocal, LocalDateTime since) {
@@ -66,7 +85,7 @@ public class MinuteKlineQryExe {
         boolean allLocal = true;
         for (String symbol : InstrumentTable.of(symbols).thscodes()) {
             List<MinuteKlineRow> rows = preferLocal
-                    ? repository.readDay(symbol, targetDate)
+                    ? repoFor(symbol).readDay(symbol, targetDate)
                     : List.of();
             if (rows.isEmpty()) {
                 allLocal = false;
@@ -83,12 +102,13 @@ public class MinuteKlineQryExe {
      */
     public List<Session> range(String symbol, int days) {
         String thscode = Thscode.normalize(symbol);
+        ParquetMinuteKlineRepository repo = repoFor(thscode);
         List<Session> sessions = new ArrayList<>();
-        for (LocalDate date : repository.partitionDatesDesc()) {
+        for (LocalDate date : repo.partitionDatesDesc()) {
             if (sessions.size() >= days) {
                 break;
             }
-            List<MinuteKlineRow> rows = repository.readDay(thscode, date);
+            List<MinuteKlineRow> rows = repo.readDay(thscode, date);
             if (rows.isEmpty()) {
                 continue;
             }
@@ -113,7 +133,7 @@ public class MinuteKlineQryExe {
         var raw = tickFlow.minuteBatch(apiKey(), List.of(thscode), MAX_MINUTES_PER_DAY, startMs, endMs);
         List<MinuteKlineRow> rows = normalizer.normalize(raw);
         if (!rows.isEmpty()) {
-            repository.upsert(rows);
+            repoFor(thscode).upsert(rows);
         }
         return rows;
     }

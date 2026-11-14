@@ -39,8 +39,8 @@ TSP 前端 Layout/路由守卫/告警组件启动即拉取以下端点，字段�
 | C2 | `POST /api/kline/daily-batch` | 逐标的查本地 Parquet，`{data:Record<sym,rows>}`；`days` 默认 12 | 后端对齐 |
 | C3 | `GET /api/kline/minute` | 单标的单日分时：本地优先，未命中回源 TickFlow 落盘；`live` 参数兼容透传（行为一致，本地口径下无差异）；`prev_close`/`price_limit` 恒 null（M1 无复权/涨跌停数据面，契约允许 null） | 后端对齐 + [勘误] prev_close/price_limit 后续接数据面 |
 | C4 | `GET /api/kline/minute-range` | 仅读本地分钟分区（`source:"local"|"none"`，不回源，对齐 TSP 语义）；`sessions[].prev_close` 恒 null（同上）；新增 `ParquetMinuteKlineRepository.partitionDatesDesc()` | 后端对齐 |
-| C5 | `GET /api/kline/instruments/search`、`POST /api/kline/instruments/names` | M1 无 instruments 维表：目录 = 本地日K最新分区 symbol 集（`TspInstrumentCatalog`，分区日期变更惰性重建）；**name 以 symbol 兜底**（真实名称来自 TSP instruments.parquet，M2 数据面）；`asset_types` 过滤参数忽略、`asset_type` 恒 `"stock"` | 后端对齐（名称降级）+ [勘误] M2 接 instruments 表 |
-| C6 | `GET /api/index/daily`、`GET /api/index/minute`、`GET /api/intraday/indices` | ✅ **daily 真做（2026-11-14 复核更新，checkpoint §三十三）**：/api/index/daily 直读 kline_index_daily + 指标查询面现算（上游同法）+ instruments_index 目录面（sync_instruments/sync_daily 端点 + 盘后管道 index-daily-sync 步）；**minute 仍诚实空面**（分钟数据源未接线，source=unavailable 不造数）；intraday/indices 实时面此前已接线 | [勘误] daily 已收口 | minute 随分钟数据源票排期 |
+| C5 | `GET /api/kline/instruments/search`、`POST /api/kline/instruments/names` | 目录 = 个股日K最新分区 symbol 集 + **ETF/指数目录全量入册（2026-11-14 checkpoint §三十六）**（`TspInstrumentCatalog`，asset_type 如实标注）；name 经 instruments join 真名（缺位 symbol 兜底）；✅ **`asset_types` 过滤已落地**（缺省 stock 保持既有调用方行为，上游同语义——stock,etf 一并搜出） | 后端对齐 + [勘误] §三十六 翻面 | — |
+| C6 | `GET /api/index/daily`、`GET /api/index/minute`、`GET /api/intraday/indices` | ✅ **daily 真做（2026-11-14 复核更新，checkpoint §三十三）**：/api/index/daily 直读 kline_index_daily + 指标查询面现算（上游同法）+ instruments_index 目录面（sync_instruments/sync_daily 端点 + 盘后管道 index-daily-sync 步）；**minute 诚实空面 = 上游对齐终态**（复核 2026-11-14 checkpoint §三十六：上游分钟表仅 kline_minute + kline_etf_minute，无指数分钟表——空面非缺位）；intraday/indices 实时面此前已接线 | [勘误] daily 已收口；minute 空 = 上游无此面 | — |
 | C7 | §2.4 自选 watchlist 全族 | M1 未建；**后续已收口（复核更新）**——WatchlistTspController 全家族在位（m2 D3 行同步收口），自选页数据面可用 | [勘误] 已收口 | — |
 
 ## D. 错误信封（§1.2）

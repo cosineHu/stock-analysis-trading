@@ -1,0 +1,168 @@
+package com.cosine.stock.app.realtime.executor;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import com.cosine.stock.app.kline.executor.AssetTypeResolver;
+import com.cosine.stock.app.setting.executor.UserSecretProvider;
+import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.domain.market.RateLimitRule;
+import com.cosine.stock.domain.market.RateLimitTierTable;
+import com.cosine.stock.infrastructure.config.DataProperties;
+import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 分钟K查询资产分表路由（checkpoint §三十六）：etf symbol 回源落 kline_etf_minute、
+ * 读取走同表（互不串面）；range 同路由；目录缺档 → 个股表（诚实缺目录）。
+ * TickFlowClient 匿名子类桩（无网络纪律）。
+ */
+class MinuteKlineQryExeRoutingTest {
+
+    static final ZoneId CN = ZoneId.of("Asia/Shanghai");
+    static final LocalDate DAY = LocalDate.of(2026, 7, 9);
+    static final String ETF_SYMBOL = "510300.SH";
+
+    @TempDir
+    java.nio.file.Path dir;
+
+    /** 桩客户端：分钟K返回脚本化 compact 列形状（{symbol: {timestamp/open/...}}）。 */
+    private static final class StubClient extends TickFlowClient {
+        StubClient() {
+            super(null, null, "none", null);
+        }
+
+        @Override
+        public com.fasterxml.jackson.databind.JsonNode minuteBatch(String apiKey,
+                                                                   List<String> symbols,
+                                                                   int count,
+                                                                   Long startMs, Long endMs) {
+            ObjectMapper mapper = new ObjectMapper();
+            var data = mapper.createObjectNode();
+            for (String symbol : symbols) {
+                var node = data.putObject(symbol);
+                var ts = node.putArray("timestamp");
+                var open = node.putArray("open");
+                var high = node.putArray("high");
+                var low = node.putArray("low");
+                var close = node.putArray("close");
+                var volume = node.putArray("volume");
+                var amount = node.putArray("amount");
+                long base = DAY.atStartOfDay(CN).plusMinutes(570).toInstant().toEpochMilli();
+                for (int i = 0; i < 3; i++) {
+                    ts.add(base + i * 60_000L);
+                    open.add(4.0 + i * 0.01);
+                    high.add(4.02 + i * 0.01);
+                    low.add(3.99 + i * 0.01);
+                    close.add(4.01 + i * 0.01);
+                    volume.add(100_000.0 + i);
+                    amount.add(400_000.0 + i);
+                }
+            }
+            return data;
+        }
+
+        @Override
+        public boolean hasCapability(String capability) {
+            return TickFlowClient.CAP_KLINE_MINUTE_BATCH.equals(capability);
+        }
+    }
+
+    private record Rig(MinuteKlineQryExe exe, ParquetMinuteKlineRepository stockRepo,
+                       ParquetMinuteKlineRepository etfRepo,
+                       ParquetInstrumentsRepository etfInstruments) {
+    }
+
+    private Rig rig() {
+        DataProperties props = new DataProperties();
+        props.setDir(dir.toAbsolutePath().toString());
+        ParquetMinuteKlineRepository stockRepo =
+                new ParquetMinuteKlineRepository(props.getDir());
+        ParquetMinuteKlineRepository etfRepo =
+                new ParquetMinuteKlineRepository(props.getDir(), "kline_etf_minute");
+        ParquetInstrumentsRepository etfInstruments =
+                new ParquetInstrumentsRepository(props.getDir(), "instruments_etf");
+        ParquetInstrumentsRepository indexInstruments =
+                new ParquetInstrumentsRepository(props.getDir(), "instruments_index");
+        RateLimitTierTable tiers = RateLimitTierTable.of(Map.of(
+                "test", Map.of(TickFlowClient.CAP_KLINE_MINUTE_BATCH,
+                        new RateLimitRule(30, 100))));
+        TickFlowClient client = new TickFlowClient(null, tiers, "test", Clock.system(CN)) {
+            @Override
+            public com.fasterxml.jackson.databind.JsonNode minuteBatch(String apiKey,
+                                                                       List<String> symbols,
+                                                                       int count,
+                                                                       Long startMs, Long endMs) {
+                return new StubClient().minuteBatch(apiKey, symbols, count, startMs, endMs);
+            }
+
+            @Override
+            public boolean hasCapability(String capability) {
+                return TickFlowClient.CAP_KLINE_MINUTE_BATCH.equals(capability);
+            }
+        };
+        MinuteKlineQryExe exe = new MinuteKlineQryExe(client, stockRepo, etfRepo,
+                new AssetTypeResolver(etfInstruments, indexInstruments),
+                (userId, providerKey) -> Optional.empty(),
+                new UserContextResolver(null) {
+                    @Override
+                    public long currentUserId() {
+                        return 0L;
+                    }
+                });
+        return new Rig(exe, stockRepo, etfRepo, etfInstruments);
+    }
+
+    @Test
+    void etfSymbolPersistsToAndReadsFromEtfTable() {
+        Rig rig = rig();
+        rig.etfInstruments().upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                ETF_SYMBOL, "沪深300ETF", "510300", "SH", "etf")));
+
+        MinuteKlineQryExe.Result result =
+                rig.exe().batch(List.of(ETF_SYMBOL), DAY, false, null);
+        assertThat(result.data().get(ETF_SYMBOL)).hasSize(3);
+        // 落表分路由：etf 表有分区，个股表为空
+        assertThat(rig.etfRepo().partitionDatesDesc()).isNotEmpty();
+        assertThat(rig.stockRepo().partitionDatesDesc()).isEmpty();
+        // prefer_local 二次查询命中 etf 表
+        MinuteKlineQryExe.Result local =
+                rig.exe().batch(List.of(ETF_SYMBOL), DAY, true, null);
+        assertThat(local.fullMinuteLocal()).isTrue();
+        assertThat(local.data().get(ETF_SYMBOL)).hasSize(3);
+    }
+
+    @Test
+    void rangeRoutesToEtfTable() {
+        Rig rig = rig();
+        rig.etfInstruments().upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                ETF_SYMBOL, "沪深300ETF", "510300", "SH", "etf")));
+        rig.exe().batch(List.of(ETF_SYMBOL), DAY, false, null);
+
+        List<MinuteKlineQryExe.Session> sessions = rig.exe().range(ETF_SYMBOL, 5);
+        assertThat(sessions).hasSize(1);
+        assertThat(sessions.get(0).date()).isEqualTo(DAY.toString());
+        assertThat(sessions.get(0).rows()).hasSize(3);
+    }
+
+    @Test
+    void unknownDirectoryFallsBackToStockTable() {
+        // 目录缺档（未同步部署）→ stock 表（诚实缺目录；不误落 etf 表）
+        Rig rig = rig();
+        rig.exe().batch(List.of(ETF_SYMBOL), DAY, false, null);
+        assertThat(rig.stockRepo().partitionDatesDesc()).isNotEmpty();
+        assertThat(rig.etfRepo().partitionDatesDesc()).isEmpty();
+    }
+}

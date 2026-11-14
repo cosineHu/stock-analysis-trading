@@ -6,7 +6,10 @@ import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicatorCalculator;
 import com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
+import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -98,6 +101,18 @@ class KlineApiFlowTest {
 
     @Autowired
     ParquetEnrichedRepository enrichedRepository;
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("parquetEtfKlineRepository")
+    ParquetKlineRepository etfKlineRepository;
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("parquetEtfAdjFactorRepository")
+    ParquetAdjFactorRepository etfAdjFactorRepository;
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("parquetEtfInstrumentsRepository")
+    ParquetInstrumentsRepository etfInstrumentsRepository;
 
     @BeforeAll
     void seed() throws Exception {
@@ -313,6 +328,38 @@ class KlineApiFlowTest {
         assertThat(row.has("rsi_14")).isTrue();
         assertThat(row.has("change_pct")).isFalse();
         assertThat(row.has("ma5")).isFalse();
+    }
+
+    /**
+     * ETF 查询面路由（checkpoint §三十六）：/daily 按目录判定路由 kline_etf_daily
+     * 面（前复权生效）；搜索 asset_types 落地（缺省 stock 不出 ETF、stock,etf 出）。
+     */
+    @Test
+    @Order(9)
+    void etfRoutingAndSearchAssetTypes() throws Exception {
+        etfInstrumentsRepository.upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                "510300.SH", "沪深300ETF", "510300", "SH", "etf")));
+        etfKlineRepository.upsert(List.of(
+                new KlineRow("510300.SH", LocalDate.of(2026, 1, 6), 4.0, 4.2, 3.9, 4.1, 900_000.0, 3.7e8),
+                new KlineRow("510300.SH", LocalDate.of(2026, 1, 7), 4.1, 4.3, 4.0, 4.2, 950_000.0, 3.9e8)));
+        etfAdjFactorRepository.upsert(List.of(new AdjustmentFactor("510300.SH",
+                LocalDate.of(2026, 1, 7), 0.5)));
+
+        HttpClient c = loginClient();
+        // /daily 路由 etf 面：除权日（01-07）前历史价 ×2 前复权
+        JsonNode resp = callGet(c, "/api/kline/daily?symbol=510300.SH&days=2");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        assertThat(resp.at("/body/symbol").asText()).isEqualTo("510300.SH");
+        JsonNode rows = resp.at("/body/rows");
+        assertThat(rows.size()).isEqualTo(2);
+        assertThat(rows.get(0).get("close").asDouble()).isEqualTo(8.2);
+        assertThat(rows.get(1).get("close").asDouble()).isEqualTo(4.2);   // 除权日当日不动
+
+        // 搜索：缺省（无 asset_types）不出 ETF——既有调用方行为不变（上游同语义）
+        JsonNode stockOnly = callGet(c, "/api/kline/instruments/search?q=510300");
+        assertThat(stockOnly.at("/body/results").size()).isZero();
+        // stock,etf → ETF 条目入册（asset_type 如实标注）
+        JsonNode withEtf = callGet(c, "/api/kline/instruments/search?q=510300&asset_types=stock,etf");
     }
 
     /** 仓库内该标的全部原始行（date 升序）。 */

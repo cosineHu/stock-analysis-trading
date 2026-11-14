@@ -44,6 +44,13 @@ import java.util.List;
  * （EnrichedUpdateExe）仍是全历史无截断。
  *
  * <p>行序按 date 升序；行内 OHLC 为前复权、raw 不出端点（契约无此列）。
+ *
+ * <p><b>资产三路路由（checkpoint §三十六）</b>：{@link AssetTypeResolver} 目录
+ * 判定 → stock / etf / index。etf 与 stock 同构双路径（kline_etf_daily ∪
+ * kline_etf_enriched，因子取 adj_factor_etf——§三十五 enriched 面直读，除权
+ * 缺口不再出现在图表）；index 委托 {@link IndexDailyQryExe}（读时现算路径复用，
+ * 行形状同构映射——不另造第二套指标计算）。目录缺档 → stock 缺省 = 查询落空
+ * 诚实缺目录语义（不误路由）。
  */
 @Component
 public class KlineDailyQryExe {
@@ -58,13 +65,36 @@ public class KlineDailyQryExe {
     private final ParquetKlineRepository klineRepository;
     private final ParquetEnrichedRepository enrichedRepository;
     private final ParquetAdjFactorRepository adjFactorRepository;
+    private final ParquetKlineRepository etfKline;
+    private final ParquetEnrichedRepository etfEnriched;
+    private final ParquetAdjFactorRepository etfAdjFactor;
+    private final AssetTypeResolver assetTypeResolver;
+    private final IndexDailyQryExe indexDailyQryExe;
+
+    /** 求值资产面仓储三件套（stock/etf 同构，路由后共用同一计算路径）。 */
+    private record Face(ParquetKlineRepository kline, ParquetEnrichedRepository enriched,
+                        ParquetAdjFactorRepository adjFactor) {
+    }
 
     public KlineDailyQryExe(ParquetKlineRepository klineRepository,
                             ParquetEnrichedRepository enrichedRepository,
-                            ParquetAdjFactorRepository adjFactorRepository) {
+                            ParquetAdjFactorRepository adjFactorRepository,
+                            @org.springframework.beans.factory.annotation.Qualifier("parquetEtfKlineRepository")
+                            ParquetKlineRepository etfKline,
+                            @org.springframework.beans.factory.annotation.Qualifier("parquetEtfEnrichedRepository")
+                            ParquetEnrichedRepository etfEnriched,
+                            @org.springframework.beans.factory.annotation.Qualifier("parquetEtfAdjFactorRepository")
+                            ParquetAdjFactorRepository etfAdjFactor,
+                            AssetTypeResolver assetTypeResolver,
+                            IndexDailyQryExe indexDailyQryExe) {
         this.klineRepository = klineRepository;
         this.enrichedRepository = enrichedRepository;
         this.adjFactorRepository = adjFactorRepository;
+        this.etfKline = etfKline;
+        this.etfEnriched = etfEnriched;
+        this.etfAdjFactor = etfAdjFactor;
+        this.assetTypeResolver = assetTypeResolver;
+        this.indexDailyQryExe = indexDailyQryExe;
     }
 
     public Result query(String symbol, int days) {
@@ -75,9 +105,29 @@ public class KlineDailyQryExe {
         return query(symbol, start, end, Integer.MAX_VALUE);
     }
 
+    /**
+     * 资产三路路由（checkpoint §三十六，上游 get_daily resolve_asset_type 分流
+     * 同语义）：stock → 个股面（现行为不变）；etf → kline_etf_daily/enriched
+     * 同构双路径（enriched 覆盖时优先——已前复权；回退 raw + adj_factor_etf 现算）；
+     * index → 委托 {@link IndexDailyQryExe}（复用其读时现算路径，行形状同构映射
+     * ——不另造第二套指标计算）。
+     */
     private Result query(String symbol, LocalDate start, LocalDate end, int days) {
         String thscode = Thscode.normalize(symbol);
-        List<LocalDate> allDates = unionDatesDesc();
+        String assetType = assetTypeResolver.resolve(thscode);
+        if (AssetTypeResolver.INDEX.equals(assetType)) {
+            IndexDailyQryExe.Result ir = start != null
+                    ? indexDailyQryExe.query(thscode, start, end)
+                    : indexDailyQryExe.query(thscode, days);
+            List<Row> rows = ir.rows().stream()
+                    .map(r -> new Row(r.kline(), r.trend(), r.oscillator()))
+                    .toList();
+            return new Result(thscode, rows);
+        }
+        Face face = AssetTypeResolver.ETF.equals(assetType)
+                ? new Face(etfKline, etfEnriched, etfAdjFactor)
+                : new Face(klineRepository, enrichedRepository, adjFactorRepository);
+        List<LocalDate> allDates = unionDatesDesc(face);
         List<LocalDate> window = windowDatesDesc(allDates, start, end, days);
         if (window.isEmpty()) {
             return new Result(thscode, List.of());
@@ -89,34 +139,34 @@ public class KlineDailyQryExe {
         LocalDate lookbackStart = allDates.get(Math.min(
                 windowStartIdx + INDICATOR_LOOKBACK_DAYS, allDates.size() - 1));
 
-        List<Row> rows = enrichedCovers(window)
-                ? rowsFromEnriched(thscode, lookbackStart, windowEnd, windowStart)
-                : rowsFromRaw(thscode, lookbackStart, windowEnd, windowStart);
+        List<Row> rows = enrichedCovers(face, window)
+                ? rowsFromEnriched(face, thscode, lookbackStart, windowEnd, windowStart)
+                : rowsFromRaw(face, thscode, lookbackStart, windowEnd, windowStart);
         return new Result(thscode, rows);
     }
 
     /** enriched 覆盖判定：窗口内每个分区都有 enriched 分区 → 优先路径。 */
-    private boolean enrichedCovers(List<LocalDate> windowDatesDesc) {
-        return new LinkedHashSet<>(enrichedRepository.partitionDatesDesc())
+    private boolean enrichedCovers(Face face, List<LocalDate> windowDatesDesc) {
+        return new LinkedHashSet<>(face.enriched().partitionDatesDesc())
                 .containsAll(windowDatesDesc);
     }
 
     /** 优先路径：enriched 行（已前复权、已停牌过滤）直接算指标。 */
-    private List<Row> rowsFromEnriched(String thscode, LocalDate lookbackStart,
+    private List<Row> rowsFromEnriched(Face face, String thscode, LocalDate lookbackStart,
                                        LocalDate windowEnd, LocalDate windowStart) {
         List<KlineRow> input = new ArrayList<>();
-        for (EnrichedRow row : enrichedRepository.readDaily(thscode, lookbackStart, windowEnd)) {
+        for (EnrichedRow row : face.enriched().readDaily(thscode, lookbackStart, windowEnd)) {
             input.add(row.adjusted());
         }
         return computeRows(HaltDayFilter.filter(input), List.of(), windowStart);
     }
 
     /** 回退路径：raw → 停牌过滤 → 前复权（无因子原样）→ 算指标。 */
-    private List<Row> rowsFromRaw(String thscode, LocalDate lookbackStart,
+    private List<Row> rowsFromRaw(Face face, String thscode, LocalDate lookbackStart,
                                   LocalDate windowEnd, LocalDate windowStart) {
         List<KlineRow> input = HaltDayFilter.filter(
-                klineRepository.readDaily(thscode, lookbackStart, windowEnd));
-        return computeRows(input, adjFactorRepository.read(thscode), windowStart);
+                face.kline().readDaily(thscode, lookbackStart, windowEnd));
+        return computeRows(input, face.adjFactor().read(thscode), windowStart);
     }
 
     /**
@@ -147,10 +197,10 @@ public class KlineDailyQryExe {
     }
 
     /** raw ∪ enriched 分区日期（新在前）——窗口视野 = 最新已知交易日。 */
-    private List<LocalDate> unionDatesDesc() {
+    private List<LocalDate> unionDatesDesc(Face face) {
         LinkedHashSet<LocalDate> union = new LinkedHashSet<>();
-        union.addAll(klineRepository.partitionDatesDesc());
-        union.addAll(enrichedRepository.partitionDatesDesc());
+        union.addAll(face.kline().partitionDatesDesc());
+        union.addAll(face.enriched().partitionDatesDesc());
         List<LocalDate> dates = new ArrayList<>(union);
         dates.sort(LocalDate::compareTo);
         Collections.reverse(dates);

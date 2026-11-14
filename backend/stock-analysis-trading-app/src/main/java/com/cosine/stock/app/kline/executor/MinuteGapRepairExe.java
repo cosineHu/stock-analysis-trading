@@ -6,6 +6,7 @@ import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.market.InstrumentTable;
+import com.cosine.stock.domain.market.MinuteKlineRow;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowMinuteNormalizer;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
@@ -56,6 +57,8 @@ public class MinuteGapRepairExe {
 
     private final TickFlowClient tickFlow;
     private final ParquetMinuteKlineRepository repository;
+    private final ParquetMinuteKlineRepository etfRepository;
+    private final AssetTypeResolver assetTypeResolver;
     private final MinuteGapScanExe gapScan;
     private final PipelineJobStore jobStore;
     private final UserSecretProvider userSecrets;
@@ -64,11 +67,16 @@ public class MinuteGapRepairExe {
     private final TickFlowMinuteNormalizer normalizer = new TickFlowMinuteNormalizer();
 
     public MinuteGapRepairExe(TickFlowClient tickFlow, ParquetMinuteKlineRepository repository,
+                              @org.springframework.beans.factory.annotation.Qualifier("parquetEtfMinuteKlineRepository")
+                              ParquetMinuteKlineRepository etfRepository,
+                              AssetTypeResolver assetTypeResolver,
                               MinuteGapScanExe gapScan, PipelineJobStore jobStore,
                               UserSecretProvider userSecrets, UserContextResolver userContext,
                               Clock clock) {
         this.tickFlow = tickFlow;
         this.repository = repository;
+        this.etfRepository = etfRepository;
+        this.assetTypeResolver = assetTypeResolver;
         this.gapScan = gapScan;
         this.jobStore = jobStore;
         this.userSecrets = userSecrets;
@@ -125,7 +133,8 @@ public class MinuteGapRepairExe {
         return Map.of("status", "started", "job_id", jobId);
     }
 
-    /** 按日分组批量抓取（同日多标的合一次 batch 调用，客户端内部分块限速）；返回新增行数。 */
+    /** 按日分组批量抓取（同日多标的合一次 batch 调用，客户端内部分块限速）；返回新增行数。
+     * 资产分表路由（§三十六）：按解析资产面拆两组分别落 kline_minute / kline_etf_minute。 */
     private int repair(String apiKey, Map<LocalDate, List<String>> targets) {
         int added = 0;
         for (Map.Entry<LocalDate, List<String>> group : targets.entrySet()) {
@@ -137,7 +146,22 @@ public class MinuteGapRepairExe {
             long startMs = date.atStartOfDay(CN).toInstant().toEpochMilli();
             long endMs = date.plusDays(1).atStartOfDay(CN).toInstant().toEpochMilli() - 1;
             var raw = tickFlow.minuteBatch(apiKey, thscodes, MAX_MINUTES_PER_DAY, startMs, endMs);
-            added += repository.upsert(normalizer.normalize(raw));
+            List<MinuteKlineRow> rows = normalizer.normalize(raw);
+            // 分表落盘：etf 行 → kline_etf_minute，其余 → kline_minute（上游
+            // asset_type 拆表同语义；指数无上游分钟面 → 落个股表亦无档，查询面
+            // 落空即诚实缺目录）
+            Map<Boolean, List<MinuteKlineRow>> byFace = new LinkedHashMap<>();
+            for (MinuteKlineRow row : rows) {
+                boolean etf = AssetTypeResolver.ETF.equals(
+                        assetTypeResolver.resolve(row.symbol()));
+                byFace.computeIfAbsent(etf, k -> new ArrayList<>()).add(row);
+            }
+            if (!byFace.getOrDefault(Boolean.TRUE, List.of()).isEmpty()) {
+                added += etfRepository.upsert(byFace.get(Boolean.TRUE));
+            }
+            if (!byFace.getOrDefault(Boolean.FALSE, List.of()).isEmpty()) {
+                added += repository.upsert(byFace.get(Boolean.FALSE));
+            }
         }
         return added;
     }

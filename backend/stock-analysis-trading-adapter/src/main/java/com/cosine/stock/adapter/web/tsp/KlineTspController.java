@@ -203,17 +203,25 @@ public class KlineTspController {
         return body;
     }
 
-    /** GET /api/kline/instruments/search（票19）：本地目录 contains 过滤；asset_types M1 忽略。 */
+    /**
+     * GET /api/kline/instruments/search（票19；checkpoint §三十六起 asset_types
+     * 落地）：本地目录 contains 过滤。缺省 stock 保持既有调用方行为（上游
+     * 「默认只搜股票」同语义）；自选等场景传 asset_types=stock,etf 一并搜出。
+     */
     @GetMapping("/instruments/search")
     public Map<String, Object> instrumentSearch(@RequestParam String q,
                                                 @RequestParam(required = false) Integer limit,
                                                 @RequestParam(required = false) String asset_types) {
+        java.util.Set<String> wanted = parseAssetTypes(asset_types);
         String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
         int cap = limit == null ? 20 : limit;
         List<Map<String, Object>> results = new ArrayList<>();
         for (TspInstrumentCatalog.Entry e : instrumentCatalog.entries()) {
             if (results.size() >= cap) {
                 break;
+            }
+            if (!wanted.contains(e.assetType())) {
+                continue;
             }
             if (!needle.isEmpty()
                     && !e.symbol().toLowerCase(Locale.ROOT).contains(needle)
@@ -228,6 +236,20 @@ public class KlineTspController {
             results.add(item);
         }
         return Map.of("results", results);
+    }
+
+    /** asset_types 逗号分隔白名单（stock|etf|index；空/全非法 → stock 缺省）。 */
+    private static java.util.Set<String> parseAssetTypes(String assetTypes) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (assetTypes != null) {
+            for (String t : assetTypes.split(",")) {
+                String v = t.trim().toLowerCase(Locale.ROOT);
+                if (v.equals("stock") || v.equals("etf") || v.equals("index")) {
+                    out.add(v);
+                }
+            }
+        }
+        return out.isEmpty() ? java.util.Set.of("stock") : out;
     }
 
     /** POST /api/kline/instruments/names（票19）：体为裸 symbol 数组 → {names:{sym:name}}。 */
