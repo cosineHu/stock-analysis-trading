@@ -35,8 +35,13 @@ import org.springframework.stereotype.Component;
  * <p><b>资产分表路由（checkpoint §三十六）</b>：{@link com.cosine.stock.app.kline.executor.AssetTypeResolver}
  * 目录判定 → etf symbol 读写 kline_etf_minute 分表（上游 get_minute_batch
  * asset_type 拆分同语义；指数无上游分钟表——目录判 index 亦落空面），stock
- * 现行为不变。分钟行 raw 直用（票19 既立边界，ETF 同边界——上游事实层同为
- * raw，读取侧复权投影随票排期）。
+ * 现行为不变。
+ *
+ * <p><b>读侧复权投影（checkpoint §三十七）</b>：事实层原始价（拉取 adjust=none）
+ * + 输出投影 {@link com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator#adjustMinuteRows}
+ * （价格/amount × cum(D)/total，volume 不动，ratio=1 短路）——上游 minute_adjust
+ * 三层架构同构；因子按资产面取 adj_factor / adj_factor_etf，指数面无因子恒等。
+ * （票19「raw 直用」边界自此翻面：读取侧投影后展示与上游一致，落盘事实层不动。）
  */
 @Component
 public class MinuteKlineQryExe {
@@ -52,6 +57,8 @@ public class MinuteKlineQryExe {
     private final ParquetMinuteKlineRepository repository;
     private final ParquetMinuteKlineRepository etfRepository;
     private final com.cosine.stock.app.kline.executor.AssetTypeResolver assetTypeResolver;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository adjFactorRepository;
+    private final com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository etfAdjFactorRepository;
     private final UserSecretProvider userSecrets;
     private final UserContextResolver userContext;
     private final TickFlowMinuteNormalizer normalizer = new TickFlowMinuteNormalizer();
@@ -60,11 +67,16 @@ public class MinuteKlineQryExe {
                              @org.springframework.beans.factory.annotation.Qualifier("parquetEtfMinuteKlineRepository")
                              ParquetMinuteKlineRepository etfRepository,
                              com.cosine.stock.app.kline.executor.AssetTypeResolver assetTypeResolver,
+                             com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository adjFactorRepository,
+                             @org.springframework.beans.factory.annotation.Qualifier("parquetEtfAdjFactorRepository")
+                             com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository etfAdjFactorRepository,
                              UserSecretProvider userSecrets, UserContextResolver userContext) {
         this.tickFlow = tickFlow;
         this.repository = repository;
         this.etfRepository = etfRepository;
         this.assetTypeResolver = assetTypeResolver;
+        this.adjFactorRepository = adjFactorRepository;
+        this.etfAdjFactorRepository = etfAdjFactorRepository;
         this.userSecrets = userSecrets;
         this.userContext = userContext;
     }
@@ -73,6 +85,19 @@ public class MinuteKlineQryExe {
     private ParquetMinuteKlineRepository repoFor(String thscode) {
         return com.cosine.stock.app.kline.executor.AssetTypeResolver.ETF
                 .equals(assetTypeResolver.resolve(thscode)) ? etfRepository : repository;
+    }
+
+    /** 读侧复权投影因子：etf 面 → adj_factor_etf；index → 空（无复权面恒等）；
+     * stock → adj_factor（目录缺档 = stock 缺省面）。 */
+    private List<com.cosine.stock.domain.market.adjustment.AdjustmentFactor> factorsFor(
+            String thscode) {
+        String assetType = assetTypeResolver.resolve(thscode);
+        if (com.cosine.stock.app.kline.executor.AssetTypeResolver.INDEX.equals(assetType)) {
+            return List.of();
+        }
+        return com.cosine.stock.app.kline.executor.AssetTypeResolver.ETF.equals(assetType)
+                ? etfAdjFactorRepository.read(thscode)
+                : adjFactorRepository.read(thscode);
     }
 
     public Result batch(List<String> symbols, LocalDate date, boolean preferLocal, LocalDateTime since) {
@@ -91,6 +116,9 @@ public class MinuteKlineQryExe {
                 allLocal = false;
                 rows = fetchAndPersist(symbol, targetDate);
             }
+            // 读侧复权投影（§三十七）：事实层原始价 → 输出前复权（volume 不动）
+            rows = com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator
+                    .adjustMinuteRows(rows, factorsFor(symbol));
             data.put(symbol, filterSince(rows, since));
         }
         return new Result(data, allLocal && preferLocal, since != null);
@@ -103,6 +131,8 @@ public class MinuteKlineQryExe {
     public List<Session> range(String symbol, int days) {
         String thscode = Thscode.normalize(symbol);
         ParquetMinuteKlineRepository repo = repoFor(thscode);
+        List<com.cosine.stock.domain.market.adjustment.AdjustmentFactor> factors =
+                factorsFor(thscode);
         List<Session> sessions = new ArrayList<>();
         for (LocalDate date : repo.partitionDatesDesc()) {
             if (sessions.size() >= days) {
@@ -112,6 +142,9 @@ public class MinuteKlineQryExe {
             if (rows.isEmpty()) {
                 continue;
             }
+            // 读侧复权投影（§三十七）：单日会话一次 ratio（同日行共享）
+            rows = com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator
+                    .adjustMinuteRows(rows, factors);
             sessions.add(new Session(date.toString(), null, rows));
         }
         Collections.reverse(sessions);

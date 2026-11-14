@@ -14,6 +14,7 @@ import com.cosine.stock.domain.market.RateLimitRule;
 import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 
@@ -82,7 +83,9 @@ class MinuteKlineQryExeRoutingTest {
 
     private record Rig(MinuteKlineQryExe exe, ParquetMinuteKlineRepository stockRepo,
                        ParquetMinuteKlineRepository etfRepo,
-                       ParquetInstrumentsRepository etfInstruments) {
+                       ParquetInstrumentsRepository etfInstruments,
+                       ParquetAdjFactorRepository stockAdj,
+                       ParquetAdjFactorRepository etfAdj) {
     }
 
     private Rig rig() {
@@ -96,6 +99,10 @@ class MinuteKlineQryExeRoutingTest {
                 new ParquetInstrumentsRepository(props.getDir(), "instruments_etf");
         ParquetInstrumentsRepository indexInstruments =
                 new ParquetInstrumentsRepository(props.getDir(), "instruments_index");
+        ParquetAdjFactorRepository stockAdj =
+                new ParquetAdjFactorRepository(props.getDir());
+        ParquetAdjFactorRepository etfAdj =
+                new ParquetAdjFactorRepository(props.getDir(), "adj_factor_etf");
         RateLimitTierTable tiers = RateLimitTierTable.of(Map.of(
                 "test", Map.of(TickFlowClient.CAP_KLINE_MINUTE_BATCH,
                         new RateLimitRule(30, 100))));
@@ -115,6 +122,7 @@ class MinuteKlineQryExeRoutingTest {
         };
         MinuteKlineQryExe exe = new MinuteKlineQryExe(client, stockRepo, etfRepo,
                 new AssetTypeResolver(etfInstruments, indexInstruments),
+                stockAdj, etfAdj,
                 (userId, providerKey) -> Optional.empty(),
                 new UserContextResolver(null) {
                     @Override
@@ -122,7 +130,7 @@ class MinuteKlineQryExeRoutingTest {
                         return 0L;
                     }
                 });
-        return new Rig(exe, stockRepo, etfRepo, etfInstruments);
+        return new Rig(exe, stockRepo, etfRepo, etfInstruments, stockAdj, etfAdj);
     }
 
     @Test
@@ -164,5 +172,46 @@ class MinuteKlineQryExeRoutingTest {
         rig.exe().batch(List.of(ETF_SYMBOL), DAY, false, null);
         assertThat(rig.stockRepo().partitionDatesDesc()).isNotEmpty();
         assertThat(rig.etfRepo().partitionDatesDesc()).isEmpty();
+    }
+
+    // --------------------------------- 读侧复权投影（checkpoint §三十七）
+
+    @Test
+    void projectionAppliesOnReadButFactsStayRaw() {
+        Rig rig = rig();
+        rig.etfInstruments().upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                ETF_SYMBOL, "沪深300ETF", "510300", "SH", "etf")));
+        // 除权日在「明日」（行日之后）→ 行日 ratio = 1/0.5 = 2 → 价格/amount ×2
+        rig.etfAdj().upsert(List.of(new com.cosine.stock.domain.market.adjustment.AdjustmentFactor(
+                ETF_SYMBOL, DAY.plusDays(1), 0.5)));
+
+        MinuteKlineQryExe.Result result =
+                rig.exe().batch(List.of(ETF_SYMBOL), DAY, false, null);
+        List<com.cosine.stock.domain.market.MinuteKlineRow> rows =
+                result.data().get(ETF_SYMBOL);
+        assertThat(rows.get(0).close()).isEqualTo(4.01 * 2);        // 价格 ×2
+        assertThat(rows.get(0).high()).isEqualTo(4.02 * 2);
+        assertThat(rows.get(0).volume()).isEqualTo(100_000.0);      // volume 不动
+        assertThat(rows.get(0).amount()).isEqualTo(400_000.0 * 2);  // amount 同乘
+
+        // 落盘事实层原始价不被改写（投影只发生在读路径）
+        List<com.cosine.stock.domain.market.MinuteKlineRow> rawStored =
+                rig.etfRepo().readDay(ETF_SYMBOL, DAY);
+        assertThat(rawStored.get(0).close()).isEqualTo(4.01);
+
+        // range 同投影
+        List<MinuteKlineQryExe.Session> sessions = rig.exe().range(ETF_SYMBOL, 5);
+        assertThat(sessions.get(0).rows().get(0).close()).isEqualTo(4.01 * 2);
+    }
+
+    @Test
+    void noFactorsYieldsIdentityProjection() {
+        // 无因子（当日短路/指数面/无事件标的）→ 原样输出（ratio=1 恒等）
+        Rig rig = rig();
+        rig.etfInstruments().upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                ETF_SYMBOL, "沪深300ETF", "510300", "SH", "etf")));
+        MinuteKlineQryExe.Result result =
+                rig.exe().batch(List.of(ETF_SYMBOL), DAY, false, null);
+        assertThat(result.data().get(ETF_SYMBOL).get(0).close()).isEqualTo(4.01);
     }
 }

@@ -87,4 +87,44 @@ public final class ForwardAdjustmentCalculator {
         }
         return out;
     }
+
+    /**
+     * 分钟行读侧前复权投影（checkpoint §三十七；上游 minute_adjust 投影层对偶，
+     * 事实层恒原始价——本仓 TickFlow 分钟拉取 adjust=none 硬编码，等价上游
+     * .raw_basis 标记在位，无旧基准迁移面）：
+     * <ul>
+     *   <li>ratio = forwardFactor(因子, 行日) = cum(≤D)/total——与上游
+     *       asof-join 口径逐位等价（同一数学式两种推进序）；</li>
+     *   <li>价格四列与 amount 同乘（VWAP 与复权价同口径），<b>volume 不动</b>
+     *       （同乘破坏成交量语义）；open 可空 → null 保留（禁止补零）；</li>
+     *   <li>ratio=1 短路（当日/无事件行原样返回——上游盘中断路同语义）；</li>
+     *   <li>factors 空（指数面/无事件标的）→ 原样返回恒等处理。</li>
+     * </ul>
+     */
+    public static List<com.cosine.stock.domain.market.MinuteKlineRow> adjustMinuteRows(
+            List<com.cosine.stock.domain.market.MinuteKlineRow> rows,
+            List<AdjustmentFactor> factors) {
+        if (rows.isEmpty() || factors.isEmpty()) {
+            return rows;
+        }
+        Map<java.time.LocalDate, Double> ratioByDate = new HashMap<>();
+        for (com.cosine.stock.domain.market.MinuteKlineRow r : rows) {
+            ratioByDate.computeIfAbsent(r.datetime().toLocalDate(),
+                    d -> forwardFactor(factors, d));
+        }
+        List<com.cosine.stock.domain.market.MinuteKlineRow> out = new ArrayList<>(rows.size());
+        for (com.cosine.stock.domain.market.MinuteKlineRow r : rows) {
+            double k = ratioByDate.get(r.datetime().toLocalDate());
+            if (k == 1.0) {
+                out.add(r);   // 短路：恒等行零拷贝
+                continue;
+            }
+            out.add(new com.cosine.stock.domain.market.MinuteKlineRow(r.symbol(), r.datetime(),
+                    r.open() == null ? null : r.open() * k,
+                    r.high() * k, r.low() * k, r.close() * k,
+                    r.volume(),
+                    r.amount() == null ? null : r.amount() * k));
+        }
+        return out;
+    }
 }

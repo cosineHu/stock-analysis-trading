@@ -1167,3 +1167,31 @@ AssetTypeResolver 单例 60s TTL memo 在**首个 resolve()** 时冻结目录快
 失效口。另：CI 日志 API 轮询脚本在 Windows GBK 控制台必须显式
 `encoding="utf-8"` + 落盘文件解析（runs JSON 含中文 commit message——§三十三
 同款坑二次实锤，管道直读 python stdin 同样中招）。
+
+## 三十七、同日廿四程（2026-11-14）：分钟读取侧复权投影——票19 raw 边界翻面
+
+§三十六 留下的「读取侧复权投影随票排期」收口（上游 minute_adjust.py 三层架构
+对偶：事实层原始价 / 因子层共享日K因子 / 投影层读时换算）：
+
+- **前置核实**：本仓 TickFlow 分钟拉取 adjust=none 硬编码（TickFlowClient L191）
+  ——事实层恒原始价，等价上游 .raw_basis 标记在位，**无旧基准迁移面**（上游
+  迁移任务针对 legacy forward-basis 库，本仓新建库不涉）。
+- **domain**：ForwardAdjustmentCalculator.adjustMinuteRows——ratio =
+  forwardFactor(因子, 行日) = cum(≤D)/total（与上游 asof-join 同一数学式两种
+  推进序，逐位等价）；价格四列 + amount 同乘（VWAP 与复权价同口径），volume
+  不动（同乘破坏成交量语义）；open null 保留（禁止补零）；ratio=1 短路恒等
+  （当日/无事件行零拷贝——上游盘中断路同语义）；指数面/无因子 → 原样。
+- **MinuteKlineQryExe**：batch + range 输出投影（因子按资产面取 adj_factor /
+  adj_factor_etf，index 恒空）；落盘事实层（fetchAndPersist / repair）不动——
+  投影只发生在读路径。缺口体检（MinuteGapScanExe 只看 (symbol,ts) 在位性）
+  不受影响。
+- **边界翻面记录**：票19「分钟行 raw 直用」自此收口——展示面与上游一致；
+  回测 minute_fill / paper 定价仍原始价（既立边界不动，上游回测定价面本仓
+  亦未接线复权口径——如后续对拍出现差异再立票）。
+- **测试**：ForwardAdjustmentCalculatorTest 既有 7 例不回归 +
+  MinuteKlineQryExeRoutingTest +2（投影生效且事实层不动 / 无因子恒等），
+  rig 增双因子仓储注入。
+
+**§三十六 CI 绿确认（faeb81e8a）**：memo 时序修复生效——本地绿 ≠ CI 绿的
+第三形态（单测每测新建实例无共享 memo，容器面单例跨用例共享）已按 §三十六
+教训规则收口。

@@ -230,9 +230,13 @@ interface MinuteKlineSession { date: string; prev_close: number | null; rows: Mi
 - **ETF 分钟分表路由（2026-11-14，checkpoint §三十六）**：`minute` / `minute-range`
   / `minute-batch` / `minute-gaps 修复落盘` 按目录判定路由——etf symbol 读写
   kline_etf_minute 分表（上游 asset_type 拆表同语义），stock 现行为不变；目录缺档
-  → 个股表（诚实缺目录）。分钟行 raw 直用（票19 既立边界，ETF 同边界——上游
-  事实层同为原始价，读取侧复权投影随票排期）；上游无指数分钟表（复核 §三十六），
-  指数 symbol 分钟面落空即终态。
+  → 个股表（诚实缺目录）。上游无指数分钟表（复核 §三十六），指数 symbol 分钟面
+  落空即终态。
+- **读侧复权投影（2026-11-14，checkpoint §三十七）**：`minute` / `minute-range` /
+  `minute-batch` 输出行按资产面因子前复权（上游 minute_adjust 投影层同构——事实层
+  恒原始价 adjust=none，读时价格/amount × cum(D)/total，volume 不动，ratio=1
+  当日/无事件短路）；落盘事实层不被改写；指数面无因子恒等。分钟缺口体检
+  （minute-gaps）只看 (symbol, ts) 在位性，不受投影影响。
 
 #### `GET /api/kline/minute-gaps` [M1]（分钟数据完整性体检，只读本地分区）
 - Query: `symbols?: string`（逗号连接）; `dates?: string`（逗号连接）; `limit?: number`（默认 2000，上限 2000）
