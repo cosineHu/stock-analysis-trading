@@ -100,6 +100,23 @@ public class SignalGenerateExe {
      */
     public Map<String, Object> generateSignal(String description, String direction,
                                               String rules) {
+        SignalAiDefinition.Definition definition =
+                generateDefinition(description, direction, rules);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("name", definition.name());
+        out.put("conditions", definition.conditionsAsMaps());
+        return out;
+    }
+
+    /**
+     * 自然语言 → 声明式定义（checkpoint §二十三：ai/iterate 闭环的生成步复用）。
+     * 描述空/超 500 字 → 400；AI 未配置 → 400（上游 RuntimeError→400 同语义）；
+     * LLM 文本经三级容错提取 + 白名单校验——<b>实测修复</b>：原实现把文本直传
+     * {@code parseAndValidate}，而其契约入参是已解析 Map，真实调用恒
+     * 「AI 返回的 JSON 不是对象」400。
+     */
+    public SignalAiDefinition.Definition generateDefinition(String description,
+                                                            String direction, String rules) {
         String desc = description == null ? "" : description.strip();
         if (desc.isEmpty()) {
             throw new BizException("SIGNAL-AI-002", "请先描述信号思路");
@@ -116,12 +133,7 @@ public class SignalGenerateExe {
         String text = callLlm(List.of(
                 new SystemMessage(systemPrompt(direction)),
                 new UserMessage(prompt)), 0.2, null);
-        SignalAiDefinition.Definition definition =
-                SignalAiDefinition.parseAndValidate(text);
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("name", definition.name());
-        out.put("conditions", definition.conditionsAsMaps());
-        return out;
+        return SignalAiDefinition.parseAndValidate(extractJsonObject(text));
     }
 
     // ── 两步策略构建（上游 POST /api/strategies/build|build/stream 直移，
@@ -144,7 +156,7 @@ public class SignalGenerateExe {
                 new UserMessage(prompt));
         String text = streamLlm(messages, 0.2, null, deltaSink);
         SignalAiDefinition.Definition definition =
-                SignalAiDefinition.parseAndValidate(text);
+                SignalAiDefinition.parseAndValidate(extractJsonObject(text));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("name", definition.name().isBlank() && name != null && !name.isBlank()
                 ? name : definition.name());
@@ -178,6 +190,55 @@ public class SignalGenerateExe {
                     + "禁止解释或 markdown 代码块）。";
         }
         throw new BizException("STRATEGY-002", "无效步骤: " + step + "（须为 1 或 2）");
+    }
+
+    // ── 迭代诊断轮（checkpoint §二十三：ai/iterate 闭环的诊断步）────────
+
+    /** 诊断轮产物：变更说明一行 + 改进后的完整定义。 */
+    public record IterationProposal(String changeSummary,
+                                    SignalAiDefinition.Definition definition) {
+    }
+
+    /**
+     * 迭代诊断（上游 ai_iterator.py {@code _iteration_messages} +
+     * {@code _ITERATION_SUFFIX} 声明式适配）：原始需求 + 当前定义 JSON +
+     * 回测证据 → 一行变更说明 + 改进定义。输出契约：第一行说明、随后 JSON
+     * （提取器对前导散文/围栏逐级容忍）。校验失败抛 IllegalArgumentException
+     * （调用方记轮次证据不中断——上游 improved.validate 失败同语义）。
+     */
+    public IterationProposal diagnose(String direction, String originalRequirement,
+                                      String currentJson, String evidenceText) {
+        requireConfigured();
+        String prompt = "原始需求:\n" + originalRequirement.strip() + "\n\n"
+                + "当前信号定义:\n" + currentJson.strip() + "\n\n"
+                + "上一轮回测指标（改动前基线证据）:\n" + evidenceText.strip() + "\n\n"
+                + "请依据指标诊断当前定义的短板（交易次数过少/回撤过大/胜率低等），"
+                + "输出改进后的完整信号定义；若已无明显改进空间，原样输出当前定义。\n\n"
+                + "迭代纪律（不可违反）:\n"
+                + "1. 改动依据必须来自回测指标，不凭想象调参。\n"
+                + "2. 一次只改一个主题（先修一个短板）。\n"
+                + "3. 第一行输出一句话变更说明（不超过 80 字；无改动写「无改动」），"
+                + "第二行起只输出完整 JSON 定义，禁止 markdown 代码块。";
+        String text = callLlm(List.of(
+                new SystemMessage(systemPrompt(direction)),
+                new UserMessage(prompt)), 0.3, null);
+        SignalAiDefinition.Definition definition =
+                SignalAiDefinition.parseAndValidate(extractJsonObject(text));
+        return new IterationProposal(changeSummaryOf(text), definition);
+    }
+
+    /** 变更说明 = 首个「{」之前的文字一行化、截 120（上游 _extract_summary 适配）。 */
+    private static String changeSummaryOf(String text) {
+        int brace = text.indexOf('{');
+        String pre = brace >= 0 ? text.substring(0, brace) : text;
+        List<String> lines = new ArrayList<>();
+        for (String line : pre.split("\\r?\\n")) {
+            if (!line.strip().isEmpty()) {
+                lines.add(line.strip());
+            }
+        }
+        String joined = String.join(" ", lines);
+        return joined.length() > 120 ? joined.substring(0, 120) : joined;
     }
 
     // ── LLM 调用与提示词 ─────────────────────────────────────────────

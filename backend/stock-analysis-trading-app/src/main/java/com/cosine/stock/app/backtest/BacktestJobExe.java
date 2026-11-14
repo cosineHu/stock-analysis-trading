@@ -2,6 +2,7 @@ package com.cosine.stock.app.backtest;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.screener.CompositeStrategyStore;
+import com.cosine.stock.app.strategy.CustomSignalLibrary;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.backtest.BacktestEngine;
 import com.cosine.stock.domain.backtest.CustomSignalLookup;
@@ -77,7 +78,7 @@ public class BacktestJobExe {
                           BacktestQuotaService quota, UserContextResolver users,
                           ParquetMinuteKlineRepository minuteRepo, TickFlowClient tickFlow,
                           CompositeStrategyStore compositeStore,
-                          com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary) {
+                          CustomSignalLibrary signalLibrary) {
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
@@ -164,6 +165,33 @@ public class BacktestJobExe {
                     exits == null ? List.of() : exits,
                     stopLossPct, maxHoldDays,
                     entryId -> signalLibrary.find(userId, entryId));
+        } finally {
+            handle.release();
+        }
+    }
+
+    /**
+     * AI 迭代证据回测（checkpoint §二十三，上游 tool_catalog run_backtest
+     * 「全量回测」口径适配）：单 csg_ entry + 全市场面板（symbols 空 =
+     * enriched 全量，BacktestMarketView 全域扫描语义）+ 缺省 180 日窗口。
+     * 每次 acquire 独立过闸——一轮迭代 = 一次真实回测任务（配额语义与
+     * runBasic 同源，多轮迭代按实际回测次数计数）。
+     */
+    public Map<String, Object> runIterateEvidence(String entryId) {
+        long userId = quota.currentUserId();   // 请求线程固化（库文件按 userId 隔离）
+        BacktestQuotaService.ReleaseHandle handle = quota.acquire(userId);
+        try {
+            BacktestRequests.StrategyParams normalized = new BacktestRequests.StrategyParams(
+                    "basic", List.of(), null, null,
+                    null, null,
+                    "close_t", null, null,
+                    0.0002, null, null,
+                    5.0,
+                    10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null,
+                    null, null, false);
+            return executeBasic(normalized, List.of(entryId), List.of(),
+                    null, null,
+                    id -> signalLibrary.find(userId, id));
         } finally {
             handle.release();
         }

@@ -6,16 +6,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * 自定义信号库读面（checkpoint §二十一：csg_ 求值面物化的 app 侧解析缝实现）：
  * 信号库 JSON（{data.dir}/user_data/custom_signals/{userId}/{id}.json，
  * CustomSignalTspController 同布局）→ 白名单校验后的领域定义。
- * 写面留在控制器（落盘即生效语义）；本类只读，供回测 entry 引用消费。
+ * 常规写面留在控制器（落盘即生效语义）；本类写面仅限 ai/iterate 草稿落盘
+ * （checkpoint §二十三，{@link #saveDraft}——上游 research_only 纪律：
+ * enabled=false 不自动上线，启用由人拍板），供回测 entry 引用消费。
  *
  * <p>引用 id 规则（SignalMaskBuilder 列名规则同源）：回测 entry 写
  * {@code csg_{信号id}} → 信号库 id = {信号id}；库内 id 自带 {@code csg_}
@@ -33,6 +39,60 @@ public class CustomSignalLibrary {
 
     public CustomSignalLibrary(@Value("${app.data.dir}") String dataDir) {
         this.baseDir = Paths.get(dataDir, "user_data", "custom_signals");
+    }
+
+    /** 草稿 id 是否已占用（ai/iterate 草稿 id 分配循环，上游 engine.has 同语义）。 */
+    public boolean exists(long userId, String id) {
+        return Files.isRegularFile(baseDir.resolve(String.valueOf(userId)).resolve(id + ".json"));
+    }
+
+    /**
+     * AI 迭代草稿落盘（checkpoint §二十三，上游 {@code _save_draft} 适配）：
+     * {@code enabled=false} + {@code research_only=true}——不自动上线，回测
+     * 验证与启用由人拍板（上游 #255 发布闸纪律）。契约体与控制器 save 面
+     * 同形状（id/kind/conditions/enabled/archived/created_at）；name 取定义
+     * 自身的信号名（迭代轮次演进一致——模型改名即草稿改名）；覆盖写沿用
+     * 盘上 {@code created_at}（编辑不漂移，控制器治理口径同源）。
+     */
+    public void saveDraft(long userId, String id,
+                          SignalAiDefinition.Definition definition, String description) {
+        Path file = baseDir.resolve(String.valueOf(userId)).resolve(id + ".json");
+        Map<String, Object> signal = new LinkedHashMap<>();
+        signal.put("id", id);
+        signal.put("name", definition.name());
+        signal.put("kind", "entry");
+        signal.put("conditions", definition.conditionsAsMaps());
+        signal.put("enabled", false);
+        signal.put("archived", false);
+        signal.put("archived_at", null);
+        signal.put("created_at", existingCreatedAt(file));
+        signal.put("research_only", true);
+        signal.put("source", "ai_iterate");
+        if (description != null && !description.isBlank()) {
+            signal.put("description", description.strip());
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            JSON.writeValue(file.toFile(), signal);
+        } catch (IOException e) {
+            throw new IllegalStateException("AI 迭代草稿落盘失败: " + id + ": " + e.getMessage(), e);
+        }
+    }
+
+    /** 覆盖写沿用盘上 created_at；读不到/损坏 → 当前时刻（新草稿）。 */
+    private String existingCreatedAt(Path file) {
+        if (Files.isRegularFile(file)) {
+            try {
+                Map<String, Object> raw = JSON.readValue(file.toFile(), Map.class);
+                Object createdAt = raw.get("created_at");
+                if (createdAt != null && !String.valueOf(createdAt).isBlank()) {
+                    return String.valueOf(createdAt);
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // 损坏草稿覆盖写按新草稿计时
+            }
+        }
+        return LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
     }
 
     /** 回测 entry 引用解析：两步 id 解析 + 白名单校验；未登记 → null（调用方报错）。 */

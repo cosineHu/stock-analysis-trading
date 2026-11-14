@@ -173,6 +173,29 @@ class StrategyAiApiFlowTest {
         assertThat(resp.body().path("message").asText()).contains("步骤");
     }
 
+    // ── ai/iterate 真做（checkpoint §二十三，撤 STRATEGY-501 迭代半边）──
+
+    @Test
+    void iterateInvalidRoundsRejected400BeforeAiGate() throws Exception {
+        HttpClient user = loginClient("straiuser");
+        Resp resp = call(user, "POST", "/api/strategies/ai/iterate",
+                "{\"max_rounds\":0}");
+        assertThat(resp.status()).isEqualTo(400);
+        // 参数闸先于 AI 配置闸（编排层第一道校验）
+        assertThat(resp.body().path("message").asText()).contains("轮次");
+    }
+
+    @Test
+    void iterateUnconfiguredRejected400AiGateNotStrategyReject() throws Exception {
+        HttpClient user = loginClient("straiuser");
+        Resp resp = call(user, "POST", "/api/strategies/ai/iterate",
+                "{\"name\":\"测试\",\"description\":\"放量上涨\",\"max_rounds\":2}");
+        assertThat(resp.status()).isEqualTo(400);
+        // 原 STRATEGY-501 迭代拒面已撤：验证步有 csg_ 求值面（§二十一），
+        // 未配 AI 时走配置闸（fail-closed），不是策略域拒
+        assertThat(resp.body().path("message").asText()).contains("AI");
+    }
+
     @Test
     void buildStreamYieldsMetaThenErrorNdjson() throws Exception {
         HttpClient user = loginClient("straiuser");

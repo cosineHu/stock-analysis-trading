@@ -725,3 +725,42 @@ runtime_warning 一直声明「不会满足」）成为同一缺口的监控侧�
 
 测试：MonitorEvaluateTest +1（lookup 注入真/未知/混合 and/or）；FlowTest
 警告断言同步（日频撤警 + 分时/market 保警三例）；domain+app 全量绿。
+
+## 二十三、同日十程（2026-11-14）：ai/iterate 真闭环——有界「生成→回测证据→诊断→修改」
+
+§二十一物化候选求值面后，ai/iterate 的唯一阻塞点解除，撤 STRATEGY-501
+迭代半边。上游 app/strategy/ai_iterator.py `AIStrategyIterator` 声明式适配：
+
+- **编排**（StrategyAiIterateExe）：生成 v1（复用 SignalGenerateExe 提示词/
+  白名单闸）→ 草稿落盘 → 每轮「改动前基线证据回测 → 诊断 LLM（指标白名单
+  _BACKTEST_STATS_KEYS 控 token）→ 改进/收敛/校验失败三分支」→ 轮次耗尽且
+  末轮有改动补「最终版回测」末行。轮次语义逐条镜像上游；收敛判据 = 改进版
+  与当前定义归一化相等（上游代码 strip 相等同语义）。闸面错误（无效轮次 400
+  先于 AI 闸、AI-001、配额 429）如实上抛不降级为证据；回测失败记
+  backtest_error 证据继续迭代（上游 _run_backtest catch 同语义），零虚构——
+  无指标不造指标。
+- **证据回测**（BacktestJobExe.runIterateEvidence）：单 csg_ entry + 全市场
+  面板（symbols 空 = enriched 全域扫描）+ 缺省 180 日窗，上游 tool_catalog
+  run_backtest「全量回测」口径。
+- **草稿落盘**（CustomSignalLibrary.saveDraft 写面唯一例外）：ai_{8hex} 占用
+  重试分配；enabled=false + research_only=true 不自动上线（上游 #255 发布闸
+  纪律），启用由人拍板；name 取定义自身信号名（轮次演进一致）；覆盖写沿用
+  盘上 created_at。契约键逐键上游对齐（draft_strategy_id/rounds/final_code/
+  final_meta）；execution_backend 收下不用（声明式面无 Python 后端语义）。
+- **实测修复**：generateSignal/buildDefinition 把 LLM 文本直传
+  parseAndValidate（其契约入参是已解析 Map）——真实调用恒「AI 返回的 JSON
+  不是对象」400，全链无测试覆盖所以一直没暴露。修复 = 经 extractJsonObject
+  三级容错提取再校验；新增 generateDefinition/diagnose 复用同一提取链。
+
+测试：StrategyAiIterateExeTest ×8（脚本化生成/证据回测 + 真实 TempDir 草稿
+库：无效轮次先于 AI 闸/生成失败精确理由/单轮收敛/改进环覆盖写/校验失败保
+基线证据/证据失败不中断/最终版补测/配额闸上抛）；SignalGenerateDefinitionTest
+×4（真 Model 桩全链——修复回归 + fail-closed + 诊断轮契约）；CustomSignal
+LibraryTest +1（草稿形状/落盘即可消费/created_at 不漂移）；StrategyAiApi
+FlowTest +2（容器面：无效轮次先于 AI 闸 + 撤拒后走 AI 闸非策略域拒）。本地
+591 绿（6 个既有 Docker 基线排除项除外）；FlowTest 容器面 CI 验证。
+
+**至此 STRATEGY-501 全部真做**：信号级（§十八）+ 迭代级（本程）。信号库
+价值链完整闭环：AI 迭代草稿（真回测证据四列表）→ 人工启用 → 回测/监控
+双消费面。拒面清单仅剩 C 档部署形态差异（code/validate、code/save、ai/save
+的 Python 执行面）。

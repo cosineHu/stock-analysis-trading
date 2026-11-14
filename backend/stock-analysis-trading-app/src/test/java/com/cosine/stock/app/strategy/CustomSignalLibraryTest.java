@@ -1,6 +1,9 @@
 package com.cosine.stock.app.strategy;
 
 import com.cosine.stock.domain.backtest.CustomSignalLookup;
+import com.cosine.stock.domain.signal.SignalAiDefinition;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,9 +33,10 @@ class CustomSignalLibraryTest {
         return Files.createDirectories(dir.resolve("user_data").resolve("custom_signals").resolve("42"));
     }
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private static void writeSignal(Path dir, String id, Map<String, Object> payload) throws Exception {
-        Files.writeString(dir.resolve(id + ".json"), new com.fasterxml.jackson.databind.ObjectMapper()
-                .writeValueAsString(payload));
+        Files.writeString(dir.resolve(id + ".json"), JSON.writeValueAsString(payload));
     }
 
     @Test
@@ -86,5 +90,39 @@ class CustomSignalLibraryTest {
         writeSignal(ud, "noname", Map.of("id", "noname", "kind", "entry"));
         assertThatThrownBy(() -> library().find(42, "csg_noname"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void saveDraftWritesResearchOnlyShapeAndFindConsumesIt() throws Exception {
+        // checkpoint §二十三：草稿写面——enabled=false + research_only=true
+        // 不自动上线，启用由人拍板；落盘即被 find（csg_ 求值面）消费
+        CustomSignalLibrary library = library();
+        SignalAiDefinition.Definition definition = SignalAiDefinition.parseAndValidate(Map.of(
+                "name", "放量上涨",
+                "conditions", List.of(Map.of("left", "change_pct", "op", ">", "right", "3"))));
+        assertThat(library.exists(42, "ai_ab12cd34")).isFalse();
+
+        library.saveDraft(42, "ai_ab12cd34", definition, "涨跌幅大于3%");
+
+        assertThat(library.exists(42, "ai_ab12cd34")).isTrue();
+        Path file = dir.resolve("user_data").resolve("custom_signals")
+                .resolve("42").resolve("ai_ab12cd34.json");
+        Map<String, Object> draft = JSON.readValue(file.toFile(), Map.class);
+        assertThat(draft.get("id")).isEqualTo("ai_ab12cd34");
+        assertThat(draft.get("enabled")).isEqualTo(false);
+        assertThat(draft.get("research_only")).isEqualTo(true);
+        assertThat(draft.get("source")).isEqualTo("ai_iterate");
+        assertThat(draft.get("description")).isEqualTo("涨跌幅大于3%");
+        assertThat(library.find(42, "csg_ai_ab12cd34")).isNotNull();
+
+        // 覆盖写沿用盘上 created_at（编辑不漂移，控制器治理口径同源）
+        String createdAt = String.valueOf(draft.get("created_at"));
+        SignalAiDefinition.Definition improved = SignalAiDefinition.parseAndValidate(Map.of(
+                "name", "收紧",
+                "conditions", List.of(Map.of("left", "change_pct", "op", ">", "right", "5"))));
+        library.saveDraft(42, "ai_ab12cd34", improved, null);
+        Map<String, Object> overwritten = JSON.readValue(file.toFile(), Map.class);
+        assertThat(overwritten.get("created_at")).isEqualTo(createdAt);
+        assertThat(library.find(42, "csg_ai_ab12cd34").definition().name()).isEqualTo("收紧");
     }
 }

@@ -573,6 +573,21 @@ interface CustomSignal { id: string; name: string; kind: 'entry'|'exit'|'both'; 
 #### AI 状态 [M5]
 - `GET /api/strategies/ai/status` → `{ configured: boolean; has_key: boolean; has_model: boolean; provider?: string }` [M5]
 - `POST /api/strategies/ai/test` → `{ ok: boolean; error?: string; model?: string; response?: string; usage?: { prompt: number; completion: number } }` [M5]
+- `POST /api/strategies/ai/iterate` — 体 `{ name?; description?; direction?; rules?; execution_backend?; max_rounds? }` →
+```ts
+interface AiIterateRound { round: number; stats: Record<string, number> | null
+  backtest_error?: string | null; change_summary: string }
+interface AiIterateResult { draft_strategy_id: string; rounds: AiIterateRound[]
+  final_code: string; final_meta: Record<string, any> }
+```
+  [M5]（**真做 2026-11-14，checkpoint §二十三**：上游 ai_iterator.py 有界闭环声明式适配——
+  「生成→回测证据→诊断→修改」，验证步走 csg_ 求值面真回测（单 entry 全市场面板，缺省 180 日窗），
+  rounds 证据即前端四列统计表。产物 `ai_{8hex}` 草稿落信号库（enabled=false + research_only=true，
+  不自动上线，启用由人拍板）。`execution_backend` 收下不用（声明式面无 Python 后端语义）；
+  `final_code` = 声明式 JSON 文本（非 Python 源码）。收敛判据 = 改进版与当前定义归一化相等；
+  改进版校验失败/回测失败记轮次证据不中断；轮次耗尽且末轮有改动补「最终版回测」末行。
+  无效轮次 400（STRATEGY-002，先于 AI 闸）；AI 未配置 400（AI-001）；初始生成失败 400（STRATEGY-002）；
+  配额闸 429 如实上抛不降级为证据）
 
 #### 设置中心 · AI 连通性测试 [M10b]
 - `GET /api/settings/ai` → 当前 env 驱动的配置态（`ai_configured` / `ai_model` / `ai_api_key_masked` …）
