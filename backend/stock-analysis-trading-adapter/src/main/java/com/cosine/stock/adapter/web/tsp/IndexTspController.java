@@ -1,17 +1,15 @@
 package com.cosine.stock.adapter.web.tsp;
 
-import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
+import com.cosine.stock.app.kline.executor.IndexDailyQryExe;
+import com.cosine.stock.app.kline.executor.IndexDailySyncExe;
 import com.cosine.stock.client.exception.MonitorErrors;
-import com.cosine.stock.domain.market.KlineRow;
-import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,16 +17,18 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 指数行情端点族（用户反馈 2026-09-13「指数板块日K加载失败」——vendored Indices 页
- * 三调用此前后端零实现 404）：
+ * 指数行情端点族（checkpoint §三十三；上游 app/api/indices.py 对偶）：
  * <pre>
- * GET  /api/index/daily?symbol=&days=|start_date=&end_date=  → 日K（kline_index_daily）
- * GET  /api/index/minute?symbol=&date=                      → 分钟线（未接线，诚实空面）
- * POST /api/index/sync_daily?days=                          → 同步（语义拒绝，管道承载）
+ * GET  /api/index/daily?symbol=&days=|start_date=&end_date=  → 日K + 现算指标
+ *       （kline_index_daily 直读 + 双族指标查询面现算，行形状同 §2.3 KlineRow；
+ *        source 如实标注 parquet，不冒充实时源；不臆造 live 拉取面——上游
+ *        本地缺失时的 live fallback 属增强，本仓以 sync_daily 管道面承接）
+ * GET  /api/index/minute?symbol=&date=                       → 分钟线（未接线，诚实空面）
+ * POST /api/index/sync_instruments                           → 指数标的目录同步
+ * POST /api/index/sync_daily?days=365                        → 指数日K同步（上游同形）
  * </pre>
- * 数据面 = kline_index_daily parquet（盘后管道同步产物，与 /api/intraday/indices 同源）；
- * 名称解析复用 {@link IndexQuoteQryExe#CORE_INDEX_NAMES} 链。source 如实标注
- * parquet（不冒充实时源）。minute 未接线（无分钟数据源）→ 200 空 rows + source
+ * 名称/index_info 解析：instruments_index 目录（§三十三 sync_instruments 产物）
+ * → 缺档回 symbol 兜底。minute 未接线（无分钟数据源）→ 200 空 rows + source
  * 声明，不 404 不造数（ADR-0003）。
  */
 @RestController
@@ -38,40 +38,45 @@ public class IndexTspController {
     private static final int MIN_DAYS = 1;
     private static final int MAX_DAYS = 1826;
 
-    private final ParquetKlineRepository indexKline;
-    private final IndexQuoteQryExe indexQuotes;
+    private final IndexDailyQryExe indexDailyQry;
+    private final IndexDailySyncExe indexDailySync;
 
-    public IndexTspController(@Qualifier("parquetIndexKlineRepository") ParquetKlineRepository indexKline,
-                              IndexQuoteQryExe indexQuotes) {
-        this.indexKline = indexKline;
-        this.indexQuotes = indexQuotes;
+    public IndexTspController(IndexDailyQryExe indexDailyQry, IndexDailySyncExe indexDailySync) {
+        this.indexDailyQry = indexDailyQry;
+        this.indexDailySync = indexDailySync;
     }
 
-    /** 指数日K（days 或 start/end 二选一；rows 日期升序）。 */
+    /** 指数日K（days 或 start/end 二选一；rows 日期升序 + 现算指标列）。 */
     @GetMapping("/daily")
     public Map<String, Object> daily(@RequestParam String symbol,
                                      @RequestParam(required = false) Integer days,
                                      @RequestParam(required = false) String start_date,
                                      @RequestParam(required = false) String end_date) {
         String thscode = normalizeSymbol(symbol);
-        List<ParquetKlineRepositoryRow> rows;
+        IndexDailyQryExe.Result result;
         if (start_date != null && !start_date.isBlank()) {
             LocalDate start = parseDate(start_date);
             LocalDate end = parseDate(end_date);
             if (start == null || end == null) {
                 throw MonitorErrors.abnormalParamInvalid("start_date/end_date must be YYYY-MM-DD");
             }
-            rows = ParquetKlineRepositoryRow.of(indexKline.readDaily(thscode, start, end));
+            result = indexDailyQry.query(thscode, start, end);
         } else {
             int n = days == null ? 120 : days;
             if (n < MIN_DAYS || n > MAX_DAYS) {
-                throw MonitorErrors.abnormalParamInvalid("days must be within " + MIN_DAYS + ".." + MAX_DAYS);
+                throw MonitorErrors.abnormalParamInvalid(
+                        "days must be within " + MIN_DAYS + ".." + MAX_DAYS);
             }
-            rows = ParquetKlineRepositoryRow.of(indexKline.readDaily(thscode, n));
+            result = indexDailyQry.query(thscode, n);
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("symbol", thscode);
-        body.put("name", indexQuotes.displayName(thscode));
+        body.put("name", result.name());
+        body.put("index_info", indexInfo(result.indexInfo()));
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (IndexDailyQryExe.Row r : result.rows()) {
+            rows.add(KlineTspController.klineRowView(r.kline(), r.trend(), r.oscillator()));
+        }
         body.put("rows", rows);
         body.put("source", "parquet:kline_index_daily");
         return body;
@@ -86,21 +91,49 @@ public class IndexTspController {
                                       @RequestParam(required = false) String date) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("symbol", normalizeSymbol(symbol));
-        body.put("name", indexQuotes.displayName(normalizeSymbol(symbol)));
+        body.put("name", indexDailyQry.displayName(normalizeSymbol(symbol)).orElse(symbol));
         body.put("date", date == null ? null : date);
         body.put("rows", List.of());
         body.put("source", "unavailable");
         return body;
     }
 
-    /**
-     * 指数日K同步：维护操作守门口径（parity 清扫同款）——数据同步由盘后管道
-     * 承载（kline_index_daily 随管道增量），此处不做手工触发面（防误删/重复写）。
-     */
+    /** 指数标的目录同步（SH/SZ/BJ × index，免费通道）；返回入库数。 */
+    @PostMapping("/sync_instruments")
+    public Map<String, Object> syncInstruments() {
+        int count = indexDailySync.syncInstruments();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "ok");
+        body.put("count", count);
+        return body;
+    }
+
+    /** 指数日K同步（instruments_index 全量，空表回退核心四只固定清单）。 */
     @PostMapping("/sync_daily")
     public Map<String, Object> syncDaily(@RequestParam(required = false) Integer days) {
-        return Map.of("ok", false,
-                "note", "指数日K由盘后管道自动增量同步（重载/管道 run 承载），无手工端点");
+        int n = days == null ? 365 : days;
+        if (n < 30 || n > 5000) {
+            throw MonitorErrors.abnormalParamInvalid("days must be within 30..5000");
+        }
+        int rows = indexDailySync.syncDaily(n);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "ok");
+        body.put("index_count", indexDailySync.instruments().size());
+        body.put("rows_written", rows);
+        return body;
+    }
+
+    /** index_info 投影（目录行；缺档 → 空 Map，不臆造）。 */
+    private static Map<String, Object> indexInfo(ParquetInstrumentsRepository.InstrumentRow info) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (info != null) {
+            out.put("symbol", info.symbol());
+            out.put("name", info.name());
+            out.put("code", info.code());
+            out.put("exchange", info.exchange());
+            out.put("asset_type", info.type());
+        }
+        return out;
     }
 
     private static String normalizeSymbol(String raw) {
@@ -122,20 +155,6 @@ public class IndexTspController {
             return raw == null || raw.isBlank() ? null : LocalDate.parse(raw.trim());
         } catch (Exception e) {
             return null;
-        }
-    }
-
-    /** K 线行投影（snake_case，vendored KlineRow 消费）。 */
-    private record ParquetKlineRepositoryRow(String date, double open, double high, double low,
-                                             double close, Double volume, Double amount) {
-
-        static List<ParquetKlineRepositoryRow> of(List<KlineRow> rows) {
-            List<ParquetKlineRepositoryRow> out = new ArrayList<>(rows.size());
-            for (var r : rows) {
-                out.add(new ParquetKlineRepositoryRow(r.date().toString(), r.open(), r.high(),
-                        r.low(), r.close(), r.volume(), r.amount()));
-            }
-            return out;
         }
     }
 }

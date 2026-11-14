@@ -72,7 +72,13 @@ public class ParquetInstrumentsRepository {
     private volatile Map<String, InstrumentRow> cached = Map.of();
 
     public ParquetInstrumentsRepository(String dataDir) {
-        this.file = Paths.get(dataDir, "instruments", "instruments.parquet");
+        this(dataDir, "instruments");
+    }
+
+    /** 指数/ETF 等分表（instruments_index / instruments_etf）复用本仓单文件布局
+     * （上游 index_sync「新版物理分开保存」同构，checkpoint §三十三）。 */
+    public ParquetInstrumentsRepository(String dataDir, String subdirectory) {
+        this.file = Paths.get(dataDir, subdirectory, "instruments.parquet");
     }
 
     /** 全量目录（symbol → 行）；文件缺失/读取失败 = 空（名称面属展示增强，不阻断）。 */

@@ -57,9 +57,18 @@ public class TickFlowBeans {
         return new ParquetKlineRepository(properties.getDir(), "kline_etf_daily");
     }
 
+    /** @Primary：既有消费方（dump 导入/enriched）均指个股目录面，无 qualifier 注入。 */
     @Bean
+    @Primary
     public ParquetInstrumentsRepository parquetInstrumentsRepository(DataProperties properties) {
         return new ParquetInstrumentsRepository(properties.getDir());
+    }
+
+    /** 指数标的目录分表（checkpoint §三十三；上游 instruments_index 物理分存同构）。 */
+    @Bean
+    public ParquetInstrumentsRepository parquetIndexInstrumentsRepository(
+            DataProperties properties) {
+        return new ParquetInstrumentsRepository(properties.getDir(), "instruments_index");
     }
 
     @Bean

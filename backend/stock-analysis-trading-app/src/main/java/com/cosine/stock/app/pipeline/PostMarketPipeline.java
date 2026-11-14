@@ -3,6 +3,7 @@ package com.cosine.stock.app.pipeline;
 import com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe;
 import com.cosine.stock.app.kline.executor.DailyKlineSyncExe;
 import com.cosine.stock.app.kline.executor.EnrichedUpdateExe;
+import com.cosine.stock.app.kline.executor.IndexDailySyncExe;
 import com.cosine.stock.app.market.executor.MarketIndicatorsExe;
 import com.cosine.stock.app.notify.executor.SystemEventBridge;
 import com.cosine.stock.app.user.executor.UserContextResolver;
@@ -44,13 +45,15 @@ public class PostMarketPipeline implements MarketPipeline {
     private final SystemEventBridge systemEventBridge;
     private final RealtimeProperties properties;
     private final ParquetInstrumentsRepository instrumentsRepository;
+    private final IndexDailySyncExe indexDailySync;
 
     public PostMarketPipeline(DailyKlineSyncExe dailyKlineSync, AdjustmentSyncExe adjustmentSync,
                               EnrichedUpdateExe enrichedUpdate, MarketIndicatorsExe marketIndicators,
                               UserContextResolver userContextResolver, DataQualityCheckExe qualityCheck,
                               SystemEventBridge systemEventBridge,
                               RealtimeProperties properties,
-            ParquetInstrumentsRepository instrumentsRepository) {
+            ParquetInstrumentsRepository instrumentsRepository,
+            IndexDailySyncExe indexDailySync) {
         this.dailyKlineSync = dailyKlineSync;
         this.adjustmentSync = adjustmentSync;
         this.enrichedUpdate = enrichedUpdate;
@@ -60,6 +63,7 @@ public class PostMarketPipeline implements MarketPipeline {
         this.systemEventBridge = systemEventBridge;
         this.properties = properties;
         this.instrumentsRepository = instrumentsRepository;
+        this.indexDailySync = indexDailySync;
     }
 
     @Override
@@ -99,6 +103,12 @@ public class PostMarketPipeline implements MarketPipeline {
         // (symbol,date) upsert 幂等（job 幂等键沿用票15，重跑安全）。
         int enrichedRows = step("enriched-update", () -> enrichedUpdate.sync(symbols));
         log.info("post-market enriched update: {} rows for {} symbols", enrichedRows, symbols.size());
+
+        // 指数日K同步（checkpoint §三十三）：kline_index_daily 增量（instruments_index
+        // 全量，空表回退核心四只固定清单）；无 kline.daily.batch 能力档 → 步内跳过
+        // 不抛（上游 _log_cap_unavailable 同语义）。
+        int indexRows = step("index-daily-sync", () -> indexDailySync.syncDaily(KLINE_BACKFILL_DAYS));
+        log.info("post-market index daily sync: {} rows", indexRows);
 
         // 票 M2-05：市场级派生指标（§10.1 四件）——依赖当日 enriched 分区，置于其后；
         // 计算域 = enriched 分区内全部标的。温度权重经配置链随执行用户即时解析

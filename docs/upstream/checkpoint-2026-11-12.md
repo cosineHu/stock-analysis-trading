@@ -1016,3 +1016,37 @@ fail-closed）。本程对齐：
 
 **§十二诚实边界四项（run_all 批量含组合 §二十五 / paper 组合识别本程 /
 entry_signal_ids 逐子归因 §三十一 / 组合删除面 §二十四）全部收口。**
+
+## 三十三、同日二十程（2026-11-14）：指数日K数据面——m1 C6 daily 收口
+
+「数据面排期」类首项落地（上游 app/services/index_sync.py + api/indices.py
+对偶；SDK HTTP 形状自上游 venv tickflow-0.1.25 resources/exchanges.py 直读，
+零臆造）：
+
+- **存储**：ParquetInstrumentsRepository 增子目录构造（instruments_index
+  物理分存——上游「新版物理分开保存」同构）；指数 bean
+  parquetIndexInstrumentsRepository 上场（个股面 @Primary 消歧——双 bean
+  类型注入歧义即启动炸，测试拉起即验）。kline_index_daily bean 原已就位
+  （parquetIndexKlineRepository）。
+- **客户端**：TickFlowClient.instrumentsByExchange——GET
+  /v1/exchanges/{ex}/instruments?type=index，免费通道无能力门槛/无限速
+  （上游 sync_index_instruments 同不设闸）。
+- **IndexDailySyncExe**：syncInstruments（三所规范化：无 symbol 丢弃/
+  exchange 缺档回请求所/asset_type=index）+ syncDaily（instruments_index
+  全量、空表先跑 instruments 仍空回退核心四只固定清单——upstream
+  index_const 同口径；klines.batch 区间 count=10000；能力闸跳过——上游
+  _log_cap_unavailable 同语义；upsert (symbol,date) 幂等）。
+- **IndexDailyQryExe**：kline_index_daily 直读 + 双族指标查询面现算
+  （上游「读取后即时计算通用指标」同法、本仓个股查询面同款）；独立
+  kline_index_enriched 窄表不落（上游磁盘优化面，读时现算同结果省一表
+  ——诚实偏差记录）。指数无复权/停牌面，raw 直用。
+- **控制器**：/daily 重写（指标行 + index_info + name 目录面，复用
+  KlineTspController.klineRowView 共享投影——从 private 提为 static 包内）；
+  /sync_instruments、/sync_daily（30..5000 校验）真做；/minute 诚实空面
+  保持（分钟数据源未接线）。
+- **管道**：PostMarketPipeline 增 index-daily-sync 步（enriched 后）——
+  kline_index_daily 首次获得自动写入链。
+- **测试**：IndexDailyQryExeTest ×2（指标现算 + index_info 投影 + 空表
+  不造数）、IndexDailySyncExeTest ×4（三所规范化/核心清单回退/能力闸跳过/
+  upsert 幂等行数守恒——TickFlowClient 匿名子类桩，无网络）。SDK 桩形：
+  hasCapability 真方法依赖 tierTable（桩内覆写）。

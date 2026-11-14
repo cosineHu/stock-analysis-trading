@@ -100,6 +100,25 @@ public class TickFlowClient {
     }
 
     /**
+     * 交易所标的目录（checkpoint §三十三；SDK exchanges.get_instruments 语义）：
+     * GET /v1/exchanges/{exchange}/instruments?type={type} → data 节点
+     * （[{code, exchange, name?, region, symbol, type?}, ...]）。免费通道：
+     * 无能力门槛、无限速登记（上游 sync_index_instruments 同不设闸）。
+     */
+    public JsonNode instrumentsByExchange(String apiKey, String exchange, String type) {
+        WebClient.RequestHeadersSpec<?> spec = webClient.get()
+                .uri(uri -> {
+                    uri.path("/v1/exchanges/" + exchange + "/instruments");
+                    if (type != null && !type.isBlank()) {
+                        uri.queryParam("type", type);
+                    }
+                    return uri.build();
+                })
+                .header("Accept", "application/json");
+        return executeForData(spec, apiKey);
+    }
+
+    /**
      * 批量复权因子（票14）：GET /v1/klines/ex_factors（SDK klines.ex_factors 语义）。
      * 返回原始 data 节点：{symbol: [{timestamp|trade_date, adj_factor|ex_factor}, ...]}，
      * adj_factor 为单事件比值（非累积）。限速能力 adj_factor 仅 starter+ 档登记

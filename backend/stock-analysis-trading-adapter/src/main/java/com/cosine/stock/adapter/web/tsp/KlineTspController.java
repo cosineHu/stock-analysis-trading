@@ -263,7 +263,15 @@ public class KlineTspController {
      * 契约「缺失列省略」）。
      */
     private static Map<String, Object> dailyRow(KlineDailyQryExe.Row r) {
-        KlineRow k = r.kline();
+        return klineRowView(r.kline(), r.trend(), r.oscillator());
+    }
+
+    /**
+     * KlineRow + 双族指标 → JSON 行（KlineDailyQryExe.Row 与 IndexDailyQryExe.Row
+     * 共用投影，checkpoint §三十三；字段序/null 省略语义见上方 javadoc）。
+     */
+    static Map<String, Object> klineRowView(KlineRow k, TrendBasicIndicators t,
+                                            OscillatorVolatilityIndicators o) {
         // 保持 TSP 字段顺序；null 字段不输出（原生 JSON 语义：未披露不补零）
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("symbol", k.symbol());
@@ -278,7 +286,6 @@ public class KlineTspController {
         if (k.amount() != null) {
             row.put("amount", k.amount());
         }
-        TrendBasicIndicators t = r.trend();
         putIfNotNull(row, "change_pct", t.changePct());
         putIfNotNull(row, "ma5", t.ma5());
         putIfNotNull(row, "ma10", t.ma10());
@@ -287,7 +294,6 @@ public class KlineTspController {
         putIfNotNull(row, "ma60", t.ma60());
         putIfNotNull(row, "vol_ma5", t.volMa5());
         putIfNotNull(row, "vol_ratio_5d", t.volRatio5d());
-        OscillatorVolatilityIndicators o = r.oscillator();
         putIfNotNull(row, "macd_dif", o.macdDif());
         putIfNotNull(row, "macd_dea", o.macdDea());
         putIfNotNull(row, "macd_hist", o.macdHist());

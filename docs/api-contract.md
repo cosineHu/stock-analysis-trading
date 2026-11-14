@@ -246,6 +246,11 @@ interface MinuteGapRow {
 ```ts
 interface IndexInstrument { symbol: string; name?: string | null; code?: string | null; asset_type?: 'index'; [key: string]: any }
 ```
+  **本仓实现（checkpoint §三十三）**：kline_index_daily 直读 + 双族指标查询面现算
+  （ma 族/MACD/RSI/BOLL/KDJ/ATR 逐列展开，null 省略——上游「读取后即时计算」同法；
+  source=`parquet:kline_index_daily` 不冒充实时源；本地缺失时的上游 live fallback
+  以 `sync_daily` 管道面承接，不臆造前台拉取）；name/index_info 来自
+  instruments_index 目录（缺档 name=symbol、index_info={}）。
 
 #### `GET /api/index/minute` [M1]
 - Query: `symbol: string`; `date?: string`
@@ -316,8 +321,8 @@ interface CapabilityLimits { rpm: number | null; batch: number | null; subscribe
 - `POST /api/kline/extend_history` — 体: `{ value: number; unit: 'day'|'month'|'year' }` → `{ status: string; job_id: string }` [later]
 - `POST /api/kline/repair_daily` — 体: `{ start_date: string }` → `{ status: string; job_id: string }` [later]
 - `POST /api/kline/rebuild_enriched` — 无体 → `{ status: string; job_id: string }` [later]
-- `POST /api/index/sync_instruments` — 无体 → `{ status: string; count: number }` [later]
-- `POST /api/index/sync_daily` — Query: `days: number`(默认365) → `{ status: string; index_count: number; rows_written: number }` [later]
+- `POST /api/index/sync_instruments` — 无体 → `{ status: string; count: number }`（**已实现 checkpoint §三十三**：SH/SZ/BJ × type=index 免费通道 → instruments_index；无 symbol 行丢弃）
+- `POST /api/index/sync_daily` — Query: `days: number`(默认365, 范围30..5000) → `{ status: string; index_count: number; rows_written: number }`（**已实现 checkpoint §三十三**：instruments_index 全量、空表回退核心四只固定清单；klines.batch 区间拉取 → kline_index_daily upsert 幂等；无 kline.daily.batch 能力档 → 跳过 0 行不抛；盘后管道 index-daily-sync 步同源）
 
 ---
 
