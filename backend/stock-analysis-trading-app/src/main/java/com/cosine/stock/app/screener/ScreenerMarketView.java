@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 /**
@@ -47,29 +48,50 @@ public class ScreenerMarketView {
     public static final int LOOKBACK_DAYS = 120;
 
     private final ParquetEnrichedRepository enrichedRepository;
+    private final ParquetEnrichedRepository etfEnrichedRepository;
 
-    public ScreenerMarketView(ParquetEnrichedRepository enrichedRepository) {
+    public ScreenerMarketView(ParquetEnrichedRepository enrichedRepository,
+                              @Qualifier("parquetEtfEnrichedRepository")
+                              ParquetEnrichedRepository etfEnrichedRepository) {
         this.enrichedRepository = enrichedRepository;
+        this.etfEnrichedRepository = etfEnrichedRepository;
+    }
+
+    /** 求值资产面 → enriched 仓储（stock 缺省；etf → kline_etf_enriched，§三十五）。 */
+    private ParquetEnrichedRepository repo(String assetType) {
+        return ScreenerStage1Exe.ASSET_ETF.equals(assetType)
+                ? etfEnrichedRepository : enrichedRepository;
     }
 
     /** enriched 最新交易日（无任何落盘 → 空——冷启动降级判定）。 */
     public Optional<LocalDate> latestDate() {
-        return Optional.ofNullable(enrichedRepository.latestPartitionDate());
+        return latestDate(ScreenerStage1Exe.ASSET_STOCK);
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public Optional<LocalDate> latestDate(String assetType) {
+        return Optional.ofNullable(repo(assetType).latestPartitionDate());
     }
 
     /**
-     * 加载候选标的截至 as_of 的窗口（symbol 升序返回）。
+     * 加载候选标的截至 as_of 的窗口（symbol 升序返回；缺省个股面）。
      * 只含窗口内（≤ as_of、回看窗内）出现过行情的标的；as_of 当日无行（停牌/
      * 缺口）的标的<b>不出现在结果中</b>——评估日对齐由初筛候选（as_of 分区行）保证。
      */
     public Map<String, List<StrategyBar>> loadWindows(Iterable<String> symbols, LocalDate asOf) {
+        return loadWindows(symbols, asOf, ScreenerStage1Exe.ASSET_STOCK);
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public Map<String, List<StrategyBar>> loadWindows(Iterable<String> symbols, LocalDate asOf,
+                                                      String assetType) {
         Map<String, List<StrategyBar>> out = new TreeMap<>();
         // 分区一次性读入（读侧 per-symbol 接口会重复扫同一分区文件）
         Map<String, Map<LocalDate, EnrichedRow>> grid = new HashMap<>();
         for (String symbol : symbols) {
             grid.put(symbol, new TreeMap<>());
         }
-        List<LocalDate> partitions = new ArrayList<>(enrichedRepository.partitionDatesDesc());
+        List<LocalDate> partitions = new ArrayList<>(repo(assetType).partitionDatesDesc());
         int scanned = 0;
         for (LocalDate date : partitions) {
             if (date.isAfter(asOf)) {
@@ -78,7 +100,7 @@ public class ScreenerMarketView {
             if (scanned++ >= LOOKBACK_DAYS) {
                 break;
             }
-            for (EnrichedRow row : enrichedRepository.readPartitionAll(date)) {
+            for (EnrichedRow row : repo(assetType).readPartitionAll(date)) {
                 Map<LocalDate, EnrichedRow> days = grid.get(row.symbol());
                 if (days != null) {
                     days.put(row.date(), row);
@@ -100,9 +122,14 @@ public class ScreenerMarketView {
      * （票07 编排保证精筛只见候选行）。
      */
     public Map<String, List<StrategyBar>> loadAllWindows(LocalDate asOf) {
+        return loadAllWindows(asOf, ScreenerStage1Exe.ASSET_STOCK);
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public Map<String, List<StrategyBar>> loadAllWindows(LocalDate asOf, String assetType) {
         return loadWindows(
-                enrichedRepository.readPartitionAll(asOf).stream().map(EnrichedRow::symbol).toList(),
-                asOf);
+                repo(assetType).readPartitionAll(asOf).stream().map(EnrichedRow::symbol).toList(),
+                asOf, assetType);
     }
 
     /**

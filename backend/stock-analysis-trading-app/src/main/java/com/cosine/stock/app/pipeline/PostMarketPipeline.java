@@ -1,9 +1,11 @@
 package com.cosine.stock.app.pipeline;
 
 import com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe;
+import com.cosine.stock.app.adjustment.executor.EtfAdjFactorSyncExe;
 import com.cosine.stock.app.kline.executor.DailyKlineSyncExe;
 import com.cosine.stock.app.kline.executor.EnrichedUpdateExe;
 import com.cosine.stock.app.kline.executor.EtfDailySyncExe;
+import com.cosine.stock.app.kline.executor.EtfEnrichedUpdateExe;
 import com.cosine.stock.app.kline.executor.IndexDailySyncExe;
 import com.cosine.stock.app.market.executor.MarketIndicatorsExe;
 import com.cosine.stock.app.notify.executor.SystemEventBridge;
@@ -19,6 +21,7 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 /**
@@ -46,8 +49,11 @@ public class PostMarketPipeline implements MarketPipeline {
     private final SystemEventBridge systemEventBridge;
     private final RealtimeProperties properties;
     private final ParquetInstrumentsRepository instrumentsRepository;
+    private final ParquetInstrumentsRepository etfInstrumentsRepository;
     private final IndexDailySyncExe indexDailySync;
     private final EtfDailySyncExe etfDailySync;
+    private final EtfAdjFactorSyncExe etfAdjFactorSync;
+    private final EtfEnrichedUpdateExe etfEnrichedUpdate;
 
     public PostMarketPipeline(DailyKlineSyncExe dailyKlineSync, AdjustmentSyncExe adjustmentSync,
                               EnrichedUpdateExe enrichedUpdate, MarketIndicatorsExe marketIndicators,
@@ -55,7 +61,10 @@ public class PostMarketPipeline implements MarketPipeline {
                               SystemEventBridge systemEventBridge,
                               RealtimeProperties properties,
             ParquetInstrumentsRepository instrumentsRepository,
-            IndexDailySyncExe indexDailySync, EtfDailySyncExe etfDailySync) {
+            @Qualifier("parquetEtfInstrumentsRepository")
+            ParquetInstrumentsRepository etfInstrumentsRepository,
+            IndexDailySyncExe indexDailySync, EtfDailySyncExe etfDailySync,
+            EtfAdjFactorSyncExe etfAdjFactorSync, EtfEnrichedUpdateExe etfEnrichedUpdate) {
         this.dailyKlineSync = dailyKlineSync;
         this.adjustmentSync = adjustmentSync;
         this.enrichedUpdate = enrichedUpdate;
@@ -65,8 +74,11 @@ public class PostMarketPipeline implements MarketPipeline {
         this.systemEventBridge = systemEventBridge;
         this.properties = properties;
         this.instrumentsRepository = instrumentsRepository;
+        this.etfInstrumentsRepository = etfInstrumentsRepository;
         this.indexDailySync = indexDailySync;
         this.etfDailySync = etfDailySync;
+        this.etfAdjFactorSync = etfAdjFactorSync;
+        this.etfEnrichedUpdate = etfEnrichedUpdate;
     }
 
     @Override
@@ -113,10 +125,22 @@ public class PostMarketPipeline implements MarketPipeline {
         int indexRows = step("index-daily-sync", () -> indexDailySync.syncDaily(KLINE_BACKFILL_DAYS));
         log.info("post-market index daily sync: {} rows", indexRows);
 
-        // ETF 日K同步（checkpoint §三十四）：kline_etf_daily 增量（raw 直用——
-        // 模拟盘定价消费面即原始价；复权 enriched 面随 ETF 看板票）。
+        // ETF 日K同步（checkpoint §三十四）：kline_etf_daily 增量。
         int etfRows = step("etf-daily-sync", () -> etfDailySync.syncDaily(KLINE_BACKFILL_DAYS));
         log.info("post-market etf daily sync: {} rows", etfRows);
+
+        // ETF 复权因子（checkpoint §三十五）：tickflow ex_factors 单源 →
+        // adj_factor_etf（能力未登记 → 步内跳过 0；分块失败保旧因子）。
+        step("etf-adjfactor-sync", () -> etfAdjFactorSync.sync());
+
+        // ETF enriched（checkpoint §三十五）：全历史前复权重算 → kline_etf_enriched
+        // （上游 compute_enriched(instruments=None) 同语义：无连板/ST 面）。目录
+        // 空 → 0 行不造数；置于 etf-daily-sync / etf-adjfactor-sync 之后（依赖两者）。
+        List<String> etfSymbols = new ArrayList<>(etfInstrumentsRepository.all().keySet());
+        Collections.sort(etfSymbols);
+        int etfEnrichedRows = step("etf-enriched-update", () -> etfEnrichedUpdate.sync(etfSymbols));
+        log.info("post-market etf enriched update: {} rows for {} symbols",
+                etfEnrichedRows, etfSymbols.size());
 
         // 票 M2-05：市场级派生指标（§10.1 四件）——依赖当日 enriched 分区，置于其后；
         // 计算域 = enriched 分区内全部标的。温度权重经配置链随执行用户即时解析

@@ -147,21 +147,32 @@ public class ScreenerRunExe {
 
     // ---------------------------------------------------------- preset 运行
 
-    /** preset 策略运行（run_preset 端点入口；默认参数）。 */
+    /** preset 策略运行（run_preset 端点入口；缺省个股面）。 */
     public ScreenerRunResult runPreset(String strategyId, Collection<String> pool, LocalDate asOf) {
+        return runPreset(strategyId, pool, asOf, ScreenerStage1Exe.ASSET_STOCK);
+    }
+
+    /**
+     * preset 策略运行（asset_type 路由求值资产面，checkpoint §三十五）：
+     * 不设策略级硬门（上游 run_preset 同——对 ETF 面跑 stock-only 策略 =
+     * 连板等股票域条件不可满足自然 0 行，非造数）。
+     */
+    public ScreenerRunResult runPreset(String strategyId, Collection<String> pool, LocalDate asOf,
+                                       String assetType) {
         // composite 组合先行解析（组合 id 不在 registry）：子策略共享同一候选集
         // 与窗口（上游 _run_composite_strategy 共享 context 同构），融合口径见
         // {@link com.cosine.stock.domain.strategy.CompositeMerge#mergeResults}
         var combo = compositeStore.find(strategyId);
         if (combo.isPresent()) {
-            return runComposite(combo.get(), pool, asOf);
+            return runComposite(combo.get(), pool, asOf, assetType);
         }
         BuiltinStrategy strategy = registry.find(strategyId)
                 .orElseThrow(() -> new BizException("SCREENER-001", "unknown strategy id: " + strategyId));
         StrategyParams params = mergedParams(strategy.id(), strategy.paramsSchema(),
                 userContext.currentUserId());
-        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool);
-        return runStrategy(strategy, params, stage1, windowsFor(stage1), userContext.currentUserId());
+        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool, assetType);
+        return runStrategy(strategy, params, stage1, windowsFor(stage1, assetType),
+                userContext.currentUserId());
     }
 
     /**
@@ -170,9 +181,10 @@ public class ScreenerRunExe {
      * 展示字段 + 融合分（上游 _run_composite_strategy 展示行同构）。
      */
     private ScreenerRunResult runComposite(CompositeStrategy combo,
-                                           Collection<String> pool, LocalDate asOf) {
-        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool);
-        return runCompositeForBatch(combo, stage1, windowsFor(stage1),
+                                           Collection<String> pool, LocalDate asOf,
+                                           String assetType) {
+        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool, assetType);
+        return runCompositeForBatch(combo, stage1, windowsFor(stage1, assetType),
                 userContext.currentUserId());
     }
 
@@ -281,19 +293,27 @@ public class ScreenerRunExe {
      * 缓存陈旧 → 触发异步单飞刷新（不阻塞本运行）并在结果标注
      * {@code data_not_ready=["valuation"]}；无观测 → NaN fail-closed 不命中。
      */
+    /** 自定义条件选股（缺省个股面）。 */
     public ScreenerRunResult runConditions(List<String> conditions, String orderBy, Integer limit,
                                            Collection<String> pool, LocalDate asOf) {
+        return runConditions(conditions, orderBy, limit, pool, asOf, ScreenerStage1Exe.ASSET_STOCK);
+    }
+
+    /** 同上（asset_type 路由求值资产面，checkpoint §三十五）。 */
+    public ScreenerRunResult runConditions(List<String> conditions, String orderBy, Integer limit,
+                                           Collection<String> pool, LocalDate asOf,
+                                           String assetType) {
         long t0 = System.nanoTime();
         List<ScreenerFields.Condition> parsed = parseConditions(conditions);
         if (parsed.isEmpty()) {
             // TSP 同语义：无条件 → 0 行（as_of 回显；不落快照）
-            return new ScreenerRunResult(iso(stage1Exe.resolveAsOf(asOf)), null, List.of(), 0,
-                    elapsedMs(t0));
+            return new ScreenerRunResult(iso(stage1Exe.resolveAsOf(asOf, assetType)), null,
+                    List.of(), 0, elapsedMs(t0));
         }
         Comparator<Map<String, Object>> ordering = parseOrderBy(orderBy);
         int capped = clampLimit(limit);
 
-        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.selectRaw(asOf, pool);
+        ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.selectRaw(asOf, pool, assetType);
         Set<String> referencedValuation = stage1.ready()
                 ? valuationColumnsReferenced(parsed, orderBy)
                 : Set.of();
@@ -311,7 +331,7 @@ public class ScreenerRunExe {
         }
         List<Map<String, Object>> rows = new ArrayList<>();
         if (stage1.ready()) {
-            Map<String, List<StrategyBar>> windows = windowsFor(stage1);
+            Map<String, List<StrategyBar>> windows = windowsFor(stage1, assetType);
             for (ScreenerStage1Exe.Candidate candidate : stage1.candidates()) {
                 var bars = windows.get(candidate.symbol());
                 if (bars == null || bars.isEmpty()) {
@@ -534,9 +554,9 @@ public class ScreenerRunExe {
 
     /** 候选窗口装配（symbol 升序；评估日对齐由前缀截断保证）。 */
     private Map<String, List<StrategyBar>> windowsFor(
-            ScreenerStage1Exe.Stage1Result stage1) {
+            ScreenerStage1Exe.Stage1Result stage1, String assetType) {
         return marketView.loadWindows(stage1.candidates().stream()
-                .map(ScreenerStage1Exe.Candidate::symbol).toList(), stage1.asOf());
+                .map(ScreenerStage1Exe.Candidate::symbol).toList(), stage1.asOf(), assetType);
     }
 
     /**
@@ -545,8 +565,8 @@ public class ScreenerRunExe {
      * 传入各策略——逐策略重复读 120 个分区是纯浪费，且会把评估自身逼进超时防护）。
      */
     Map<String, List<StrategyBar>> windowsForBatch(
-            ScreenerStage1Exe.Stage1Result stage1) {
-        return windowsFor(stage1);
+            ScreenerStage1Exe.Stage1Result stage1, String assetType) {
+        return windowsFor(stage1, assetType);
     }
 
     /** ScreenerResult 契约形状（docs/api-contract §2.5；data_not_ready 为票08

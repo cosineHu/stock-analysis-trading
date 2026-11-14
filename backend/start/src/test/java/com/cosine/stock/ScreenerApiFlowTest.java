@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -118,6 +119,11 @@ class ScreenerApiFlowTest {
 
     @Autowired
     ParquetEnrichedRepository enrichedRepository;
+
+    /** ETF enriched 分表（checkpoint §三十五；求值资产面路由的 etf 侧）。 */
+    @Autowired
+    @Qualifier("parquetEtfEnrichedRepository")
+    ParquetEnrichedRepository etfEnrichedRepository;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -358,9 +364,10 @@ class ScreenerApiFlowTest {
         assertThat(unknown.get("status").asInt()).isEqualTo(400);
         assertThat(unknown.at("/body/errCode").asText()).isEqualTo("SCREENER-001");
 
-        // asset_type=etf fail-closed（etf 数据面 M2 未接线，不静默返回股票数据）
+        // 未知 asset_type fail-closed（SCREENER-007 唯一门：stock|etf 之外不收，
+        // index 面无策略目录；etf 已翻面为可运行资产面——checkpoint §三十五）
         JsonNode etf = callPost("/api/screener/run_preset",
-                "{\"strategy_id\":\"consecutive_limit_ups\",\"asset_type\":\"etf\",\"timeframe\":\"1d\"}");
+                "{\"strategy_id\":\"consecutive_limit_ups\",\"asset_type\":\"index\",\"timeframe\":\"1d\"}");
         assertThat(etf.get("status").asInt()).isEqualTo(400);
         assertThat(etf.at("/body/errCode").asText()).isEqualTo("SCREENER-007");
     }
@@ -822,6 +829,98 @@ class ScreenerApiFlowTest {
         JsonNode admin = callPost(bob, "/api/data/valuations/refresh", "{}");
         assertThat(admin.get("status").asInt()).isEqualTo(200);
         assertThat(admin.at("/body/data/not_ready").asBoolean()).isFalse();
+    }
+
+    // --------------------------------------------- ETF 求值面（checkpoint §三十五）
+
+    static final String ETF_SYMBOL = "510300.SH";
+
+    /** etf 面直写种子：单标的 36 交易日（window 需求与股票面同规格），晚于
+     * Order(13) 落盘——不影响前序股票面断言的候选集。 */
+    void seedEtfFace() {
+        List<EnrichedRow> rows = new ArrayList<>();
+        for (int i = 1; i <= DAYS.size(); i++) {
+            LocalDate date = DAYS.get(i - 1);
+            double close = 4.0 + i * 0.01;
+            KlineRow raw = new KlineRow(ETF_SYMBOL, date, close * 0.995, close * 1.01,
+                    close * 0.99, close, 1_000_000.0, 6e8 + i * 1e5);
+            rows.add(EnrichedRow.builder(raw, raw).build());
+        }
+        etfEnrichedRepository.upsert(rows);
+    }
+
+    /**
+     * etf 资产面（kline_etf_enriched 独立分表）：目录按 META asset_types 裁剪
+     * （13 只 etf-capable，stock-only/组合不入）；/run 与 /run_preset 路由 etf
+     * 分表（股票标的不可见——面隔离）；stock-only 策略在 etf 面自然 0 行
+     * （连板列恒 0，上游 instruments=None 同语义）；run_all 默认集按面裁剪。
+     */
+    @Test
+    @Order(14)
+    void etfEvaluationFaceIsolationAndFiltering() throws Exception {
+        seedEtfFace();
+
+        // 目录：asset_type=etf → 恰 13 条、全部声明 etf；stock-only 与组合缺席；
+        // 缺省（无参）目录仍是 25 条 builtin（组合库此时尚空）。
+        JsonNode etfCatalog = callGet("/api/screener/strategies?asset_type=etf");
+        assertThat(etfCatalog.get("status").asInt()).isEqualTo(200);
+        JsonNode etfPresets = etfCatalog.at("/body/presets");
+        assertThat(etfPresets.size()).isEqualTo(13);
+        for (JsonNode p : etfPresets) {
+            JsonNode types = p.get("asset_types");
+            assertThat(types.toString()).contains("etf");
+            assertThat(p.has("children")).isFalse();   // 组合不入 etf 目录
+        }
+        assertThat(preset(etfCatalog, "boll_breakout")).isNotNull();
+        assertThat(preset(etfCatalog, "consecutive_limit_ups")).isNull();
+        assertThat(preset(etfCatalog, "factor_rank_research")).isNull();
+        assertThat(callGet("/api/screener/strategies").at("/body/presets").size()).isEqualTo(25);
+
+        // /run etf：条件求值路由 etf 分表——close > 3 只命中 510300.SH（股票面
+        // 同条件 6 行的候选集完全隔离）；行数值取自 etf 面。
+        JsonNode etfRun = callPost("/api/screener/run",
+                "{\"conditions\":[\"close > 3\"],\"limit\":30,\"asset_type\":\"etf\"}");
+        assertThat(etfRun.get("status").asInt()).isEqualTo(200);
+        assertThat(etfRun.at("/body/total").asInt()).isEqualTo(1);
+        assertThat(etfRun.at("/body/rows/0/symbol").asText()).isEqualTo(ETF_SYMBOL);
+        assertThat(etfRun.at("/body/rows/0/close").asDouble()).isEqualTo(4.36);
+        // 面隔离反证：stock 面 close > 0 无 ETF 标的
+        JsonNode stockRun = callPost("/api/screener/run",
+                "{\"conditions\":[\"close > 0\"],\"limit\":30,\"asset_type\":\"stock\"}");
+        List<String> stockSymbols = new ArrayList<>();
+        stockRun.at("/body/rows").forEach(r -> stockSymbols.add(r.get("symbol").asText()));
+        assertThat(stockSymbols).doesNotContain(ETF_SYMBOL);
+
+        // stock-only 策略在 etf 面：连板列恒 0（ETF 无 A股涨停面）→ 自然 0 行
+        JsonNode streakOnEtf = callPost("/api/screener/run_preset",
+                "{\"strategy_id\":\"consecutive_limit_ups\",\"asset_type\":\"etf\",\"timeframe\":\"1d\"}");
+        assertThat(streakOnEtf.get("status").asInt()).isEqualTo(200);
+        assertThat(streakOnEtf.at("/body/total").asInt()).isZero();
+        assertThat(streakOnEtf.at("/body/strategy").asText()).isEqualTo("consecutive_limit_ups");
+
+        // etf-capable 策略在 etf 面：ma_golden_cross（可跨面）对 etf 序列评估
+        // → 200 且形状齐备（行数随参数语义，不造数断言）
+        JsonNode crossOnEtf = callPost("/api/screener/run_preset",
+                "{\"strategy_id\":\"ma_golden_cross\",\"asset_type\":\"etf\",\"timeframe\":\"1d\"}");
+        assertThat(crossOnEtf.get("status").asInt()).isEqualTo(200);
+        assertThat(crossOnEtf.at("/body/strategy").asText()).isEqualTo("ma_golden_cross");
+        assertThat(crossOnEtf.at("/body/total").asInt()).isGreaterThanOrEqualTo(0);
+
+        // run_all etf 默认集：结果键 ⊆ 13 只 etf-capable（stock-only 不入批）
+        JsonNode etfAll = callPost("/api/screener/run_all",
+                "{\"as_of\":null,\"asset_type\":\"etf\",\"timeframe\":\"1d\",\"summary_only\":true}");
+        assertThat(etfAll.get("status").asInt()).isEqualTo(200);
+        assertThat(etfAll.at("/body/as_of").asText()).isEqualTo(LAST.toString());
+        JsonNode results = etfAll.at("/body/results");
+        assertThat(results.size()).isEqualTo(13);
+        List<String> expected = List.of("boll_breakout", "breakout_new_high_60d",
+                "low_volatility_leader", "bullish_alignment", "rsi_midline_pullback",
+                "ma_convergence_breakout", "ma_golden_cross", "macd_golden",
+                "pullback_to_support", "n_day_low_reversal", "trend_breakout",
+                "volume_price_surge", "oversold_bounce");
+        List<String> keys = new ArrayList<>();
+        results.fieldNames().forEachRemaining(keys::add);
+        assertThat(keys).containsExactlyInAnyOrderElementsOf(expected);
     }
 
     // ------------------------------------------------- 涨停官方口径（票 M3-02）

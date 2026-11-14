@@ -8,6 +8,7 @@ import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.domain.strategy.StrategyMetaCatalog;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 
 import java.time.LocalDate;
@@ -72,12 +73,25 @@ public class ScreenerRunAllExe {
     public record RunAllOutcome(String asOf, Map<String, ScreenerRunResult> results) {
     }
 
-    /** 批量运行（includeRows=false 时 rows 置空以减小载荷，total 保留）。 */
+    /** 批量运行（缺省个股面）。 */
     public RunAllOutcome runAll(LocalDate asOf, Collection<String> strategyIds, boolean includeRows) {
+        return runAll(asOf, strategyIds, includeRows, ScreenerStage1Exe.ASSET_STOCK);
+    }
+
+    /**
+     * 批量运行（asset_type 路由求值资产面，checkpoint §三十五）。默认集按资产面
+     * 裁剪（上游 run_all 无 ids 分支 `asset_type in meta.asset_types` 同语义）：
+     * etf → 仅 META 声明 etf-capable 的策略，组合库不入（上游组合 meta
+     * asset_types=["stock"] 同语义）；stock → 现行为不变。显式 strategy_ids
+     * 逐 id 运行不设 capability 门（上游宽容降级同——对 ETF 面跑 stock-only
+     * 策略 = 条件不可满足自然 0 行）。
+     */
+    public RunAllOutcome runAll(LocalDate asOf, Collection<String> strategyIds,
+                                boolean includeRows, String assetType) {
         // 用户上下文只能在请求线程解析（工作线程无 SecurityContext）
         long userId = userContext.currentUserId();
-        Resolved targets = resolve(strategyIds);
-        Stage1Result stage1 = stage1Exe.select(asOf, null);
+        Resolved targets = resolve(strategyIds, assetType);
+        Stage1Result stage1 = stage1Exe.select(asOf, null, assetType);
 
         Map<String, ScreenerRunResult> results = new LinkedHashMap<>();
         if (!stage1.ready()) {
@@ -95,7 +109,7 @@ public class ScreenerRunAllExe {
 
         // 窗口只装配一次（候选集对所有策略相同）
         Map<String, List<StrategyBar>> windows =
-                new HashMap<>(runExe.windowsForBatch(stage1));
+                new HashMap<>(runExe.windowsForBatch(stage1, assetType));
         ExecutorService worker = newWorker();
         try {
             for (BuiltinStrategy strategy : targets.strategies()) {
@@ -164,18 +178,26 @@ public class ScreenerRunAllExe {
     private record Resolved(List<BuiltinStrategy> strategies, List<CompositeStrategy> combos) {
     }
 
-    /** 目标解析：null/空 = 全部非研究策略 + 组合库全量；显式 id 组合库先行、
-     * 注册表兜底；未知 id fail-closed。 */
-    private Resolved resolve(Collection<String> strategyIds) {
+    /** 目标解析：null/空 = 全部非研究策略（asset_type=etf 时仅 etf-capable，
+     * 组合库不入）+ 组合库全量（仅 stock 面）；显式 id 组合库先行、注册表兜底、
+     * 不设 capability 门；未知 id fail-closed。 */
+    private Resolved resolve(Collection<String> strategyIds, String assetType) {
+        boolean etf = ScreenerStage1Exe.ASSET_ETF.equals(assetType);
         if (strategyIds == null || strategyIds.isEmpty()) {
             List<BuiltinStrategy> applicable = new ArrayList<>();
             for (BuiltinStrategy strategy : registry.all()) {
                 if (strategy instanceof CrossSectionalStrategy) {
                     continue;   // research_only：无默认参数不适用批量运行
                 }
+                if (etf) {
+                    var meta = StrategyMetaCatalog.metaFor(strategy.id());
+                    if (meta == null || !meta.etfCapable()) {
+                        continue;   // 默认集按资产面裁剪（上游 meta.asset_types 同语义）
+                    }
+                }
                 applicable.add(strategy);
             }
-            return new Resolved(applicable, compositeStore.list());
+            return new Resolved(applicable, etf ? List.of() : compositeStore.list());
         }
         List<BuiltinStrategy> picked = new ArrayList<>();
         List<CompositeStrategy> combos = new ArrayList<>();

@@ -15,6 +15,11 @@ import java.util.Map;
  * 运行链 score 计算仍为预留位（StrategySignal.score=null，M2 偏差 A1 诚实
  * 边界——scoring 求值面为独立票）。缺档（research_only 等）→ null，调用方
  * 回契约默认值。
+ *
+ * <p><b>asset_types（checkpoint §三十五）</b>：上游 seeds META 声明的求值资产面
+ * （["stock"] 缺省 / ["stock","etf"] 13 只）逐文件转写——screener 目录过滤
+ * （/strategies?asset_type=）与 run_all 默认策略集按此裁剪；run_preset 不设硬门
+ * （上游同：对 ETF 数据面跑 stock-only 策略 = 条件不可满足自然 0 行，非造数）。
  */
 public final class StrategyMetaCatalog {
 
@@ -26,10 +31,17 @@ public final class StrategyMetaCatalog {
                        double stopLoss,
                        Integer maxHoldDays,
                        Integer displayLimit,
-                       Map<String, Double> scoring) {
+                       Map<String, Double> scoring,
+                       List<String> assetTypes) {
+
+        /** 声明支持 ETF 求值面（上游 META asset_types 含 "etf" 同语义）。 */
+        public boolean etfCapable() {
+            return assetTypes.contains("etf");
+        }
     }
 
-    private static final List<Meta> ALL = List.of(
+    // 包内可见（同包测试逐条对拍 §三十五 asset_types 面）
+    static final List<Meta> ALL = List.of(
         entry("active_limit_gene",
                 List.of("涨停", "活跃", "股性"),
                 List.of("signal_active_limit_gene"),
@@ -45,7 +57,8 @@ public final class StrategyMetaCatalog {
                 -0.06D,
                 15,
                 100,
-                scoring("vol_ratio_5d", 0.4, "change_pct", 0.3, "momentum_20d", 0.3)),
+                scoring("vol_ratio_5d", 0.4, "change_pct", 0.3, "momentum_20d", 0.3),
+                List.of("stock", "etf")),
         entry("breakout_new_high_60d",
                 List.of("突破", "新高"),
                 List.of("signal_breakout_high_60d"),
@@ -53,7 +66,8 @@ public final class StrategyMetaCatalog {
                 -0.07D,
                 20,
                 100,
-                scoring("momentum_20d", 0.4, "vol_ratio_5d", 0.3, "change_pct", 0.3)),
+                scoring("momentum_20d", 0.4, "vol_ratio_5d", 0.3, "change_pct", 0.3),
+                List.of("stock", "etf")),
         entry("broken_board_recovery",
                 List.of("涨停", "反包"),
                 List.of("signal_limit_up"),
@@ -69,7 +83,8 @@ public final class StrategyMetaCatalog {
                 -0.06D,
                 20,
                 100,
-                scoring("momentum_60d", 0.4, "momentum_20d", 0.3, "turnover_rate", 0.3)),
+                scoring("momentum_60d", 0.4, "momentum_20d", 0.3, "turnover_rate", 0.3),
+                List.of("stock", "etf")),
         entry("consecutive_limit_ups",
                 List.of("涨停", "连板"),
                 List.of("signal_limit_up"),
@@ -109,7 +124,8 @@ public final class StrategyMetaCatalog {
                 -0.05D,
                 30,
                 100,
-                scoring("momentum_60d", 0.4, "momentum_20d", 0.3, "turnover_rate", 0.3)),
+                scoring("momentum_60d", 0.4, "momentum_20d", 0.3, "turnover_rate", 0.3),
+                List.of("stock", "etf")),
         entry("ma_convergence_breakout",
                 List.of("均线", "粘合", "突破"),
                 List.of("signal_ma_convergence_breakout"),
@@ -117,7 +133,8 @@ public final class StrategyMetaCatalog {
                 -0.06D,
                 15,
                 100,
-                scoring("vol_ratio_5d", 0.4, "change_pct", 0.3, "momentum_20d", 0.3)),
+                scoring("vol_ratio_5d", 0.4, "change_pct", 0.3, "momentum_20d", 0.3),
+                List.of("stock", "etf")),
         entry("ma_golden_cross",
                 List.of("均线", "金叉"),
                 List.of("signal_ma_golden_5_20"),
@@ -125,7 +142,8 @@ public final class StrategyMetaCatalog {
                 -0.06D,
                 15,
                 100,
-                scoring("momentum_20d", 0.5, "vol_ratio_5d", 0.3, "change_pct", 0.2)),
+                scoring("momentum_20d", 0.5, "vol_ratio_5d", 0.3, "change_pct", 0.2),
+                List.of("stock", "etf")),
         entry("macd_below_zero_revival",
                 List.of("MACD", "背离", "超跌"),
                 List.of("signal_macd_below_zero_revival"),
@@ -141,7 +159,8 @@ public final class StrategyMetaCatalog {
                 -0.07D,
                 20,
                 100,
-                scoring("momentum_60d", 0.4, "vol_ratio_5d", 0.3, "change_pct", 0.3)),
+                scoring("momentum_60d", 0.4, "vol_ratio_5d", 0.3, "change_pct", 0.3),
+                List.of("stock", "etf")),
         entry("n_day_low_reversal",
                 List.of("反转", "新低"),
                 List.of("signal_n_day_low"),
@@ -149,7 +168,8 @@ public final class StrategyMetaCatalog {
                 -0.06D,
                 15,
                 100,
-                scoring("change_pct", 0.4, "vol_ratio_5d", 0.3, "momentum_5d", 0.3)),
+                scoring("change_pct", 0.4, "vol_ratio_5d", 0.3, "momentum_5d", 0.3),
+                List.of("stock", "etf")),
         entry("near_limit_up",
                 List.of("涨停", "追涨"),
                 List.of(),
@@ -165,7 +185,8 @@ public final class StrategyMetaCatalog {
                 -0.05D,
                 15,
                 100,
-                scoring("change_pct", 0.3, "vol_ratio_5d", 0.3, "momentum_5d", 0.2, "rsi_14", 0.2)),
+                scoring("change_pct", 0.3, "vol_ratio_5d", 0.3, "momentum_5d", 0.2, "rsi_14", 0.2),
+                List.of("stock", "etf")),
         entry("oversold_reversal",
                 List.of("超跌", "反弹", "RSI"),
                 List.of(),
@@ -197,7 +218,8 @@ public final class StrategyMetaCatalog {
                 -0.05D,
                 20,
                 100,
-                scoring("momentum_60d", 0.4, "momentum_20d", 0.3, "turnover_rate", 0.3)),
+                scoring("momentum_60d", 0.4, "momentum_20d", 0.3, "turnover_rate", 0.3),
+                List.of("stock", "etf")),
         entry("rsi_midline_pullback",
                 List.of("RSI", "趋势", "低吸"),
                 List.of("signal_rsi_midline_pullback"),
@@ -205,7 +227,8 @@ public final class StrategyMetaCatalog {
                 -0.06D,
                 15,
                 100,
-                scoring("momentum_20d", 0.4, "up_days_20d", 0.3, "vol_ratio_5d", 0.3)),
+                scoring("momentum_20d", 0.4, "up_days_20d", 0.3, "vol_ratio_5d", 0.3),
+                List.of("stock", "etf")),
         entry("strong_open",
                 List.of("高开", "强势"),
                 List.of(),
@@ -221,7 +244,8 @@ public final class StrategyMetaCatalog {
                 -0.08D,
                 20,
                 100,
-                scoring("momentum_60d", 0.4, "vol_ratio_5d", 0.3, "change_pct", 0.3)),
+                scoring("momentum_60d", 0.4, "vol_ratio_5d", 0.3, "change_pct", 0.3),
+                List.of("stock", "etf")),
         entry("volume_price_surge",
                 List.of("量价", "突破"),
                 List.of("signal_ma20_breakout"),
@@ -229,7 +253,8 @@ public final class StrategyMetaCatalog {
                 -0.06D,
                 15,
                 100,
-                scoring("vol_ratio_5d", 0.4, "change_pct", 0.3, "momentum_20d", 0.3))
+                scoring("vol_ratio_5d", 0.4, "change_pct", 0.3, "momentum_20d", 0.3),
+                List.of("stock", "etf"))
     );
 
     private StrategyMetaCatalog() {
@@ -257,7 +282,15 @@ public final class StrategyMetaCatalog {
                               List<String> exitSignals, double stopLoss,
                               Integer maxHoldDays, Integer displayLimit,
                               Map<String, Double> scoring) {
+        return entry(id, tags, entrySignals, exitSignals, stopLoss, maxHoldDays,
+                displayLimit, scoring, List.of("stock"));
+    }
+
+    private static Meta entry(String id, List<String> tags, List<String> entrySignals,
+                              List<String> exitSignals, double stopLoss,
+                              Integer maxHoldDays, Integer displayLimit,
+                              Map<String, Double> scoring, List<String> assetTypes) {
         return new Meta(id, tags, entrySignals, exitSignals, stopLoss, maxHoldDays,
-                displayLimit, scoring);
+                displayLimit, scoring, assetTypes);
     }
 }

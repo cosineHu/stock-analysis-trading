@@ -48,7 +48,12 @@ public class ParquetAdjFactorRepository {
     private final Path allFile;
 
     public ParquetAdjFactorRepository(String dataDir) {
-        this.allFile = Paths.get(dataDir, "adj_factor", "all.parquet");
+        this(dataDir, "adj_factor");
+    }
+
+    /** 子目录变体（checkpoint §三十五：ETF 独立 adj_factor_etf/all.parquet，上游同布局）。 */
+    public ParquetAdjFactorRepository(String dataDir, String subdirectory) {
+        this.allFile = Paths.get(dataDir, subdirectory, "all.parquet");
     }
 
     /** 合并写入（同键 incoming 胜）；返回文件最终行数。 */

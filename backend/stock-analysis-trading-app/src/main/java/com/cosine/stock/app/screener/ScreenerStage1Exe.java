@@ -1,5 +1,6 @@
 package com.cosine.stock.app.screener;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.domain.indicator.HaltDayFilter;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.strategy.StrategyBar;
@@ -15,11 +16,14 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.Predicate;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 /**
  * 初筛 Stage-1（票 M2-07 两阶段编排第一阶段）：标的池 → 数据就绪性 → 流动性/
- * 基础条件粗过滤，产出精筛候选（规模可控）。
+ * 基础条件粗过滤，产出精筛候选（规模可控）。求值资产面路由（checkpoint §三十五）：
+ * asset_type=stock → kline_daily_enriched，etf → kline_etf_enriched（上游
+ * ScreenerService.enriched_dirname(asset_type) 同语义；null/stock 缺省个股面）。
  *
  * <p><b>basic_filter 镜像</b>：TSP 引擎对每个策略合并
  * {@code DEFAULT_BASIC_FILTER}（策略 META.basic_filter 增量覆盖——26 个 vendored
@@ -46,10 +50,37 @@ import org.springframework.stereotype.Component;
 @Component
 public class ScreenerStage1Exe {
 
-    private final ParquetEnrichedRepository enrichedRepository;
+    public static final String ASSET_STOCK = "stock";
+    public static final String ASSET_ETF = "etf";
 
-    public ScreenerStage1Exe(ParquetEnrichedRepository enrichedRepository) {
+    private final ParquetEnrichedRepository enrichedRepository;
+    private final ParquetEnrichedRepository etfEnrichedRepository;
+
+    public ScreenerStage1Exe(ParquetEnrichedRepository enrichedRepository,
+                             @Qualifier("parquetEtfEnrichedRepository")
+                             ParquetEnrichedRepository etfEnrichedRepository) {
         this.enrichedRepository = enrichedRepository;
+        this.etfEnrichedRepository = etfEnrichedRepository;
+    }
+
+    /**
+     * asset_type 归一（SCREENER-007 唯一门）：null/""/stock → stock，etf → etf，
+     * 其余 fail-closed 400（index 面无策略目录，同样不收）。
+     */
+    public static String normalizeAssetType(String raw) {
+        if (raw == null || raw.isBlank() || ASSET_STOCK.equals(raw)) {
+            return ASSET_STOCK;
+        }
+        if (ASSET_ETF.equals(raw)) {
+            return ASSET_ETF;
+        }
+        throw new BizException("SCREENER-007",
+                "asset_type must be 'stock' or 'etf': " + raw);
+    }
+
+    /** 求值资产面 → enriched 仓储（上游 enriched_dirname 同映射）。 */
+    private ParquetEnrichedRepository repo(String assetType) {
+        return ASSET_ETF.equals(assetType) ? etfEnrichedRepository : enrichedRepository;
     }
 
     /**
@@ -72,30 +103,45 @@ public class ScreenerStage1Exe {
     /**
      * 执行初筛（preset 策略路径：套 DEFAULT_BASIC_FILTER 共同核心，类注释逐条）。
      * as_of 为 null 时取 enriched 最新交易日；请求日无分区/空分区 → 返回空候选
-     * （不抛错）。
+     * （不抛错）。缺省个股面。
      */
     public Stage1Result select(LocalDate asOf, Collection<String> pool) {
-        return select(asOf, pool, ScreenerStage1Exe::passesBasicFilter);
+        return select(asOf, pool, ScreenerStage1Exe::passesBasicFilter, ASSET_STOCK);
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public Stage1Result select(LocalDate asOf, Collection<String> pool, String assetType) {
+        return select(asOf, pool, ScreenerStage1Exe::passesBasicFilter, assetType);
     }
 
     /**
      * 初筛（/run 自定义条件路径）：TSP 的 /run 只做 pool 过滤 + 条件求值，
      * basic_filter 是 preset 策略矩阵的预筛——本路径<b>不套价格带/成交额粗滤</b>
      * （否则 close &lt; 3 之类条件恒空），只保留数据就绪性 + 停牌剔除
-     * （enriched 落盘侧已保证，属冗余防御）。
+     * （enriched 落盘侧已保证，属冗余防御）。缺省个股面。
      */
     public Stage1Result selectRaw(LocalDate asOf, Collection<String> pool) {
-        return select(asOf, pool, ScreenerStage1Exe::notHalted);
+        return select(asOf, pool, ScreenerStage1Exe::notHalted, ASSET_STOCK);
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public Stage1Result selectRaw(LocalDate asOf, Collection<String> pool, String assetType) {
+        return select(asOf, pool, ScreenerStage1Exe::notHalted, assetType);
     }
 
     /** as_of 解析（请求值优先，缺省回落 enriched 最新交易日）。 */
     public LocalDate resolveAsOf(LocalDate asOf) {
-        return asOf != null ? asOf : enrichedRepository.latestPartitionDate();
+        return resolveAsOf(asOf, ASSET_STOCK);
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public LocalDate resolveAsOf(LocalDate asOf, String assetType) {
+        return asOf != null ? asOf : repo(assetType).latestPartitionDate();
     }
 
     private Stage1Result select(LocalDate asOf, Collection<String> pool,
-                                Predicate<StrategyBar> gate) {
-        LocalDate day = resolveAsOf(asOf);
+                                Predicate<StrategyBar> gate, String assetType) {
+        LocalDate day = resolveAsOf(asOf, assetType);
         if (day == null) {
             return new Stage1Result(null, List.of());   // 冷启动：无任何 enriched 落盘
         }
@@ -106,7 +152,7 @@ public class ScreenerStage1Exe {
             return new Stage1Result(day, List.of());
         }
         List<Candidate> candidates = new ArrayList<>();
-        for (var row : enrichedRepository.readPartitionAll(day)) {
+        for (var row : repo(assetType).readPartitionAll(day)) {
             if (wanted != null && !wanted.contains(row.symbol())) {
                 continue;
             }

@@ -88,16 +88,36 @@ public class TickFlowBeans {
         return new ParquetMinuteKlineRepository(properties.getDir());
     }
 
-    /** 复权因子存储（票14，TSP 兼容 {dir}/adj_factor/all.parquet）。 */
+    /**
+     * 复权因子存储（票14，TSP 兼容 {dir}/adj_factor/all.parquet）。
+     * @Primary：既有消费方（AdjustmentSyncExe/EnrichedUpdateExe）均指个股面，无 qualifier 注入。
+     */
     @Bean
+    @Primary
     public ParquetAdjFactorRepository parquetAdjFactorRepository(DataProperties properties) {
         return new ParquetAdjFactorRepository(properties.getDir());
     }
 
-    /** enriched 日K存储（票 M2-04，TSP 兼容 {dir}/kline_daily_enriched/date=YYYY-MM-DD/part.parquet）。 */
+    /** ETF 复权因子分表（checkpoint §三十五；上游 adj_factor_etf/all.parquet 同布局）。 */
     @Bean
+    public ParquetAdjFactorRepository parquetEtfAdjFactorRepository(DataProperties properties) {
+        return new ParquetAdjFactorRepository(properties.getDir(), "adj_factor_etf");
+    }
+
+    /**
+     * enriched 日K存储（票 M2-04，TSP 兼容 {dir}/kline_daily_enriched/date=YYYY-MM-DD/part.parquet）。
+     * @Primary：既有消费方（Screener/K 线查询/enriched 读写）均指个股面，无 qualifier 注入。
+     */
+    @Bean
+    @Primary
     public ParquetEnrichedRepository parquetEnrichedRepository(DataProperties properties) {
         return new ParquetEnrichedRepository(properties.getDir());
+    }
+
+    /** ETF enriched 分表（checkpoint §三十五；上游 kline_etf_enriched/date= 分区同布局）。 */
+    @Bean
+    public ParquetEnrichedRepository parquetEtfEnrichedRepository(DataProperties properties) {
+        return new ParquetEnrichedRepository(properties.getDir(), "kline_etf_enriched");
     }
 
     /** 市场级派生指标存储（票 M2-05，{dir}/market_indicators/date=YYYY-MM-DD/part.parquet 每日单行）。 */

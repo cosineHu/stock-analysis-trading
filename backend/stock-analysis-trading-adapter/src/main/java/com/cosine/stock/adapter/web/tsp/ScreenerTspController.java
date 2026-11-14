@@ -79,22 +79,33 @@ public class ScreenerTspController {
 
     /**
      * 策略目录（TSP /api/screener/strategies 兼容形状 {presets, load_errors}；
-     * 条目为 api-contract §2.6 StrategyDetail 中票07 可用的字段子集——tags/scoring
-     * 等 Java 侧 META 未接线的元数据给合理默认值）。TSP 同语义：<b>research_only
-     * 策略不入目录</b>（截面研究策略，无默认参数不可直接运行）。composite 组合
-     * （守护冠军组合等）按上游引擎「all 含 composite」语义追加在 builtin 之后。
+     * 条目为 api-contract §2.6 StrategyDetail 中票07 可用的字段子集）。TSP 同语义：
+     * <b>research_only 策略不入目录</b>（截面研究策略，无默认参数不可直接运行）；
+     * asset_type 过滤（checkpoint §三十五，上游 `asset_type not in meta.asset_types
+     * → skip` 同语义）：etf → 仅 META 声明 etf-capable 的策略，组合不入（上游
+     * 组合 meta asset_types=["stock"]）。composite 组合（守护冠军组合等）按上游
+     * 引擎「all 含 composite」语义追加在 builtin 之后（仅 stock 面）。
      */
     @GetMapping("/strategies")
-    public Map<String, Object> strategies() {
+    public Map<String, Object> strategies(
+            @RequestParam(required = false) String asset_type) {
+        String assetType = ScreenerStage1Exe.normalizeAssetType(asset_type);
+        boolean etf = ScreenerStage1Exe.ASSET_ETF.equals(assetType);
         List<Map<String, Object>> presets = new ArrayList<>();
         for (BuiltinStrategy strategy : registry.all()) {
             if (strategy instanceof CrossSectionalStrategy) {
                 continue;   // TSP 同语义：research_only 不入目录
             }
+            var meta = StrategyMetaCatalog.metaFor(strategy.id());
+            if (etf && (meta == null || !meta.etfCapable())) {
+                continue;   // 目录按资产面裁剪（上游 meta.asset_types 同语义）
+            }
             presets.add(presetEntry(strategy));
         }
-        for (CompositeStrategy combo : compositeStore.list()) {
-            presets.add(compositeEntry(combo));
+        if (!etf) {
+            for (CompositeStrategy combo : compositeStore.list()) {
+                presets.add(compositeEntry(combo));
+            }
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("presets", presets);
@@ -114,7 +125,9 @@ public class ScreenerTspController {
         entry.put("tags", List.of());                       // META tags 未接线（默认空）
         entry.put("source", "builtin");
         entry.put("execution_backend", "matrix_native");
-        entry.put("asset_types", List.of("stock"));
+        StrategyMetaCatalog.Meta catalogMeta = StrategyMetaCatalog.metaFor(strategy.id());
+        entry.put("asset_types", catalogMeta == null
+                ? List.of("stock") : catalogMeta.assetTypes());
         entry.put("timeframes", List.of("1d"));
         entry.put("version", "1.0.0");
         // TSP 引擎 DEFAULT_BASIC_FILTER 共同核心（初筛 Stage-1 同源语义）
@@ -155,13 +168,12 @@ public class ScreenerTspController {
         entry.put("limit", ScreenerRunExe.PRESET_ROW_LIMIT);
         // META 展示面接线（checkpoint §二十八，上游 seeds 逐文件对偶）：
         // tags/scoring/limit + entry/exit 信号 + 风控——缺档保持契约默认
-        StrategyMetaCatalog.Meta meta = StrategyMetaCatalog.metaFor(strategy.id());
-        if (meta != null) {
-            entry.put("tags", meta.tags());
-            entry.put("scoring", meta.scoring());
-            entry.put("limit", meta.displayLimit());
-            entry.put("stop_loss", meta.stopLoss());
-            entry.put("max_hold_days", meta.maxHoldDays());
+        if (catalogMeta != null) {
+            entry.put("tags", catalogMeta.tags());
+            entry.put("scoring", catalogMeta.scoring());
+            entry.put("limit", catalogMeta.displayLimit());
+            entry.put("stop_loss", catalogMeta.stopLoss());
+            entry.put("max_hold_days", catalogMeta.maxHoldDays());
         } else {
             entry.put("scoring", Map.of());
         }
@@ -228,18 +240,19 @@ public class ScreenerTspController {
     /** POST /run：自定义条件选股（最小 DSL 范围见 ScreenerRunExe javadoc）。 */
     @PostMapping("/run")
     public Map<String, Object> run(@RequestBody RunCmd cmd) {
-        validateAssetType(cmd.asset_type());
+        String assetType = ScreenerStage1Exe.normalizeAssetType(cmd.asset_type());
         return ScreenerRunExe.shape(runExe.runConditions(
-                cmd.conditions(), cmd.order_by(), cmd.limit(), cmd.pool(), cmd.as_of()));
+                cmd.conditions(), cmd.order_by(), cmd.limit(), cmd.pool(), cmd.as_of(),
+                assetType));
     }
 
     /** POST /run_preset：注册策略运行（默认参数）。 */
     @PostMapping("/run_preset")
     public Map<String, Object> runPreset(@RequestBody PresetCmd cmd) {
         validateTimeframe(cmd.timeframe());
-        validateAssetType(cmd.asset_type());
+        String assetType = ScreenerStage1Exe.normalizeAssetType(cmd.asset_type());
         return ScreenerRunExe.shape(runExe.runPreset(
-                cmd.strategy_id(), cmd.pool(), cmd.as_of()));
+                cmd.strategy_id(), cmd.pool(), cmd.as_of(), assetType));
     }
 
     /**
@@ -250,10 +263,10 @@ public class ScreenerTspController {
     @PostMapping("/run_all")
     public Map<String, Object> runAll(@RequestBody RunAllCmd cmd) {
         validateTimeframe(cmd.timeframe());
-        validateAssetType(cmd.asset_type());
+        String assetType = ScreenerStage1Exe.normalizeAssetType(cmd.asset_type());
         boolean summaryOnly = cmd.summary_only() == null || cmd.summary_only();
         ScreenerRunAllExe.RunAllOutcome outcome =
-                runAllExe.runAll(cmd.as_of(), cmd.strategy_ids(), !summaryOnly);
+                runAllExe.runAll(cmd.as_of(), cmd.strategy_ids(), !summaryOnly, assetType);
         Map<String, Object> results = new LinkedHashMap<>();
         for (Map.Entry<String, ScreenerRunResult> e : outcome.results().entrySet()) {
             if (summaryOnly) {
@@ -328,14 +341,6 @@ public class ScreenerTspController {
             // 引擎仅日线（1m 属 minute_filter 通道，M2 未接线）——fail-closed
             throw new BizException("SCREENER-006",
                     "unsupported timeframe (daily engine only): " + timeframe);
-        }
-    }
-
-    private static void validateAssetType(String assetType) {
-        if (assetType != null && !"stock".equals(assetType)) {
-            // etf 数据面（独立标的目录/行情源）M2 未接线——fail-closed 而非静默返回股票数据
-            throw new BizException("SCREENER-007",
-                    "asset_type must be 'stock' (etf data plane not wired): " + assetType);
         }
     }
 

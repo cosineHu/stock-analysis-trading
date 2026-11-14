@@ -323,6 +323,11 @@ interface CapabilityLimits { rpm: number | null; batch: number | null; subscribe
 - `POST /api/kline/rebuild_enriched` — 无体 → `{ status: string; job_id: string }` [later]
 - `POST /api/index/sync_instruments` — 无体 → `{ status: string; count: number }`（**已实现 checkpoint §三十三**：SH/SZ/BJ × type=index 免费通道 → instruments_index；无 symbol 行丢弃）
 - `POST /api/index/sync_daily` — Query: `days: number`(默认365, 范围30..5000) → `{ status: string; index_count: number; rows_written: number }`（**已实现 checkpoint §三十三**：instruments_index 全量、空表回退核心四只固定清单；klines.batch 区间拉取 → kline_index_daily upsert 幂等；无 kline.daily.batch 能力档 → 跳过 0 行不抛；盘后管道 index-daily-sync 步同源）
+- **ETF enriched 链（2026-11-14，checkpoint §三十五）**：盘后管道新增
+  etf-adjfactor-sync（tickflow ex_factors 单源 → adj_factor_etf/all.parquet，
+  无 adj_factor 能力档跳过 0、分块失败保旧因子）与 etf-enriched-update
+  （kline_etf_daily 全历史前复权重算 → kline_etf_enriched/date= 分区，无连板/ST
+  面）两步——screener asset_type=etf 求值面（§2.5）与后续 ETF 看板票的数据底座。
 
 ---
 
@@ -404,6 +409,19 @@ interface ScreenerResultSummary { total: number; as_of: string }
   适用 builtin + 组合库全量（上游 engine.list_strategies 全量含 composite 同语义）；
   显式 ids 组合库先行解析、注册表兜底、未知 id fail-closed 400；组合与 builtin
   同一单策略超时纪律）
+- **asset_type 求值资产面（2026-11-14，checkpoint §三十五）**：`'etf'` 已翻面可运行
+  （此前 SCREENER-007 对非 stock 一律 400 的诚实缺位收口）。SCREENER-007 现为唯一
+  归一门：stock|etf 之外（index 等）400；etf 求值路由独立 `kline_etf_enriched`
+  分表（上游 ScreenerService `enriched_dirname(asset_type)` 同语义；数据链 =
+  盘后管道 etf-daily-sync → etf-adjfactor-sync（tickflow ex_factors 单源 →
+  adj_factor_etf）→ etf-enriched-update（全历史前复权重算））。ETF 无 A股连板/ST
+  面（上游 compute_enriched(instruments=None) 同语义：连板列恒 0、streak 策略在
+  etf 面自然 0 行非造数）。`/api/screener/strategies?asset_type=etf` 按 META
+  asset_types 裁剪（上游 seeds 声明 `["stock","etf"]` 的 13 只；组合条目
+  stock-only 不入）；run_all 默认集同裁剪（上游 `asset_type in meta.asset_types`
+  同语义），显式 strategy_ids 宽容运行不设 capability 门（上游同——对 etf 面跑
+  stock-only 策略 = 条件不可满足自然 0 行）。market-snapshot / limit-ladder
+  保持股票面（连板梯队为 A股域语义）。
 - `GET /api/screener/cached-summary` → `ScreenerCachedSummary` [M2]
 ```ts
 interface ScreenerCachedSummary {

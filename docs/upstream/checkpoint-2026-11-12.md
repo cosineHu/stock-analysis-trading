@@ -1074,3 +1074,53 @@ entry_signal_ids 逐子归因 §三十一 / 组合删除面 §二十四）全部
 bean 类型**——常量表走静态权威引用（如 IndexQuoteQryExe.CORE_INDEX_NAMES），
 不进构造器；多 bean 同类型注入点必须带 @Qualifier（本次顺修静默错 bean：
 指数目录注入曾会落到 @Primary 个股目录——上下文能起、语义全错，比炸更险）。
+
+## 三十五、同日廿二程（2026-11-14）：ETF enriched 面 + screener asset_type=etf 求值——SCREENER-007 翻面
+
+§三十四 遗留的「复权 enriched 随 ETF 看板票」前置 + SCREENER-007 诚实缺位
+收口（上游 kline_sync.sync_adj_factor asset_type="etf" 路径 +
+index_sync._persist_etf_frame + ScreenerService enriched_dirname(asset_type)
+对偶）：
+
+- **存储**：ParquetAdjFactorRepository/ParquetEnrichedRepository 增子目录构造
+  （adj_factor_etf / kline_etf_enriched 分表——上游同布局）；TickFlowBeans 增
+  双 etf bean，个股 adj/enriched bean 补 @Primary（§三十三 同法消歧，教训直用）。
+- **EtfAdjFactorSyncExe**：tickflow ex_factors 单源（fuyao 双源合并是本仓个股票14
+  面，上游 ETF 路径同为 tickflow-only）→ adj_factor_etf；能力闸
+  Cap.ADJ_FACTOR（none/free 档跳过 0）；分块 50（上游 default_batch 同值）、
+  分块失败保旧因子 WARN 可见不抛（上游 per-chunk try/except 同语义）；目录由
+  管道 etf-daily-sync 先行落盘（空目录 0 行不自行拉）。
+- **EtfEnrichedUpdateExe**：kline_etf_daily 全历史 → HaltDayFilter（上游
+  filter_halt_days 无条件）→ ForwardAdjustmentCalculator（adj_factor_etf）→
+  kline_etf_enriched 分区；**无连板/ST 面**（上游 compute_enriched(instruments=None)
+  同语义：streaks 恒 (0,0)、无 riskWarning/listing_date 判定）；全历史重算幂等
+  （前复权 ratio=cum/total，新除权事件改写全部历史价——窗口局部重算留跳空，
+  上游 _persist_etf_frame 注释同口径）。
+- **管道**：PostMarketPipeline 增 etf-adjfactor-sync / etf-enriched-update 两步
+  （etf-daily-sync 后，依赖两者；§三十四「raw 直用」边界翻面——模拟盘定价仍读
+  raw 表不受影响）。
+- **META asset_types（StrategyMetaCatalog.Meta 第 9 字段）**：上游 seeds META
+  声明 `["stock","etf"]` 的 13 只逐 id 对拍（boll_breakout/breakout_new_high_60d/
+  low_volatility_leader/bullish_alignment/rsi_midline_pullback/
+  ma_convergence_breakout/ma_golden_cross/macd_golden/pullback_to_support/
+  n_day_low_reversal/trend_breakout/volume_price_surge/oversold_bounce）；
+  缺省 ["stock"]；Meta.etfCapable() 权威判定。
+- **screener 翻面**：ScreenerStage1Exe/ScreenerMarketView 增 etf 分表路由
+  （normalizeAssetType 静态权威：null/stock|etf 之外 SCREENER-007 400——index
+  面无策略目录）；ScreenerRunExe runPreset/runConditions/runComposite +
+  windowsFor 族 assetType 线程（3/5 参旧签名保留为 stock 委托——assistant
+  工具面等既有调用方零改动）；ScreenerRunAllExe 默认集按面裁剪（etf → 仅
+  etf-capable、组合不入——上游 guardian_combinations meta asset_types=["stock"]
+  同语义），显式 ids 宽容运行不设门（上游 run_all 同）；ScreenerTspController
+  /strategies?asset_type= 过滤 + 目录条目 asset_types 改由 META 提供（此前硬编码
+  ["stock"]）；run/run_preset/run_all 接 normalizeAssetType。
+- **语义保真要点**：run_preset 不设策略级硬门（上游 run_preset 同——对 etf 面跑
+  stock-only 策略 = 连板等股票域条件不可满足自然 0 行，非造数）；缓存键不掺
+  asset_type（上游 strategy_cache.json 亦按 sid 键、后写胜——同语义不另造）；
+  market-snapshot/limit-ladder 保持股票面。
+- **测试**：StrategyMetaCatalogTest ×4（asset_types 非空全检 + 13 只逐 id 对拍 +
+  stock-only 代表条目反证）、EtfAdjFactorSyncExeTest ×4、EtfEnrichedUpdateExeTest
+  ×4（前复权改写历史/大跳幅无连板计数/停牌剔除/未知标的零造数）、
+  ScreenerAssetFaceRoutingTest ×4（分表互不可见/窗口路由/冷启动/归一门）、
+  ScreenerApiFlowTest 增 Order(14) etf 面（目录 13 条裁剪 + 面隔离互证 +
+  stock-only 自然 0 行 + run_all 默认集恰 13 键）。

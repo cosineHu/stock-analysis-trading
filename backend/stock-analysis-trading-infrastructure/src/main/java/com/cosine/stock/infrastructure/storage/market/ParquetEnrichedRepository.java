@@ -69,7 +69,12 @@ public class ParquetEnrichedRepository {
     private final Path enrichedDir;
 
     public ParquetEnrichedRepository(String dataDir) {
-        this.enrichedDir = Paths.get(dataDir, "kline_daily_enriched");
+        this(dataDir, "kline_daily_enriched");
+    }
+
+    /** 子目录变体（checkpoint §三十五：ETF 独立 kline_etf_enriched 分区，上游同布局）。 */
+    public ParquetEnrichedRepository(String dataDir, String subdirectory) {
+        this.enrichedDir = Paths.get(dataDir, subdirectory);
     }
 
     /** 追加/覆盖写入；按 (symbol,date) 去重（incoming 胜），返回分区文件最终行数合计。 */
