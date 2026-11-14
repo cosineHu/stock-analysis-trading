@@ -1,17 +1,20 @@
 package com.cosine.stock.app.ai.research;
 
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
+
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.core.tool.mcp.McpClientBuilder;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * fuyao（同花顺 Financial-API）官方托管 MCP ×4 接入（票 M6-03，spec Q1/Q3）：
@@ -42,7 +45,7 @@ public class FuyaoMcpGateway {
     private final String baseUrl;
     private final Duration connectTimeout;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public FuyaoMcpGateway(FuyaoKeyResolver resolver,
                            @Value("${app.ai.research.fuyao-mcp.base-url:https://fuyao.aicubes.cn}") String baseUrl,
                            @Value("${app.ai.research.fuyao-mcp.connect-timeout-seconds:20}") long connectTimeoutSeconds) {

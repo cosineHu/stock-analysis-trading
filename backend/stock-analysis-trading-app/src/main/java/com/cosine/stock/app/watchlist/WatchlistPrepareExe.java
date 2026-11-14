@@ -3,18 +3,21 @@ package com.cosine.stock.app.watchlist;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.kline.executor.DailyKlineSyncExe;
 import com.cosine.stock.app.kline.executor.EnrichedUpdateExe;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 自选缺数显式补齐（上游 api/watchlist.py {@code /prepare} + services/
@@ -82,7 +85,7 @@ public class WatchlistPrepareExe {
         try {
             dailyKlineSync.sync(selected, BACKFILL_BARS);
         } catch (RuntimeException e) {
-            fetchError = com.cosine.stock.client.util.SafeEcho.sanitize(e.toString());
+            fetchError = SafeEcho.sanitize(e.toString());
             log.info("watchlist prepare fetch failed: {}", fetchError);
         }
         List<Map<String, Object>> results = new ArrayList<>();
@@ -106,14 +109,14 @@ public class WatchlistPrepareExe {
                 enrichedUpdate.sync(ready);
             } catch (RuntimeException e) {
                 log.warn("watchlist prepare enriched recompute failed: {}",
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
         }
         return results;
     }
 
     private static Map<String, Object> row(String symbol, String status, String message) {
-        Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
         m.put("symbol", symbol);
         m.put("status", status);
         m.put("message", message);

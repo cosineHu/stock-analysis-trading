@@ -2,9 +2,11 @@ package com.cosine.stock.app.ai.assistant;
 
 import com.cosine.stock.client.util.SafeEcho;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.agentscope.core.message.AssistantMessage;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.SystemMessage;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ThinkingBlock;
 import io.agentscope.core.message.ToolResultMessage;
@@ -13,8 +15,6 @@ import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ToolSchema;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -23,6 +23,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * AI 助手对话编排（TSP {@code app/custom/assistant/chat_service.py} 对偶）：
@@ -103,7 +106,7 @@ public class AssistantChatExe {
         }
 
         List<Msg> messages = new ArrayList<>();
-        messages.add(new io.agentscope.core.message.SystemMessage(systemPrompt(context)));
+        messages.add(new SystemMessage(systemPrompt(context)));
         for (Map<String, Object> item : truncated) {
             messages.add(toMsg(item));
         }

@@ -1,14 +1,17 @@
 package com.cosine.stock.infrastructure.provider.fuyao;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.util.UriBuilder;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
+import org.springframework.web.util.UriBuilder;
 
 /**
  * Fuyao 公募基金 REST 客户端（§10.11 基金 MVP，endpoints-fund.md）——
@@ -168,7 +171,7 @@ public class FuyaoFundClient {
         String body;
         try {
             body = spec.retrieve().bodyToMono(String.class).block();
-        } catch (org.springframework.web.reactive.function.client.WebClientResponseException e) {
+        } catch (WebClientResponseException e) {
             // fuyao 正常错误走 200 信封；HTTP 4xx 属永久性配置/凭证问题，不重试
             if (e.getStatusCode().is4xxClientError()) {
                 return Envelope.callerError(e.getStatusCode().value(), String.valueOf(e.getStatusCode().value()), null);
@@ -193,7 +196,7 @@ public class FuyaoFundClient {
             }
             // 1xxx / 2xxx / 3001 / 3004 及未知码：调用方错误，零重试
             return Envelope.callerError(code, root.path("message").asText(""), requestId(root));
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             return Envelope.retryable(-1, "malformed response: " + e.getMessage(), null);
         }
     }

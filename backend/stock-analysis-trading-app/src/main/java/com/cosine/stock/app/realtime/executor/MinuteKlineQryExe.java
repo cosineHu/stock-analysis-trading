@@ -3,6 +3,7 @@ package com.cosine.stock.app.realtime.executor;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.data.DataSet;
+import com.cosine.stock.domain.data.ProviderRoute;
 import com.cosine.stock.domain.data.ProviderRouting;
 import com.cosine.stock.domain.market.InstrumentTable;
 import com.cosine.stock.domain.market.MinuteKlineRow;
@@ -10,16 +11,20 @@ import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowMinuteNormalizer;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 分钟K批量查询（票12）：api-contract §2.3 POST /api/kline/minute-batch。
@@ -34,8 +39,8 @@ public class MinuteKlineQryExe {
     /** 单日 A 股分钟K上限（4 小时 × 60）。 */
     static final int MAX_MINUTES_PER_DAY = 240;
 
-    private static final org.slf4j.Logger log =
-            org.slf4j.LoggerFactory.getLogger(MinuteKlineQryExe.class);
+    private static final Logger log =
+            LoggerFactory.getLogger(MinuteKlineQryExe.class);
 
     private final TickFlowClient tickFlow;
     private final ParquetMinuteKlineRepository repository;
@@ -53,7 +58,7 @@ public class MinuteKlineQryExe {
 
     public Result batch(List<String> symbols, LocalDate date, boolean preferLocal, LocalDateTime since) {
         if (ProviderRouting.route(DataSet.MINUTE_KLINE)
-                != com.cosine.stock.domain.data.ProviderRoute.TICKFLOW_ONLY) {
+                != ProviderRoute.TICKFLOW_ONLY) {
             throw new IllegalStateException("MINUTE_KLINE route changed: tickflow-only contract violated");
         }
         LocalDate targetDate = date != null ? date : LocalDate.now(ZoneId.of("Asia/Shanghai"));
@@ -89,7 +94,7 @@ public class MinuteKlineQryExe {
             }
             sessions.add(new Session(date.toString(), null, rows));
         }
-        java.util.Collections.reverse(sessions);
+        Collections.reverse(sessions);
         return sessions;
     }
 

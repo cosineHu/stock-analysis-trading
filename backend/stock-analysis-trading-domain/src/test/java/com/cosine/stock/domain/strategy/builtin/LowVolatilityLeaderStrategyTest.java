@@ -1,14 +1,17 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -22,8 +25,8 @@ class LowVolatilityLeaderStrategyTest {
     private final LowVolatilityLeaderStrategy strategy = new LowVolatilityLeaderStrategy();
 
     /** 21 根 bar 收盘序列：线性缓涨 → momentum20 &gt; 0、年化波动低。 */
-    private StrategyWindow window(java.util.List<Double> closes, Double ma20Today) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+    private StrategyWindow window(List<Double> closes, Double ma20Today) {
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < closes.size() - 1; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(closes.get(i)).build());
         }
@@ -34,7 +37,7 @@ class LowVolatilityLeaderStrategyTest {
 
     @Test
     void calmUptrendAboveMa20Hits() {
-        var closes = new java.util.ArrayList<Double>();
+        var closes = new ArrayList<Double>();
         for (int i = 0; i < 21; i++) {
             closes.add(10.0 + i * 0.05);   // 日收益 ~0.5%，年化波动 ~7% < 30%
         }
@@ -44,7 +47,7 @@ class LowVolatilityLeaderStrategyTest {
 
     @Test
     void volatileSeriesBlocksVolatilityGate() {
-        var closes = new java.util.ArrayList<Double>();
+        var closes = new ArrayList<Double>();
         for (int i = 0; i < 21; i++) {
             closes.add(i % 2 == 0 ? 10.0 + 0.5 : 10.0 - 0.5);   // 剧烈震荡
         }
@@ -55,7 +58,7 @@ class LowVolatilityLeaderStrategyTest {
 
     @Test
     void downtrendBlocksMomentumGateTogglable() {
-        var closes = new java.util.ArrayList<Double>();
+        var closes = new ArrayList<Double>();
         for (int i = 0; i < 21; i++) {
             closes.add(12.0 - i * 0.05);   // 缓跌：momentum20 < 0
         }
@@ -69,7 +72,7 @@ class LowVolatilityLeaderStrategyTest {
 
     @Test
     void belowMa20Blocks() {
-        var closes = new java.util.ArrayList<Double>();
+        var closes = new ArrayList<Double>();
         for (int i = 0; i < 21; i++) {
             closes.add(10.0 + i * 0.05);
         }

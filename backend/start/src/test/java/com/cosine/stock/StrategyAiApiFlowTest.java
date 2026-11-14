@@ -2,6 +2,23 @@ package com.cosine.stock;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -17,20 +34,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.CookieManager;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -60,7 +63,7 @@ class StrategyAiApiFlowTest {
         try {
             // 静态 @TempDir 注入晚于 DynamicPropertySource 求值（CI 实测 dataDir=null），
             // 与 KlineSyncRepairFlowTest 同法：Files.createTempDirectory 静态助手
-            return java.nio.file.Files.createTempDirectory("strategy-ai-s1");
+            return Files.createTempDirectory("strategy-ai-s1");
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
@@ -179,7 +182,7 @@ class StrategyAiApiFlowTest {
                 .POST(HttpRequest.BodyPublishers.ofString(
                         "{\"step\":1,\"name\":\"测试\",\"description\":\"d\",\"rules\":\"r\"}"))
                 .build();
-        HttpResponse<java.io.InputStream> raw =
+        HttpResponse<InputStream> raw =
                 user.send(request, HttpResponse.BodyHandlers.ofInputStream());
         assertThat(raw.statusCode()).isEqualTo(200);
         List<JsonNode> events = new ArrayList<>();

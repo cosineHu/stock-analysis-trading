@@ -2,11 +2,13 @@ package com.cosine.stock.app.ai.executor;
 
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.domain.setting.LlmPurpose;
-import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -47,8 +49,8 @@ class LlmResolveQryExeTest {
         }
 
         @Override
-        public java.util.List<Snapshot> listByUser(long userId) {
-            return java.util.List.of();
+        public List<Snapshot> listByUser(long userId) {
+            return List.of();
         }
     }
 

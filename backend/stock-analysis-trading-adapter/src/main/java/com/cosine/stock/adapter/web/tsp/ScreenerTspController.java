@@ -1,5 +1,6 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.app.screener.ScreenerFields;
 import com.cosine.stock.app.screener.ScreenerMarketQryExe;
@@ -13,13 +14,6 @@ import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyParam;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -28,6 +22,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * TSP 兼容 Screener 端点族（票 M2-07，ADR-0006 原生 JSON、无 COLA 包装）。
@@ -312,7 +314,7 @@ public class ScreenerTspController {
     private static void validateTimeframe(String timeframe) {
         if (timeframe != null && !"1d".equals(timeframe)) {
             // 引擎仅日线（1m 属 minute_filter 通道，M2 未接线）——fail-closed
-            throw new com.alibaba.cola.exception.BizException("SCREENER-006",
+            throw new BizException("SCREENER-006",
                     "unsupported timeframe (daily engine only): " + timeframe);
         }
     }
@@ -320,7 +322,7 @@ public class ScreenerTspController {
     private static void validateAssetType(String assetType) {
         if (assetType != null && !"stock".equals(assetType)) {
             // etf 数据面（独立标的目录/行情源）M2 未接线——fail-closed 而非静默返回股票数据
-            throw new com.alibaba.cola.exception.BizException("SCREENER-007",
+            throw new BizException("SCREENER-007",
                     "asset_type must be 'stock' (etf data plane not wired): " + assetType);
         }
     }

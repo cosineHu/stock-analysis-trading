@@ -4,21 +4,25 @@ import com.cosine.stock.app.realtime.AlertPushPort;
 import com.cosine.stock.app.realtime.QuotePushPort;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.http.MediaType;
-import org.springframework.stereotype.Component;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * SSE emitter 注册表（票12）：user → 活跃连接列表。
@@ -60,19 +64,19 @@ public class SseEmitterRegistry implements QuotePushPort, AlertPushPort {
      * 连接后 1 个心跳周期内的交错会破坏流。
      * emitter 完成后自动注销，配额随之释放（断线重连不占坑）。
      */
-    public java.util.Optional<SseEmitter> register(String username) {
+    public Optional<SseEmitter> register(String username) {
         synchronized (this) {
             List<SseEmitter> existing = byUser.computeIfAbsent(username, u -> new CopyOnWriteArrayList<>());
             existing.removeIf(e -> e == null);
             if (existing.size() >= properties.getRealtime().getMaxConnectionsPerUser()) {
-                return java.util.Optional.empty();
+                return Optional.empty();
             }
             SseEmitter emitter = new SseEmitter(NO_TIMEOUT);
             try {
                 emitter.send(SseEmitter.event().comment("connected").reconnectTime(3000));
-            } catch (java.io.IOException e) {
+            } catch (IOException e) {
                 emitter.completeWithError(e);
-                return java.util.Optional.empty();
+                return Optional.empty();
             }
             existing.add(emitter);
             Runnable deregister = () -> {
@@ -84,7 +88,7 @@ public class SseEmitterRegistry implements QuotePushPort, AlertPushPort {
             emitter.onCompletion(deregister);
             emitter.onTimeout(deregister);
             emitter.onError(e -> deregister.run());
-            return java.util.Optional.of(emitter);
+            return Optional.of(emitter);
         }
     }
 
@@ -105,8 +109,8 @@ public class SseEmitterRegistry implements QuotePushPort, AlertPushPort {
     }
 
     /** Jackson 树写告警事件（元素为任意 Map 形状，手拼 JSON 不划算；只读序列化）。 */
-    private static final com.fasterxml.jackson.databind.ObjectMapper ALERT_JSON =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper ALERT_JSON =
+            new ObjectMapper();
 
     /**
      * 向 {@code username} 本人连接推送一轮 strategy_alert（票 M3-04，api-contract

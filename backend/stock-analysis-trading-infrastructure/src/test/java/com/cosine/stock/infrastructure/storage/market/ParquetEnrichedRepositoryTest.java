@@ -3,14 +3,16 @@ package com.cosine.stock.infrastructure.storage.market;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.util.List;
+
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -115,7 +117,7 @@ class ParquetEnrichedRepositoryTest {
     /** AC2：真实 TSP enriched 分区直读（本机有该目录才执行；布局/schema 互证）。 */
     @Test
     void readsRealTspEnrichedPartitionsDirectly() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(Files.isDirectory(REAL_TSP_ENRICHED),
+        Assumptions.assumeTrue(Files.isDirectory(REAL_TSP_ENRICHED),
                 "real TSP enriched dir not present: " + REAL_TSP_ENRICHED);
 
         ParquetEnrichedRepository repo =

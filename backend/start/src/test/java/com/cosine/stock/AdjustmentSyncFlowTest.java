@@ -1,12 +1,28 @@
 package com.cosine.stock;
 
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+
+import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -22,19 +38,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.CookieHandler;
-import java.net.CookieManager;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.List;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -211,19 +214,19 @@ class AdjustmentSyncFlowTest {
         assertThat(exceeded.get(0).get("discrepancy").get("symbol").asText()).isEqualTo("600519.SH");
         assertThat(exceeded.get(0).get("discrepancy").get("exDate").asText()).isEqualTo(EX1.toString());
         assertThat(exceeded.get(0).get("discrepancy").get("fuyaoFactor").asDouble())
-                .isCloseTo(FUYAO_FACTOR, org.assertj.core.data.Offset.offset(1e-9));
+                .isCloseTo(FUYAO_FACTOR, Offset.offset(1e-9));
         assertThat(exceeded.get(0).get("discrepancy").get("tickflowFactor").asDouble()).isEqualTo(1.32);
         JsonNode within = discrepancies.body().at("/data/within");
         assertThat(within.size()).isEqualTo(1);
         assertThat(within.get(0).get("discrepancy").get("exDate").asText()).isEqualTo(EX2.toString());
 
         // TSP 布局落盘：adj_factor/all.parquet，fuyao 因子（主基准）胜
-        List<com.cosine.stock.domain.market.adjustment.AdjustmentFactor> stored =
+        List<AdjustmentFactor> stored =
                 new ParquetAdjFactorRepository(dataDir.toAbsolutePath().toString()).readAll();
         assertThat(stored).hasSize(2);
         assertThat(stored.get(0).tradeDate()).isEqualTo(EX1);
         assertThat(stored.get(0).exFactor()).isCloseTo(FUYAO_FACTOR,
-                org.assertj.core.data.Offset.offset(1e-12));
+                Offset.offset(1e-12));
         assertThat(stored.get(1).tradeDate()).isEqualTo(EX2);
         assertThat(stored.get(1).exFactor()).isEqualTo(1.0);
     }

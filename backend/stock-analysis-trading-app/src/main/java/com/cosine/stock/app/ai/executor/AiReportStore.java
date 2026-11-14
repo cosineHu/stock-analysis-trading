@@ -1,7 +1,7 @@
 package com.cosine.stock.app.ai.executor;
 
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -15,6 +15,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
 
 /**
  * AI 报告的 JSON 存储（TSP {@code app/services/json_report_store.py} 对偶）。
@@ -71,7 +73,7 @@ public class AiReportStore {
             return List.of();
         }
         try {
-            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var mapper = new ObjectMapper();
             var node = mapper.readTree(Files.readString(file));
             var arr = node.isArray() ? node : node.path("reports");
             if (!arr.isArray()) {
@@ -151,7 +153,7 @@ public class AiReportStore {
         Path file = userDataDir.resolve(kind.filename);
         try {
             Files.createDirectories(userDataDir);
-            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var mapper = new ObjectMapper();
             String text = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(reports);
             Path tmp = file.resolveSibling(kind.filename + ".tmp");
             Files.writeString(tmp, text);

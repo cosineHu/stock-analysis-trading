@@ -4,6 +4,7 @@ import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.TradingCalendar;
 import com.fasterxml.jackson.databind.JsonNode;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashSet;
@@ -54,7 +55,7 @@ public class FuyaoTradingCalendar implements TradingCalendar {
             }
             JsonNode ms = item.get("date_ms");
             if (ms != null && ms.canConvertToLong()) {
-                days.add(java.time.Instant.ofEpochMilli(ms.asLong())
+                days.add(Instant.ofEpochMilli(ms.asLong())
                         .atZone(MarketSessions.CN_TZ).toLocalDate());
             }
         }

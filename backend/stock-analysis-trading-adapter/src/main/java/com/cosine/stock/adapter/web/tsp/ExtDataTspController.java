@@ -1,22 +1,54 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.market.executor.DimensionIntradayExe;
+import com.cosine.stock.app.market.executor.ExtDataFileExe;
+import com.cosine.stock.app.market.executor.ExtDataSeriesExe;
 import com.cosine.stock.app.market.executor.ExtPresetFetchExe;
+import com.cosine.stock.app.market.executor.ExtPullScheduler;
+import com.cosine.stock.app.market.executor.ExtPullService;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
+import com.cosine.stock.infrastructure.storage.market.ExtSecretsStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * 扩展数据端点（概念/行业分析页数据面，对照上游 {@code app/api/ext_data.py} 移植）。
@@ -53,23 +85,23 @@ public class ExtDataTspController {
     private final ExtDataStore store;
     private final ExtPresetFetchExe presetFetch;
     private final ParquetInstrumentsRepository instruments;
-    private final com.cosine.stock.app.market.executor.ExtDataFileExe fileExe;
-    private final com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe;
-    private final com.cosine.stock.app.market.executor.DimensionIntradayExe dimensionIntradayExe;
-    private final com.cosine.stock.app.market.executor.ExtPullService extPullService;
-    private final com.cosine.stock.app.market.executor.ExtPullScheduler pullScheduler;
-    private final com.cosine.stock.infrastructure.storage.market.ExtSecretsStore secrets;
-    private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private final ExtDataFileExe fileExe;
+    private final ExtDataSeriesExe seriesExe;
+    private final DimensionIntradayExe dimensionIntradayExe;
+    private final ExtPullService extPullService;
+    private final ExtPullScheduler pullScheduler;
+    private final ExtSecretsStore secrets;
+    private static final ObjectMapper JSON =
+            new ObjectMapper();
 
     public ExtDataTspController(ExtDataStore store, ExtPresetFetchExe presetFetch,
                                 ParquetInstrumentsRepository instruments,
-                                com.cosine.stock.app.market.executor.ExtDataFileExe fileExe,
-                                com.cosine.stock.app.market.executor.ExtDataSeriesExe seriesExe,
-                                com.cosine.stock.app.market.executor.DimensionIntradayExe dimensionIntradayExe,
-                                com.cosine.stock.app.market.executor.ExtPullService extPullService,
-                                com.cosine.stock.app.market.executor.ExtPullScheduler pullScheduler,
-                                com.cosine.stock.infrastructure.storage.market.ExtSecretsStore secrets) {
+                                ExtDataFileExe fileExe,
+                                ExtDataSeriesExe seriesExe,
+                                DimensionIntradayExe dimensionIntradayExe,
+                                ExtPullService extPullService,
+                                ExtPullScheduler pullScheduler,
+                                ExtSecretsStore secrets) {
         this.store = store;
         this.presetFetch = presetFetch;
         this.instruments = instruments;
@@ -81,12 +113,12 @@ public class ExtDataTspController {
         this.secrets = secrets;
     }
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper VALUE_MAPPER =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper VALUE_MAPPER =
+            new ObjectMapper();
 
     /** JsonNode → 纯 Map/List（Jackson 2 节点直入响应会被 Jackson 3 按 bean 属性展开）。 */
     private static Object plain(Object node) {
-        if (node instanceof com.fasterxml.jackson.databind.JsonNode n) {
+        if (node instanceof JsonNode n) {
             return VALUE_MAPPER.convertValue(n, Object.class);
         }
         return node;
@@ -125,7 +157,7 @@ public class ExtDataTspController {
             int n = presetFetch.fetch(configId);
             return Map.of("status", "ok", "rows", n);
         } catch (IllegalStateException e) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "拉取失败: " + e.getMessage());
+            throw new BizException(BAD_SHAPE, "拉取失败: " + e.getMessage());
         }
     }
 
@@ -190,10 +222,10 @@ public class ExtDataTspController {
         ExtDataStore.ExtConfigData dimConfig = require(configId);
         String normalized = value == null ? "" : value.trim();
         if (field == null || field.isBlank()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段不能为空");
+            throw new BizException(BAD_SHAPE, "字段不能为空");
         }
         if (normalized.isEmpty()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "标签值不能为空");
+            throw new BizException(BAD_SHAPE, "标签值不能为空");
         }
         Pattern pattern = Pattern.compile(
                 "(^|[、,，;；|/\\s-])" + Pattern.quote(normalized) + "($|[、,，;；|/\\s-])");
@@ -239,19 +271,19 @@ public class ExtDataTspController {
 
     /** POST /api/ext-data/detect-url：拉取 URL 可达性探测（真发请求，30s 超时）。 */
     @PostMapping("/detect-url")
-    public Map<String, Object> detectUrl(@org.springframework.web.bind.annotation.RequestBody
+    public Map<String, Object> detectUrl(@RequestBody
                                                  Map<String, Object> body) {
         String url = body == null ? "" : String.valueOf(body.getOrDefault("url", ""));
         if (url.isBlank()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "url is required");
+            throw new BizException(BAD_SHAPE, "url is required");
         }
         try {
-            var resp = java.net.http.HttpClient.newHttpClient().send(
-                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
-                            .timeout(java.time.Duration.ofSeconds(30))
+            var resp = HttpClient.newHttpClient().send(
+                    HttpRequest.newBuilder(URI.create(url))
+                            .timeout(Duration.ofSeconds(30))
                             .header("Accept", "application/json")
                             .GET().build(),
-                    java.net.http.HttpResponse.BodyHandlers.ofString());
+                    HttpResponse.BodyHandlers.ofString());
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", resp.statusCode() == 200);
             out.put("status", resp.statusCode());
@@ -282,14 +314,14 @@ public class ExtDataTspController {
      * 不静默覆盖用户既有数据）。
      */
     @PostMapping
-    public Map<String, Object> create(@org.springframework.web.bind.annotation.RequestBody
+    public Map<String, Object> create(@RequestBody
                                               Map<String, Object> body) {
         String id = str(body, "id");
         if (!ExtDataStore.VALID_ID.matcher(id).matches()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展标识只允许英文字母、数字和下划线");
+            throw new BizException(BAD_SHAPE, "扩展标识只允许英文字母、数字和下划线");
         }
         if (store.get(id).isPresent()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "配置 '" + id + "' 已存在");
+            throw new BizException(BAD_SHAPE, "配置 '" + id + "' 已存在");
         }
         Map<String, Object> config = normalizeConfig(id, body, null);
         store.writeConfig(id, config);
@@ -297,9 +329,9 @@ public class ExtDataTspController {
     }
 
     /** PUT /api/ext-data/{id}：编辑表定义（上游 {@code update_config}，只覆盖提交的字段）。 */
-    @org.springframework.web.bind.annotation.PutMapping("/{configId}")
+    @PutMapping("/{configId}")
     public Map<String, Object> update(@PathVariable String configId,
-                                      @org.springframework.web.bind.annotation.RequestBody
+                                      @RequestBody
                                               Map<String, Object> body) {
         require(configId);
         Map<String, Object> merged = asMap(plain(store.rawConfig(configId)
@@ -311,7 +343,7 @@ public class ExtDataTspController {
     }
 
     /** DELETE /api/ext-data/{id}：删除配置（含数据目录）。 */
-    @org.springframework.web.bind.annotation.DeleteMapping("/{configId}")
+    @DeleteMapping("/{configId}")
     public Map<String, Object> delete(@PathVariable String configId) {
         require(configId);
         if (!store.deleteConfig(configId)) {
@@ -328,15 +360,15 @@ public class ExtDataTspController {
      * （pull.api_key 从来不入文件），但仍按上游口径剥掉 URL 上的敏感 query 参数。
      */
     @GetMapping("/{configId}/config/export")
-    public org.springframework.http.ResponseEntity<byte[]> exportConfig(@PathVariable String configId) {
+    public ResponseEntity<byte[]> exportConfig(@PathVariable String configId) {
         require(configId);
         var raw = store.rawConfig(configId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "配置 '" + configId + "' 不存在"));
-        Map<String, Object> config = new java.util.LinkedHashMap<>(asMap(plain(raw)));
+        Map<String, Object> config = new LinkedHashMap<>(asMap(plain(raw)));
         sanitizeForExport(config);
 
-        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-        try (var zip = new java.util.zip.ZipOutputStream(bytes)) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes)) {
             Map<String, Object> manifest = new LinkedHashMap<>();
             manifest.put("format", "tsp-config-backup");
             manifest.put("version", 1);
@@ -346,11 +378,11 @@ public class ExtDataTspController {
             manifest.put("warnings", List.of());
             putZipEntry(zip, "manifest.json", toJson(manifest));
             putZipEntry(zip, "ext_data/" + configId + "/config.json", toJson(config));
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "配置打包失败");
         }
         String filename = "tsp-ext-data-" + configId + ".zip";
-        return org.springframework.http.ResponseEntity.ok()
+        return ResponseEntity.ok()
                 .header("Content-Type", "application/zip")
                 .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
                 .body(bytes.toByteArray());
@@ -365,7 +397,7 @@ public class ExtDataTspController {
      */
     @PostMapping("/config/inspect")
     public Map<String, Object> inspectConfigPackage(
-            @RequestParam(value = "file", required = false) org.springframework.web.multipart.MultipartFile file) {
+            @RequestParam(value = "file", required = false) MultipartFile file) {
         Map<String, Object> config = readConfigPackage(file);
         Map<String, Object> pull = asMap(config.get("pull"));
         Object fields = config.get("fields");
@@ -393,13 +425,13 @@ public class ExtDataTspController {
      */
     @PostMapping("/config/import")
     public Map<String, Object> importConfigPackage(
-            @RequestParam(value = "file", required = false) org.springframework.web.multipart.MultipartFile file,
+            @RequestParam(value = "file", required = false) MultipartFile file,
             @RequestParam(value = "config_id", required = false) String configId) {
         Map<String, Object> config = readConfigPackage(file);
         String id = configId == null || configId.isBlank()
                 ? String.valueOf(config.get("id")) : configId.trim();
         if (!ExtDataStore.VALID_ID.matcher(id).matches()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "导入标识只允许 1–64 位英文字母、数字和下划线");
+            throw new BizException(BAD_SHAPE, "导入标识只允许 1–64 位英文字母、数字和下划线");
         }
         if (store.get(id).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -409,7 +441,7 @@ public class ExtDataTspController {
         // 导入表的定时拉取恒关闭（上游注释同口径）
         if (config.get("pull") instanceof Map<?, ?> p && !p.isEmpty()) {
             @SuppressWarnings("unchecked")
-            Map<String, Object> pull = new java.util.LinkedHashMap<>((Map<String, Object>) p);
+            Map<String, Object> pull = new LinkedHashMap<>((Map<String, Object>) p);
             pull.put("enabled", false);
             pull.put("last_run", null);
             pull.put("last_status", null);
@@ -432,7 +464,7 @@ public class ExtDataTspController {
         List<Map<String, Object>> rows = store.readRows(configId, config.mode(), null);
         boolean present = rows.stream().anyMatch(r -> r.containsKey(field));
         if (!present) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段不存在: " + field);
+            throw new BizException(BAD_SHAPE, "字段不存在: " + field);
         }
         int capped = Math.max(1, Math.min(limit, 1000));
         // LinkedHashMap 保插入序，最后按 count 降序 + 值升序排（上游 sort(["len", field], descending=[True, False])）
@@ -475,12 +507,12 @@ public class ExtDataTspController {
      */
     @PostMapping("/{configId}/ingest")
     public Map<String, Object> ingest(@PathVariable String configId,
-                                      @org.springframework.web.bind.annotation.RequestBody
+                                      @RequestBody
                                               Map<String, Object> body) {
         ExtDataStore.ExtConfigData config = require(configId);
         Object rawRows = body == null ? null : body.get("rows");
         if (!(rawRows instanceof List<?> list) || list.isEmpty()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "rows 不能为空");
+            throw new BizException(BAD_SHAPE, "rows 不能为空");
         }
         List<String> configured = configuredFields(config);
         boolean marketLevel = Boolean.TRUE.equals(
@@ -489,18 +521,18 @@ public class ExtDataTspController {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (int i = 0; i < list.size(); i++) {
             if (!(list.get(i) instanceof Map<?, ?> raw)) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "第 " + (i + 1) + " 行不是对象");
+                throw new BizException(BAD_SHAPE, "第 " + (i + 1) + " 行不是对象");
             }
-            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            Map<String, Object> row = new LinkedHashMap<>();
             raw.forEach((k, v) -> row.put(String.valueOf(k), v));
             if (!marketLevel && !row.containsKey("symbol")) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "第 " + (i + 1) + " 行缺少 symbol 字段");
+                throw new BizException(BAD_SHAPE, "第 " + (i + 1) + " 行缺少 symbol 字段");
             }
             List<String> missing = configured.stream()
                     .filter(f -> !"symbol".equals(f) && !row.containsKey(f))
                     .toList();
             if (!missing.isEmpty()) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "第 " + (i + 1) + " 行缺少字段: " + String.join(", ", missing));
+                throw new BizException(BAD_SHAPE, "第 " + (i + 1) + " 行缺少字段: " + String.join(", ", missing));
             }
             rows.add(row);
         }
@@ -522,17 +554,17 @@ public class ExtDataTspController {
     /** ingest 的 date 入参：缺省北京今日；非 ISO → 400（分区名拼路径，必须先校验）。 */
     private static String partitionDate(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) {
-            return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+            return LocalDate.now(ZoneId.of("Asia/Shanghai")).toString();
         }
         String value = String.valueOf(raw).trim();
         try {
-            var day = java.time.LocalDate.parse(value);
+            var day = LocalDate.parse(value);
             if (!day.toString().equals(value)) {
                 throw new IllegalArgumentException();
             }
             return value;
         } catch (RuntimeException e) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "日期格式错误: " + value);
+            throw new BizException(BAD_SHAPE, "日期格式错误: " + value);
         }
     }
 
@@ -544,21 +576,21 @@ public class ExtDataTspController {
      * auth 缺省沿用旧配置（key_ref 丢失防护），关闭鉴权需显式传 {"type":"none"}；
      * 保存后调度器即时刷新。返回 {status, pull}。
      */
-    @org.springframework.web.bind.annotation.PutMapping("/{configId}/pull")
+    @PutMapping("/{configId}/pull")
     public Map<String, Object> configurePull(@PathVariable String configId,
-                                             @org.springframework.web.bind.annotation.RequestBody
+                                             @RequestBody
                                              Map<String, Object> body) {
         ExtDataStore.ExtConfigData config = require(configId);
         // 注意 String.valueOf(null) = "null"：缺键必须显式判 null（CI 实测绕过）
         if (body == null || body.get("url") == null
                 || String.valueOf(body.get("url")).isBlank()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "url is required");
+            throw new BizException(BAD_SHAPE, "url is required");
         }
-        com.fasterxml.jackson.databind.node.ObjectNode raw =
-                (com.fasterxml.jackson.databind.node.ObjectNode) store.rawConfig(configId).orElseThrow();
-        com.fasterxml.jackson.databind.node.ObjectNode oldPull = raw.path("pull").isObject()
-                ? (com.fasterxml.jackson.databind.node.ObjectNode) raw.path("pull") : JSON.createObjectNode();
-        com.fasterxml.jackson.databind.node.ObjectNode pullNode = oldPull.deepCopy();
+        ObjectNode raw =
+                (ObjectNode) store.rawConfig(configId).orElseThrow();
+        ObjectNode oldPull = raw.path("pull").isObject()
+                ? (ObjectNode) raw.path("pull") : JSON.createObjectNode();
+        ObjectNode pullNode = oldPull.deepCopy();
         for (String key : new String[]{"url", "method", "body", "response_path", "headers",
                 "field_map", "schedule_minutes", "schedule_seconds", "enabled", "schedule_time",
                 "schedule_period", "schedule_day", "schedule_trading_only", "time_window_start",
@@ -573,7 +605,7 @@ public class ExtDataTspController {
         if (body.containsKey("auth")) {
             Object authBody = body.get("auth");
             if (authBody instanceof Map<?, ?> authMap) {
-                com.fasterxml.jackson.databind.node.ObjectNode newAuth = JSON.createObjectNode();
+                ObjectNode newAuth = JSON.createObjectNode();
                 authMap.forEach((k, v) -> newAuth.set(String.valueOf(k), JSON.valueToTree(v)));
                 if (oldPull.path("auth").hasNonNull("key_ref")
                         && !newAuth.hasNonNull("key_ref")) {
@@ -585,7 +617,7 @@ public class ExtDataTspController {
             }
         }
         Map<String, Object> doc = JSON.convertValue(raw.set("pull", pullNode),
-                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
+                new TypeReference<Map<String, Object>>() {
                 });
         store.writeConfig(configId, doc);
         pullScheduler.refresh();
@@ -609,33 +641,33 @@ public class ExtDataTspController {
     }
 
     /** PUT /{configId}/api-key：设置（空串清除）拉取 API Key（存 secrets.json）。 */
-    @org.springframework.web.bind.annotation.PutMapping("/{configId}/api-key")
+    @PutMapping("/{configId}/api-key")
     public Map<String, Object> setPullApiKey(@PathVariable String configId,
-                                             @org.springframework.web.bind.annotation.RequestBody
+                                             @RequestBody
                                              Map<String, Object> body) {
         require(configId);
         String value = body == null || body.get("key") == null
                 ? "" : String.valueOf(body.get("key")).trim();
-        String field = com.cosine.stock.infrastructure.storage.market.ExtSecretsStore
+        String field = ExtSecretsStore
                 .extApiKeyField(configId);
         if (value.isEmpty()) {
             secrets.clear(field);
         } else {
             // 会话 Cookie 当长期凭据：保存时就拒绝（让问题在配置阶段暴露）
             ExtDataStore.ExtConfigData config = store.get(configId).orElseThrow();
-            String rejection = com.cosine.stock.app.market.executor.ExtPullService
+            String rejection = ExtPullService
                     .sessionCookieRejection(
                             extPullService.parsePull(config).auth()
                                     .getOrDefault("header", "Authorization"), value);
             if (rejection != null) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, rejection);
+                throw new BizException(BAD_SHAPE, rejection);
             }
             secrets.save(Map.of(field, value));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "ok");
         out.put("key_set", !value.isEmpty());
-        out.put("masked_key", com.cosine.stock.infrastructure.storage.market.ExtSecretsStore
+        out.put("masked_key", ExtSecretsStore
                 .mask(value));
         return out;
     }
@@ -646,12 +678,12 @@ public class ExtDataTspController {
         ExtDataStore.ExtConfigData config = require(configId);
         try {
             return extPullService.testPull(config, extPullService.parsePull(config));
-        } catch (com.alibaba.cola.exception.BizException e) {
+        } catch (BizException e) {
             throw e;
         } catch (RuntimeException e) {
             // 上游 ValueError → HTTPException 400 同语义：拉取侧的形状/契约错误
             // 是 400 不是 500（GlobalExceptionHandler 只认 BizException）
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, e.getMessage());
+            throw new BizException(BAD_SHAPE, e.getMessage());
         }
     }
 
@@ -661,10 +693,10 @@ public class ExtDataTspController {
         ExtDataStore.ExtConfigData config = require(configId);
         try {
             return extPullService.runPull(config, null);
-        } catch (com.alibaba.cola.exception.BizException e) {
+        } catch (BizException e) {
             throw e;
         } catch (RuntimeException e) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, e.getMessage());
+            throw new BizException(BAD_SHAPE, e.getMessage());
         }
     }
 
@@ -674,40 +706,40 @@ public class ExtDataTspController {
                                         @RequestParam String start,
                                         @RequestParam String end) {
         ExtDataStore.ExtConfigData config = require(configId);
-        java.time.LocalDate startDay;
-        java.time.LocalDate endDay;
+        LocalDate startDay;
+        LocalDate endDay;
         try {
-            startDay = java.time.LocalDate.parse(start.trim());
-            endDay = java.time.LocalDate.parse(end.trim());
+            startDay = LocalDate.parse(start.trim());
+            endDay = LocalDate.parse(end.trim());
         } catch (RuntimeException e) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE,
+            throw new BizException(BAD_SHAPE,
                     "日期格式错误 (应为 YYYY-MM-DD)");
         }
         try {
             return extPullService.backfill(config, extPullService.parsePull(config),
                     startDay, endDay);
-        } catch (com.alibaba.cola.exception.BizException e) {
+        } catch (BizException e) {
             throw e;
         } catch (RuntimeException e) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, e.getMessage());
+            throw new BizException(BAD_SHAPE, e.getMessage());
         }
     }
 
     @PostMapping("/{configId}/upload")
     public Map<String, Object> upload(@PathVariable String configId,
                                       @RequestParam(value = "file", required = false)
-                                              org.springframework.web.multipart.MultipartFile file,
+                                              MultipartFile file,
                                       @RequestParam(value = "snapshot_date", required = false)
                                               String snapshotDate) {
         require(configId);
         if (file == null || file.isEmpty()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "请选择 CSV 文件");
+            throw new BizException(BAD_SHAPE, "请选择 CSV 文件");
         }
         byte[] content;
         try {
             content = file.getBytes();
-        } catch (java.io.IOException e) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "无法读取上传文件");
+        } catch (IOException e) {
+            throw new BizException(BAD_SHAPE, "无法读取上传文件");
         }
         return fileExe.upload(configId, file.getOriginalFilename(), content, snapshotDate);
     }
@@ -719,15 +751,15 @@ public class ExtDataTspController {
     @PostMapping("/detect-fields")
     public Map<String, Object> detectFields(
             @RequestParam(value = "file", required = false)
-                    org.springframework.web.multipart.MultipartFile file) {
+                    MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "请选择 CSV 文件");
+            throw new BizException(BAD_SHAPE, "请选择 CSV 文件");
         }
         byte[] content;
         try {
             content = file.getBytes();
-        } catch (java.io.IOException e) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "无法读取上传文件");
+        } catch (IOException e) {
+            throw new BizException(BAD_SHAPE, "无法读取上传文件");
         }
         return fileExe.detectFields(file.getOriginalFilename(), content);
     }
@@ -807,29 +839,29 @@ public class ExtDataTspController {
         String label = body != null && body.containsKey("label")
                 ? str(body, "label") : String.valueOf(config.getOrDefault("label", ""));
         if (label.isBlank()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "表名不能为空");
+            throw new BizException(BAD_SHAPE, "表名不能为空");
         }
         String mode = body != null && body.containsKey("mode")
                 ? str(body, "mode") : String.valueOf(config.getOrDefault("mode", "snapshot"));
         if (!"snapshot".equals(mode) && !"timeseries".equals(mode)) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "mode 只允许 snapshot 或 timeseries");
+            throw new BizException(BAD_SHAPE, "mode 只允许 snapshot 或 timeseries");
         }
         Object fields = body != null && body.containsKey("fields")
                 ? body.get("fields") : config.get("fields");
         if (!(fields instanceof List<?> fieldList) || fieldList.isEmpty()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "至少需要一个字段");
+            throw new BizException(BAD_SHAPE, "至少需要一个字段");
         }
         List<String> names = new ArrayList<>();
         for (Object f : fieldList) {
             if (!(f instanceof Map<?, ?> m)) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段定义必须是对象");
+                throw new BizException(BAD_SHAPE, "字段定义必须是对象");
             }
             String name = String.valueOf(m.get("name") == null ? "" : m.get("name")).trim();
             if (name.isEmpty()) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "字段名不能为空");
+                throw new BizException(BAD_SHAPE, "字段名不能为空");
             }
             if (names.contains(name)) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展数据字段名不能重复: " + name);
+                throw new BizException(BAD_SHAPE, "扩展数据字段名不能重复: " + name);
             }
             names.add(name);
         }
@@ -850,8 +882,8 @@ public class ExtDataTspController {
 
     /** 本地时区秒精度（与 CustomSignalTspController 同口径：前端裸字符串切片展示）。 */
     private static String nowIso() {
-        return java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
+        return LocalDateTime.now()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
     }
 
     /** 配置声明的字段顺序；无 fields 时退化为 symbol（不造假列）。 */
@@ -902,7 +934,7 @@ public class ExtDataTspController {
         if (q < 0) {
             return url;
         }
-        java.util.regex.Pattern cred = java.util.regex.Pattern.compile(
+        Pattern cred = Pattern.compile(
                 "(?i)^(key|apikey|api_key|token|access_?token|refresh_?token|secret|client_?secret|"
                         + "password|passwd|authorization|cookie|sign|signature|sig|credential)$");
         String query = url.substring(q + 1);
@@ -918,10 +950,10 @@ public class ExtDataTspController {
                 : url.substring(0, q + 1) + String.join("&", kept);
     }
 
-    private static void putZipEntry(java.util.zip.ZipOutputStream zip, String name, String content)
-            throws java.io.IOException {
-        zip.putNextEntry(new java.util.zip.ZipEntry(name));
-        zip.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    private static void putZipEntry(ZipOutputStream zip, String name, String content)
+            throws IOException {
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(content.getBytes(StandardCharsets.UTF_8));
         zip.closeEntry();
     }
 
@@ -939,16 +971,16 @@ public class ExtDataTspController {
      */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> readConfigPackage(
-            org.springframework.web.multipart.MultipartFile file) {
+            MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "请选择扩展配置 ZIP");
+            throw new BizException(BAD_SHAPE, "请选择扩展配置 ZIP");
         }
         long max = 4L * 1024 * 1024;
         if (file.getSize() > max) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "请选择不超过 4 MiB 的扩展配置 ZIP");
+            throw new BizException(BAD_SHAPE, "请选择不超过 4 MiB 的扩展配置 ZIP");
         }
-        try (var zip = new java.util.zip.ZipInputStream(file.getInputStream())) {
-            java.util.zip.ZipEntry entry;
+        try (var zip = new ZipInputStream(file.getInputStream())) {
+            ZipEntry entry;
             Map<String, String> files = new LinkedHashMap<>();
             int entries = 0;
             while ((entry = zip.getNextEntry()) != null) {
@@ -956,37 +988,37 @@ public class ExtDataTspController {
                     continue;
                 }
                 if (++entries > 16) {
-                    throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展配置包条目过多，只允许清单和一张表的 config.json");
+                    throw new BizException(BAD_SHAPE, "扩展配置包条目过多，只允许清单和一张表的 config.json");
                 }
                 files.put(entry.getName(),
-                        new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                        new String(zip.readAllBytes(), StandardCharsets.UTF_8));
             }
             if (files.size() != 2 || !files.containsKey("manifest.json")) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展配置包只允许清单和一张表的 config.json，不接收密钥或数据文件");
+                throw new BizException(BAD_SHAPE, "扩展配置包只允许清单和一张表的 config.json，不接收密钥或数据文件");
             }
             Object manifest = VALUE_MAPPER.readValue(files.get("manifest.json"), Object.class);
             if (!(manifest instanceof Map<?, ?> m)
                     || !"tsp-config-backup".equals(String.valueOf(m.get("format")))) {
-                        throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "不支持的扩展配置包格式或版本");
+                        throw new BizException(BAD_SHAPE, "不支持的扩展配置包格式或版本");
             }
             String path = files.keySet().stream()
                     .filter(k -> !"manifest.json".equals(k)).findFirst().orElseThrow();
-            var matcher = java.util.regex.Pattern
+            var matcher = Pattern
                     .compile("ext_data/([a-zA-Z0-9_]{1,64})/config\\.json").matcher(path);
             if (!matcher.matches()) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展配置路径不合法");
+                throw new BizException(BAD_SHAPE, "扩展配置路径不合法");
             }
             Object parsed = VALUE_MAPPER.readValue(files.get(path), Object.class);
             if (!(parsed instanceof Map<?, ?> config)) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "config.json 不是对象");
+                throw new BizException(BAD_SHAPE, "config.json 不是对象");
             }
             Map<String, Object> out = new LinkedHashMap<>((Map<String, Object>) config);
             if (!matcher.group(1).equals(String.valueOf(out.get("id")))) {
-                throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "扩展配置标识与包内路径不一致");
+                throw new BizException(BAD_SHAPE, "扩展配置标识与包内路径不一致");
             }
             return out;
-        } catch (java.io.IOException e) {
-            throw new com.alibaba.cola.exception.BizException(BAD_SHAPE, "无法读取扩展配置包，请选择有效的 ZIP 文件");
+        } catch (IOException e) {
+            throw new BizException(BAD_SHAPE, "无法读取扩展配置包，请选择有效的 ZIP 文件");
         }
     }
 

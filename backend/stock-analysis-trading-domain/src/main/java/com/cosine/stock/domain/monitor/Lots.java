@@ -4,7 +4,9 @@ import com.cosine.stock.client.exception.LotErrors;
 import com.cosine.stock.domain.market.Thscode;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -144,7 +146,7 @@ public final class Lots {
         double targetPrice = round4(cost * (1 + target / 100));
         double stopPrice = round4(cost * (1 - stop / 100));
 
-        java.util.List<Map<String, Object>> conditions = new java.util.ArrayList<>();
+        List<Map<String, Object>> conditions = new ArrayList<>();
         if (target > 0) {
             conditions.add(condition("close", ">=", targetPrice));
         }
@@ -160,7 +162,7 @@ public final class Lots {
         rule.put("type", "price");
         rule.put("asset_type", "stock");
         rule.put("scope", "symbols");
-        rule.put("symbols", java.util.List.of(symbol));
+        rule.put("symbols", List.of(symbol));
         rule.put("conditions", conditions);
         rule.put("logic", "or");
         rule.put("cooldown_seconds", 86_400);
@@ -190,7 +192,7 @@ public final class Lots {
         rule.put("type", "date");
         rule.put("asset_type", "stock");
         rule.put("scope", "symbols");
-        rule.put("symbols", java.util.List.of(text(lot.get("symbol"))));
+        rule.put("symbols", List.of(text(lot.get("symbol"))));
         rule.put("remind_date", remindDate);
         rule.put("lead_days", (int) numberOf(lot.get("lead_days")));
         rule.put("cooldown_seconds", 86_400);

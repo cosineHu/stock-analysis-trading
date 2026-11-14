@@ -1,19 +1,23 @@
 package com.cosine.stock.app.ai.executor;
 
+import com.cosine.stock.app.setting.executor.UserSecretCmdExe;
 import com.cosine.stock.client.dto.LlmConfigCmd;
 import com.cosine.stock.client.dto.LlmConfigVO;
 import com.cosine.stock.client.exception.LlmErrors;
-import com.cosine.stock.app.setting.executor.UserSecretCmdExe;
-import com.cosine.stock.domain.setting.LlmPurpose;
 import com.cosine.stock.domain.setting.LlmProviderType;
+import com.cosine.stock.domain.setting.LlmPurpose;
 import com.cosine.stock.infrastructure.storage.audit.AuditLog;
 import com.cosine.stock.infrastructure.storage.audit.AuditLogRepository;
 import com.cosine.stock.infrastructure.storage.llm.UserLlmConfigEntity;
 import com.cosine.stock.infrastructure.storage.llm.UserLlmConfigRepository;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 用户 LLM 配置 CRUD（票16）：领域枚举 fail-closed 校验；
@@ -36,7 +40,7 @@ public class LlmConfigCmdExe {
         this.auditLogRepository = auditLogRepository;
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public LlmConfigVO create(long userId, LlmConfigCmd cmd) {
         Parsed parsed = parse(cmd);
         requireNameFree(userId, parsed.name(), null);
@@ -53,7 +57,7 @@ public class LlmConfigCmdExe {
         return toVO(saved, masked);
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public LlmConfigVO update(long userId, long configId, LlmConfigCmd cmd) {
         UserLlmConfigEntity existing = loadOwned(userId, configId);
         Parsed parsed = parse(cmd);
@@ -71,7 +75,7 @@ public class LlmConfigCmdExe {
         return toVO(saved, masked);
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void delete(long userId, long configId) {
         UserLlmConfigEntity existing = loadOwned(userId, configId);
         repository.delete(existing);
@@ -150,8 +154,8 @@ public class LlmConfigCmdExe {
             throw LlmErrors.schemaInvalid("params", "params 须为 JSON 对象");
         }
         try {
-            new com.fasterxml.jackson.databind.ObjectMapper().readTree(trimmed);
-        } catch (java.io.IOException e) {
+            new ObjectMapper().readTree(trimmed);
+        } catch (IOException e) {
             throw LlmErrors.schemaInvalid("params", "params 不是合法 JSON: " + e.getLocalizedMessage());
         }
         return trimmed;

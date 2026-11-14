@@ -4,13 +4,16 @@ import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
 
 /**
  * 指数行情查询（GET /api/intraday/indices + 看板 indices 段共用，dashboard 票02 后续）。
@@ -31,7 +34,7 @@ public class IndexQuoteQryExe {
         m.put("399001.SZ", "深证成指");
         m.put("399006.SZ", "创业板指");
         m.put("000680.SH", "科创综指");
-        CORE_INDEX_NAMES = java.util.Collections.unmodifiableMap(m);
+        CORE_INDEX_NAMES = Collections.unmodifiableMap(m);
     }
 
     private final ParquetKlineRepository indexKline;
@@ -39,7 +42,7 @@ public class IndexQuoteQryExe {
     private final TtlMemo.Keyed<String, List<Map<String, Object>>> memoBySymbolKey;
 
     public IndexQuoteQryExe(
-            @org.springframework.beans.factory.annotation.Qualifier("parquetIndexKlineRepository")
+            @Qualifier("parquetIndexKlineRepository")
             ParquetKlineRepository indexKline,
             ParquetInstrumentsRepository instruments,
             Clock clock) {

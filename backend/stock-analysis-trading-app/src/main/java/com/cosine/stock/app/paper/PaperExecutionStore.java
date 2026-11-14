@@ -1,11 +1,11 @@
 package com.cosine.stock.app.paper;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.exception.PaperErrors;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,12 +13,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 执行通道状态文件（票01；对偶上游 custom/paper_execution/service.py 状态面
@@ -88,7 +93,7 @@ public class PaperExecutionStore {
                     .sorted(Comparator.comparing(p -> p.getFileName().toString())).toList();
         } catch (IOException e) {
             log.warn("paper-execution bindings scan failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
             return out;
         }
         for (Path p : files) {
@@ -126,9 +131,9 @@ public class PaperExecutionStore {
             }
         } catch (IOException e) {
             log.warn("paper-execution user dirs scan failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
-        java.util.Collections.sort(out);
+        Collections.sort(out);
         return out;
     }
 
@@ -228,8 +233,8 @@ public class PaperExecutionStore {
     }
 
     /** 执行通道域错误（上游 ValueError → 409 同语义；ErrorHttpStatus 登记 409）。 */
-    public static com.alibaba.cola.exception.BizException domainError(String message) {
-        return new com.alibaba.cola.exception.BizException(
-                com.cosine.stock.client.exception.PaperErrors.EXEC_CONFLICT, message);
+    public static BizException domainError(String message) {
+        return new BizException(
+                PaperErrors.EXEC_CONFLICT, message);
     }
 }

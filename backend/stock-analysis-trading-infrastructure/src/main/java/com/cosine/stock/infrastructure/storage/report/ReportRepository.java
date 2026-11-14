@@ -5,9 +5,6 @@ import com.cosine.stock.domain.report.Report;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
-import org.springframework.stereotype.Repository;
 
 import java.sql.Date;
 import java.sql.PreparedStatement;
@@ -20,6 +17,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Repository;
 
 /**
  * reports 表访问（票 M5-03，V24；JdbcTemplate 纯 store——MiningRunIndexRepository
@@ -120,7 +121,7 @@ public class ReportRepository {
                                  String conclusionJson) {
     }
 
-    private static final org.springframework.jdbc.core.RowMapper<KnowledgeEntry> KNOWLEDGE_MAPPER =
+    private static final RowMapper<KnowledgeEntry> KNOWLEDGE_MAPPER =
             (rs, i) -> new KnowledgeEntry(rs.getString("id"), rs.getString("period"),
                     rs.getObject("trade_date", LocalDate.class), rs.getString("title"),
                     rs.getString("conclusion"));
@@ -136,13 +137,13 @@ public class ReportRepository {
     }
 
     /** 知识库单条（不存在 → empty）。 */
-    public java.util.Optional<KnowledgeEntry> findKnowledgeById(String id) {
+    public Optional<KnowledgeEntry> findKnowledgeById(String id) {
         List<KnowledgeEntry> hits = jdbc.query("""
                 SELECT id, period, trade_date, title, conclusion::text AS conclusion
                 FROM reports
                 WHERE id = ?
                 """, KNOWLEDGE_MAPPER, id);
-        return hits.isEmpty() ? java.util.Optional.empty() : java.util.Optional.of(hits.getFirst());
+        return hits.isEmpty() ? Optional.empty() : Optional.of(hits.getFirst());
     }
 
     /** 写结构化结论（jsonb 原串；返回更新行数，0 = 报告不存在）。 */

@@ -1,21 +1,13 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.indicator.EnrichedRow;
-import org.apache.avro.Schema;
-import org.apache.avro.generic.GenericData;
-import org.apache.avro.generic.GenericRecord;
-import org.apache.parquet.avro.AvroParquetReader;
-import org.apache.parquet.avro.AvroParquetWriter;
-import org.apache.parquet.io.LocalInputFile;
-import org.apache.parquet.io.LocalOutputFile;
-import org.apache.parquet.hadoop.ParquetReader;
-import org.apache.parquet.hadoop.ParquetWriter;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -23,6 +15,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * TSP 兼容 enriched 日K Parquet 存储（票 M2-04）。
@@ -61,7 +66,7 @@ public class ParquetEnrichedRepository {
               {"name":"quote_ts","type":["null","long"],"default":null}
             ]}""");
 
-    private final java.nio.file.Path enrichedDir;
+    private final Path enrichedDir;
 
     public ParquetEnrichedRepository(String dataDir) {
         this.enrichedDir = Paths.get(dataDir, "kline_daily_enriched");
@@ -82,7 +87,7 @@ public class ParquetEnrichedRepository {
 
     /** 本地最新交易日（最新 date= 分区）；无数据时 null。 */
     public LocalDate latestPartitionDate() {
-        List<java.nio.file.Path> partitions = listPartitionsDesc();
+        List<Path> partitions = listPartitionsDesc();
         return partitions.isEmpty() ? null : partitionDate(partitions.get(0));
     }
 
@@ -93,7 +98,7 @@ public class ParquetEnrichedRepository {
 
     /** 读取指定分区的全量行（全部标的）。 */
     public List<EnrichedRow> readPartitionAll(LocalDate date) {
-        java.nio.file.Path partition = enrichedDir.resolve("date=" + date);
+        Path partition = enrichedDir.resolve("date=" + date);
         return readPartition(partition, null);
     }
 
@@ -110,7 +115,7 @@ public class ParquetEnrichedRepository {
     private List<EnrichedRow> read(String thscode, LocalDate start, LocalDate end, int days) {
         List<EnrichedRow> rows = new ArrayList<>();
         int partitionsRead = 0;
-        for (java.nio.file.Path partition : listPartitionsDesc()) {
+        for (Path partition : listPartitionsDesc()) {
             LocalDate date = partitionDate(partition);
             if (start == null) {
                 // days 模式：只扫最近 days 个分区（分区=交易日）
@@ -134,8 +139,8 @@ public class ParquetEnrichedRepository {
 
     /** 分区 merge 去重（(symbol,date) 键 incoming 胜）→ 临时文件 → 原子替换。 */
     private int upsertPartition(LocalDate date, List<EnrichedRow> incoming) {
-        java.nio.file.Path partition = enrichedDir.resolve("date=" + date);
-        java.nio.file.Path target = partition.resolve("part.parquet");
+        Path partition = enrichedDir.resolve("date=" + date);
+        Path target = partition.resolve("part.parquet");
         Map<String, EnrichedRow> merged = new HashMap<>();
         if (Files.exists(target)) {
             readPartitionFile(target, null).forEach(r -> merged.put(r.symbol(), r));
@@ -143,16 +148,16 @@ public class ParquetEnrichedRepository {
         incoming.forEach(r -> merged.merge(r.symbol(), r, (existing, in) -> in));
         try {
             Files.createDirectories(partition);
-            java.nio.file.Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
+            Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
             writeParquet(tmp, merged.values().stream()
                     .sorted(Comparator.comparing(EnrichedRow::symbol))
                     .toList());
             // 目标存在时先原子移动替换（ATOMIC_MOVE 语义即覆盖）
             try {
-                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
             }
             return merged.size();
         } catch (IOException e) {
@@ -160,7 +165,7 @@ public class ParquetEnrichedRepository {
         }
     }
 
-    private void writeParquet(java.nio.file.Path file, List<EnrichedRow> rows) throws IOException {
+    private void writeParquet(Path file, List<EnrichedRow> rows) throws IOException {
         try (ParquetWriter<GenericRecord> writer = AvroParquetWriter.<GenericRecord>builder(
                         new LocalOutputFile(file))
                 .withSchema(SCHEMA)
@@ -189,8 +194,8 @@ public class ParquetEnrichedRepository {
         }
     }
 
-    private List<EnrichedRow> readPartition(java.nio.file.Path partition, String thscode) {
-        java.nio.file.Path file = partition.resolve("part.parquet");
+    private List<EnrichedRow> readPartition(Path partition, String thscode) {
+        Path file = partition.resolve("part.parquet");
         if (!Files.exists(file)) {
             return List.of();
         }
@@ -199,7 +204,7 @@ public class ParquetEnrichedRepository {
 
     /** 泛型读（不投影）：avro schema 由 parquet 文件自推导——TSP polars 落盘
      * （large_string/uint32/int64）与本方 avro 落盘同一条读取路径。 */
-    private List<EnrichedRow> readPartitionFile(java.nio.file.Path file, String thscode) {
+    private List<EnrichedRow> readPartitionFile(Path file, String thscode) {
         List<EnrichedRow> rows = new ArrayList<>();
         try (ParquetReader<GenericRecord> reader = AvroParquetReader.<GenericRecord>builder(
                 new LocalInputFile(file)).build()) {
@@ -236,11 +241,11 @@ public class ParquetEnrichedRepository {
     }
 
     /** date= 分区目录按日期倒序（最新在前）。 */
-    private List<java.nio.file.Path> listPartitionsDesc() {
+    private List<Path> listPartitionsDesc() {
         if (!Files.isDirectory(enrichedDir)) {
             return List.of();
         }
-        try (Stream<java.nio.file.Path> stream = Files.list(enrichedDir)) {
+        try (Stream<Path> stream = Files.list(enrichedDir)) {
             return stream
                     .filter(p -> p.getFileName().toString().startsWith("date="))
                     .sorted(Comparator.comparing(this::partitionDate).reversed())
@@ -250,7 +255,7 @@ public class ParquetEnrichedRepository {
         }
     }
 
-    private LocalDate partitionDate(java.nio.file.Path partition) {
+    private LocalDate partitionDate(Path partition) {
         String name = partition.getFileName().toString();
         return LocalDate.parse(name.substring("date=".length()));
     }
@@ -268,17 +273,17 @@ public class ParquetEnrichedRepository {
         long bytes = 0L;
         int files = 0;
         int corrupted = 0;
-        List<java.nio.file.Path> partitions = listPartitionsDesc();
-        for (java.nio.file.Path partition : partitions) {
-            java.nio.file.Path file = partition.resolve("part.parquet");
+        List<Path> partitions = listPartitionsDesc();
+        for (Path partition : partitions) {
+            Path file = partition.resolve("part.parquet");
             if (!Files.exists(file)) {
                 continue;
             }
             files++;
             try {
                 bytes += Files.size(file);
-                try (org.apache.parquet.hadoop.ParquetFileReader reader =
-                             org.apache.parquet.hadoop.ParquetFileReader.open(new LocalInputFile(file))) {
+                try (ParquetFileReader reader =
+                             ParquetFileReader.open(new LocalInputFile(file))) {
                     rows += reader.getRecordCount();
                 }
             } catch (IOException e) {
@@ -295,13 +300,13 @@ public class ParquetEnrichedRepository {
     /** 最新分区的行数（footer 元数据，不读数据页；损坏/缺席 → null——
      * symbols_covered 的降级语义，调用方透 null 由前端容错）。 */
     public Long latestPartitionRowCount() {
-        List<java.nio.file.Path> partitions = listPartitionsDesc();
+        List<Path> partitions = listPartitionsDesc();
         if (partitions.isEmpty()) {
             return null;
         }
-        java.nio.file.Path file = partitions.get(0).resolve("part.parquet");
-        try (org.apache.parquet.hadoop.ParquetFileReader reader =
-                     org.apache.parquet.hadoop.ParquetFileReader.open(new LocalInputFile(file))) {
+        Path file = partitions.get(0).resolve("part.parquet");
+        try (ParquetFileReader reader =
+                     ParquetFileReader.open(new LocalInputFile(file))) {
             return reader.getRecordCount();
         } catch (IOException e) {
             return null;

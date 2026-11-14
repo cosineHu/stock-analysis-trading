@@ -1,24 +1,11 @@
 package com.cosine.stock;
 
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.MethodOrderer;
-import org.junit.jupiter.api.Order;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.TestMethodOrder;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.net.CookieHandler;
 import java.net.CookieManager;
@@ -32,6 +19,24 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -160,8 +165,8 @@ class PipelineFlowTest {
         return c;
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
-    org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired
+    JdbcTemplate jdbc;
 
     long sourceIdByName(String name) {
         return jdbc.queryForObject(
@@ -202,13 +207,13 @@ class PipelineFlowTest {
         assertThat(result.get("durationMs").asLong()).isGreaterThanOrEqualTo(0);
 
         // 日K 落盘（管道步骤 1）
-        var klineRepo = new com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository(
+        var klineRepo = new ParquetKlineRepository(
                 dataDir.toAbsolutePath().toString());
         assertThat(klineRepo.latestPartitionDate()).isEqualTo(DAY2);
         assertThat(klineRepo.readPartitionAll(DAY2)).hasSize(2);
 
         // enriched 15 列落盘（管道步骤 3，票 M2-04）：同日两标的均有 enriched 行
-        var enrichedRepo = new com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository(
+        var enrichedRepo = new ParquetEnrichedRepository(
                 dataDir.toAbsolutePath().toString());
         assertThat(enrichedRepo.latestPartitionDate()).isEqualTo(DAY2);
         assertThat(enrichedRepo.readPartitionAll(DAY2)).hasSize(2);

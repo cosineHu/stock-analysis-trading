@@ -1,6 +1,8 @@
 package com.cosine.stock.app.adjustment.executor;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.data.executor.GlobalKeyResolution;
+import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.app.setting.executor.SettingResolveQryExe;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
@@ -21,9 +23,6 @@ import com.cosine.stock.infrastructure.storage.audit.AuditLogRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -32,6 +31,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 复权双源同步（票14）：fuyao 事件流（主基准，含配股交易所公式）+
@@ -69,7 +72,7 @@ public class AdjustmentSyncExe {
     private final UserContextResolver userContext;
     private final AuditLogRepository auditLogs;
     private final AdjustmentDiscrepancyStore discrepancyStore;
-    private final com.cosine.stock.app.data.executor.SystemDataSourceKeys systemKeys;
+    private final SystemDataSourceKeys systemKeys;
 
     public AdjustmentSyncExe(FuyaoClient fuyaoClient, TickFlowClient tickFlowClient,
                              ParquetKlineRepository klineRepository,
@@ -77,7 +80,7 @@ public class AdjustmentSyncExe {
                              SettingResolveQryExe settings, UserSecretProvider userSecrets,
                              UserContextResolver userContext, AuditLogRepository auditLogs,
                              AdjustmentDiscrepancyStore discrepancyStore,
-                             com.cosine.stock.app.data.executor.SystemDataSourceKeys systemKeys) {
+                             SystemDataSourceKeys systemKeys) {
         this.fuyaoClient = fuyaoClient;
         this.tickFlowClient = tickFlowClient;
         this.klineRepository = klineRepository;
@@ -180,8 +183,8 @@ public class AdjustmentSyncExe {
         String userKey = preferUserKeys
                 ? userSecrets.plainValue(userId, FUYAO_PROVIDER).orElse(poolKey)
                 : poolKey;
-        String apiKey = com.cosine.stock.app.data.executor.GlobalKeyResolution.envThenPool(
-                System.getenv(FUYAO_ENV_KEY), () -> java.util.Optional.ofNullable(userKey));
+        String apiKey = GlobalKeyResolution.envThenPool(
+                System.getenv(FUYAO_ENV_KEY), () -> Optional.ofNullable(userKey));
         if (apiKey == null || apiKey.isBlank()) {
             throw new BizException("ADJ-003", "未配置 fuyao API Key（user_secrets/FUYAO_API_KEY/系统密钥池）");
         }

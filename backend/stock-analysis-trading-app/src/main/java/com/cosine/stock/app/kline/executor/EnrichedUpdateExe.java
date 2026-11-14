@@ -5,20 +5,23 @@ import com.cosine.stock.domain.indicator.HaltDayFilter;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.indicator.LimitStreakCalculator;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
-import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
+import org.springframework.stereotype.Component;
 
 /**
  * enriched 日K更新（票 M2-04）：盘后管道 kline-sync / adjustment-sync 之后
@@ -65,7 +68,7 @@ public class EnrichedUpdateExe {
      * 降为分区数次）；计算与落盘语义不变（同标的全历史递推 + (symbol,date) upsert）。
      */
     public int sync(List<String> symbols) {
-        java.util.Set<String> thsCodes = new java.util.HashSet<>();
+        Set<String> thsCodes = new HashSet<>();
         for (String symbol : symbols) {
             thsCodes.add(Thscode.normalize(symbol));
         }

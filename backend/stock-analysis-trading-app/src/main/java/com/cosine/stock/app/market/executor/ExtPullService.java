@@ -3,18 +3,17 @@ package com.cosine.stock.app.market.executor;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ExtSecretsStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -28,6 +27,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 扩展数据通用拉取执行体（上游 app/services/ext_pull.py 直移）：请求外部 API
@@ -765,7 +768,7 @@ public class ExtPullService {
             mutable.put("/pull/last_message", shorten(message));
             mutable.put("/pull/last_rows", rows);
             store.writeConfig(config.id(),
-                    JSON.convertValue(raw, new com.fasterxml.jackson.core.type.TypeReference<>() {
+                    JSON.convertValue(raw, new TypeReference<>() {
                     }));
         } catch (RuntimeException e) {
             log.warn("ext pull state writeback failed: {}", e.toString());
@@ -774,21 +777,21 @@ public class ExtPullService {
 
     /** ObjectNode 点路径写入小助手（中间节点缺则建）。 */
     private static final class ObjectNodeMutable {
-        private final com.fasterxml.jackson.databind.node.ObjectNode root;
+        private final ObjectNode root;
         private final ObjectMapper mapper;
 
         ObjectNodeMutable(ObjectMapper mapper, JsonNode root) {
             this.mapper = mapper;
-            this.root = (com.fasterxml.jackson.databind.node.ObjectNode) root;
+            this.root = (ObjectNode) root;
         }
 
         void put(String dotPath, Object value) {
             String[] keys = dotPath.replaceFirst("^/", "").split("/");
-            com.fasterxml.jackson.databind.node.ObjectNode node = root;
+            ObjectNode node = root;
             for (int i = 0; i < keys.length - 1; i++) {
                 JsonNode next = node.get(keys[i]);
-                com.fasterxml.jackson.databind.node.ObjectNode child =
-                        next instanceof com.fasterxml.jackson.databind.node.ObjectNode obj
+                ObjectNode child =
+                        next instanceof ObjectNode obj
                                 ? obj : mapper.createObjectNode();
                 if (child != next) {
                     node.set(keys[i], child);

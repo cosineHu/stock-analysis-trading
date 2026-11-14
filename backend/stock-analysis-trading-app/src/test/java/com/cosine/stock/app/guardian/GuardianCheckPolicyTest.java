@@ -1,12 +1,17 @@
 package com.cosine.stock.app.guardian;
 
-import org.junit.jupiter.api.Test;
-
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.assertj.core.data.Offset;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,7 +54,7 @@ class GuardianCheckPolicyTest {
     @Test
     void degradationIsDirectionAwareAndBaselineZeroGivesNull() {
         assertThat(GuardianCheckPolicy.degradationPct(1.0, 0.8))
-                .isCloseTo(0.2, org.assertj.core.data.Offset.offset(1e-12));
+                .isCloseTo(0.2, Offset.offset(1e-12));
         // 改进钳为 0（不产生负退化）
         assertThat(GuardianCheckPolicy.degradationPct(1.0, 1.5)).isEqualTo(0.0);
         // 基线 ≤0 失真 → null（只看绝对底线）
@@ -64,7 +69,7 @@ class GuardianCheckPolicyTest {
         assertThat(v.status()).isEqualTo("healthy");
         assertThat(v.reasons()).isEmpty();
         assertThat(v.degradationPct()).isCloseTo(0.05,
-                org.assertj.core.data.Offset.offset(1e-9));
+                Offset.offset(1e-9));
     }
 
     @Test
@@ -187,9 +192,9 @@ class GuardianCheckPolicyTest {
         // 余数进前段：43 天 / 3 = 15+14+14
         var remainder = GuardianCheckPolicy.splitWindows(LocalDate.of(2026, 1, 1),
                 LocalDate.of(2026, 2, 12), 3);
-        assertThat(java.time.temporal.ChronoUnit.DAYS.between(
+        assertThat(ChronoUnit.DAYS.between(
                 remainder.get(0).start(), remainder.get(0).end()) + 1).isEqualTo(15);
-        assertThat(java.time.temporal.ChronoUnit.DAYS.between(
+        assertThat(ChronoUnit.DAYS.between(
                 remainder.get(2).start(), remainder.get(2).end()) + 1).isEqualTo(14);
         // 太短拒绝（29 天 / 3 段需 42 天）
         assertThatThrownBy(() -> GuardianCheckPolicy.splitWindows(
@@ -199,7 +204,7 @@ class GuardianCheckPolicyTest {
 
     @Test
     void robustScoreIsMedianWorstBlendAndDishonestSegmentsSink() {
-        var r = GuardianCheckPolicy.robustScore(java.util.Arrays.asList(1.0, 2.0, 3.0, null, Double.NaN));
+        var r = GuardianCheckPolicy.robustScore(Arrays.asList(1.0, 2.0, 3.0, null, Double.NaN));
         // 有限段 [1,2,3]：median=2, worst=1 → 0.6*2+0.4*1=1.6；spread=2
         assertThat(r.median()).isEqualTo(2.0);
         assertThat(r.worst()).isEqualTo(1.0);
@@ -207,7 +212,7 @@ class GuardianCheckPolicyTest {
         assertThat(r.spread()).isEqualTo(2.0);
         // 全缺失 → 全 null + score=-Infinity（落档前清洗为 null；List.of 不收
         // null 元素，用 Arrays.asList）
-        var none = GuardianCheckPolicy.robustScore(java.util.Arrays.asList(null, Double.NaN));
+        var none = GuardianCheckPolicy.robustScore(Arrays.asList(null, Double.NaN));
         assertThat(none.median()).isNull();
         assertThat(none.score()).isNegative();
         assertThat(none.score()).isEqualTo(Double.NEGATIVE_INFINITY);
@@ -234,12 +239,12 @@ class GuardianCheckPolicyTest {
         assertThat(GuardianCheckPolicy.consecutiveWatch(checks)).isEqualTo(2);
     }
 
-    private static final java.util.concurrent.atomic.AtomicLong SEQ =
-            new java.util.concurrent.atomic.AtomicLong();
+    private static final AtomicLong SEQ =
+            new AtomicLong();
 
     private static Map<String, Object> check(String verdict, String error) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("checked_at", java.time.Instant.now().plusSeconds(SEQ.incrementAndGet()).toString());
+        m.put("checked_at", Instant.now().plusSeconds(SEQ.incrementAndGet()).toString());
         m.put("verdict", verdict);
         m.put("error", error);
         return m;

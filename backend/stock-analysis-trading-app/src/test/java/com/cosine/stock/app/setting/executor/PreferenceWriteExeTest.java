@@ -3,13 +3,15 @@ package com.cosine.stock.app.setting.executor;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.storage.setting.UserConfigValueRepository;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -78,7 +80,7 @@ final class PreferenceWriteExeTest {
         assertThat(exe.stored(42L)).containsEntry("dashboard_layout", Map.of("v", 1, "items", List.of()));
 
         // null = 恢复默认布局（前端 saveDashboardLayout(null)），必须能存 null 而不是报错
-        var reset = exe.write("dashboard-layout", java.util.Collections.singletonMap("layout", null));
+        var reset = exe.write("dashboard-layout", Collections.singletonMap("layout", null));
         assertThat(reset).containsEntry("dashboard_layout", null);
     }
 
@@ -238,7 +240,7 @@ final class PreferenceWriteExeTest {
         exe.write("nav-order", Map.of("nav_order", List.of("/watchlist", "/factors")));
         // null = 解散分类回平铺；此时不改 nav_order（上游 set_nav_layout 同语义）
         var response = exe.write("nav-layout",
-                java.util.Collections.singletonMap("nav_layout", null));
+                Collections.singletonMap("nav_layout", null));
         assertThat(response).containsEntry("nav_layout", null);
         assertThat((List<String>) response.get("nav_order"))
                 .containsExactly("/watchlist", "/factors");
@@ -324,7 +326,7 @@ final class PreferenceWriteExeTest {
     void uiPrefsNullDeletesKeyBackToFrontendDefault() {
         exe.write("ui-prefs", Map.of("theme", "dark"));
         var response = exe.write("ui-prefs",
-                java.util.Collections.singletonMap("theme", null));
+                Collections.singletonMap("theme", null));
         assertThat((Map<String, Object>) response.get("ui_prefs")).doesNotContainKey("theme");
     }
 

@@ -5,13 +5,15 @@ import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoException;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -69,7 +71,7 @@ class DragonTigerQryExeTest {
     private static FuyaoClient fuyaoBoards(Map<String, String> byBoard, boolean throwCallerErrorOnSaturday) {
         return new FuyaoClient(null, null) {
             @Override
-            public Optional<com.fasterxml.jackson.databind.JsonNode> dragonTigerList(
+            public Optional<JsonNode> dragonTigerList(
                     String apiKey, String boardType, LocalDate target) {
                 if (throwCallerErrorOnSaturday && target.getDayOfWeek().getValue() == 6) {
                     throw FuyaoException.callerError(1002, "非交易日", "req-1");

@@ -1,6 +1,6 @@
 package com.cosine.stock.app.task.executor;
 
-import org.springframework.stereotype.Component;
+import com.alibaba.cola.exception.BizException;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -8,6 +8,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 进行中任务注册表（TSP {@code app/api/task_registry.py} 对偶）。
@@ -36,14 +40,14 @@ public class TaskRegistryExe {
     static final int MAX_ENTRIES = 200;
 
     private final Map<String, Map<String, Object>> tasks = new ConcurrentHashMap<>();
-    private final java.util.function.LongSupplier clock;
+    private final LongSupplier clock;
 
     public TaskRegistryExe() {
         this(System::currentTimeMillis);
     }
 
     /** 测试注入时钟。 */
-    TaskRegistryExe(java.util.function.LongSupplier clock) {
+    TaskRegistryExe(LongSupplier clock) {
         this.clock = clock;
     }
 
@@ -91,7 +95,7 @@ public class TaskRegistryExe {
         if (kind != null && !kind.isBlank()) {
             items = items.stream()
                     .filter(t -> kind.equals(t.get("kind")))
-                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+                    .collect(Collectors.toCollection(ArrayList::new));
         }
         items.sort(Comparator.comparingLong(
                 (Map<String, Object> t) -> ((Number) t.getOrDefault("updated_at", 0L)).longValue())
@@ -104,7 +108,7 @@ public class TaskRegistryExe {
         sweep(clock.getAsLong());
         Map<String, Object> record = tasks.get(id);
         if (record == null) {
-            throw new com.alibaba.cola.exception.BizException("TASK-404", "任务记录不存在: " + id);
+            throw new BizException("TASK-404", "任务记录不存在: " + id);
         }
         return record;
     }

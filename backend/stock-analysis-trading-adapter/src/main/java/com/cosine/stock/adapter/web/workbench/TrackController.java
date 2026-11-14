@@ -2,10 +2,17 @@ package com.cosine.stock.adapter.web.workbench;
 
 import com.alibaba.cola.dto.SingleResponse;
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.track.StrategyDecayExe;
 import com.cosine.stock.app.track.TrackObserveQryExe;
 import com.cosine.stock.app.track.TrackRegistrationExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.TrackErrors;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.List;
+import java.util.Map;
+
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -14,11 +21,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
-import java.util.List;
-import java.util.Map;
 
 /**
  * 注册跟踪端点族（票 M4-09，workbench 风格 COLA Response / ADR-0006——本仓新增
@@ -49,12 +51,12 @@ public class TrackController {
 
     private final TrackRegistrationExe registrationExe;
     private final TrackObserveQryExe observeQryExe;
-    private final com.cosine.stock.app.track.StrategyDecayExe decayExe;
+    private final StrategyDecayExe decayExe;
     private final UserContextResolver userContextResolver;
 
     public TrackController(TrackRegistrationExe registrationExe,
                            TrackObserveQryExe observeQryExe,
-                           com.cosine.stock.app.track.StrategyDecayExe decayExe,
+                           StrategyDecayExe decayExe,
                            UserContextResolver userContextResolver) {
         this.registrationExe = registrationExe;
         this.observeQryExe = observeQryExe;

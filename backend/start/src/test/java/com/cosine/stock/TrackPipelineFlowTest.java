@@ -3,12 +3,26 @@ package com.cosine.stock;
 import com.cosine.stock.app.track.TrackPipelineListener;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -27,17 +41,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -91,7 +94,7 @@ class TrackPipelineFlowTest {
     static {
         FUYAO.start();
         // WireMock.get 显式限定：类内 get(HttpClient,String) 辅助方法遮蔽同名静态导入
-        FUYAO.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+        FUYAO.stubFor(WireMock.get(
                         urlPathEqualTo("/api/a-share/auction/snapshot"))
                 .willReturn(aResponse().withHeader("Content-Type", "application/json")
                         .withBody("{\"code\":3002,\"message\":\"data not ready yet\","
@@ -130,7 +133,7 @@ class TrackPipelineFlowTest {
     TrackPipelineListener listener;
 
     @Autowired
-    com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository;
+    ParquetEnrichedRepository enrichedRepository;
 
     @Autowired
     JdbcTemplate jdbc;

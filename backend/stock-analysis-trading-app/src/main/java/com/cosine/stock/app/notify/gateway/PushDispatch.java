@@ -5,11 +5,13 @@ import com.cosine.stock.domain.notify.ChannelType;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.util.Map;
+import java.util.Set;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-
-import java.util.Set;
 
 /**
  * web_push 渠道网关（票 M9-06）：M3 渠道面（{@link NotifyGateway}）的 Web Push
@@ -73,7 +75,7 @@ public class PushDispatch implements NotifyGateway {
     /** 推送体：{title, message, eventType}（深链等扩展留前端 SW 票）。 */
     String payloadOf(Delivery delivery) {
         try {
-            return JSON.writeValueAsString(java.util.Map.of(
+            return JSON.writeValueAsString(Map.of(
                     "title", delivery.title() == null ? "" : delivery.title(),
                     "message", delivery.message() == null ? "" : delivery.message(),
                     "eventType", delivery.eventType().name()));

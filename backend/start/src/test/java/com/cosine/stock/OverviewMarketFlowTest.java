@@ -9,10 +9,19 @@ import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsReposito
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.testsupport.Api;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -22,13 +31,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -83,7 +85,7 @@ class OverviewMarketFlowTest {
     @Autowired
     ParquetKlineRepository klineRepository;
 
-    @org.springframework.beans.factory.annotation.Qualifier("parquetIndexKlineRepository")
+    @Qualifier("parquetIndexKlineRepository")
     @Autowired
     ParquetKlineRepository indexKlineRepository;
 

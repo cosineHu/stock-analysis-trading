@@ -1,10 +1,11 @@
 package com.cosine.stock.domain.strategy;
 
-import org.junit.jupiter.api.Test;
-
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -237,7 +238,7 @@ class CompositeMergeTest {
                 List.of(new CompositeStrategy.Child("x", 0.5)), null))
                 .isInstanceOf(IllegalArgumentException.class);
         // children 超 8 拒绝
-        List<CompositeStrategy.Child> tooMany = new java.util.ArrayList<>();
+        List<CompositeStrategy.Child> tooMany = new ArrayList<>();
         for (int i = 0; i < 9; i++) {
             tooMany.add(new CompositeStrategy.Child("s" + i, 0.1));
         }

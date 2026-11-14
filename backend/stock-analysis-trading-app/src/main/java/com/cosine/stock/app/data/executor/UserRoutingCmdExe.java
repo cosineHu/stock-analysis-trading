@@ -8,10 +8,13 @@ import com.cosine.stock.domain.data.DataProvider;
 import com.cosine.stock.domain.data.DataSet;
 import com.cosine.stock.domain.data.UserRoutingPreference;
 import com.cosine.stock.infrastructure.storage.datasource.UserDatasetRoutingStore;
-import org.springframework.stereotype.Component;
 
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 用户数据集路由偏好读写（票18）：dataset → provider 偏好仅影响该用户触发的
@@ -48,7 +51,7 @@ public class UserRoutingCmdExe {
 
     /** 生效路由（用户偏好叠加全局矩阵；source 标明每条的来源）。 */
     public List<EffectiveRouteVO> effective(long userId) {
-        java.util.Map<DataSet, DataProvider> userRoutes = new java.util.EnumMap<>(DataSet.class);
+        Map<DataSet, DataProvider> userRoutes = new EnumMap<>(DataSet.class);
         store.listByUser(userId).forEach(r ->
                 userRoutes.put(DataSet.valueOf(r.dataset()), DataProvider.valueOf(r.provider())));
         return UserRoutingPreference.effectiveAll(userRoutes).values().stream()

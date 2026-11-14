@@ -1,18 +1,14 @@
 package com.cosine.stock.app.market.executor;
 
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
+
 import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,6 +16,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
 
 /**
  * 扩展数据定时拉取调度器（上游 services/ext_pull.py PullScheduler 的 Java 形态）：
@@ -174,7 +177,7 @@ public class ExtPullScheduler {
         if (start == null || start.isBlank() || end == null || end.isBlank()) {
             return true;
         }
-        String clock = now.toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+        String clock = now.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"));
         if (start.compareTo(end) <= 0) {
             return start.compareTo(clock) <= 0 && clock.compareTo(end) < 0;
         }

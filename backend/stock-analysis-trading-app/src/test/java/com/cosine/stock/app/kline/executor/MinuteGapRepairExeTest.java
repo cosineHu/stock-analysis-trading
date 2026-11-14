@@ -10,15 +10,18 @@ import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.reactive.function.client.WebClient;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -37,11 +40,11 @@ final class MinuteGapRepairExeTest {
     private static PipelineJobStore emptyJobStore(boolean running) {
         return new PipelineJobStore(null) {
             @Override
-            public java.util.Optional<PipelineJob> find(String jobName, LocalDate tradeDate) {
+            public Optional<PipelineJob> find(String jobName, LocalDate tradeDate) {
                 return running
-                        ? java.util.Optional.of(new PipelineJob(1L, jobName, tradeDate,
+                        ? Optional.of(new PipelineJob(1L, jobName, tradeDate,
                                 PipelineJobStore.STATUS_RUNNING, null, null, null, null))
-                        : java.util.Optional.empty();
+                        : Optional.empty();
             }
 
             @Override
@@ -67,8 +70,8 @@ final class MinuteGapRepairExeTest {
                 new MinuteGapScanExe(props), jobs,
                 new UserSecretProvider() {
                     @Override
-                    public java.util.Optional<String> plainValue(long userId, String providerKey) {
-                        return java.util.Optional.empty();
+                    public Optional<String> plainValue(long userId, String providerKey) {
+                        return Optional.empty();
                     }
                 },
                 new UserContextResolver(null) {
@@ -109,7 +112,7 @@ final class MinuteGapRepairExeTest {
     void gatesRunBeforeAnyNetworkIo() {
         MinuteGapRepairExe exe = exe(clientWithMinuteCapability(false), emptyJobStore(false));
         assertThatThrownBy(() -> exe.startRecentRepair(List.of("600519.SH")))
-                .satisfies(e -> assertThat(e).isNotInstanceOf(java.io.UncheckedIOException.class))
+                .satisfies(e -> assertThat(e).isNotInstanceOf(UncheckedIOException.class))
                 .satisfies(e -> assertThat(e.getMessage()).doesNotContain("Connection refused"));
     }
 }

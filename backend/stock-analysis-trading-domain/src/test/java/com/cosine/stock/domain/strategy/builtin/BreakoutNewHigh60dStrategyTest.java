@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,8 +26,8 @@ class BreakoutNewHigh60dStrategyTest {
     private final BreakoutNewHigh60dStrategy strategy = new BreakoutNewHigh60dStrategy();
 
     /** 61 根 bar：前 60 根收盘 10（含一根 12 的高点），最后一根突破。 */
-    private List<com.cosine.stock.domain.strategy.StrategyBar> history(double todayClose) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>(
+    private List<StrategyBar> history(double todayClose) {
+        var bars = new ArrayList<StrategyBar>(
                 TestBars.closes(SYM, D0, 10, 10, 12));
         while (bars.size() < 60) {
             bars.add(TestBars.bar(SYM, D0.plusDays(bars.size())).close(10).build());
@@ -51,13 +54,13 @@ class BreakoutNewHigh60dStrategyTest {
 
     @Test
     void weakChangeOrVolumeBlocksTogglable() {
-        List<com.cosine.stock.domain.strategy.StrategyBar> lowChange = history(12.5);
+        List<StrategyBar> lowChange = history(12.5);
         lowChange.set(60, TestBars.bar(SYM, D0.plusDays(60)).close(12.5)
                 .trend(9.0, 8.0, 8.0, 7.0, 1.4, 0.01).build());
         assertThat(strategy.evaluate(TestBars.window(SYM, lowChange), TestBars.defaults(strategy)).hit())
                 .isFalse();
 
-        List<com.cosine.stock.domain.strategy.StrategyBar> lowVolume = history(12.5);
+        List<StrategyBar> lowVolume = history(12.5);
         lowVolume.set(60, TestBars.bar(SYM, D0.plusDays(60)).close(12.5)
                 .trend(9.0, 8.0, 8.0, 7.0, 1.0, 0.03).build());
         StrategyWindow w = TestBars.window(SYM, lowVolume);
@@ -70,7 +73,7 @@ class BreakoutNewHigh60dStrategyTest {
 
     @Test
     void belowMa20Exits() {
-        var bars = new java.util.ArrayList<>(TestBars.closes(SYM, D0, 10, 10, 12));
+        var bars = new ArrayList<>(TestBars.closes(SYM, D0, 10, 10, 12));
         while (bars.size() < 60) {
             bars.add(TestBars.bar(SYM, D0.plusDays(bars.size())).close(10).build());
         }

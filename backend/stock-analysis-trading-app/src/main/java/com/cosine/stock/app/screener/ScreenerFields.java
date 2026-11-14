@@ -2,6 +2,7 @@ package com.cosine.stock.app.screener;
 
 import com.cosine.stock.domain.strategy.StrategyBar;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -38,7 +39,7 @@ public final class ScreenerFields {
 
     /** 全部支持列（bar 列 + 估值维度列，snake_case，定义序；DSL/order_by 校验入口）。 */
     public static List<String> supported() {
-        List<String> all = new java.util.ArrayList<>(COLUMNS.keySet());
+        List<String> all = new ArrayList<>(COLUMNS.keySet());
         all.addAll(VALUATION_COLUMNS);
         return List.copyOf(all);
     }

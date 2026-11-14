@@ -1,7 +1,12 @@
 package com.cosine.stock.adapter.web.tsp;
 
-import com.cosine.stock.client.exception.SettingsPanelErrors;
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.exception.SettingsPanelErrors;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -9,9 +14,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
-import java.util.Map;
 
 /**
  * 设置页新五页签 parity 面（上游 Settings.tsx TABS：api-tokens / import /
@@ -112,7 +114,7 @@ public class SettingsTabsTspController {
      */
     @GetMapping("/api/settings/emotion-score/config")
     public Map<String, Object> emotionScoreConfig() {
-        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        Map<String, Object> body = new LinkedHashMap<>();
         body.put("config", null);
         body.put("default", null);
         return body;

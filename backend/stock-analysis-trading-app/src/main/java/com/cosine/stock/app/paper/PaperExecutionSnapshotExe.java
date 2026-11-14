@@ -3,8 +3,9 @@ package com.cosine.stock.app.paper;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.StrategyParam;
 import com.cosine.stock.domain.strategy.StrategyParamType;
+import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -14,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 执行通道快照冻结（票01；对偶上游 custom/paper_execution/snapshot.py）：
@@ -144,7 +147,7 @@ public class PaperExecutionSnapshotExe {
                 throw PaperExecutionStore.domainError("未知策略参数: " + key);
             }
         }
-        var domainParams = com.cosine.stock.domain.strategy.StrategyParams.of(
+        var domainParams = StrategyParams.of(
                 strategy.paramsSchema(), rawParams);
         Map<String, Object> params = new LinkedHashMap<>(domainParams.asMap());
         validateRanges(strategy, params);
@@ -269,7 +272,7 @@ public class PaperExecutionSnapshotExe {
     public static String digest(Object value) {
         try {
             Object canonical = canonicalize(value);
-            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var mapper = new ObjectMapper();
             return sha256Hex(mapper.writeValueAsString(canonical));
         } catch (Exception e) {
             throw new IllegalStateException("digest failed", e);

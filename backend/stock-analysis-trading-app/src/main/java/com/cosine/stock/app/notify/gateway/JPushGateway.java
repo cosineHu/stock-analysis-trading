@@ -5,11 +5,6 @@ import com.cosine.stock.infrastructure.storage.notify.DeviceTokenEntity;
 import com.cosine.stock.infrastructure.storage.notify.DeviceTokenStore;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -21,6 +16,13 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 极光推送网关（M10b，ANDROID_VENDOR 通道实装）：REST v3/push 直调（无 SDK，
@@ -70,8 +72,8 @@ public class JPushGateway implements NotifyGateway {
     }
 
     @Override
-    public java.util.Set<ChannelType> supports() {
-        return java.util.Set.of(ChannelType.ANDROID_VENDOR);
+    public Set<ChannelType> supports() {
+        return Set.of(ChannelType.ANDROID_VENDOR);
     }
 
     @Override

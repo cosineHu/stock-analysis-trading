@@ -1,9 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.cosine.stock.app.data.executor.DataStatusQryExe;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RestController;
+import com.cosine.stock.infrastructure.config.DataProperties;
 
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
@@ -14,6 +12,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.io.LocalInputFile;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * TSP 兼容数据面状态端点（票 M2-09 点亮补缺，ADR-0006 原生 JSON）。
@@ -67,7 +73,7 @@ public class DataTspController {
     private final Path dataDir;
 
     public DataTspController(DataStatusQryExe statusQryExe,
-                             com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
+                             DataProperties dataProperties) {
         this.statusQryExe = statusQryExe;
         this.dataDir = Paths.get(dataProperties.getDir());
     }
@@ -167,11 +173,11 @@ public class DataTspController {
         if (file == null) {
             return List.of();
         }
-        try (var reader = org.apache.parquet.avro.AvroParquetReader
-                .<org.apache.avro.generic.GenericRecord>builder(
-                        new org.apache.parquet.io.LocalInputFile(file)).build()) {
+        try (var reader = AvroParquetReader
+                .<GenericRecord>builder(
+                        new LocalInputFile(file)).build()) {
             // 需要一条记录才能拿到 Avro schema；空文件读不出 → 走静态兜底
-            org.apache.avro.generic.GenericRecord rec = reader.read();
+            GenericRecord rec = reader.read();
             if (rec == null) {
                 return List.of();
             }
@@ -190,10 +196,10 @@ public class DataTspController {
     }
 
     /** Avro schema 类型 → 展示用类型名（union 取第一个非 null 分支）。 */
-    private static String avroTypeName(org.apache.avro.Schema schema) {
-        if (schema.getType() == org.apache.avro.Schema.Type.UNION) {
+    private static String avroTypeName(Schema schema) {
+        if (schema.getType() == Schema.Type.UNION) {
             for (var branch : schema.getTypes()) {
-                if (branch.getType() != org.apache.avro.Schema.Type.NULL) {
+                if (branch.getType() != Schema.Type.NULL) {
                     return avroTypeName(branch);
                 }
             }

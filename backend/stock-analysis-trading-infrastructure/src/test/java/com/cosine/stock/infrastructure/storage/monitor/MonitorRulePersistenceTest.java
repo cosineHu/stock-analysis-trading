@@ -2,17 +2,21 @@ package com.cosine.stock.infrastructure.storage.monitor;
 
 import com.cosine.stock.infrastructure.config.PersistenceConfig;
 import com.cosine.stock.infrastructure.storage.AbstractPersistenceTest;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-
-import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -50,17 +54,17 @@ class MonitorRulePersistenceTest extends AbstractPersistenceTest {
         rule.put("type", "signal");
         rule.put("asset_type", "etf");
         rule.put("scope", "symbols");
-        rule.put("symbols", new java.util.ArrayList<>(java.util.List.of("600519.SH", "000001.SZ")));
+        rule.put("symbols", new ArrayList<>(List.of("600519.SH", "000001.SZ")));
         rule.put("group_id", null);
         rule.put("sector", null);
         rule.put("sector_kind", null);
-        rule.put("sector_targets", new java.util.ArrayList<>());
+        rule.put("sector_targets", new ArrayList<>());
         rule.put("sector_trigger", "change_pct");
         rule.put("threshold_pct", 2.5);
         rule.put("window_minutes", 5);
         rule.put("strategy_id", null);
         rule.put("direction", "both");
-        java.util.ArrayList<Object> conditions = new java.util.ArrayList<>();
+        ArrayList<Object> conditions = new ArrayList<>();
         Map<String, Object> c1 = new LinkedHashMap<>();
         c1.put("field", "change_pct");
         c1.put("op", "<");
@@ -77,7 +81,7 @@ class MonitorRulePersistenceTest extends AbstractPersistenceTest {
         rule.put("message", "全字段保真消息");
         rule.put("webhook_url", "https://example.com/hook");
         rule.put("webhook_enabled", true);
-        rule.put("webhook_channels", new java.util.ArrayList<>(java.util.List.of("feishu", "email")));
+        rule.put("webhook_channels", new ArrayList<>(List.of("feishu", "email")));
         rule.put("metric", "sealed_vol");
         rule.put("threshold", 5000000);
         rule.put("threshold_volume", 8000);
@@ -111,7 +115,7 @@ class MonitorRulePersistenceTest extends AbstractPersistenceTest {
 
         // jsonb 不保键序 → 解析后逐键比对（全字段保真）
         Map<String, Object> stored = JSON.readValue(row.ruleJson(),
-                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
+                new TypeReference<Map<String, Object>>() {
                 });
         Map<String, Object> expected = fullRule();
         assertThat(stored.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());
@@ -136,7 +140,7 @@ class MonitorRulePersistenceTest extends AbstractPersistenceTest {
         // @DataJdbcTest 单事务内 now() = 事务起始时间 → INSERT/UPDATE 同值（生产两事务递增）
         assertThat(after.updatedAt()).isAfterOrEqualTo(createdAt);
         Map<String, Object> stored = JSON.readValue(after.ruleJson(),
-                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
+                new TypeReference<Map<String, Object>>() {
                 });
         assertThat(stored.get("name")).isEqualTo("改名后");
         assertThat(stored.get("cooldown_seconds")).isEqualTo(60);

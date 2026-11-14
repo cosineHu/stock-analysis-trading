@@ -1,5 +1,7 @@
 package com.cosine.stock.app.ai.assistant;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -137,7 +139,7 @@ public final class AssistantEvents {
     }
 
     /** 把事件序列化为一行 NDJSON（含行尾 {@code \n}）。 */
-    public static String line(Map<String, Object> event, com.fasterxml.jackson.databind.ObjectMapper json) {
+    public static String line(Map<String, Object> event, ObjectMapper json) {
         try {
             return json.writeValueAsString(event) + "\n";
         } catch (Exception e) {

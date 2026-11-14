@@ -1,6 +1,14 @@
 package com.cosine.stock;
 
+import com.cosine.stock.app.paper.PaperAccountStore;
+import com.cosine.stock.app.paper.PaperExecutionTickExe;
 import com.cosine.stock.testsupport.Api;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -18,11 +26,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -74,10 +77,10 @@ class PaperExecutionFlowTest {
     HttpClient client;
 
     @Autowired
-    com.cosine.stock.app.paper.PaperExecutionTickExe tickExe;
+    PaperExecutionTickExe tickExe;
 
     @Autowired
-    com.cosine.stock.app.paper.PaperAccountStore paperAccounts;
+    PaperAccountStore paperAccounts;
 
     String strategyId;
 

@@ -1,12 +1,16 @@
 package com.cosine.stock.app.data.executor;
 
+import com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe;
 import com.cosine.stock.app.kline.executor.DailyKlineSyncExe;
+import com.cosine.stock.app.pipeline.PostMarketPipeline;
+import com.cosine.stock.app.realtime.executor.MinuteKlineQryExe;
 import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
-import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.util.Arrays;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -44,16 +48,16 @@ class GlobalPipelineBoundaryTest {
     void adjustmentSyncPipelineContextUsesSystemPoolPort() {
         // AdjustmentSyncExe 双上下文：管道路径 syncForPipeline 走全局键链（构造含 SYSTEM 池端口），
         // 交互路径 sync 保留用户密钥端口（管理员按需取数，对照组语义）
-        assertThat(Arrays.stream(com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe.class
+        assertThat(Arrays.stream(AdjustmentSyncExe.class
                         .getDeclaredConstructors())
                 .flatMap(c -> Arrays.stream(c.getParameterTypes()))
                 .anyMatch(SystemDataSourceKeys.class::isAssignableFrom)).isTrue();
-        assertThat(Arrays.stream(com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe.class
+        assertThat(Arrays.stream(AdjustmentSyncExe.class
                         .getDeclaredConstructors())
                 .flatMap(c -> Arrays.stream(c.getParameterTypes()))
                 .anyMatch(UserSecretProvider.class::isAssignableFrom)).isTrue();
         // 管道调用面必须是 syncForPipeline（PostMarketPipeline 步骤引用）
-        assertThat(Arrays.stream(com.cosine.stock.app.pipeline.PostMarketPipeline.class.getDeclaredMethods())
+        assertThat(Arrays.stream(PostMarketPipeline.class.getDeclaredMethods())
                 .anyMatch(m -> {
                     try {
                         var code = m.getName();
@@ -67,7 +71,7 @@ class GlobalPipelineBoundaryTest {
     @Test
     void onDemandUserPathKeepsUserSecretPortAsControlGroup() {
         // 对照组：按需取数允许用户密钥（spec：用户凭证仅用于用户触发的按需取数）
-        assertThat(Arrays.stream(com.cosine.stock.app.realtime.executor.MinuteKlineQryExe.class
+        assertThat(Arrays.stream(MinuteKlineQryExe.class
                         .getDeclaredConstructors())
                 .flatMap(c -> Arrays.stream(c.getParameterTypes()))
                 .anyMatch(UserSecretProvider.class::isAssignableFrom)).isTrue();

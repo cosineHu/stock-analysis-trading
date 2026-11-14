@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 通知域单测内存仓储集合（票17）：渠道 / 用户密钥 / 审计日志。
@@ -44,8 +45,8 @@ final class NotifyTestStores {
             return SEQ.incrementAndGet();
         }
 
-        private static final java.util.concurrent.atomic.AtomicLong SEQ =
-                new java.util.concurrent.atomic.AtomicLong(0);
+        private static final AtomicLong SEQ =
+                new AtomicLong(0);
 
         void put(long id, long userId, String type, String name, String config, boolean enabled) {
             NotificationChannelEntity entity = new NotificationChannelEntity(userId, type, name, config, enabled);
@@ -83,8 +84,8 @@ final class NotifyTestStores {
             return SEQ.incrementAndGet();
         }
 
-        private static final java.util.concurrent.atomic.AtomicLong SEQ =
-                new java.util.concurrent.atomic.AtomicLong(0);
+        private static final AtomicLong SEQ =
+                new AtomicLong(0);
 
         private static String key(Long userId, String provider) {
             return userId + "|" + provider;
@@ -114,8 +115,8 @@ final class NotifyTestStores {
             return SEQ.incrementAndGet();
         }
 
-        private static final java.util.concurrent.atomic.AtomicLong SEQ =
-                new java.util.concurrent.atomic.AtomicLong(0);
+        private static final AtomicLong SEQ =
+                new AtomicLong(0);
 
         long save(Long userId, String action, String detail) {
             return save(new AuditLog(userId, action, detail)).getId();

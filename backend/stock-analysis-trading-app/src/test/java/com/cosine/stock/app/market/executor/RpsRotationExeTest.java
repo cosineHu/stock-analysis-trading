@@ -5,14 +5,16 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.rps.RpsSignals;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -194,7 +196,7 @@ class RpsRotationExeTest {
     @Test
     void daysWindowKeepsLatestNDates() {
         seedDimension("dim1", "concept_tag", "概念");
-        List<EnrichedRow> rows = new java.util.ArrayList<>();
+        List<EnrichedRow> rows = new ArrayList<>();
         // 9 个连续日分区（≥7 clamp 窗口）→ dates 只保留最近 7 天
         for (int i = 0; i < 9; i++) {
             LocalDate d = LocalDate.of(2026, 1, 1).plusDays(i);

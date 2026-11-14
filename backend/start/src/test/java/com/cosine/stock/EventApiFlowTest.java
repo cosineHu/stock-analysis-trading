@@ -1,9 +1,22 @@
 package com.cosine.stock;
 
 import com.cosine.stock.domain.market.TradingCalendar;
+import com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -23,14 +36,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -69,11 +74,11 @@ class EventApiFlowTest {
         @Bean
         @Primary
         TradingCalendar stubCalendar() {
-            Set<LocalDate> days = java.util.stream.Stream.iterate(LocalDate.of(2026, 1, 1),
+            Set<LocalDate> days = Stream.iterate(LocalDate.of(2026, 1, 1),
                             d -> d.plusDays(1)).limit(365)
                     .filter(d -> d.getDayOfWeek().getValue() <= 5)
-                    .collect(java.util.stream.Collectors.toSet());
-            return () -> java.util.Optional.of(days);
+                    .collect(Collectors.toSet());
+            return () -> Optional.of(days);
         }
 
         /** 风向标桩：当日无数据（窗口外语义）。 */
@@ -82,8 +87,8 @@ class EventApiFlowTest {
         FuyaoClient stubFuyao() {
             return new FuyaoClient(null, null) {
                 @Override
-                public java.util.Optional<com.fasterxml.jackson.databind.JsonNode> shortTermBenchmark(String apiKey) {
-                    return java.util.Optional.empty();
+                public Optional<JsonNode> shortTermBenchmark(String apiKey) {
+                    return Optional.empty();
                 }
             };
         }
@@ -91,11 +96,11 @@ class EventApiFlowTest {
         /** 东财预约披露桩：固定一行已披露（不触真实公网）。 */
         @Bean
         @Primary
-        com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient stubEastmoney() {
-            return new com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient("http://stub") {
+        EastmoneyClient stubEastmoney() {
+            return new EastmoneyClient("http://stub") {
                 @Override
-                public java.util.List<com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.AppointRow> appointDisclosure(String reportDate, int maxRows) {
-                    return java.util.List.of(new com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.AppointRow("002998", "优彩资源", "002998.SZ",
+                public List<EastmoneyClient.AppointRow> appointDisclosure(String reportDate, int maxRows) {
+                    return List.of(new EastmoneyClient.AppointRow("002998", "优彩资源", "002998.SZ",
                             "2026年 半年报", "2026-07-16", "2026-07-16", true, "深交所主板", "化学纤维"));
                 }
             };
@@ -218,7 +223,7 @@ class EventApiFlowTest {
     void analyzeFailsClosedWithoutLlm() throws Exception {
         // 测试环境无 AI_* 变量 → model bean 缺席 → analyze fail-closed 400（引导报错）
         String key = System.getenv("AI_API_KEY");
-        org.junit.jupiter.api.Assumptions.assumeTrue(key == null || key.isBlank(),
+        Assumptions.assumeTrue(key == null || key.isBlank(),
                 "AI_API_KEY 已配置，跳过未配置分支");
         JsonNode resp = Api.call(port, admin, "POST", "/api/events/ew-2026-10/analyze");
         assertThat(resp.get("status").asInt()).isEqualTo(400);

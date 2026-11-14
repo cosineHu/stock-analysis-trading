@@ -1,8 +1,20 @@
 package com.cosine.stock;
 
 import com.cosine.stock.testsupport.Api;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.concurrent.TimeUnit;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -19,16 +31,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -248,7 +250,7 @@ class KlineSyncRepairFlowTest {
     // ── helpers ──
 
     /** 轮询补拉任务至终态（虚拟线程异步执行；30s 上限）。 */
-    private com.fasterxml.jackson.databind.JsonNode awaitTerminalJob(String jobId) throws Exception {
+    private JsonNode awaitTerminalJob(String jobId) throws Exception {
         for (int i = 0; i < 60; i++) {
             var resp = Api.call(port, client, "GET", "/api/pipeline/jobs/" + jobId);
             if (resp.get("status").asInt() == 200) {

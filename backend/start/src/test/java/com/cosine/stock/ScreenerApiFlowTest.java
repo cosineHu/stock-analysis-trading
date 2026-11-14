@@ -9,7 +9,20 @@ import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Date;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.DoubleUnaryOperator;
+import java.util.function.IntUnaryOperator;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -27,16 +40,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.function.DoubleUnaryOperator;
-import java.util.function.IntUnaryOperator;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -732,14 +735,14 @@ class ScreenerApiFlowTest {
         for (int i = 1; i <= 24; i++) {
             // pe_ttm 10.0 → 14.6 逐日递增（均 < 当日 15.5）：当日值 = 25 条观测最大 → pct=100
             jdbc.update("INSERT INTO valuation_snapshots (thscode, trade_date, pe_ttm) VALUES (?,?,?)",
-                    LIMIT_STREAK_3, java.sql.Date.valueOf(today.minusDays(i)), 10.0 + (24 - i) * 0.2);
+                    LIMIT_STREAK_3, Date.valueOf(today.minusDays(i)), 10.0 + (24 - i) * 0.2);
         }
         jdbc.update("INSERT INTO valuation_snapshots (thscode, trade_date, pe_ttm, pb_mrq) VALUES (?,?,?,?)",
-                LIMIT_STREAK_3, java.sql.Date.valueOf(today), 15.5, 2.5);
+                LIMIT_STREAK_3, Date.valueOf(today), 15.5, 2.5);
         jdbc.update("INSERT INTO valuation_snapshots (thscode, trade_date, pe_ttm) VALUES (?,?,?)",
-                "000002.SZ", java.sql.Date.valueOf(today), 40.0);   // 无历史：仅 1 条观测
+                "000002.SZ", Date.valueOf(today), 40.0);   // 无历史：仅 1 条观测
         jdbc.update("INSERT INTO valuation_snapshots (thscode, trade_date) VALUES (?,?)",
-                LIMIT_STREAK_1, java.sql.Date.valueOf(today));   // 全列 null = 未披露行
+                LIMIT_STREAK_1, Date.valueOf(today));   // 全列 null = 未披露行
         // 其余标的（300001.SZ/600003.SH/000005.SZ/600002.SH）不插行 → 无观测
 
         // 3. 过滤正确 + 门控语义：未引用的分位列在行内存在但为 null
@@ -885,7 +888,7 @@ class ScreenerApiFlowTest {
 
             // SYSTEM 链：池内密钥解密后进 X-api-key（明文不落响应）
             var poolRequests = fuyao.findAll(
-                    com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor(
+                    WireMock.getRequestedFor(
                             urlPathEqualTo(POOL_PATH)));
             assertThat(poolRequests).isNotEmpty();
             assertThat(poolRequests.get(0).getHeader("X-api-key")).isNotBlank();
@@ -964,7 +967,7 @@ class ScreenerApiFlowTest {
 
         // 密钥边界：取数请求带 X-api-key（SYSTEM 链），响应体无明文密钥（§9.4）
         var poolRequests = fuyao.findAll(
-                com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor(
+                WireMock.getRequestedFor(
                         urlPathEqualTo(POOL_PATH)));
         assertThat(poolRequests).isNotEmpty();
         assertThat(poolRequests.get(poolRequests.size() - 1).getHeader("X-api-key")).isNotBlank();

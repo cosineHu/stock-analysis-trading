@@ -1,12 +1,14 @@
 package com.cosine.stock.adapter.web.workbench;
 
 import com.cosine.stock.app.fund.FundQryExe;
+import com.cosine.stock.client.exception.FundErrors;
+
+import java.util.Map;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Map;
 
 /**
  * 基金查询端点（§10.11 基金 MVP，ADR-0009 workbench 查询面裸投影）：
@@ -72,7 +74,7 @@ public class FundController {
         try {
             return Integer.parseInt(days.trim());
         } catch (NumberFormatException e) {
-            throw com.cosine.stock.client.exception.FundErrors.daysInvalid(days,
+            throw FundErrors.daysInvalid(days,
                     FundQryExe.MIN_DAYS, FundQryExe.MAX_DAYS);
         }
     }

@@ -1,12 +1,13 @@
 package com.cosine.stock.app.decision;
 
 import com.cosine.stock.app.ai.AnalysisReport;
+import com.cosine.stock.app.market.executor.MarketIndicatorsQryExe;
 import com.cosine.stock.infrastructure.storage.decision.DecisionSignalRepository;
 import com.cosine.stock.infrastructure.storage.decision.DecisionSignalRepository.ActionTally;
 import com.cosine.stock.infrastructure.storage.decision.DecisionSignalRepository.HorizonEval;
 import com.cosine.stock.infrastructure.storage.decision.DecisionSignalRepository.SignalRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -14,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 决策信号闭环用例（候选票 03，吸收 spec .scratch/upstream-absorb-20260913/）：
@@ -118,11 +121,11 @@ public class DecisionSignalExe {
 
     private final DecisionSignalRepository repository;
     private final ParquetEnrichedRepository enriched;
-    private final com.cosine.stock.app.market.executor.MarketIndicatorsQryExe marketIndicators;
+    private final MarketIndicatorsQryExe marketIndicators;
 
     public DecisionSignalExe(DecisionSignalRepository repository,
                              ParquetEnrichedRepository enriched,
-                             com.cosine.stock.app.market.executor.MarketIndicatorsQryExe marketIndicators) {
+                             MarketIndicatorsQryExe marketIndicators) {
         this.repository = repository;
         this.enriched = enriched;
         this.marketIndicators = marketIndicators;
@@ -425,7 +428,7 @@ public class DecisionSignalExe {
             return null;
         }
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper().readValue(json, Object.class);
+            return new ObjectMapper().readValue(json, Object.class);
         } catch (Exception e) {
             return null;   // 损坏 eval 串不阻断列表面
         }

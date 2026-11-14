@@ -1,11 +1,14 @@
 package com.cosine.stock.app.paper;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.domain.strategy.StrategyParam;
+import com.cosine.stock.domain.strategy.StrategyParamType;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
-import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -67,8 +70,8 @@ class PaperExecutionSnapshotExeTest {
         String id = anyStrategyId();
         var schema = StrategyRegistry.withBuiltinDefaults().find(id).orElseThrow().paramsSchema();
         String floatParamId = schema.stream()
-                .filter(p -> p.type() == com.cosine.stock.domain.strategy.StrategyParamType.FLOAT)
-                .findFirst().map(com.cosine.stock.domain.strategy.StrategyParam::id).orElse(null);
+                .filter(p -> p.type() == StrategyParamType.FLOAT)
+                .findFirst().map(StrategyParam::id).orElse(null);
         if (floatParamId != null) {
             double max = schema.stream().filter(p -> p.id().equals(floatParamId))
                     .findFirst().orElseThrow().max();

@@ -11,6 +11,16 @@ import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.PaperErrors;
 import com.cosine.stock.domain.market.SnapshotQuote;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,14 +30,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * 模拟盘（Paper Trading）路由（票06；.scratch/paper/spec.md）——22 条
@@ -471,7 +473,7 @@ public class PaperTspController {
                 if (q.lastPrice() == null || q.epochMillis() == null) {
                     continue;
                 }
-                String day = java.time.Instant.ofEpochMilli(q.epochMillis())
+                String day = Instant.ofEpochMilli(q.epochMillis())
                         .atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString();
                 if (!today.equals(day)) {
                     continue;

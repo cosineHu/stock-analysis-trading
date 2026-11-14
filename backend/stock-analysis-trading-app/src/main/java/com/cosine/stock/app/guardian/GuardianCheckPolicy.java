@@ -1,6 +1,7 @@
 package com.cosine.stock.app.guardian;
 
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -188,7 +189,7 @@ public final class GuardianCheckPolicy {
             throw new IllegalArgumentException(
                     "k_max 必须在 %d-%d 之间".formatted(K_SEGMENTS_MIN, K_SEGMENTS_MAX));
         }
-        long span = java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1;
+        long span = ChronoUnit.DAYS.between(start, end) + 1;
         for (int k = Math.min(kMax, K_SEGMENTS_MAX); k >= K_SEGMENTS_MIN; k--) {
             if (span >= (long) k * MIN_SEGMENT_DAYS) {
                 return k;
@@ -201,7 +202,7 @@ public final class GuardianCheckPolicy {
 
     /** 等分复验窗口（:185-202；与稳健优化器 split_validation_windows 同算法）。 */
     public static List<Window> splitWindows(LocalDate start, LocalDate end, int k) {
-        long span = java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1;
+        long span = ChronoUnit.DAYS.between(start, end) + 1;
         if (span < (long) k * MIN_SEGMENT_DAYS) {
             throw new IllegalArgumentException("区间太短, 切不出等长验证段");
         }

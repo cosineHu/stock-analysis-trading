@@ -1,28 +1,36 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.market.MinuteKlineRow;
-import org.apache.avro.Schema;
-import org.apache.avro.generic.GenericData;
-import org.apache.avro.generic.GenericRecord;
-import org.apache.parquet.avro.AvroParquetReader;
-import org.apache.parquet.avro.AvroParquetWriter;
-import org.apache.parquet.io.LocalInputFile;
-import org.apache.parquet.io.LocalOutputFile;
-import org.apache.parquet.hadoop.ParquetReader;
-import org.apache.parquet.hadoop.ParquetWriter;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.stream.Stream;
+
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
 
 /**
  * TSP 兼容 Parquet 分钟K存储（票12）。
@@ -54,19 +62,19 @@ public class ParquetMinuteKlineRepository {
 
     /** 追加/覆盖写入；按 (symbol,ts_ms) 去重，返回分区文件最终行数合计。 */
     public int upsert(List<MinuteKlineRow> rows) {
-        Map<java.time.LocalDate, List<MinuteKlineRow>> byDate = new HashMap<>();
+        Map<LocalDate, List<MinuteKlineRow>> byDate = new HashMap<>();
         for (MinuteKlineRow row : rows) {
             byDate.computeIfAbsent(row.datetime().toLocalDate(), d -> new ArrayList<>()).add(row);
         }
         int written = 0;
-        for (Map.Entry<java.time.LocalDate, List<MinuteKlineRow>> e : byDate.entrySet()) {
+        for (Map.Entry<LocalDate, List<MinuteKlineRow>> e : byDate.entrySet()) {
             written += upsertPartition(e.getKey(), e.getValue());
         }
         return written;
     }
 
     /** 某交易日全部标的的分钟K（板块等权分时聚合用；分区缺失 = 空集）。 */
-    public List<MinuteKlineRow> readPartitionAll(java.time.LocalDate date) {
+    public List<MinuteKlineRow> readPartitionAll(LocalDate date) {
         Path file = klineDir.resolve("date=" + date).resolve("part.parquet");
         if (!Files.exists(file)) {
             return List.of();
@@ -75,7 +83,7 @@ public class ParquetMinuteKlineRepository {
     }
 
     /** 某交易日某标的的分钟K（按时间升序）。 */
-    public List<MinuteKlineRow> readDay(String thscode, java.time.LocalDate date) {
+    public List<MinuteKlineRow> readDay(String thscode, LocalDate date) {
         Path partition = klineDir.resolve("date=" + date);
         Path file = partition.resolve("part.parquet");
         if (!Files.exists(file)) {
@@ -85,7 +93,7 @@ public class ParquetMinuteKlineRepository {
     }
 
     /** 全部分区日期（新在前）——GET /api/kline/minute-range 定位最近 N 个分时交易日（票19）。 */
-    public List<java.time.LocalDate> partitionDatesDesc() {
+    public List<LocalDate> partitionDatesDesc() {
         if (!Files.isDirectory(klineDir)) {
             return List.of();
         }
@@ -96,7 +104,7 @@ public class ParquetMinuteKlineRepository {
                     .filter(name -> name.startsWith("date="))
                     .map(name -> {
                         try {
-                            return java.time.LocalDate.parse(name.substring("date=".length()));
+                            return LocalDate.parse(name.substring("date=".length()));
                         } catch (RuntimeException e) {
                             return null;
                         }
@@ -110,8 +118,8 @@ public class ParquetMinuteKlineRepository {
     }
 
     /** 最早分钟分区日期（回测 minute_fill 覆盖预检；无分区 = null）。 */
-    public java.time.LocalDate earliestMinuteDate() {
-        List<java.time.LocalDate> dates = partitionDatesDesc();
+    public LocalDate earliestMinuteDate() {
+        List<LocalDate> dates = partitionDatesDesc();
         return dates.isEmpty() ? null : dates.get(dates.size() - 1);
     }
 
@@ -119,12 +127,12 @@ public class ParquetMinuteKlineRepository {
      * minute_fill 装载缝（BacktestJobExe 用）：按日期惰性索引分区 → (symbol → 行)。
      * 同一回测对同日多标的只读一次分区文件；日期无分区返回空表（诚实退日K口径）。
      */
-    public java.util.function.Function<java.time.LocalDate,
+    public Function<LocalDate,
             Map<String, List<MinuteKlineRow>>> partitionIndexer() {
-        Map<java.time.LocalDate, Map<String, List<MinuteKlineRow>>> memo =
-                new java.util.concurrent.ConcurrentHashMap<>();
+        Map<LocalDate, Map<String, List<MinuteKlineRow>>> memo =
+                new ConcurrentHashMap<>();
         return date -> memo.computeIfAbsent(date, d -> {
-            Map<String, List<MinuteKlineRow>> bySymbol = new java.util.LinkedHashMap<>();
+            Map<String, List<MinuteKlineRow>> bySymbol = new LinkedHashMap<>();
             for (MinuteKlineRow row : readPartitionAll(d)) {
                 bySymbol.computeIfAbsent(row.symbol(), k -> new ArrayList<>()).add(row);
             }
@@ -132,7 +140,7 @@ public class ParquetMinuteKlineRepository {
         });
     }
 
-    private int upsertPartition(java.time.LocalDate date, List<MinuteKlineRow> incoming) {
+    private int upsertPartition(LocalDate date, List<MinuteKlineRow> incoming) {
         Path partition = klineDir.resolve("date=" + date);
         Path target = partition.resolve("part.parquet");
         Map<String, MinuteKlineRow> merged = new HashMap<>();
@@ -147,10 +155,10 @@ public class ParquetMinuteKlineRepository {
                     .sorted(Comparator.comparing(MinuteKlineRow::tsMs).thenComparing(MinuteKlineRow::symbol))
                     .toList());
             try {
-                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
             }
             return merged.size();
         } catch (IOException e) {
@@ -194,7 +202,7 @@ public class ParquetMinuteKlineRepository {
                     continue;
                 }
                 long tsMs = (Long) rec.get("ts_ms");
-                LocalDateTime datetime = java.time.Instant.ofEpochMilli(tsMs).atZone(TRADE_ZONE).toLocalDateTime();
+                LocalDateTime datetime = Instant.ofEpochMilli(tsMs).atZone(TRADE_ZONE).toLocalDateTime();
                 rows.add(new MinuteKlineRow(
                         symbol,
                         datetime,

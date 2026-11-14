@@ -3,14 +3,16 @@ package com.cosine.stock.infrastructure.storage.valuation;
 import com.cosine.stock.domain.market.ValuationSnapshot;
 import com.cosine.stock.infrastructure.config.PersistenceConfig;
 import com.cosine.stock.infrastructure.storage.AbstractPersistenceTest;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
-import org.springframework.context.annotation.Import;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
+import org.springframework.context.annotation.Import;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -80,7 +82,7 @@ class ValuationSnapshotRepositoryTest extends AbstractPersistenceTest {
 
         assertThat(repository.history("600001.SH", "pe_ttm", 1)).containsExactly(12.0);
         // 列名白名单 fail-closed：白名单外列名抛出（与 ValuationView.raw 同语义）
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        Assertions.assertThatThrownBy(
                 () -> repository.history("600001.SH", "no_such_column", 10))
                 .isInstanceOf(IllegalArgumentException.class);
     }

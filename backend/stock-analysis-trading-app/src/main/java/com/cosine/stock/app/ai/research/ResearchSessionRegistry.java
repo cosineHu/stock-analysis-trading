@@ -1,10 +1,9 @@
 package com.cosine.stock.app.ai.research;
 
 import com.cosine.stock.client.util.SafeEcho;
+
+import io.agentscope.core.ReActAgent;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -12,6 +11,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 研究会话运行时注册表（票 M6-04）：sessionId → 进程内运行时（ReActAgent +
@@ -71,14 +74,14 @@ public class ResearchSessionRegistry {
 
     /** 会话运行时（agent + MCP 连接 + 事件缓冲 + 轮次互斥位）。 */
     public static final class SessionRuntime {
-        final io.agentscope.core.ReActAgent agent;
+        final ReActAgent agent;
         final List<McpClientWrapper> wrappers;
         final String keySource;
         final SessionEvents events = new SessionEvents();
         final AtomicBoolean turnRunning = new AtomicBoolean(false);
         volatile long lastUsedAt = System.currentTimeMillis();
 
-        public SessionRuntime(io.agentscope.core.ReActAgent agent,
+        public SessionRuntime(ReActAgent agent,
                               List<McpClientWrapper> wrappers, String keySource) {
             this.agent = agent;
             this.wrappers = wrappers;

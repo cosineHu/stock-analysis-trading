@@ -3,6 +3,14 @@ package com.cosine.stock;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -21,12 +29,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -93,7 +95,7 @@ class HeatmapApiFlowTest {
 
         Optional<JsonNode> tree(String json) {
             try {
-                return Optional.of(new com.fasterxml.jackson.databind.ObjectMapper().readTree(json));
+                return Optional.of(new ObjectMapper().readTree(json));
             } catch (Exception e) {
                 return Optional.empty();
             }

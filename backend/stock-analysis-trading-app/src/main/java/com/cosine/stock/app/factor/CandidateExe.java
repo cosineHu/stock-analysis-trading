@@ -2,14 +2,17 @@ package com.cosine.stock.app.factor;
 
 import com.cosine.stock.infrastructure.storage.factor.ResearchCandidateRepository;
 import com.cosine.stock.infrastructure.storage.factor.ResearchCandidateRepository.CandidateRow;
-import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 研究候选轻量存取（票 M4-07，TSP app/backtest/candidates.py CandidateStore +
@@ -185,7 +188,7 @@ public class CandidateExe {
             return Map.of();
         }
         Set<String> allowed = "factor".equals(kind) ? FACTOR_CONFIG_FIELDS : STRATEGY_CONFIG_FIELDS;
-        Set<String> unknown = new java.util.TreeSet<>();
+        Set<String> unknown = new TreeSet<>();
         for (String key : config.keySet()) {
             if (!allowed.contains(key)) {
                 unknown.add(key);
@@ -208,7 +211,7 @@ public class CandidateExe {
             return Map.of();
         }
         Set<String> allowed = "factor".equals(kind) ? FACTOR_METRIC_FIELDS : STRATEGY_METRIC_FIELDS;
-        Set<String> unknown = new java.util.TreeSet<>();
+        Set<String> unknown = new TreeSet<>();
         for (String key : metrics.keySet()) {
             if (!allowed.contains(key)) {
                 unknown.add(key);
@@ -239,7 +242,7 @@ public class CandidateExe {
             }
         }
         String payload = CandidateJson.write(value);
-        if (payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PAYLOAD_BYTES) {
+        if (payload.getBytes(StandardCharsets.UTF_8).length > MAX_PAYLOAD_BYTES) {
             throw new CandidateException(400, "候选内容超过 32KB 限制");
         }
     }

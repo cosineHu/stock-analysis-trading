@@ -3,8 +3,8 @@ package com.cosine.stock.app.market.executor;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 内置预设（概念/行业）手动拉取——移植 upstream app/services/ext_presets.py。
@@ -146,7 +148,7 @@ public class ExtPresetFetchExe {
                 out.add(row);
             }
             return out;
-        } catch (java.io.IOException | InterruptedException e) {
+        } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }

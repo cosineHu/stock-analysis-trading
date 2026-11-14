@@ -6,15 +6,17 @@ import com.cosine.stock.domain.market.MinuteKlineRow;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -78,7 +80,7 @@ class SectorRotationExeTest {
         //   600519: 10.5/10.6/10.7 → pct +5%/+6%/+7%（AI算力）
         //   000858: 20.2/20.4/20.6 → +1%/+2%/+3%（白酒）
         //   300750: 45.0/45.0/45.0 → +50% 全脏点剔除（±30% 边界）
-        List<MinuteKlineRow> bars = new java.util.ArrayList<>();
+        List<MinuteKlineRow> bars = new ArrayList<>();
         LocalDateTime t1 = DAY.atTime(9, 35);
         LocalDateTime t2 = DAY.atTime(9, 40);
         LocalDateTime t3 = DAY.atTime(9, 45);
@@ -237,7 +239,7 @@ class SectorRotationExeTest {
     void firstCloseFallbackBasisWhenNoDaily() {
         seedDimension();
         // 无日K分区 → ref 全部退化为当日首根分钟 close → basis=first_close
-        List<MinuteKlineRow> bars = new java.util.ArrayList<>();
+        List<MinuteKlineRow> bars = new ArrayList<>();
         LocalDateTime t1 = DAY.atTime(9, 35);
         LocalDateTime t2 = DAY.atTime(9, 40);
         bars.add(bar("600519.SH", t1, 10.0));
@@ -257,7 +259,7 @@ class SectorRotationExeTest {
                 new KlineRow("600519.SH", PREV, 10, 10, 10, 10, 1.0, 1.0),
                 new KlineRow("000858.SZ", PREV, 20, 20, 20, 20, 1.0, 1.0)));
         // 白酒先涨后跌：+1% → -1%（一根下穿）；AI算力恒正
-        List<MinuteKlineRow> bars = new java.util.ArrayList<>();
+        List<MinuteKlineRow> bars = new ArrayList<>();
         LocalDateTime t1 = DAY.atTime(9, 35);
         LocalDateTime t2 = DAY.atTime(9, 40);
         LocalDateTime t3 = DAY.atTime(9, 45);

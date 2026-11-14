@@ -1,5 +1,6 @@
 package com.cosine.stock.domain.strategy;
 
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -66,6 +67,6 @@ public record StrategyParam(
 
     /** 可选 map 参数。 */
     public static StrategyParam optionalMap(String id, String label) {
-        return new StrategyParam(id, label, StrategyParamType.MAP, false, java.util.Map.of(), null, null, null);
+        return new StrategyParam(id, label, StrategyParamType.MAP, false, Map.of(), null, null, null);
     }
 }

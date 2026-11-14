@@ -1,8 +1,10 @@
 package com.cosine.stock.domain.indicator;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -396,7 +398,7 @@ public final class PriceLevels {
         boolean upTrend = hiPos > loPos;
         for (double r : ratios) {
             double val = upTrend ? hiVal - rng * r : loVal + rng * r;
-            out.add(point(val, "Fib " + String.format(java.util.Locale.ROOT, "%.1f", r * 100) + "%",
+            out.add(point(val, "Fib " + String.format(Locale.ROOT, "%.1f", r * 100) + "%",
                     "fib", side(val, px), "medium", null));
         }
         return out;
@@ -592,7 +594,7 @@ public final class PriceLevels {
     /** 相近价位聚合（±tol 归并到最新值，上游 _aggregate_levels）。 */
     private static List<Double> aggregate(List<Double> values, double tol) {
         List<Double> sorted = new ArrayList<>(values);
-        java.util.Collections.sort(sorted);
+        Collections.sort(sorted);
         List<Double> out = new ArrayList<>();
         for (double v : sorted) {
             if (!out.isEmpty() && Math.abs(v - out.get(out.size() - 1)) / out.get(out.size() - 1) <= tol) {
@@ -624,7 +626,7 @@ public final class PriceLevels {
 
     /** Python %g 风格数字（去尾零：12.0→"12"、7.50→"7.5"）。 */
     private static String trimNumber(double v) {
-        String s = String.format(java.util.Locale.ROOT, "%.2f", v);
+        String s = String.format(Locale.ROOT, "%.2f", v);
         s = s.replaceAll("0+$", "");
         return s.endsWith(".") ? s.substring(0, s.length() - 1) : s;
     }
@@ -635,7 +637,7 @@ public final class PriceLevels {
             return "无价位数据";
         }
         List<String> parts = new ArrayList<>();
-        parts.add(String.format(java.util.Locale.ROOT, "当前价 %.2f", close));
+        parts.add(String.format(Locale.ROOT, "当前价 %.2f", close));
         for (String key : LEVEL_TYPE_ORDER) {
             List<Map<String, Object>> pts = levels.getOrDefault(key, List.of());
             if (pts.isEmpty()) {

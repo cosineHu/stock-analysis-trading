@@ -3,25 +3,28 @@ package com.cosine.stock.app.ai.research;
 import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.backtest.BacktestJobExe;
 import com.cosine.stock.app.factor.FactorBacktestExe;
+import com.cosine.stock.app.strategy.StrategyLibrary;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.screener.ScreenerRunRepository;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
+
 import io.agentscope.core.ReActAgent;
+import io.agentscope.core.model.Model;
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionRule;
-import io.agentscope.core.model.Model;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
+
+import java.time.Duration;
+import java.util.List;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
-
-import java.time.Duration;
-import java.util.List;
 
 /**
  * 研究 Agent 工厂（票 M6-04，spec 架构落点）：每会话一个 ReActAgent（Toolkit 每会话
@@ -65,7 +68,7 @@ public class ResearchAgentFactory {
     private final UserRepository users;
     private final BacktestJobExe backtestJobs;
     private final FactorBacktestExe factorBacktest;
-    private final com.cosine.stock.app.strategy.StrategyLibrary strategyLibrary;
+    private final StrategyLibrary strategyLibrary;
     private final FuyaoMcpGateway fuyaoGateway;
     private final Duration toolTimeout;
     private final int maxIters;
@@ -78,7 +81,7 @@ public class ResearchAgentFactory {
                                 UserRepository users,
                                 BacktestJobExe backtestJobs,
                                 FactorBacktestExe factorBacktest,
-                                com.cosine.stock.app.strategy.StrategyLibrary strategyLibrary,
+                                StrategyLibrary strategyLibrary,
                                 FuyaoMcpGateway fuyaoGateway,
                                 @Value("${app.ai.research.tool-timeout-seconds:120}") long toolTimeoutSeconds,
                                 @Value("${app.ai.research.max-iters:20}") int maxIters) {

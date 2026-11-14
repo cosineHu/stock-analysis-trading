@@ -4,20 +4,18 @@ import com.cosine.stock.app.backtest.BacktestJobExe;
 import com.cosine.stock.app.backtest.BacktestJobRegistry;
 import com.cosine.stock.app.backtest.BacktestRequests;
 import com.cosine.stock.app.factor.FactorBacktestExe;
+import com.cosine.stock.app.strategy.StrategyLibrary;
 import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.quant.Cointegration;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.screener.ScreenerRunRepository;
 import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -34,6 +32,12 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
  * 研究 Agent 自研工具 ×4（票 M6-02，spec Q8 护栏）：ReAct Agent 的聚合域薄包装，
@@ -71,14 +75,14 @@ public class ResearchTools {
     private final UserRepository users;
     private final BacktestJobExe backtestJobs;
     private final FactorBacktestExe factorBacktest;
-    private final com.cosine.stock.app.strategy.StrategyLibrary strategies;
+    private final StrategyLibrary strategies;
     private final Duration toolTimeout;
     private final ExecutorService guardExecutor;
 
     public ResearchTools(String ownerUsername, ParquetEnrichedRepository enriched,
                          ScreenerRunRepository screenerRuns, UserRepository users,
                          BacktestJobExe backtestJobs, FactorBacktestExe factorBacktest,
-                         com.cosine.stock.app.strategy.StrategyLibrary strategies,
+                         StrategyLibrary strategies,
                          Duration toolTimeout) {
         this.ownerUsername = ownerUsername;
         this.enriched = enriched;
@@ -101,16 +105,16 @@ public class ResearchTools {
                     + "分析个股前可先按行情路由选策略，再用 get_strategy_detail 取完整框架。")
     public String listStrategies() {
         return guarded("list_strategies", () -> {
-            var rows = new java.util.ArrayList<java.util.Map<String, Object>>();
+            var rows = new ArrayList<Map<String, Object>>();
             for (var a : strategies.all()) {
-                rows.add(java.util.Map.of(
+                rows.add(Map.of(
                         "name", a.name(),
                         "display_name", a.displayName(),
                         "aliases", String.join("/", a.aliases()),
                         "category", a.category(),
                         "market_regimes", String.join(",", a.marketRegimes())));
             }
-            return java.util.Map.of("count", rows.size(), "strategies", rows);
+            return Map.of("count", rows.size(), "strategies", rows);
         });
     }
 
@@ -135,13 +139,13 @@ public class ResearchTools {
             return strategies.byNameOrAlias(key)
                 .<Object>map(a -> {
                     if ("instructions".equals(requested)) {
-                        return java.util.Map.<String, Object>of(
+                        return Map.<String, Object>of(
                                 "name", a.name(),
                                 "display_name", a.displayName(),
                                 "instructions", a.instructions());
                     }
                     // 骨架：标题行（**xx** / N. / x. 开头）+ 每标题下首行，附全文长度
-                    java.util.List<String> outline = new java.util.ArrayList<>();
+                    List<String> outline = new ArrayList<>();
                     String prevHeading = null;
                     for (String line : a.instructions().split("\n")) {
                         String t = line.strip();
@@ -158,7 +162,7 @@ public class ResearchTools {
                             prevHeading = null;   // 每标题只带首行
                         }
                     }
-                    return java.util.Map.<String, Object>of(
+                    return Map.<String, Object>of(
                             "name", a.name(),
                             "display_name", a.displayName(),
                             "description", a.description(),
@@ -169,7 +173,7 @@ public class ResearchTools {
                             "instructions_bytes", a.instructions().length(),
                             "hint", "section=instructions 取全文");
                 })
-                .orElseGet(() -> java.util.Map.of(
+                .orElseGet(() -> Map.of(
                         "error", "策略不存在: " + key,
                         "hint", "先调 list_strategies 查看可用策略"));
             });
@@ -184,7 +188,7 @@ public class ResearchTools {
             description = "两标的协整/配对分析（EG 两步法）：对数收益相关（短期联动）、OLS 对冲比率 beta、"
                     + "残差平稳性检验（协整 1%/5%/10% 显著性）、价差 z-score。用于配对交易与相关性研究。"
                     + "样本为两标的共同交易日的盘后收盘（enriched），不足 "
-                    + com.cosine.stock.domain.quant.Cointegration.MIN_SAMPLE + " 个交易日不可判定。")
+                    + Cointegration.MIN_SAMPLE + " 个交易日不可判定。")
     public String correlationAnalysis(
             @ToolParam(name = "symbol_a", description = "标的 A 代码（如 600519.SH）", required = true)
             String symbolA,
@@ -197,15 +201,15 @@ public class ResearchTools {
             String codeA = normalizeSymbol(symbolA);
             String codeB = normalizeSymbol(symbolB);
             // 共同交易日对齐（任一标的无行情的日期剔除）
-            Map<java.time.LocalDate, Double> seriesA = closeSeries(codeA, n);
-            Map<java.time.LocalDate, Double> seriesB = closeSeries(codeB, n);
-            List<java.time.LocalDate> common = new ArrayList<>(seriesA.keySet());
+            Map<LocalDate, Double> seriesA = closeSeries(codeA, n);
+            Map<LocalDate, Double> seriesB = closeSeries(codeB, n);
+            List<LocalDate> common = new ArrayList<>(seriesA.keySet());
             common.retainAll(seriesB.keySet());
-            List<java.time.LocalDate> dates = common.stream().sorted().toList();
-            if (dates.size() < com.cosine.stock.domain.quant.Cointegration.MIN_SAMPLE) {
+            List<LocalDate> dates = common.stream().sorted().toList();
+            if (dates.size() < Cointegration.MIN_SAMPLE) {
                 return Map.of("symbol_a", codeA, "symbol_b", codeB,
                         "common_days", dates.size(),
-                        "note", "共同交易日不足 " + com.cosine.stock.domain.quant.Cointegration.MIN_SAMPLE
+                        "note", "共同交易日不足 " + Cointegration.MIN_SAMPLE
                                 + "，不可判定（不臆造）");
             }
             double[] logA = new double[dates.size()];
@@ -214,7 +218,7 @@ public class ResearchTools {
                 logA[i] = Math.log(seriesA.get(dates.get(i)));
                 logB[i] = Math.log(seriesB.get(dates.get(i)));
             }
-            var r = com.cosine.stock.domain.quant.Cointegration.engleGranger(logA, logB);
+            var r = Cointegration.engleGranger(logA, logB);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("symbol_a", codeA);
             out.put("symbol_b", codeB);
@@ -233,8 +237,8 @@ public class ResearchTools {
     }
 
     /** 收盘价序列（date→close，最近 n 交易日；enriched 缺行日期天然缺席）。 */
-    private Map<java.time.LocalDate, Double> closeSeries(String thscode, int n) {
-        Map<java.time.LocalDate, Double> out = new LinkedHashMap<>();
+    private Map<LocalDate, Double> closeSeries(String thscode, int n) {
+        Map<LocalDate, Double> out = new LinkedHashMap<>();
         for (EnrichedRow row : enriched.readDaily(thscode, n)) {
             if (row.close() > 0) {
                 out.put(row.date(), row.close());

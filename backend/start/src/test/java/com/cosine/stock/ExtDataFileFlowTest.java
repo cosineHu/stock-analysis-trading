@@ -2,9 +2,27 @@ package com.cosine.stock;
 
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.MinuteKlineRow;
+import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import com.cosine.stock.testsupport.Api;
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -27,19 +45,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.io.ByteArrayOutputStream;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -90,7 +95,7 @@ class ExtDataFileFlowTest {
     int port;
 
     @Autowired
-    com.cosine.stock.infrastructure.storage.market.ExtDataStore extDataStore;
+    ExtDataStore extDataStore;
 
     @Autowired
     @Qualifier("parquetKlineRepository")
@@ -147,7 +152,7 @@ class ExtDataFileFlowTest {
 
         // 损坏 Excel → 400 具体原因（不是 500）
         Multipart corrupt = postMultipartBytes("/api/ext-data/ext_upload/upload", "bad.xlsx",
-                "not an excel file".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                "not an excel file".getBytes(StandardCharsets.UTF_8));
         assertThat(corrupt.status()).isEqualTo(400);
         assertThat(corrupt.json().at("/errMessage").asText()).contains("Excel 解析失败");
 
@@ -258,9 +263,9 @@ class ExtDataFileFlowTest {
         createConfig("ext_fix", "修复表", "snapshot",
                 "[{\"name\":\"symbol\"},{\"name\":\"值\"}]", null);
         // 直写底层（绕过 ingest 的归一）模拟历史脏数据：裸 6 位代码
-        List<Map<String, Object>> rows = new java.util.ArrayList<>();
-        rows.add(new java.util.LinkedHashMap<>(Map.of("symbol", "600519", "值", "1")));
-        rows.add(new java.util.LinkedHashMap<>(Map.of("symbol", "000001", "值", "2")));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(new LinkedHashMap<>(Map.of("symbol", "600519", "值", "1")));
+        rows.add(new LinkedHashMap<>(Map.of("symbol", "000001", "值", "2")));
         extDataStore.writeSnapshotRows("ext_fix", List.of("symbol", "值"), rows);
 
         var fix = Api.call(port, client, "POST", "/api/ext-data/ext_fix/fix-symbol").get("body");
@@ -348,7 +353,7 @@ class ExtDataFileFlowTest {
         assertThat(resp.get("status").asInt()).isEqualTo(200);
     }
 
-    private record Multipart(int status, com.fasterxml.jackson.databind.JsonNode json) {
+    private record Multipart(int status, JsonNode json) {
     }
 
     private Multipart postMultipart(String path, String filename, String content) throws Exception {
@@ -364,7 +369,7 @@ class ExtDataFileFlowTest {
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        com.fasterxml.jackson.databind.JsonNode json;
+        JsonNode json;
         try {
             json = Api.JSON.readTree(response.body());
         } catch (Exception e) {
@@ -375,7 +380,7 @@ class ExtDataFileFlowTest {
 
     private Multipart postMultipartBytes(String path, String filename, byte[] content) throws Exception {
         String boundary = "----junit" + System.nanoTime();
-        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
         body.write(("--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\n"
                 + "Content-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
@@ -387,7 +392,7 @@ class ExtDataFileFlowTest {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
                 .build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        com.fasterxml.jackson.databind.JsonNode json;
+        JsonNode json;
         try {
             json = Api.JSON.readTree(response.body());
         } catch (Exception e) {

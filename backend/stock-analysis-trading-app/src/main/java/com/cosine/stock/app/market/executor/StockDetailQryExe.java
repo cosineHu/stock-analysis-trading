@@ -1,26 +1,32 @@
 package com.cosine.stock.app.market.executor;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.app.heatmap.HeatmapQryExe;
-import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.Thscode;
+import com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient;
+import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.JsonNode;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.time.LocalDate;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 个股详情聚合（参考「行情小助手」/stock/detail 面，用户目标 2026-09-13；
@@ -47,8 +53,8 @@ public class StockDetailQryExe {
     private final HeatmapQryExe heatmap;
     private final FuyaoClient fuyao;
     private final FuyaoKeyResolver fuyaoKeys;
-    private final com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient eastmoney;
-    private final java.time.Clock clock;
+    private final EastmoneyClient eastmoney;
+    private final Clock clock;
 
     public StockDetailQryExe(ParquetEnrichedRepository enrichedRepository,
                              ParquetKlineRepository klineRepository,
@@ -57,8 +63,8 @@ public class StockDetailQryExe {
                              HeatmapQryExe heatmap,
                              FuyaoClient fuyao,
                              FuyaoKeyResolver fuyaoKeys,
-                             com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient eastmoney,
-                             java.time.Clock clock) {
+                             EastmoneyClient eastmoney,
+                             Clock clock) {
         this.enrichedRepository = enrichedRepository;
         this.klineRepository = klineRepository;
         this.instruments = instruments;
@@ -161,7 +167,7 @@ public class StockDetailQryExe {
     // ── 资金流向区块（东财 push2his fflow daykline，最新一日+5 日主力合计） ──
 
     private Map<String, Object> fundFlow(String thscode) {
-        List<com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.FlowDay> days;
+        List<EastmoneyClient.FlowDay> days;
         try {
             days = eastmoney.capitalFlow(thscode, 5);
         } catch (RuntimeException e) {
@@ -172,7 +178,7 @@ public class StockDetailQryExe {
         }
         var latest = days.get(days.size() - 1);
         double mainSum = days.stream()
-                .map(FlowDay -> FlowDay.mainNet()).filter(java.util.Objects::nonNull)
+                .map(FlowDay -> FlowDay.mainNet()).filter(Objects::nonNull)
                 .mapToDouble(Double::doubleValue).sum();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("available", true);
@@ -193,7 +199,7 @@ public class StockDetailQryExe {
     // ── 机构持仓区块（东财 datacenter 十大流通股东中的机构，最新报告期） ──
 
     private Map<String, Object> institution(String thscode) {
-        List<com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.OrgHolder> holders;
+        List<EastmoneyClient.OrgHolder> holders;
         try {
             holders = eastmoney.orgHoldings(thscode);
         } catch (RuntimeException e) {
@@ -219,9 +225,9 @@ public class StockDetailQryExe {
                 ratioSum += h.freeRatioPct();
             }
         }
-        rows.sort(java.util.Comparator.comparing(
+        rows.sort(Comparator.comparing(
                 (Map<String, Object> r) -> (Double) r.getOrDefault("free_ratio_pct", 0.0),
-                java.util.Comparator.reverseOrder()));
+                Comparator.reverseOrder()));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("available", true);
         out.put("report_date", holders.get(0).reportDate());
@@ -234,7 +240,7 @@ public class StockDetailQryExe {
     // ── 最新资讯区块（东财个股公告列表 top 8） ──
 
     private Map<String, Object> news(String thscode) {
-        List<com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient.AnnItem> items;
+        List<EastmoneyClient.AnnItem> items;
         try {
             items = eastmoney.announcements(thscode, 8);
         } catch (RuntimeException e) {
@@ -269,7 +275,7 @@ public class StockDetailQryExe {
             return unavailableFinance("未配置 fuyao 密钥——估值区块降级");
         }
         try {
-            Optional<com.fasterxml.jackson.databind.JsonNode> data =
+            Optional<JsonNode> data =
                     fuyao.valuationsSnapshot(key.get(), List.of(thscode));
             JsonNode item = data.map(n -> n.path("item")).orElse(null);
             if (item == null || !item.isArray() || item.isEmpty()) {
@@ -305,7 +311,7 @@ public class StockDetailQryExe {
             return unavailableFinance("未配置 fuyao 密钥——分红区块降级");
         }
         try {
-            Optional<com.fasterxml.jackson.databind.JsonNode> data =
+            Optional<JsonNode> data =
                     fuyao.adjustmentFactors(key.get(), thscode, null, null);
             JsonNode item = data.map(n -> n.path("item")).orElse(null);
             Map<String, Object> out = new LinkedHashMap<>();
@@ -326,8 +332,8 @@ public class StockDetailQryExe {
                     long exMs = ev.path("ex_date_ms").asLong(0);
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("ex_date", exMs == 0 ? null
-                            : java.time.Instant.ofEpochMilli(exMs)
-                                    .atZone(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate()
+                            : Instant.ofEpochMilli(exMs)
+                                    .atZone(ZoneId.of("Asia/Shanghai")).toLocalDate()
                                     .toString());
                     if (dps != null && dps > 0) {
                         row.put("dividend_per_share", dps);
@@ -397,10 +403,10 @@ public class StockDetailQryExe {
             return unavailableFinance("未配置 fuyao 密钥（用户/系统通道均无）——财务区块降级");
         }
         try {
-            com.fasterxml.jackson.databind.JsonNode abilities = null;
+            JsonNode abilities = null;
             String report = null;
             for (String candidate : recentDisclosedReports(8)) {
-                Optional<com.fasterxml.jackson.databind.JsonNode> data =
+                Optional<JsonNode> data =
                         fuyao.financialIndicators(key.get(), thscode, candidate);
                 if (data.isPresent() && data.get().path("abilities").isArray()
                         && data.get().path("abilities").size() > 0) {
@@ -439,7 +445,7 @@ public class StockDetailQryExe {
             out.put("groups", groups);
             // 利润表摘要（最新一期；失败容错——指标为主体）
             try {
-                Optional<com.fasterxml.jackson.databind.JsonNode> inc =
+                Optional<JsonNode> inc =
                         fuyao.incomeStatements(key.get(), thscode, "annual", 1);
                 JsonNode item = inc.map(n -> n.path("item")).orElse(null);
                 if (item != null && item.isArray() && item.size() > 0) {
@@ -470,19 +476,19 @@ public class StockDetailQryExe {
      * 候选——未来期探测会命中上游 5003 可重试错误，白耗退避重试还遮蔽真实数据。
      */
     private static List<String> recentDisclosedReports(int count) {
-        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         List<String> out = new ArrayList<>();
         int year = today.getYear();
         int quarter = (today.getMonthValue() + 2) / 3;   // 当季（9月→3）
         while (out.size() < count && year > 2000) {
-            java.time.LocalDate periodEnd = java.time.LocalDate.of(year, quarter * 3, 1)
+            LocalDate periodEnd = LocalDate.of(year, quarter * 3, 1)
                     .plusMonths(1).minusDays(1);
             // 披露截止（真实法规口径）：一季报 4/30、中报 8/31、三季报 10/31、年报次年 4/30
-            java.time.LocalDate deadline = switch (quarter) {
-                case 1 -> java.time.LocalDate.of(year, 4, 30);
-                case 2 -> java.time.LocalDate.of(year, 8, 31);
-                case 3 -> java.time.LocalDate.of(year, 10, 31);
-                default -> java.time.LocalDate.of(year + 1, 4, 30);
+            LocalDate deadline = switch (quarter) {
+                case 1 -> LocalDate.of(year, 4, 30);
+                case 2 -> LocalDate.of(year, 8, 31);
+                case 3 -> LocalDate.of(year, 10, 31);
+                default -> LocalDate.of(year + 1, 4, 30);
             };
             if (!today.isBefore(deadline)) {
                 out.add(year + "-" + quarter);

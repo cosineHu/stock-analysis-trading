@@ -4,14 +4,16 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.reactive.function.client.WebClientResponseException;
-import org.springframework.web.util.UriBuilder;
-
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
+import org.springframework.web.util.UriBuilder;
 
 /**
  * Fuyao（同花顺金融数据服务）REST 客户端（票11）。
@@ -74,7 +76,7 @@ public class FuyaoClient {
     }
 
     /** 预签名下载 URL（时效约 5 分钟，即取即用，禁止缓存/跨天复用）。 */
-    public record PresignedDump(String url, java.time.Instant expiresAt) {
+    public record PresignedDump(String url, Instant expiresAt) {
     }
 
     /**
@@ -89,8 +91,8 @@ public class FuyaoClient {
                         parseInstant(data.path("presigned_url_expires_at").asText(null))));
     }
 
-    private static java.time.Instant parseInstant(String iso) {
-        return iso == null || iso.isBlank() ? null : java.time.Instant.parse(iso);
+    private static Instant parseInstant(String iso) {
+        return iso == null || iso.isBlank() ? null : Instant.parse(iso);
     }
 
     /**
@@ -131,7 +133,7 @@ public class FuyaoClient {
      * data 容器 {date, date_ms, item[]}，item 行 {thscode, ticker, name,
      * auction_pct(百分数原值), tags[]}，每日约 5~6 只。
      */
-    public Optional<JsonNode> shortTermBenchmark(String apiKey, java.time.LocalDate date) {
+    public Optional<JsonNode> shortTermBenchmark(String apiKey, LocalDate date) {
         return get(apiKey, uri -> {
             uri.path("/api/a-share/auction/short-term-benchmark");
             if (date != null) {
@@ -148,7 +150,7 @@ public class FuyaoClient {
      * 退市整理期股/B 股 thscode 可能为 null（ticker 有值，调用方归一）。
      */
     public Optional<JsonNode> dragonTigerList(String apiKey, String boardType,
-                                              java.time.LocalDate date) {
+                                              LocalDate date) {
         return get(apiKey, uri -> {
             uri.path("/api/a-share/special-data/dragon-tiger-list")
                     .queryParam("board_type", boardType);

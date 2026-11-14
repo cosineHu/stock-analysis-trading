@@ -1,8 +1,9 @@
 package com.cosine.stock.app.backtest;
 
-import org.junit.jupiter.api.Test;
-
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -156,8 +157,8 @@ class BacktestJobRegistryTest {
 
     @Test
     void generationStaleEvictsDoneJobsAndInvalidatesResult() {
-        java.util.concurrent.atomic.AtomicReference<Map<String, String>> current =
-                new java.util.concurrent.atomic.AtomicReference<>(Map.of(
+        AtomicReference<Map<String, String>> current =
+                new AtomicReference<>(Map.of(
                         "stock", "2026-07-20#36", "etf", "2026-07-20#36", "index", "2026-07-20#36"));
         BacktestJobRegistry registry = new BacktestJobRegistry(current::get);
 

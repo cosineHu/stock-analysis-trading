@@ -1,6 +1,9 @@
 package com.cosine.stock.app.user.executor;
 
+import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
+
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -37,11 +40,11 @@ public class UserContextResolver {
     public Long currentUserIdOrNull() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
-                || authentication instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
+                || authentication instanceof AnonymousAuthenticationToken) {
             return null;
         }
         return userRepository.findByUsername(authentication.getName())
-                .map(com.cosine.stock.infrastructure.storage.user.UserEntity::getId)
+                .map(UserEntity::getId)
                 .orElse(null);
     }
 

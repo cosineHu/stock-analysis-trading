@@ -1,22 +1,41 @@
 package com.cosine.stock.adapter.web.tsp;
 
-import com.cosine.stock.adapter.web.realtime.SseBufferPump;
 import com.alibaba.cola.exception.BizException;
-import com.cosine.stock.client.exception.GuardianErrors;
+import com.cosine.stock.adapter.web.realtime.SseBufferPump;
 import com.cosine.stock.app.guardian.GuardianCheckPolicy;
 import com.cosine.stock.app.guardian.GuardianCombinationExe;
 import com.cosine.stock.app.guardian.GuardianConfigExe;
 import com.cosine.stock.app.guardian.GuardianProfileStore;
 import com.cosine.stock.app.guardian.GuardianRunExe;
 import com.cosine.stock.app.guardian.GuardianRunRegistry;
+import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.client.exception.GuardianErrors;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository;
 import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import jakarta.annotation.PreDestroy;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -28,19 +47,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadFactory;
 
 /**
  * 策略守护 API 面（票05/06/08；路由逐条对偶上游 api/guardian.py + api/lab.py，
@@ -73,19 +79,19 @@ public class GuardianTspController {
     private final GuardianProfileStore profiles;
     private final GuardianConfigExe config;
     private final GuardianCombinationExe combinationExe;
-    private final com.cosine.stock.app.screener.CompositeStrategyStore compositeStore;
+    private final CompositeStrategyStore compositeStore;
     private final UserContextResolver users;
     private final MiningRunIndexRepository miningRuns;
-    private final com.cosine.stock.infrastructure.config.DataProperties dataProperties;
+    private final DataProperties dataProperties;
     private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
     private final ExecutorService pumpExecutor;
 
     public GuardianTspController(GuardianRunRegistry registry, GuardianRunExe runExe,
                                  GuardianProfileStore profiles, GuardianConfigExe config,
                                  GuardianCombinationExe combinationExe,
-                                 com.cosine.stock.app.screener.CompositeStrategyStore compositeStore,
+                                 CompositeStrategyStore compositeStore,
                                  UserContextResolver users, MiningRunIndexRepository miningRuns,
-                                 com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
+                                 DataProperties dataProperties) {
         this.registry = registry;
         this.runExe = runExe;
         this.profiles = profiles;
@@ -395,7 +401,7 @@ public class GuardianTspController {
     /** active_run 投影（ACTIVE 最近一条；跨用户全局单飞面 :315-319）。 */
     private Optional<Map<String, Object>> activeRun(long userId) {
         List<GuardianRunRegistry.GuardianRun> active = registry.activeRuns().stream()
-                .sorted(java.util.Comparator.comparingLong(
+                .sorted(Comparator.comparingLong(
                         GuardianRunRegistry.GuardianRun::createdAt).reversed())
                 .toList();
         if (!active.isEmpty()) {
@@ -622,7 +628,7 @@ public class GuardianTspController {
         }
         try {
             return JSON.readValue(json,
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+                    new TypeReference<Map<String, Object>>() { });
         } catch (Exception e) {
             return Map.of();
         }

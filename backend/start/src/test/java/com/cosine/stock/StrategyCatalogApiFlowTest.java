@@ -7,6 +7,16 @@ import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.DoubleUnaryOperator;
+import java.util.function.IntUnaryOperator;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -23,13 +33,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -119,8 +122,8 @@ class StrategyCatalogApiFlowTest {
         seed(PLAIN_B, i -> 15.0 + i * 0.05, i -> 0);
     }
 
-    void seed(String symbol, java.util.function.DoubleUnaryOperator closeAt,
-              java.util.function.IntUnaryOperator streakUps) {
+    void seed(String symbol, DoubleUnaryOperator closeAt,
+              IntUnaryOperator streakUps) {
         List<EnrichedRow> rows = new ArrayList<>();
         for (int i = 1; i <= DAYS.size(); i++) {
             LocalDate date = DAYS.get(i - 1);

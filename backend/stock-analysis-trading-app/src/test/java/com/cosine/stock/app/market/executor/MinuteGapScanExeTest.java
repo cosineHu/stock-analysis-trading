@@ -1,13 +1,15 @@
 package com.cosine.stock.app.market.executor;
 
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -53,7 +55,7 @@ final class MinuteGapScanExeTest {
 
     /** 空数据目录：扫描回空报告而不是抛错（用户第一次打开体检面板）。 */
     @Test
-    void emptyDataDirYieldsEmptyReport(@org.junit.jupiter.api.io.TempDir Path tmp) throws Exception {
+    void emptyDataDirYieldsEmptyReport(@TempDir Path tmp) throws Exception {
         Files.createDirectories(tmp.resolve("kline_minute"));
         var report = exe(tmp).scan(List.of(), List.of(), 2000);
         assertThat(report.status()).isEqualTo("ok");
@@ -64,7 +66,7 @@ final class MinuteGapScanExeTest {
 
     /** 目录不存在也不抛（首次部署还没落过分钟数据）。 */
     @Test
-    void missingDirDoesNotThrow(@org.junit.jupiter.api.io.TempDir Path tmp) {
+    void missingDirDoesNotThrow(@TempDir Path tmp) {
         var report = exe(tmp).scan(List.of(), List.of(), 100);
         assertThat(report.gaps()).isEmpty();
         assertThat(report.truncated()).isFalse();
@@ -72,7 +74,7 @@ final class MinuteGapScanExeTest {
 
     /** limit 超过上限时被截到 MAX_GAP_ROWS（响应体积保护）。 */
     @Test
-    void limitIsCapped(@org.junit.jupiter.api.io.TempDir Path tmp) {
+    void limitIsCapped(@TempDir Path tmp) {
         var report = exe(tmp).scan(List.of(), List.of(), 999_999);
         assertThat(report.limit()).isEqualTo(MinuteGapScanExe.MAX_GAP_ROWS);
     }

@@ -5,13 +5,6 @@ import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
 import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -20,6 +13,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
 
 /**
  * 管道任务执行入口（票15）——幂等键 = 交易日 + 任务名（pipeline_jobs UNIQUE）。
@@ -59,7 +61,7 @@ public class PipelineJobRunner {
     }
 
     /** 完整装配（含管道完成监听族；无监听者 = 既有形态）。 */
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public PipelineJobRunner(PipelineJobStore jobStore, UserRepository userRepository,
                              List<MarketPipeline> pipelineList, Clock clock,
                              List<PipelineCompletionListener> completionListeners) {

@@ -1,14 +1,13 @@
 package com.cosine.stock.app.market.executor;
 
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ExtSecretsStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -17,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,6 +24,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -51,7 +58,7 @@ class ExtPullServiceTest {
     static void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress(0), 0);
         // 显式 executor：缺省 dispatch 在高并发连接下会让后续连接「no bytes」
-        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4));
+        server.setExecutor(Executors.newFixedThreadPool(4));
         server.createContext("/data", exchange -> {
             seenQueries.add(exchange.getRequestURI().getQuery());
             if (!authHeaderSeen.isEmpty()) {
@@ -94,7 +101,7 @@ class ExtPullServiceTest {
         props.setDir(tempDir.toAbsolutePath().toString());
         return new ExtPullService(store(),
                 new ExtDataFileExe(store(),
-                        new com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository(
+                        new ParquetInstrumentsRepository(
                                 tempDir.toAbsolutePath().toString())),
                 new ExtSecretsStore(props),
                 new ParquetEnrichedRepository(tempDir.toAbsolutePath().toString()));
@@ -354,7 +361,7 @@ class ExtPullServiceTest {
         // timeseries 无 date_param → 拒绝
         Map<String, Object> tsConfig = new LinkedHashMap<>(store().get("demo_tbl").orElseThrow()
                 .raw().properties().stream()
-                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,
+                .collect(Collectors.toMap(Map.Entry::getKey,
                         e -> e.getValue().isNull() ? null : (Object) e.getValue(),
                         (a, b) -> b, LinkedHashMap::new)));
         tsConfig.put("mode", "timeseries");
@@ -411,11 +418,11 @@ class ExtPullServiceTest {
                 tempDir.toAbsolutePath().toString());
         LocalDate d1 = LocalDate.of(2026, 11, 2);
         LocalDate d2 = LocalDate.of(2026, 11, 3);
-        List<com.cosine.stock.domain.indicator.EnrichedRow> seeds = new ArrayList<>();
+        List<EnrichedRow> seeds = new ArrayList<>();
         for (LocalDate d : List.of(d1, d2)) {
-            var kline = new com.cosine.stock.domain.market.KlineRow("600001.SH", d,
+            var kline = new KlineRow("600001.SH", d,
                     10.0, 10.1, 9.9, 10.0, 1_000_000.0, 8e8);
-            seeds.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(kline, kline).build());
+            seeds.add(EnrichedRow.builder(kline, kline).build());
         }
         repo.upsert(seeds);
         ExtPullService svc = service();
@@ -439,8 +446,8 @@ class ExtPullServiceTest {
                 "http://x", "GET", Map.of(), null, "", Map.of(), 1440, null, true,
                 "09:30", null, null, false, null, null, null, "iso", null, null,
                 Map.of(), 30, null, null, 0, 1, 20, false, null);
-        ZonedDateTime monday = java.time.ZonedDateTime.of(2026, 11, 9, 8, 0, 0, 0, java.time.ZoneId.of("Asia/Shanghai"));
-        ZonedDateTime saturday = java.time.ZonedDateTime.of(2026, 11, 14, 8, 0, 0, 0, java.time.ZoneId.of("Asia/Shanghai"));
+        ZonedDateTime monday = ZonedDateTime.of(2026, 11, 9, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai"));
+        ZonedDateTime saturday = ZonedDateTime.of(2026, 11, 14, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai"));
         // daily 恒真；trading_only 跳周六日；weekly 周几；monthly 日号
         assertThat(ExtPullScheduler.isScheduledDay(monday, base)).isTrue();
         ExtPullService.PullConfig tradingOnly = new ExtPullService.PullConfig(
@@ -472,10 +479,10 @@ class ExtPullServiceTest {
                 base.scheduleTime(), base.schedulePeriod(), base.scheduleDay(), false,
                 "22:00", "02:00", null, "iso", null, null, Map.of(), 30,
                 null, null, 0, 1, 20, false, null);
-        ZonedDateTime midnight = java.time.ZonedDateTime.of(2026, 11, 9, 23, 30, 0, 0,
-                java.time.ZoneId.of("Asia/Shanghai"));
-        ZonedDateTime noon = java.time.ZonedDateTime.of(2026, 11, 9, 12, 0, 0, 0,
-                java.time.ZoneId.of("Asia/Shanghai"));
+        ZonedDateTime midnight = ZonedDateTime.of(2026, 11, 9, 23, 30, 0, 0,
+                ZoneId.of("Asia/Shanghai"));
+        ZonedDateTime noon = ZonedDateTime.of(2026, 11, 9, 12, 0, 0, 0,
+                ZoneId.of("Asia/Shanghai"));
         assertThat(ExtPullScheduler.inTimeWindow(windowed, midnight)).isTrue();
         assertThat(ExtPullScheduler.inTimeWindow(windowed, noon)).isFalse();
         // 间隔下限 10s

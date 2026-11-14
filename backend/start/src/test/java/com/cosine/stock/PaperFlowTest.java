@@ -1,6 +1,20 @@
 package com.cosine.stock;
 
+import com.cosine.stock.app.paper.PaperAccountStore;
+import com.cosine.stock.app.paper.PaperOrderExe;
+import com.cosine.stock.app.paper.PaperRules;
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.testsupport.Api;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -9,6 +23,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -18,11 +33,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -76,11 +86,11 @@ class PaperFlowTest {
     HttpClient client;
 
     @Autowired
-    com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository klines;
+    ParquetKlineRepository klines;
 
     @Autowired
-    @org.springframework.beans.factory.annotation.Qualifier("parquetEtfKlineRepository")
-    com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository etfKlines;
+    @Qualifier("parquetEtfKlineRepository")
+    ParquetKlineRepository etfKlines;
 
     @BeforeAll
     void login() throws Exception {
@@ -374,10 +384,10 @@ class PaperFlowTest {
     // ── helpers ──
 
     @Autowired
-    com.cosine.stock.app.paper.PaperAccountStore paperStore;
+    PaperAccountStore paperStore;
 
     @Autowired
-    com.cosine.stock.app.paper.PaperOrderExe paperOrders;
+    PaperOrderExe paperOrders;
 
     /** 结算直调 bean（结算无 HTTP 面——上游也是管道内部阶段；真路径同款）。 */
     private int settleAll(String day) {
@@ -392,14 +402,14 @@ class PaperFlowTest {
     }
 
     private static String today() {
-        return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+        return LocalDate.now(ZoneId.of("Asia/Shanghai")).toString();
     }
 
     private void seedBar(String symbol, String day, double open, double close) {
-        var row = new com.cosine.stock.domain.market.KlineRow(
-                symbol, java.time.LocalDate.parse(day), open, open, close, close, 1000.0, 1_000_000.0);
+        var row = new KlineRow(
+                symbol, LocalDate.parse(day), open, open, close, close, 1000.0, 1_000_000.0);
         // 按 asset_type 落对应库（etf → kline_etf_daily，stock → kline_daily）
-        ("etf".equals(com.cosine.stock.app.paper.PaperRules.assetTypeOf(symbol))
-                ? etfKlines : klines).upsert(java.util.List.of(row));
+        ("etf".equals(PaperRules.assetTypeOf(symbol))
+                ? etfKlines : klines).upsert(List.of(row));
     }
 }

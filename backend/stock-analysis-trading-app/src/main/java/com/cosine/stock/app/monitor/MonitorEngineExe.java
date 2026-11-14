@@ -6,8 +6,10 @@ import com.cosine.stock.app.realtime.QuoteTickListener;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.screener.LadderOfficialExe;
 import com.cosine.stock.app.screener.ScreenerFields;
+import com.cosine.stock.app.screener.ScreenerLadderAssembler;
 import com.cosine.stock.app.screener.ScreenerMarketView;
 import com.cosine.stock.app.screener.ScreenerStage1Exe;
+import com.cosine.stock.domain.indicator.MarketIndicators;
 import com.cosine.stock.domain.market.AuctionQuote;
 import com.cosine.stock.domain.market.LimitUpPoolEntry;
 import com.cosine.stock.domain.market.MarketSessions;
@@ -21,6 +23,7 @@ import com.cosine.stock.domain.monitor.MonitorRuleFields;
 import com.cosine.stock.domain.monitor.VolumeDeltaWindows;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.domain.strategy.StrategySignal;
@@ -36,17 +39,16 @@ import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -56,6 +58,11 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 盘中评估引擎（票 M3-05）：全局单例编排——「读全部用户 enabled 规则 → 按类型
@@ -244,7 +251,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     /** 规则数上限 WARN 一次性去重（防持续超限用户每 tick 刷屏）。 */
     private final Set<Long> cappedUsersWarned = ConcurrentHashMap.newKeySet();
     /** 上一轮 lot 派生规则 id 集（lot 读失败轮沿用——冷却不因瞬时读失败被误清）。 */
-    private volatile Set<String> lastLotRuleIds = java.util.Set.of();
+    private volatile Set<String> lastLotRuleIds = Set.of();
     /** 策略池基线：ruleId|strategyId → 上期入场/出场集（首轮仅记基线不触发）。 */
     private final ConcurrentHashMap<String, PoolState> strategyPools = new ConcurrentHashMap<>();
 
@@ -404,7 +411,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         }
         if (rows.isEmpty() && lotRows.isEmpty()) {
             // lot 读失败轮仅保 lot 冷却（规则冷却照常清）；正常空态全清
-            clearInactiveCooldowns(lotLoadFailed ? lotRuleIds : java.util.Set.of());
+            clearInactiveCooldowns(lotLoadFailed ? lotRuleIds : Set.of());
             if (!lotLoadFailed) {
                 abnormalStates.clear();   // 规则全空：边缘状态一并出清（审查收口）
                 volumeSeries.clear();
@@ -577,7 +584,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
      * 的规则（已删除）其冷却键移除——否则同 id 删除重建继承旧冷却、且 Map 无界
      * 增长（审查收口）。
      */
-    private void clearInactiveCooldowns(java.util.Set<String> activeRuleIds) {
+    private void clearInactiveCooldowns(Set<String> activeRuleIds) {
         lastFireMs.keySet().removeIf(key -> {
             int first = key.indexOf('|');
             if (first <= 0) {
@@ -851,7 +858,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             return;
         }
         // scope=all 用轮内共享的初筛结果（runRound 装配一次；不跨 tick）
-        com.cosine.stock.app.screener.ScreenerStage1Exe.Stage1Result stage1 =
+        ScreenerStage1Exe.Stage1Result stage1 =
                 pool == null
                         ? (sharedAllPool != null ? sharedAllPool.result() : stage1Exe.select(asOf, null))
                         : stage1Exe.select(asOf, pool);
@@ -861,7 +868,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         var windows = marketView.loadWindows(stage1.candidates().stream()
                 .map(ScreenerStage1Exe.Candidate::symbol).toList(), stage1.asOf());
         List<StrategyWindow> aligned = new ArrayList<>();
-        Map<String, com.cosine.stock.domain.strategy.StrategyBar> barBySymbol = new LinkedHashMap<>();
+        Map<String, StrategyBar> barBySymbol = new LinkedHashMap<>();
         for (ScreenerStage1Exe.Candidate candidate : stage1.candidates()) {
             var candidateBars = windows.get(candidate.symbol());
             if (candidateBars == null || candidateBars.isEmpty()) {
@@ -943,7 +950,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private void emitStrategyEvents(EventBudget budget, Map<String, Object> rule,
                                     String strategyId, String eventType, Set<String> symbols,
                                     boolean entrySide,
-                                    Map<String, com.cosine.stock.domain.strategy.StrategyBar> bars,
+                                    Map<String, StrategyBar> bars,
                                     Map<String, SnapshotQuote> snapshots) {
         Object notifyEvents = rule.get("notify_events");
         if (!(notifyEvents instanceof List<?> events) || !events.contains(eventType)) {
@@ -953,7 +960,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             return;
         }
         List<String> sorted = new ArrayList<>(symbols);
-        java.util.Collections.sort(sorted);
+        Collections.sort(sorted);
         for (String symbol : sorted) {
             String cooldownKey = cooldownKey(budget.userId, rule, symbol, eventType);
             long now = clock.millis();
@@ -970,7 +977,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     /** 策略事件（TSP 事件键镜像：strategy_id 携带、conditions/logic 置空/and）。 */
     private Map<String, Object> strategyEvent(Map<String, Object> rule, String strategyId,
                                               String eventType, String symbol,
-                                              Map<String, com.cosine.stock.domain.strategy.StrategyBar> bars,
+                                              Map<String, StrategyBar> bars,
                                               Map<String, SnapshotQuote> snapshots) {
         String action = switch (eventType) {
             case EVT_BUY_SIGNAL -> "买入信号";
@@ -1041,7 +1048,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             }
         }
         LocalDate remindDate = parseDate(remind);
-        long remainDays = remindDate == null ? 0 : java.time.temporal.ChronoUnit.DAYS.between(today, remindDate);
+        long remainDays = remindDate == null ? 0 : ChronoUnit.DAYS.between(today, remindDate);
         boolean lotDerived = rule.get("lot_id") != null;   // 票08：lot 到期提醒（source='lot' + lot 上下文）
         String message = text(rule.get("message"), "");
         if (message.isEmpty()) {
@@ -1092,9 +1099,9 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
      * per-lot 冷却自然成立）；批次删除后规则消失 → 下一轮不再触发，冷却残留由
      * {@link #clearInactiveCooldowns} 出清。
      */
-    private java.util.Set<String> appendLotRules(Map<Long, List<Map<String, Object>>> byUser,
+    private Set<String> appendLotRules(Map<Long, List<Map<String, Object>>> byUser,
                                                  List<LotRow> lotRows) {
-        java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+        Set<String> ids = new LinkedHashSet<>();
         for (LotRow row : lotRows) {
             Map<String, Object> lot = new LinkedHashMap<>();
             lot.put("id", String.valueOf(row.id()));
@@ -1402,7 +1409,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     PriceLimits.isRiskWarningName(name));
             double limitUp = PriceLimits.limitPrice(quote.preClosePrice(), pct, true);
             if (quote.auctionPrice() < limitUp
-                    - com.cosine.stock.app.screener.ScreenerLadderAssembler.TOUCH_TOLERANCE) {
+                    - ScreenerLadderAssembler.TOUCH_TOLERANCE) {
                 continue;   // 未触板：未匹配量无「封单」语义
             }
             Double unmatched = quote.auctionUnmatched();
@@ -1680,7 +1687,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
      * 数据缺失 NaN（不补零）。
      */
     private static MonitorEvaluate.NumberLookup marketRowLookup(
-            com.cosine.stock.domain.indicator.MarketIndicators indicators) {
+            MarketIndicators indicators) {
         Map<String, Double> values = new LinkedHashMap<>();
         putIfNotNull(values, "market_temperature",
                 indicators.temperature() == null ? null : indicators.temperature().score());
@@ -1881,7 +1888,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     hasVolume ? volume : Double.NaN,
                     quote.amount());
             boolean sameDay = series.prev != null
-                    && ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(series.prev.tsMs()),
+                    && ZonedDateTime.ofInstant(Instant.ofEpochMilli(series.prev.tsMs()),
                     MarketSessions.CN_TZ).toLocalDate().equals(today);
             boolean crossedSessionStart = sessionStartMs > 0 && series.prev != null
                     && series.prev.tsMs() < sessionStartMs && cur.tsMs() >= sessionStartMs;
@@ -2048,10 +2055,10 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
      * 同时携带末段收盘序列（≤31 根，abnormal 日频窗口族 3d/10d/30d 输入）。
      */
     private Map<String, StrategyBarLike> dayBars(LocalDate asOf) {
-        Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows =
+        Map<String, List<StrategyBar>> windows =
                 marketView.loadAllWindows(asOf);
         Map<String, StrategyBarLike> bars = new TreeMap<>();
-        for (Map.Entry<String, List<com.cosine.stock.domain.strategy.StrategyBar>> entry
+        for (Map.Entry<String, List<StrategyBar>> entry
                 : windows.entrySet()) {
             StrategyWindow window = ScreenerMarketView.prefixWindow(entry.getKey(),
                     entry.getValue(), asOf);
@@ -2113,7 +2120,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     }
 
     /** 行快照（enriched bar 的白名单列取数；NaN≡null 语义在 NumberLookup 契约内）。 */
-    record StrategyBarLike(com.cosine.stock.domain.strategy.StrategyBar bar, double[] closesAsc) {
+    record StrategyBarLike(StrategyBar bar, double[] closesAsc) {
 
         double value(String field) {
             try {
@@ -2188,7 +2195,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
 
     /** scope=all 初筛的轮内共享（由 runRound 装配一次传入，不跨 tick）。 */
     private record Stage1Cache(LocalDate asOf,
-                               com.cosine.stock.app.screener.ScreenerStage1Exe.Stage1Result result) {
+                               ScreenerStage1Exe.Stage1Result result) {
     }
 
     /** 策略池基线（入场/出场两通道的上期集合 + 语义签名——语义编辑重置基线）。 */
@@ -2380,6 +2387,6 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
 
     private LocalDate cnToday() {
         return ZonedDateTime.now(clock).withZoneSameInstant(
-                com.cosine.stock.domain.market.MarketSessions.CN_TZ).toLocalDate();
+                MarketSessions.CN_TZ).toLocalDate();
     }
 }

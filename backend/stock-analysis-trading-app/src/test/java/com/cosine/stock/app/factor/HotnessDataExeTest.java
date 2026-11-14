@@ -6,10 +6,6 @@ import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.hotness.FuyaoHotSnapshotRepository;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +17,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -28,6 +25,11 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -89,8 +91,8 @@ class HotnessDataExeTest {
         FuyaoClient client = new FuyaoClient(
                 WebClient.builder().baseUrl(upstream.baseUrl()).build(), sleeps::add);
         UserSecretProvider secrets = withKey
-                ? (userId, provider) -> java.util.Optional.of("user-key")
-                : (userId, provider) -> java.util.Optional.empty();
+                ? (userId, provider) -> Optional.of("user-key")
+                : (userId, provider) -> Optional.empty();
         HotnessDataExe exe = new HotnessDataExe(client, secrets, fakeRepository,
                 new Clock() {
                     @Override

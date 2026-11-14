@@ -10,19 +10,23 @@ import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.provider.fuyao.LimitOffset;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.security.SecretCrypto;
 import com.cosine.stock.infrastructure.storage.audit.AuditLog;
 import com.cosine.stock.infrastructure.storage.audit.AuditLogRepository;
 import com.cosine.stock.infrastructure.storage.datasource.SysDataSourcePoolStore;
 import com.cosine.stock.infrastructure.storage.datasource.UserDataSourceEntity;
 import com.cosine.stock.infrastructure.storage.datasource.UserDataSourceRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 用户数据源凭证 CRUD + 能力探测 + 捐赠（票18）：
@@ -55,7 +59,7 @@ public class DataSourceCredentialCmdExe {
     private final UserSecretCmdExe secrets;
     private final UserSecretProvider secretProvider;
     private final SysDataSourcePoolStore poolStore;
-    private final com.cosine.stock.infrastructure.security.SecretCrypto crypto;
+    private final SecretCrypto crypto;
     private final TickFlowClient tickFlowClient;
     private final FuyaoClient fuyaoClient;
     private final RateLimitTierTable tierTable;
@@ -65,7 +69,7 @@ public class DataSourceCredentialCmdExe {
                                       UserSecretCmdExe secrets,
                                       UserSecretProvider secretProvider,
                                       SysDataSourcePoolStore poolStore,
-                                      com.cosine.stock.infrastructure.security.SecretCrypto crypto,
+                                      SecretCrypto crypto,
                                       TickFlowClient tickFlowClient,
                                       FuyaoClient fuyaoClient,
                                       RateLimitTierTable tierTable,
@@ -83,7 +87,7 @@ public class DataSourceCredentialCmdExe {
 
     // ---------------- CRUD（AC1） ----------------
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public DataSourceVO create(long userId, DataSourceCmd cmd) {
         Parsed parsed = parse(cmd);
         requireNameFree(userId, parsed.name(), null);
@@ -95,7 +99,7 @@ public class DataSourceCredentialCmdExe {
         return toVO(userId, saved);
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public DataSourceVO update(long userId, long dataSourceId, DataSourceCmd cmd) {
         UserDataSourceEntity existing = loadOwned(userId, dataSourceId);
         Parsed parsed = parse(cmd);
@@ -108,7 +112,7 @@ public class DataSourceCredentialCmdExe {
         return toVO(userId, saved);
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void delete(long userId, long dataSourceId) {
         UserDataSourceEntity existing = loadOwned(userId, dataSourceId);
         repository.delete(existing);
@@ -164,7 +168,7 @@ public class DataSourceCredentialCmdExe {
     /** fuyao：全市场快照 limit=1&offset=1 最小探测；成功 ⇒ snapshot 能力。 */
     private String probeFuyao(String tier, String apiKey) {
         try {
-            Optional<com.fasterxml.jackson.databind.JsonNode> data =
+            Optional<JsonNode> data =
                     fuyaoClient.snapshotAllMarket(apiKey, new LimitOffset(1, 1));
             if (data.isPresent()) {
                 return writeJson(true, "fuyao", tier, null, Set.of("snapshot.all_market"));
@@ -178,7 +182,7 @@ public class DataSourceCredentialCmdExe {
     // ---------------- donate（AC6） ----------------
 
     /** opt-in 捐赠：key 加密入 sys_data_source_pool（donated_by=贡献者），登记 donated 标记。 */
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public long donate(long userId, long dataSourceId) {
         UserDataSourceEntity entity = loadOwned(userId, dataSourceId);
         if (entity.isDonated()) {

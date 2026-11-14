@@ -1,17 +1,21 @@
 package com.cosine.stock.domain.strategy.builtin;
 
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.assertj.core.data.Offset;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,7 +35,7 @@ class FactorRankResearchStrategyTest {
 
     private StrategyWindow momentumWindow(String symbol, double momentum20) {
         // 21 根 bar 线性渐涨：close[20]/close[0] − 1 = momentum20
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i <= 20; i++) {
             bars.add(TestBars.bar(symbol, D0.plusDays(i)).close(100.0 * (1 + momentum20 * i / 20.0))
                     .build());
@@ -60,11 +64,11 @@ class FactorRankResearchStrategyTest {
         List<StrategySignal> signals = strategy.evaluateCrossSection(windows, p);
 
         assertThat(signals).hasSize(3);
-        assertThat(signals.get(0).score()).isCloseTo(50.0, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(signals.get(0).score()).isCloseTo(50.0, Offset.offset(1e-9));
         assertThat(signals.get(0).hit()).isFalse();    // 50 < 70
-        assertThat(signals.get(1).score()).isCloseTo(0.0, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(signals.get(1).score()).isCloseTo(0.0, Offset.offset(1e-9));
         assertThat(signals.get(1).exit()).isTrue();    // 0 ≤ 40
-        assertThat(signals.get(2).score()).isCloseTo(100.0, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(signals.get(2).score()).isCloseTo(100.0, Offset.offset(1e-9));
         assertThat(signals.get(2).hit()).isTrue();     // 100 ≥ 70
     }
 
@@ -90,10 +94,10 @@ class FactorRankResearchStrategyTest {
                 momentumWindow(C, 0.0));
         StrategyParams p = StrategyParams.of(strategy.paramsSchema(), rawParams(70, 40, 20));
         List<StrategySignal> signals = strategy.evaluateCrossSection(windows, p);
-        assertThat(signals.get(1).score()).isCloseTo(0.0, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(signals.get(1).score()).isCloseTo(0.0, Offset.offset(1e-9));
         assertThat(signals.get(1).hit()).isFalse();
         // 归一化只在 finite 子集上：A/C 间 20%/0% → 分 100/0
-        assertThat(signals.get(0).score()).isCloseTo(100.0, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(signals.get(0).score()).isCloseTo(100.0, Offset.offset(1e-9));
     }
 
     @Test
@@ -104,9 +108,9 @@ class FactorRankResearchStrategyTest {
         List<StrategyWindow> windows = List.of(
                 momentumWindow(A, 0.0), momentumWindow(B, 10.0), momentumWindow(C, 20.0));
         List<StrategySignal> signals = strategy.evaluateCrossSection(windows, p);
-        assertThat(signals.get(0).score()).isCloseTo(100.0, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(signals.get(0).score()).isCloseTo(100.0, Offset.offset(1e-9));
         assertThat(signals.get(0).hit()).isTrue();
-        assertThat(signals.get(2).score()).isCloseTo(0.0, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(signals.get(2).score()).isCloseTo(0.0, Offset.offset(1e-9));
     }
 
     @Test

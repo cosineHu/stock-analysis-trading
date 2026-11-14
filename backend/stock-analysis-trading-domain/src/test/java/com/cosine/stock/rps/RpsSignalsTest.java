@@ -1,12 +1,14 @@
 package com.cosine.stock.rps;
 
 import com.cosine.stock.domain.rps.RpsSignals;
-import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -73,7 +75,7 @@ class RpsSignalsTest {
         // ranks 归位验证：缺席日按日期补 999（不是追加成 [1,1,999,999]）。
         // 缺席占位使 earliest=999>30、latest=1 → 按上游阈值落入「新晋」族（jump 巨大），
         // 但绝不能落入「退潮」（缺席≠滑落——#186 语义核心）
-        RpsSignals.SignalItem item = java.util.stream.Stream.of(
+        RpsSignals.SignalItem item = Stream.of(
                         f.rising(), f.fading(), f.persistentLeaders(),
                         f.institutional(), f.hotMoney())
                 .flatMap(List::stream)

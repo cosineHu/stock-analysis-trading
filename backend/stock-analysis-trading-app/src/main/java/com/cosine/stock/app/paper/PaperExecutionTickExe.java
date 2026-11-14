@@ -1,8 +1,10 @@
 package com.cosine.stock.app.paper;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.screener.ScreenerMarketView;
 import com.cosine.stock.app.screener.ScreenerStage1Exe;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
@@ -13,15 +15,13 @@ import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -32,6 +32,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.locks.ReentrantLock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 执行通道信号评估与下单面（票03/04；对偶上游 service.py :214-678）：
@@ -123,9 +127,9 @@ public class PaperExecutionTickExe {
                 try {
                     tickAccount(userId, accountId, state, now, results);
                 } catch (Exception e) {
-                    boolean domain = e instanceof com.alibaba.cola.exception.BizException;
+                    boolean domain = e instanceof BizException;
                     log.warn("paper-execution tick {} failed: {}", accountId,
-                            com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                            SafeEcho.sanitize(e.toString()));
                     state.put("enabled", false);
                     state.put("status", "blocked");
                     state.put("message", domain ? e.getMessage()
@@ -495,7 +499,7 @@ public class PaperExecutionTickExe {
             store.appendEvent(userId, accountId, state, symbol, side, reason,
                     "已提交委托", String.valueOf(order.get("id")));
             return order;
-        } catch (com.alibaba.cola.exception.BizException e) {
+        } catch (BizException e) {
             store.appendEvent(userId, accountId, state, symbol, side, reason, e.getMessage(), null);
             return Map.of();
         }
@@ -679,7 +683,7 @@ public class PaperExecutionTickExe {
     private List<LocalDate> enrichedPartitionDates() {
         List<LocalDate> desc = enriched.partitionDatesDesc();
         List<LocalDate> asc = new ArrayList<>(desc);
-        java.util.Collections.reverse(asc);
+        Collections.reverse(asc);
         return asc;
     }
 

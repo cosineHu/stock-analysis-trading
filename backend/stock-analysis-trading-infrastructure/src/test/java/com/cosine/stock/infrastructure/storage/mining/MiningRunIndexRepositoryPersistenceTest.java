@@ -2,15 +2,17 @@ package com.cosine.stock.infrastructure.storage.mining;
 
 import com.cosine.stock.infrastructure.config.PersistenceConfig;
 import com.cosine.stock.infrastructure.storage.AbstractPersistenceTest;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.Optional;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-
-import java.sql.Timestamp;
-import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -251,7 +253,7 @@ class MiningRunIndexRepositoryPersistenceTest extends AbstractPersistenceTest {
         }
     }
 
-    private static String runIdOf(java.util.Optional<MiningRunIndexRepository.MiningRunRow> row) {
+    private static String runIdOf(Optional<MiningRunIndexRepository.MiningRunRow> row) {
         return row.orElseThrow().runId();
     }
 }

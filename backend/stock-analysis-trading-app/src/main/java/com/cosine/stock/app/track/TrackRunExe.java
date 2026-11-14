@@ -1,7 +1,7 @@
 package com.cosine.stock.app.track;
 
-import com.cosine.stock.app.backtest.BacktestMarketView;
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.backtest.BacktestMarketView;
 import com.cosine.stock.client.exception.TrackErrors;
 import com.cosine.stock.domain.backtest.MatcherConfig;
 import com.cosine.stock.domain.backtest.SimResult;
@@ -14,9 +14,7 @@ import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.storage.track.TrackRepository;
 import com.cosine.stock.infrastructure.storage.track.TrackRepository.SignalInsert;
 import com.cosine.stock.infrastructure.storage.track.TrackRepository.TrackRegistrationRow;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -26,6 +24,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 注册跟踪增量模拟执行（票 M4-09）：复用 portfolio 路径
@@ -334,8 +336,8 @@ public class TrackRunExe {
     /** 小序列化面（BizException 归一 IO 失败——快照损坏路径已在 parse 收口）。 */
     private static final class Json {
 
-        private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
-                new com.fasterxml.jackson.databind.ObjectMapper();
+        private static final ObjectMapper MAPPER =
+                new ObjectMapper();
 
         static String write(Map<String, Object> value) {
             try {

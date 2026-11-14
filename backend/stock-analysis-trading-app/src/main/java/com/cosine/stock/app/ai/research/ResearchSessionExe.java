@@ -1,6 +1,7 @@
 package com.cosine.stock.app.ai.research;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.AgentErrors;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.storage.agent.AgentMessageRepository;
@@ -9,6 +10,7 @@ import com.cosine.stock.infrastructure.storage.llm.LlmUsageLogStore;
 import com.cosine.stock.infrastructure.storage.llm.LlmUsageLogStore.UsageEntry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -27,10 +29,6 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.ChatUsage;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -41,6 +39,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
 
 /**
  * 研究会话编排（票 M6-04）：创建/续轮 → streamEvents → ①事件缓冲（SSE 回放面）
@@ -68,7 +71,7 @@ public class ResearchSessionExe {
     private final ResearchSessionRegistry registry;
     private final ResearchAgentFactory factory;
     private final LlmUsageLogStore usageLogs;
-    private final com.cosine.stock.app.user.executor.UserContextResolver users;
+    private final UserContextResolver users;
     private final String modelName;
     private final ExecutorService turnExecutor;
 
@@ -77,7 +80,7 @@ public class ResearchSessionExe {
                               ResearchSessionRegistry registry,
                               ResearchAgentFactory factory,
                               LlmUsageLogStore usageLogs,
-                              com.cosine.stock.app.user.executor.UserContextResolver users,
+                              UserContextResolver users,
                               @Value("${AI_MODEL_NAME:unknown}") String modelName) {
         this.sessions = sessions;
         this.messages = messages;
@@ -166,8 +169,8 @@ public class ResearchSessionExe {
     public record SessionDetail(SessionSummary session, List<MessageView> messages) {
     }
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper TOOL_CALLS_JSON =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper TOOL_CALLS_JSON =
+            new ObjectMapper();
 
     /** 当前用户会话列表（新→旧，limit 钳制 [1,100]）。 */
     public List<SessionSummary> listSummaries(long userId, int limit) {
@@ -190,7 +193,7 @@ public class ResearchSessionExe {
         requireOwned(userId, sessionId);
     }
 
-    private static Object toToolCalls(com.fasterxml.jackson.databind.JsonNode node) {
+    private static Object toToolCalls(JsonNode node) {
         return node == null ? null : TOOL_CALLS_JSON.convertValue(node, Object.class);
     }
 

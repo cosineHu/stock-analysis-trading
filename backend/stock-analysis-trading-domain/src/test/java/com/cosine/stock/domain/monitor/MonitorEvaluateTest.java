@@ -2,12 +2,14 @@ package com.cosine.stock.domain.monitor;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -148,7 +150,7 @@ class MonitorEvaluateTest {
                 .getResourceAsStream("/monitor/monitor-evaluate-vectors.json"));
 
         for (JsonNode vector : root.get("conditions")) {
-            List<Map<String, Object>> conditions = new java.util.ArrayList<>();
+            List<Map<String, Object>> conditions = new ArrayList<>();
             vector.get("conditions").forEach(c -> conditions.add(JSON.convertValue(c, Map.class)));
             Map<String, Double> values = new LinkedHashMap<>();
             vector.get("row").fieldNames().forEachRemaining(field ->
@@ -204,7 +206,7 @@ class MonitorEvaluateTest {
     }
 
     private static List<Map<String, Object>> conditionsOf(Object... alternating) {
-        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        List<Map<String, Object>> out = new ArrayList<>();
         for (int i = 0; i + 2 < alternating.length + 1; i += 3) {
             out.add(cond(String.valueOf(alternating[i]), String.valueOf(alternating[i + 1]),
                     alternating[i + 2]));

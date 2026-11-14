@@ -2,10 +2,14 @@ package com.cosine.stock.domain.indicator;
 
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -55,7 +59,7 @@ class OscillatorVolatilityIndicatorCalculatorTest {
     }
 
     private static List<KlineRow> flats(double... closes) {
-        return java.util.stream.IntStream.range(0, closes.length)
+        return IntStream.range(0, closes.length)
                 .mapToObj(i -> flat(D0.plusDays(i), closes[i])).toList();
     }
 
@@ -123,7 +127,7 @@ class OscillatorVolatilityIndicatorCalculatorTest {
     @Test
     void bollUsesMa20PlusMinusTwoSampleStdRampingUp19Nulls() {
         // closes 1..20：mean = 10.5，样本方差 = 665/19 = 35 → std = √35
-        double[] closes = java.util.stream.IntStream.rangeClosed(1, 20).asDoubleStream().toArray();
+        double[] closes = IntStream.rangeClosed(1, 20).asDoubleStream().toArray();
         List<OscillatorVolatilityIndicators> out = OscillatorVolatilityIndicatorCalculator.compute(flats(closes));
 
         for (int i = 0; i < 19; i++) {
@@ -137,7 +141,7 @@ class OscillatorVolatilityIndicatorCalculatorTest {
     @Test
     void bollRollsForwardWindowAndZeroStdWindowCollapsesToMean() {
         // 21 行 1..21：末行窗口 = 2..21 → mean = 11.5，方差仍 35
-        double[] closes = java.util.stream.IntStream.rangeClosed(1, 21).asDoubleStream().toArray();
+        double[] closes = IntStream.rangeClosed(1, 21).asDoubleStream().toArray();
         List<OscillatorVolatilityIndicators> out = OscillatorVolatilityIndicatorCalculator.compute(flats(closes));
         assertThat(out.get(20).bollUpper()).isCloseTo(11.5 + 2 * Math.sqrt(35), within(1e-12));
 
@@ -152,10 +156,10 @@ class OscillatorVolatilityIndicatorCalculatorTest {
     @Test
     void kdjSeedsAtFirstRsvWithEightNullRampUp() {
         // 10 行：close = 1..10，high = close+0.5，low = close−0.5
-        List<KlineRow> rows = java.util.stream.IntStream.rangeClosed(1, 10)
+        List<KlineRow> rows = IntStream.rangeClosed(1, 10)
                 .mapToObj(i -> bar(D0.plusDays(i - 1), i, i + 0.5, i - 0.5, i)).toList();
         // 追加第 11 行打破区间：close = 5（窗口 rows 2..10：ln = 1.5, hn = 9.5）
-        rows = new java.util.ArrayList<>(rows);
+        rows = new ArrayList<>(rows);
         rows.add(bar(D0.plusDays(10), 5, 5.5, 4.5, 5));
         List<OscillatorVolatilityIndicators> out = OscillatorVolatilityIndicatorCalculator.compute(rows);
 
@@ -192,8 +196,8 @@ class OscillatorVolatilityIndicatorCalculatorTest {
         // 状态未播种）→ K/D/J null；行 12 恢复波动（窗口 rows 4..12：ln=8, hn=12）
         // → 首个非空 RSV = 100×(10−8)/(12−8) = 50 直接作 K/D 种子，J = K
         double[] flat = new double[12];
-        java.util.Arrays.fill(flat, 10.0);
-        List<KlineRow> rows = new java.util.ArrayList<>(flats(flat));
+        Arrays.fill(flat, 10.0);
+        List<KlineRow> rows = new ArrayList<>(flats(flat));
         rows.add(bar(D0.plusDays(12), 10, 12, 8, 10));   // 恢复波动
         List<OscillatorVolatilityIndicators> out = OscillatorVolatilityIndicatorCalculator.compute(rows);
 
@@ -216,7 +220,7 @@ class OscillatorVolatilityIndicatorCalculatorTest {
         // 上游 backend/tests/test_kdj_flat_range.py 场景复刻（upstream cc48d51c2）：
         // 已播种后进入 9 日平盘窗（offsets 12..20），该窗滚出后必须恢复递推而非
         // 永久 NaN；skip 语义 = K/D 状态结转自最后一个非空日（row 19）。
-        List<KlineRow> rows = new java.util.ArrayList<>();
+        List<KlineRow> rows = new ArrayList<>();
         double close = 10.0;
         for (int offset = 0; offset < 40; offset++) {
             double open;
@@ -298,7 +302,7 @@ class OscillatorVolatilityIndicatorCalculatorTest {
     @Test
     void warmUpNullCountsPerColumnFamily() {
         // 带振幅的 30 根（high/low 偏离 close，避免 KDJ 零区间 NaN 路径）
-        List<KlineRow> rows = java.util.stream.IntStream.rangeClosed(1, 30)
+        List<KlineRow> rows = IntStream.rangeClosed(1, 30)
                 .mapToObj(i -> bar(D0.plusDays(i - 1), i, i + 1, i - 1, i)).toList();
         List<OscillatorVolatilityIndicators> out = OscillatorVolatilityIndicatorCalculator.compute(rows);
 

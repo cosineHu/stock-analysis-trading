@@ -1,6 +1,5 @@
 package com.cosine.stock.adapter.web.tsp;
 
-import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.adapter.web.realtime.SseBufferPump;
 import com.cosine.stock.app.mining.MiningAutoScreenExe;
@@ -13,13 +12,33 @@ import com.cosine.stock.app.mining.MiningRunRegistry.MiningRun;
 import com.cosine.stock.app.mining.MiningRunRegistry.RunEvent;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.MiningErrors;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository;
 import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository.MiningRunRow;
 import com.cosine.stock.infrastructure.storage.mining.MiningScheduleRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import jakarta.annotation.PreDestroy;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -36,22 +55,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 
 /**
  * mining 端点翻正（票 M4.5-04；api-contract §2.8 mining 段 + TSP api/mining.py
@@ -450,7 +453,7 @@ public class MiningTspController {
     }
 
     private static String iso(long epochMillis) {
-        return java.time.format.DateTimeFormatter.ISO_INSTANT
+        return DateTimeFormatter.ISO_INSTANT
                 .format(Instant.ofEpochMilli(epochMillis));
     }
 
@@ -478,7 +481,7 @@ public class MiningTspController {
 
     private static String iso(Instant instant) {
         return instant == null ? null
-                : java.time.format.DateTimeFormatter.ISO_INSTANT.format(instant);
+                : DateTimeFormatter.ISO_INSTANT.format(instant);
     }
 
     private static boolean isTerminal(String status) {

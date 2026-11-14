@@ -2,14 +2,16 @@ package com.cosine.stock.app.guardian;
 
 import com.cosine.stock.app.backtest.BacktestJobExe;
 import com.cosine.stock.app.backtest.BacktestRequests;
+import com.cosine.stock.client.util.SafeEcho;
+import com.cosine.stock.infrastructure.config.DataProperties;
+import com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -17,6 +19,10 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 守护复验编排执行体（票04；对偶上游 backtest/guardian_runtime.py
@@ -57,11 +63,11 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
     private final GuardianProfileStore profiles;
     private final GuardianConfigExe config;
     private final BacktestJobExe backtest;
-    private final com.cosine.stock.infrastructure.config.DataProperties dataProperties;
+    private final DataProperties dataProperties;
 
     public GuardianRecheckExe(GuardianRunRegistry registry, GuardianProfileStore profiles,
                               GuardianConfigExe config, BacktestJobExe backtest,
-                              com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
+                              DataProperties dataProperties) {
         this.registry = registry;
         this.profiles = profiles;
         this.config = config;
@@ -117,9 +123,9 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
                 outcome = checkOne(run, profile, thresholds);
             } catch (Exception e) {
                 log.warn("guardian check {} failed: {}", strategyId,
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
                 outcome = errorCheck(profiles, strategyId, run,
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
                 errors++;
             }
             String outcomeName = String.valueOf(outcome.get("outcome"));
@@ -149,7 +155,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
         Map<String, Object> summary = summary(started, "succeeded", checked, skipped,
                 errors, skippedRetired[0], results);
         registry.complete(run,
-                com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository.STATUS_SUCCEEDED,
+                GuardianRunIndexRepository.STATUS_SUCCEEDED,
                 toJsonNode(summary), null);
     }
 
@@ -330,7 +336,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
             return out;
         } catch (Exception e) {
             log.info("guardian segment backtest failed {} {}: {}", strategyId, segment,
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
             return null;
         }
     }
@@ -366,7 +372,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
             if (partitions.size() < GuardianCheckPolicy.MIN_NEW_TRADING_DAYS) {
                 // 数据窗不足 30 日 → error（run failed，:219-226）
                 registry.complete(run,
-                        com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository.STATUS_FAILED,
+                        GuardianRunIndexRepository.STATUS_FAILED,
                         null, "组合扫描数据窗不足：enriched 分区 "
                                 + partitions.size() + " 个交易日 < 30");
                 return;
@@ -423,7 +429,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
 
         Map<String, Object> combinations = new LinkedHashMap<>();
         combinations.put("schema_version", 1);
-        combinations.put("generated_at", java.time.Instant.now().toString());
+        combinations.put("generated_at", Instant.now().toString());
         combinations.put("window_start", healthyCount >= 2
                 ? enrichedPartitions().stream().skip(Math.max(0,
                         enrichedPartitions().size() - COMBINATION_WINDOW_TRADING_DAYS))
@@ -448,7 +454,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
                 ? resultDetails.subList(0, 20) : resultDetails);
         summary.put("elapsed_ms", System.currentTimeMillis() - started);
         registry.complete(run,
-                com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository.STATUS_SUCCEEDED,
+                GuardianRunIndexRepository.STATUS_SUCCEEDED,
                 toJsonNode(summary), null);
     }
 
@@ -496,7 +502,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
             return out.size() >= COMBINATION_MIN_EQUITY_POINTS - 1 ? out : null;
         } catch (Exception e) {
             log.info("guardian combination backtest failed {}: {}",
-                    strategyId, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    strategyId, SafeEcho.sanitize(e.toString()));
             return null;
         }
     }
@@ -553,7 +559,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
                 }
             } catch (Exception e) {
                 log.warn("guardian enriched calendar scan failed: {}",
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
         }
         dates.sort(Comparator.naturalOrder());
@@ -583,7 +589,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
     private Map<String, Object> parseRequest(String requestJson) {
         try {
             return JSON.readValue(requestJson,
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+                    new TypeReference<Map<String, Object>>() { });
         } catch (Exception e) {
             return Map.of();
         }
@@ -592,7 +598,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
     private static Map<String, Object> baseCheck(GuardianRunRegistry.GuardianRun run,
                                                  String objective) {
         Map<String, Object> check = new LinkedHashMap<>();
-        check.put("checked_at", java.time.Instant.now().toString());
+        check.put("checked_at", Instant.now().toString());
         check.put("run_id", run.runId());
         check.put("objective", objective);
         return check;
@@ -604,7 +610,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
                                                   GuardianRunRegistry.GuardianRun run,
                                                   String error) {
         Map<String, Object> check = new LinkedHashMap<>();
-        check.put("checked_at", java.time.Instant.now().toString());
+        check.put("checked_at", Instant.now().toString());
         check.put("run_id", run.runId());
         check.put("error", error.length() > 500 ? error.substring(0, 500) : error);
         profiles.appendCheck(strategyId, check);
@@ -633,7 +639,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
         Map<String, Object> partial = summary(started, "cancelled", checked, skipped,
                 errors, skippedRetired, results);
         registry.complete(run,
-                com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository.STATUS_CANCELLED,
+                GuardianRunIndexRepository.STATUS_CANCELLED,
                 toJsonNode(partial), null);
     }
 

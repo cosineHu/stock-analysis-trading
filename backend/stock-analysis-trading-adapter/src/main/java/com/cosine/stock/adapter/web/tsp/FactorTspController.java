@@ -11,6 +11,16 @@ import com.cosine.stock.domain.factor.FactorDsl;
 import com.cosine.stock.domain.factor.FactorInputs;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.factor.FactorSpec;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.TreeSet;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,13 +30,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
 
 /**
  * TSP 兼容因子端点族（票 M4-05 + 票 M4-06，ADR-0006 原生 JSON、无 COLA 包装；
@@ -62,7 +65,7 @@ public class FactorTspController {
 
     /** 目录条目 status（上游 status_by_id 同语义）：本用户 custom/composite 行的生命周期，其余 null。 */
     private String lifecycleStatusOf(FactorSpec spec) {
-        java.util.Optional<String> ownFactorId =
+        Optional<String> ownFactorId =
                 CustomFactorSpecs.ownFactorId(spec.id(), users.currentUserId());
         if (ownFactorId.isEmpty()) {
             return null;
@@ -79,7 +82,7 @@ public class FactorTspController {
      * 内置因子不在盘上定义，恒未归档）。
      */
     private boolean archivedOf(FactorSpec spec) {
-        java.util.Optional<String> ownFactorId =
+        Optional<String> ownFactorId =
                 CustomFactorSpecs.ownFactorId(spec.id(), users.currentUserId());
         if (ownFactorId.isEmpty()) {
             return false;
@@ -503,7 +506,7 @@ public class FactorTspController {
         }
         long userId = users.currentUserId();
         for (String ref : compiled.referencedFactors()) {
-            java.util.OptionalLong owner = CustomFactorSpecs.ownUserIdOf(ref);
+            OptionalLong owner = CustomFactorSpecs.ownUserIdOf(ref);
             if (owner.isPresent() && owner.getAsLong() != userId) {
                 return badRequest("不支持的因子: " + ref);
             }

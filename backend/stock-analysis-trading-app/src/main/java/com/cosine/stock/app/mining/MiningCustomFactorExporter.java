@@ -1,15 +1,12 @@
 package com.cosine.stock.app.mining;
 
-import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.MiningErrors;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.factor.FactorLifecycle;
 import com.cosine.stock.infrastructure.storage.factor.CustomFactorRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,6 +14,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashMap;
@@ -26,6 +24,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 自定义/复合因子 → sidecar 注册表导出（票 M4.5-06①）：发起挖掘 run 前把当前
@@ -392,7 +394,7 @@ public class MiningCustomFactorExporter {
     /** TSP store._now() 同形（秒精度无时区后缀；元数据键，store 回读不解析）。 */
     private static String isoSeconds(Instant instant) {
         return instant == null ? "" : DateTimeFormatter.ISO_LOCAL_DATE_TIME
-                .format(instant.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+                .format(instant.truncatedTo(ChronoUnit.SECONDS)
                         .atZone(ZoneOffset.UTC));
     }
 

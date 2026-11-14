@@ -6,9 +6,6 @@ import com.cosine.stock.infrastructure.storage.setting.UserConfigValueRepository
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -19,6 +16,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 偏好写开关（TSP {@code settings/preferences/*} PUT 族）。
@@ -486,7 +487,7 @@ public class PreferenceWriteExe {
         try {
             values.upsert(userContext.currentUserId(), KEY_PREFIX + configKey,
                     JSON.writeValueAsString(value));
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             throw badShape("偏好值无法序列化: " + configKey);
         }
     }

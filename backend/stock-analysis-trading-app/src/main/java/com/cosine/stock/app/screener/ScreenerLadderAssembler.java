@@ -9,10 +9,13 @@ import com.cosine.stock.domain.strategy.StrategyBar;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -172,7 +175,7 @@ public final class ScreenerLadderAssembler {
                                                        List<LimitBreakPoolEntry> breaks,
                                                        Map<String, Long> prevConsecUp,
                                                        Map<String, StrategyBar> bars) {
-        java.util.Set<String> pooled = new java.util.HashSet<>();
+        Set<String> pooled = new HashSet<>();
         ups.forEach(e -> pooled.add(e.thscode()));
         breaks.forEach(e -> pooled.add(e.thscode()));
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -228,7 +231,7 @@ public final class ScreenerLadderAssembler {
             tier.put("stocks", stocks);
             tiers.add(tier);
         }
-        java.util.Collections.reverse(tiers);   // TreeMap 键升序 → 逆序出层（boards 降序）
+        Collections.reverse(tiers);   // TreeMap 键升序 → 逆序出层（boards 降序）
         return tiers;
     }
 

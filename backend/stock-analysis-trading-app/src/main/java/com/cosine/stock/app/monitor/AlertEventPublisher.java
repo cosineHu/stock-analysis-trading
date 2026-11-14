@@ -5,10 +5,7 @@ import com.cosine.stock.app.realtime.AlertPushPort;
 import com.cosine.stock.domain.monitor.MonitorRules;
 import com.cosine.stock.domain.notify.EventType;
 import com.cosine.stock.infrastructure.storage.monitor.AlertRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.util.ArrayList;
@@ -16,6 +13,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 告警单一发布口（票 M3-04）：落库 → SSE {@code strategy_alert} 广播 →
@@ -235,8 +237,8 @@ public class AlertEventPublisher {
         return value.length() <= max ? value : value.substring(0, max);
     }
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper JSON =
+            new ObjectMapper();
 
     private static String writeJson(Map<String, Object> event) {
         try {

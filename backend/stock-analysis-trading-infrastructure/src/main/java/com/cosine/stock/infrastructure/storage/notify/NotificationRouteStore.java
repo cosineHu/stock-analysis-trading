@@ -1,16 +1,19 @@
 package com.cosine.stock.infrastructure.storage.notify;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
 import java.sql.Array;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * 事件路由存储（notification_routes，票17）：channel_ids 为 BIGINT[]，
@@ -71,15 +74,15 @@ public class NotificationRouteStore {
                 """, (rs, i) -> map(rs), eventType);
     }
 
-    private static void bind(PreparedStatement ps, NotifyRoute route) throws java.sql.SQLException {
+    private static void bind(PreparedStatement ps, NotifyRoute route) throws SQLException {
         ps.setLong(1, route.userId());
         ps.setString(2, route.eventType());
         Long[] channelIds = Arrays.stream(route.channelIds()).boxed().toArray(Long[]::new);
         ps.setArray(3, ps.getConnection().createArrayOf("bigint", channelIds));
         ps.setInt(4, route.throttleSec());
         if (route.quietStart() == null) {
-            ps.setNull(5, java.sql.Types.TIME);
-            ps.setNull(6, java.sql.Types.TIME);
+            ps.setNull(5, Types.TIME);
+            ps.setNull(6, Types.TIME);
         } else {
             ps.setObject(5, route.quietStart());
             ps.setObject(6, route.quietEnd());
@@ -88,7 +91,7 @@ public class NotificationRouteStore {
         ps.setTimestamp(8, Timestamp.from(route.updatedAt() == null ? Instant.now() : route.updatedAt()));
     }
 
-    private static NotifyRoute map(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static NotifyRoute map(ResultSet rs) throws SQLException {
         Array ids = rs.getArray("channel_ids");
         Long[] channelIds = (Long[]) ids.getArray();
         LocalTime quietStart = rs.getObject("quiet_start", LocalTime.class);

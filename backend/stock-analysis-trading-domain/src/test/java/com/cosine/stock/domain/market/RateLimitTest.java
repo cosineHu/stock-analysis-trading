@@ -1,11 +1,12 @@
 package com.cosine.stock.domain.market;
 
-import org.junit.jupiter.api.Test;
-
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -89,7 +90,7 @@ class RateLimitTest {
 
         assertThat(table.tryResolve("unknown-tier", "quote.by_symbol")).isEmpty();
         assertThat(table.tryResolve("free", "unknown.capability")).isEmpty();
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        Assertions.assertThrows(IllegalArgumentException.class,
                 () -> table.require("free", "unknown.capability"));
     }
 }

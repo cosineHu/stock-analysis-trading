@@ -1,13 +1,17 @@
 package org.springframework.web.servlet.mvc.method.annotation;
 
 import com.cosine.stock.adapter.web.realtime.SseBufferPump;
-import org.springframework.http.MediaType;
-import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -40,7 +44,7 @@ class SseBufferPumpWireContractTest {
                 }
 
                 @Override
-                public void send(java.util.Set<DataWithMediaType> items) {
+                public void send(Set<DataWithMediaType> items) {
                     for (DataWithMediaType item : items) {
                         append(item.getData());
                     }
@@ -61,7 +65,7 @@ class SseBufferPumpWireContractTest {
                 }
 
                 @Override
-                public void onError(java.util.function.Consumer<Throwable> callback) {
+                public void onError(Consumer<Throwable> callback) {
                 }
 
                 @Override
@@ -116,7 +120,7 @@ class SseBufferPumpWireContractTest {
         }
     }
 
-    static void await(java.util.function.BooleanSupplier condition) throws InterruptedException {
+    static void await(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 3000;
         while (!condition.getAsBoolean()) {
             if (System.currentTimeMillis() > deadline) {

@@ -1,5 +1,7 @@
 package com.cosine.stock.domain.monitor;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +55,7 @@ public final class MonitorRuleFields {
 
     /** options.threshold_fields 出参（{key,label} 列表，定义序）。 */
     public static List<Map<String, Object>> labeledThresholdFields() {
-        List<Map<String, Object>> out = new java.util.ArrayList<>(THRESHOLD_FIELD_LABELS.size());
+        List<Map<String, Object>> out = new ArrayList<>(THRESHOLD_FIELD_LABELS.size());
         THRESHOLD_FIELD_LABELS.forEach((key, label) -> {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("key", key);
@@ -64,7 +66,7 @@ public final class MonitorRuleFields {
     }
 
     public static Set<String> thresholdFieldKeys() {
-        return java.util.Collections.unmodifiableSet(THRESHOLD_FIELD_LABELS.keySet());
+        return Collections.unmodifiableSet(THRESHOLD_FIELD_LABELS.keySet());
     }
 
     /** 字段中文标签（告警 message 条件摘要用，票 M3-05）；未知字段原样返回。 */
@@ -118,7 +120,7 @@ public final class MonitorRuleFields {
         m.put("market_concentration_top10_gain", "涨幅头部10家集中度(0-1)");
         m.put("market_concentration_top10_amount", "成交额头部10家集中度(0-1)");
         m.put("market_active_index", "活跃市值指数");
-        return java.util.Collections.unmodifiableMap(m);
+        return Collections.unmodifiableMap(m);
     }
 
     private MonitorRuleFields() {

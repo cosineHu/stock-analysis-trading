@@ -1,17 +1,20 @@
 package com.cosine.stock.app.paper;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
 
 /**
  * 模拟盘行情读取缝（票02；对偶上游 paper.py:840-925 行情读取面）：
@@ -48,11 +51,11 @@ public class PaperMarketData {
     private final ParquetKlineRepository index;
     private final ParquetAdjFactorRepository adjFactor;
 
-    public PaperMarketData(@org.springframework.beans.factory.annotation.Qualifier("parquetKlineRepository")
+    public PaperMarketData(@Qualifier("parquetKlineRepository")
                            ParquetKlineRepository parquetKlineRepository,
-                           @org.springframework.beans.factory.annotation.Qualifier("parquetEtfKlineRepository")
+                           @Qualifier("parquetEtfKlineRepository")
                            ParquetKlineRepository parquetEtfKlineRepository,
-                           @org.springframework.beans.factory.annotation.Qualifier("parquetIndexKlineRepository")
+                           @Qualifier("parquetIndexKlineRepository")
                            ParquetKlineRepository parquetIndexKlineRepository,
                            ParquetAdjFactorRepository parquetAdjFactorRepository) {
         this.stocks = parquetKlineRepository;
@@ -113,7 +116,7 @@ public class PaperMarketData {
             return rows.isEmpty() ? null : rows.get(rows.size() - 1).close();
         } catch (Exception e) {
             log.warn("paper index close read failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
             return null;
         }
     }
@@ -131,7 +134,7 @@ public class PaperMarketData {
                     .orElse(null);
         } catch (Exception e) {
             log.warn("paper factor read failed {}: {}",
-                    symbol, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    symbol, SafeEcho.sanitize(e.toString()));
             return null;
         }
     }

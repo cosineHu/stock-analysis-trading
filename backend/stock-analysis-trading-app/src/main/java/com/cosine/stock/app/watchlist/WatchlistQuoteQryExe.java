@@ -1,16 +1,22 @@
 package com.cosine.stock.app.watchlist;
 
+import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.market.SnapshotQuote;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
-import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+
+import org.springframework.stereotype.Component;
 
 /**
  * GET /api/watchlist/quotes（票 M3-01）：自选实时报价——从既有行情快照缓存
@@ -31,21 +37,21 @@ public class WatchlistQuoteQryExe {
     private final WatchlistRepository repository;
     private final UserContextResolver userContext;
     private final SnapshotCache snapshotCache;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository;
-    private final java.time.Clock clock;
-    private final com.cosine.stock.app.common.TtlMemo.Keyed<String, java.util.Optional<java.util.List<com.cosine.stock.domain.indicator.EnrichedRow>>> dailyMemo;
+    private final ParquetEnrichedRepository enrichedRepository;
+    private final Clock clock;
+    private final TtlMemo.Keyed<String, Optional<List<EnrichedRow>>> dailyMemo;
 
     public WatchlistQuoteQryExe(WatchlistRepository repository, UserContextResolver userContext,
                                 SnapshotCache snapshotCache,
-                                com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository,
-                                java.time.Clock clock) {
+                                ParquetEnrichedRepository enrichedRepository,
+                                Clock clock) {
         this.repository = repository;
         this.userContext = userContext;
         this.snapshotCache = snapshotCache;
         this.enrichedRepository = enrichedRepository;
         this.clock = clock;
         // 日线兜底快照 60s TTL（15s 轮询面降读压；日线低频更新）
-        this.dailyMemo = new com.cosine.stock.app.common.TtlMemo.Keyed<>(60_000L, clock);
+        this.dailyMemo = new TtlMemo.Keyed<>(60_000L, clock);
     }
 
     /** 契约形状的 quotes 列表（自选序，缓存命中子集；空集 = 无数据不报错）。 */
@@ -68,22 +74,22 @@ public class WatchlistQuoteQryExe {
             }
             // 日线兜底（用户反馈 2026-09-13：/m/ 自选卡无股价）：实时快照缺失
             // 时回退 enriched 日线口径（最新前复权收/前日收/涨跌/量额），不补零
-            var daily = dailyMemo.get(symbol, k -> java.util.Optional.ofNullable(loadDaily(symbol)));
+            var daily = dailyMemo.get(symbol, k -> Optional.ofNullable(loadDaily(symbol)));
             daily.ifPresent(rows -> quotes.add(dailyShape(symbol, rows)));
         }
         return quotes;
     }
 
     /** 最近两根 enriched 行 → 日线口径报价（不足两根/无行 = null 不造数）。 */
-    private List<com.cosine.stock.domain.indicator.EnrichedRow> loadDaily(String thscode) {
-        List<com.cosine.stock.domain.indicator.EnrichedRow> rows =
+    private List<EnrichedRow> loadDaily(String thscode) {
+        List<EnrichedRow> rows =
                 enrichedRepository.readDaily(thscode, 2);
         return rows.isEmpty() ? null : rows;
     }
 
     /** 日线口径报价形状：price=最新前复权收 / close=前日收 / pct=涨跌百分数。 */
     static Map<String, Object> dailyShape(String symbol,
-            List<com.cosine.stock.domain.indicator.EnrichedRow> rows) {
+            List<EnrichedRow> rows) {
         var last = rows.get(rows.size() - 1);
         Double prevClose = rows.size() >= 2 ? rows.get(rows.size() - 2).close() : null;
         Double changePct = prevClose != null && prevClose != 0

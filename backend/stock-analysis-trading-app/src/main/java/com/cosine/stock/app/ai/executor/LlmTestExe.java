@@ -5,12 +5,14 @@ import com.cosine.stock.client.exception.LlmErrors;
 import com.cosine.stock.infrastructure.storage.llm.LlmUsageLogStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
 
 /**
  * LLM 连通性测试（票16 AC3/AC5）：对该配置发一次最小补全（1 token "ping"），
@@ -51,7 +53,7 @@ public class LlmTestExe {
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", config.modelName());
-        payload.put("messages", java.util.List.of(Map.of("role", "user", "content", "ping")));
+        payload.put("messages", List.of(Map.of("role", "user", "content", "ping")));
         payload.put("max_tokens", 1);
         payload.put("stream", false);
 

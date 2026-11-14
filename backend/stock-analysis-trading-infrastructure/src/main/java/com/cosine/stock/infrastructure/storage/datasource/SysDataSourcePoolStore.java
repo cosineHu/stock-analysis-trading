@@ -1,16 +1,17 @@
 package com.cosine.stock.infrastructure.storage.datasource;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
-import org.springframework.stereotype.Repository;
-
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Repository;
 
 /**
  * SYSTEM 公共凭证池存储（sys_data_source_pool，票18）：JdbcTemplate 纯 store
@@ -105,7 +106,7 @@ public class SysDataSourcePoolStore {
     }
 
     private static void bindCiphertext(PreparedStatement ps, byte[] ciphertext, byte[] iv,
-                                       byte[] authTag, int keyVersion) throws java.sql.SQLException {
+                                       byte[] authTag, int keyVersion) throws SQLException {
         if (ciphertext == null) {
             ps.setNull(3, Types.BINARY);
         } else {

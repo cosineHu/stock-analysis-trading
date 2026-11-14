@@ -5,30 +5,33 @@ import com.cosine.stock.client.exception.MonitorErrors;
 import com.cosine.stock.domain.monitor.Lots;
 import com.cosine.stock.domain.monitor.MonitorRules;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
+import com.cosine.stock.infrastructure.storage.monitor.LotRepository;
 import com.cosine.stock.infrastructure.storage.monitor.MonitorRuleRepository;
 import com.cosine.stock.infrastructure.storage.monitor.MonitorRuleRepository.MonitorRuleRow;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
-import java.time.temporal.ChronoUnit;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
-
-import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
-import com.cosine.stock.infrastructure.storage.monitor.LotRepository;
-
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * monitor-rules CRUD + seed 用例（票 M3-03，api-contract §2.7 端点族后端）。
@@ -93,7 +96,7 @@ public class MonitorRuleExe {
     private final UserContextResolver userContext;
     private final int maxRulesPerUser;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public MonitorRuleExe(MonitorRuleRepository repository,
                           LotRepository lotRepository,
                           WatchlistRepository watchlistRepository,
@@ -116,7 +119,7 @@ public class MonitorRuleExe {
                           ParquetMarketIndicatorsRepository marketIndicatorRepository,
                           UserContextResolver userContext,
                           int maxRulesPerUser,
-                          com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
+                          ParquetInstrumentsRepository instruments) {
         this.repository = repository;
         this.lotRepository = lotRepository;
         this.watchlistRepository = watchlistRepository;
@@ -128,7 +131,7 @@ public class MonitorRuleExe {
         this.instruments = instruments;
     }
 
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
+    private final ParquetInstrumentsRepository instruments;
 
     // ------------------------------------------------------------ 查询
 
@@ -165,10 +168,10 @@ public class MonitorRuleExe {
         if (!(raw instanceof List<?> symbols) || symbols.isEmpty()) {
             return;
         }
-        Set<String> types = new java.util.LinkedHashSet<>();
+        Set<String> types = new LinkedHashSet<>();
         for (Object item : symbols) {
             String symbol = item == null ? "" : String.valueOf(item);
-            com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository
+            ParquetInstrumentsRepository
                     .InstrumentRow row = instruments.bySymbol(symbol).orElse(null);
             String type = row == null || row.type() == null || row.type().isBlank()
                     ? "stock" : row.type().strip().toLowerCase();
@@ -241,12 +244,12 @@ public class MonitorRuleExe {
      * （批次已删 → 命名空间释放，可正常建删）。批次不存在/他人批次一律放行
      * （他人批次 id 命名空间与本人不冲突——引擎只挂本人批次）。
      */
-    private static final java.util.regex.Pattern LOT_DERIVED_ID =
-            java.util.regex.Pattern.compile("^lot_(\\d+)(" + Lots.PRICE_RULE_SUFFIX + "|"
+    private static final Pattern LOT_DERIVED_ID =
+            Pattern.compile("^lot_(\\d+)(" + Lots.PRICE_RULE_SUFFIX + "|"
                     + Lots.DATE_RULE_SUFFIX + ")$");
 
     private void requireNotLotCustodied(long userId, String ruleId, boolean deleting) {
-        java.util.regex.Matcher matcher = LOT_DERIVED_ID.matcher(ruleId);
+        Matcher matcher = LOT_DERIVED_ID.matcher(ruleId);
         if (matcher.matches()
                 && lotRepository.lot(userId, Long.parseLong(matcher.group(1))).isPresent()) {
             throw MonitorErrors.lotCustodied(deleting);
@@ -340,7 +343,7 @@ public class MonitorRuleExe {
         // 7. date × symbols（纯日历面；remind_date = 生成日 +7 天）
         Map<String, Object> date = rule("demo_monitor_date_reminder", "日期 · 解禁提醒", "date",
                 "symbols", List.of("600519.SH"), List.of(), "and", "info", 86400, "解禁日提醒");
-        date.put("remind_date", java.time.LocalDate.now().plusDays(7).toString());
+        date.put("remind_date", LocalDate.now().plusDays(7).toString());
         date.put("lead_days", 3);
         templates.add(date);
         // 8. volume_delta × all（盘快照差分面，票06 引擎真实评估；窗口默认 5 分钟）
@@ -490,7 +493,7 @@ public class MonitorRuleExe {
     private static String writeJson(Map<String, Object> rule) {
         try {
             return JSON.writeValueAsString(rule);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             throw new IllegalStateException("monitor rule serialization failed", e);
         }
     }

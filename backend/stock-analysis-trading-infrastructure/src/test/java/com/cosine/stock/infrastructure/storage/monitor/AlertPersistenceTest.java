@@ -2,17 +2,20 @@ package com.cosine.stock.infrastructure.storage.monitor;
 
 import com.cosine.stock.infrastructure.config.PersistenceConfig;
 import com.cosine.stock.infrastructure.storage.AbstractPersistenceTest;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -55,10 +58,10 @@ class AlertPersistenceTest extends AbstractPersistenceTest {
         event.put("message", "炸板预警 · 封单 520 手 ≤ 1,000 手");
         event.put("price", 13.31);
         event.put("change_pct", 0.098);
-        event.put("signals", new java.util.ArrayList<>(java.util.List.of("signal_limit_up")));
+        event.put("signals", new ArrayList<>(List.of("signal_limit_up")));
         event.put("severity", "warn");
         event.put("strategy_id", null);
-        event.put("conditions", new java.util.ArrayList<>());
+        event.put("conditions", new ArrayList<>());
         event.put("logic", "and");
         event.put("sector_kind", null);
         event.put("sector_key", null);
@@ -100,7 +103,7 @@ class AlertPersistenceTest extends AbstractPersistenceTest {
 
         // jsonb 不保键序 → 解析后逐键比对（契约键全集 + ext 键 + null 保留）
         Map<String, Object> stored = JSON.readValue(row.payloadJson(),
-                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
+                new TypeReference<Map<String, Object>>() {
                 });
         Map<String, Object> expected = fullEvent(ts);
         assertThat(stored.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());

@@ -1,11 +1,13 @@
 package com.cosine.stock.infrastructure.storage.monitor;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * alerts 访问（票 M3-04，V14 单表；JdbcTemplate 纯 store——「毫秒 ts + 完整
@@ -122,7 +124,7 @@ public class AlertRepository {
         return deleted == null ? 0 : deleted;
     }
 
-    private static AlertRow row(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static AlertRow row(ResultSet rs) throws SQLException {
         return new AlertRow(rs.getLong("id"), rs.getLong("ts"), rs.getLong("user_id"),
                 rs.getString("rule_id"), rs.getString("source"), rs.getString("type"),
                 rs.getString("payload"));

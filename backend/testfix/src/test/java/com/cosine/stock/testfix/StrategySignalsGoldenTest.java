@@ -10,16 +10,19 @@ import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -109,7 +112,7 @@ class StrategySignalsGoldenTest {
     }
 
     private static double num(Object v) {
-        return ((Number) java.util.Objects.requireNonNull(v)).doubleValue();
+        return ((Number) Objects.requireNonNull(v)).doubleValue();
     }
 
     private static Double optNum(Object v) {
@@ -117,7 +120,7 @@ class StrategySignalsGoldenTest {
     }
 
     private static long lng(Object v) {
-        return ((Number) java.util.Objects.requireNonNull(v)).longValue();
+        return ((Number) Objects.requireNonNull(v)).longValue();
     }
 
     /** Java 侧全量逐日评估：strategy_id → channel → "symbol|date" 集合。 */
@@ -125,8 +128,8 @@ class StrategySignalsGoldenTest {
         Map<String, Map<String, Set<String>>> actual = new TreeMap<>();
         for (String sid : expected.keySet()) {
             actual.put(sid, new TreeMap<>());
-            actual.get(sid).put(ENTRY, new java.util.TreeSet<>());
-            actual.get(sid).put(EXIT, new java.util.TreeSet<>());
+            actual.get(sid).put(ENTRY, new TreeSet<>());
+            actual.get(sid).put(EXIT, new TreeSet<>());
         }
         Map<String, StrategyParams> defaults = new HashMap<>();
         for (BuiltinStrategy s : registry.all()) {

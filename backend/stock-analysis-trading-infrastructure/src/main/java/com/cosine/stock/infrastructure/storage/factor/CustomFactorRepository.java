@@ -1,12 +1,14 @@
 package com.cosine.stock.infrastructure.storage.factor;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * custom_factors 表访问（票 M4-06，V18；JdbcTemplate 纯 store——TrackRepository/
@@ -104,7 +106,7 @@ public class CustomFactorRepository {
                 """, archived, archived, userId, factorId) > 0;
     }
 
-    private static CustomFactorRow row(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+    private static CustomFactorRow row(ResultSet rs, int i) throws SQLException {
         Timestamp created = rs.getTimestamp("created_at");
         Timestamp updated = rs.getTimestamp("updated_at");
         Timestamp archivedAt = rs.getTimestamp("archived_at");

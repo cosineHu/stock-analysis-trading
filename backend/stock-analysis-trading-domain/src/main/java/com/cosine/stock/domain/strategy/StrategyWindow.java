@@ -1,6 +1,8 @@
 package com.cosine.stock.domain.strategy;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * 单标的策略窗口（票 M2-06）：按交易日升序、<b>仅含有效 bar</b>（TSP matrix 的
@@ -20,7 +22,7 @@ import java.util.List;
 public record StrategyWindow(String symbol, String name, List<StrategyBar> bars) {
 
     public StrategyWindow {
-        java.util.Objects.requireNonNull(symbol, "symbol");
+        Objects.requireNonNull(symbol, "symbol");
         bars = List.copyOf(bars);
     }
 
@@ -177,7 +179,7 @@ public record StrategyWindow(String symbol, String name, List<StrategyBar> bars)
         return orNan(bar(barsAgo), StrategyBar::kdjD);
     }
 
-    private static double orNan(StrategyBar bar, java.util.function.Function<StrategyBar, Double> getter) {
+    private static double orNan(StrategyBar bar, Function<StrategyBar, Double> getter) {
         if (bar == null) {
             return Double.NaN;
         }

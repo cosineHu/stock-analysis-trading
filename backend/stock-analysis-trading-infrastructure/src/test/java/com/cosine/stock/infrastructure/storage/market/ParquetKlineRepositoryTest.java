@@ -1,8 +1,6 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.market.KlineRow;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,6 +8,10 @@ import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -122,7 +124,7 @@ class ParquetKlineRepositoryTest {
 
     @Test
     void readsRealTspPartitionsDirectly() throws Exception {
-        org.junit.jupiter.api.Assumptions.assumeTrue(Files.isDirectory(REAL_TSP_DATA),
+        Assumptions.assumeTrue(Files.isDirectory(REAL_TSP_DATA),
                 "real TSP data dir not present: " + REAL_TSP_DATA);
 
         ParquetKlineRepository repo = new ParquetKlineRepository(REAL_TSP_DATA.getParent().toString());

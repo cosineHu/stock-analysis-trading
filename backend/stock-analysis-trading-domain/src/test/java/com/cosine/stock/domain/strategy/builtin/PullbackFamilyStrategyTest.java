@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -28,7 +31,7 @@ class PullbackFamilyStrategyTest {
     /** 21 根缓涨 bar + 今日 ma5/ma20/ma60/量比/涨幅注入。 */
     private StrategyWindow window(double close, double ma5, double ma20, double ma60,
                                   Double volRatio, Double change) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i <= 21; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.0 + i * 0.02).build());
         }
@@ -77,7 +80,7 @@ class PullbackFamilyStrategyTest {
     @Test
     void momentumAndProximityToggles() {
         // 21 根缓跌 bar → momentum20 < 0：support 关闭动量门后命中
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i <= 21; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.5 - i * 0.02).build());
         }

@@ -10,7 +10,6 @@ import com.cosine.stock.infrastructure.storage.notify.PushSubscriptionEntity;
 import com.cosine.stock.infrastructure.storage.notify.PushSubscriptionRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -22,6 +21,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.data.repository.CrudRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,9 +37,9 @@ class PushDispatchTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** 内存仓储基座（CrudRepository 全抽象面；app.notify.executor 测试同款思路）。 */
-    abstract static class MapRepo<T, ID> implements org.springframework.data.repository.CrudRepository<T, ID> {
+    abstract static class MapRepo<T, ID> implements CrudRepository<T, ID> {
 
-        final java.util.LinkedHashMap<ID, T> store = new java.util.LinkedHashMap<>();
+        final LinkedHashMap<ID, T> store = new LinkedHashMap<>();
         final Function<T, ID> idOf;
         final BiConsumer<T, ID> idSetter;
         final Supplier<ID> idGen;

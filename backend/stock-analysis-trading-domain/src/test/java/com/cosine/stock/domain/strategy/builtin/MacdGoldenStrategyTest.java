@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,7 +28,7 @@ class MacdGoldenStrategyTest {
 
     /** 26 根平价 bar（dif=dea=0）+ 最后一根跳涨（dif 上穿 dea）。 */
     private StrategyWindow jumpWindow(Double volRatio, double lastClose) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 25; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.0).volRatio5d(volRatio).build());
         }
@@ -69,7 +72,7 @@ class MacdGoldenStrategyTest {
     @Test
     void deadCrossExits() {
         // 长涨后单日暴跌：dif 下穿 dea → dead
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 30; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.0 + i * 0.2).build());
         }

@@ -4,13 +4,15 @@ import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -41,7 +43,7 @@ class AuctionBenchmarkQryExeTest {
     private static FuyaoClient fuyaoReturning(String payload) {
         return new FuyaoClient(null, null) {
             @Override
-            public Optional<com.fasterxml.jackson.databind.JsonNode> shortTermBenchmark(String apiKey,
+            public Optional<JsonNode> shortTermBenchmark(String apiKey,
                                                                                         LocalDate target) {
                 try {
                     return payload == null ? Optional.empty()

@@ -6,13 +6,12 @@ import com.cosine.stock.domain.market.MinuteKlineRow;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -22,6 +21,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
 
 /**
  * 盘中板块切换走势（撤 SECTOR-501；上游 services/sector_rotation.py
@@ -84,8 +87,8 @@ public class SectorRotationExe {
     private final DimensionMapExe dimensionMap;
     private final ExtDataStore store;
 
-    private final Map<List<Object>, Map<String, Object>> cache = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<List<Object>, Long> cacheTs = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<List<Object>, Map<String, Object>> cache = new ConcurrentHashMap<>();
+    private final Map<List<Object>, Long> cacheTs = new ConcurrentHashMap<>();
 
     public SectorRotationExe(ParquetMinuteKlineRepository minuteRepo,
                              @Qualifier("parquetKlineRepository") ParquetKlineRepository dailyRepo,
@@ -576,7 +579,7 @@ public class SectorRotationExe {
         // 末 120 条倒序（最新在前，上游 list(reversed(cross_events[-120:]))）
         List<Map<String, Object>> lastEvents = new ArrayList<>(crossEvents.subList(
                 Math.max(0, crossEvents.size() - 120), crossEvents.size()));
-        java.util.Collections.reverse(lastEvents);
+        Collections.reverse(lastEvents);
         out.put("cross_events", lastEvents);
         out.put("sectors", sectors.subList(0, Math.min(topN, sectors.size())));
         out.put("series", seriesOut);

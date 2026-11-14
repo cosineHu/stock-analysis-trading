@@ -1,12 +1,14 @@
 package com.cosine.stock.app.adjustment.executor;
 
 import com.cosine.stock.domain.market.adjustment.AdjustmentDiscrepancy;
-import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 双源复权因子差异的进程内近期记录（票14）。
@@ -40,7 +42,7 @@ public class AdjustmentDiscrepancyStore {
     /** 全部近期差异（新在前）。 */
     public List<Entry> recent() {
         List<Entry> copy = new ArrayList<>(entries);
-        java.util.Collections.reverse(copy);
+        Collections.reverse(copy);
         return copy;
     }
 }

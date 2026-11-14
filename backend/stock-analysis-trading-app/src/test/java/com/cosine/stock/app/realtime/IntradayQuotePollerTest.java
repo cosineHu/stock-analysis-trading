@@ -3,18 +3,22 @@ package com.cosine.stock.app.realtime;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
-import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -40,7 +44,7 @@ class IntradayQuotePollerTest {
         props.getPoll().setIntervalSec(3600); // 不实际触发定时轮
         IntradayQuotePoller poller = new IntradayQuotePoller(
                 symbols -> { fetches.incrementAndGet(); return List.of(); },
-                new SnapshotCache(Clock.systemUTC()), java.util.Optional.empty(), props, WEEKEND_CN);
+                new SnapshotCache(Clock.systemUTC()), Optional.empty(), props, WEEKEND_CN);
 
         poller.start();
         poller.start();
@@ -73,12 +77,12 @@ class IntradayQuotePollerTest {
             }
             concurrent.decrementAndGet();
             return List.of(quote("600519.SH"));
-        }, new SnapshotCache(Clock.systemUTC()), java.util.Optional.empty(),
+        }, new SnapshotCache(Clock.systemUTC()), Optional.empty(),
                 new RealtimeProperties(), TRADING_CN);
 
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         try {
-            List<Future<?>> futures = new java.util.ArrayList<>();
+            List<Future<?>> futures = new ArrayList<>();
             // 其余线程须在持锁轮次结束前完成 tickSafe（否则释放后晚到线程可再次进入——
             // fixedDelay 语义下调度面不会出现，这里消除提交时序不确定性）
             CountDownLatch othersDone = new CountDownLatch(threads - 1);
@@ -113,7 +117,7 @@ class IntradayQuotePollerTest {
         IntradayQuotePoller poller = new IntradayQuotePoller(symbols -> {
             fetches.incrementAndGet();
             return List.of(quote("600519.SH"));
-        }, new SnapshotCache(Clock.systemUTC()), java.util.Optional.empty(), props, WEEKEND_CN);
+        }, new SnapshotCache(Clock.systemUTC()), Optional.empty(), props, WEEKEND_CN);
 
         poller.tickSafe();
         assertThat(fetches.get()).isZero();                 // 周末门控：不回源
@@ -122,13 +126,13 @@ class IntradayQuotePollerTest {
 
     @Test
     void runOnceCachesQuotesPushesAndSurvivesFailure() {
-        java.util.List<String> events = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> events = new CopyOnWriteArrayList<>();
         SnapshotCache cache = new SnapshotCache(Clock.systemUTC());
         RealtimeProperties props = new RealtimeProperties();
         props.getPoll().setTradingHoursGate(false);
         IntradayQuotePoller poller = new IntradayQuotePoller(
                 symbols -> List.of(quote("600519.SH"), quote("000001.SZ")),
-                cache, java.util.Optional.of(quotes -> events.add("quotes_updated")), props, WEEKEND_CN);
+                cache, Optional.of(quotes -> events.add("quotes_updated")), props, WEEKEND_CN);
 
         assertThat(poller.runOnce()).hasSize(2);
         assertThat(cache.size()).isEqualTo(2);
@@ -138,7 +142,7 @@ class IntradayQuotePollerTest {
         // 单轮失败：runOnce 抛出（HTTP refresh 透传），tickSafe 吞掉并保住调度
         IntradayQuotePoller failing = new IntradayQuotePoller(symbols -> {
             throw new IllegalStateException("upstream down");
-        }, cache, java.util.Optional.empty(), props, WEEKEND_CN);
+        }, cache, Optional.empty(), props, WEEKEND_CN);
         failing.tickSafe();                                  // 不抛即通过
         assertThat(failing.tickCount()).isEqualTo(1);
     }
@@ -153,9 +157,9 @@ class IntradayQuotePollerTest {
         props.getPoll().setTradingHoursGate(false);
         IntradayQuotePoller poller = new IntradayQuotePoller(
                 symbols -> List.of(quote("600519.SH")),
-                cache, java.util.Optional.empty(), props, WEEKEND_CN,
-                java.util.Optional.empty(),
-                java.util.List.of(notified::incrementAndGet,
+                cache, Optional.empty(), props, WEEKEND_CN,
+                Optional.empty(),
+                List.of(notified::incrementAndGet,
                         () -> {
                             broken.incrementAndGet();
                             throw new IllegalStateException("listener boom");
@@ -168,8 +172,8 @@ class IntradayQuotePollerTest {
 
         // 空快照轮（上游无数据）不回调——没有新数据就没有新判定
         IntradayQuotePoller empty = new IntradayQuotePoller(
-                symbols -> List.of(), cache, java.util.Optional.empty(), props, WEEKEND_CN,
-                java.util.Optional.empty(), java.util.List.of(notified::incrementAndGet));
+                symbols -> List.of(), cache, Optional.empty(), props, WEEKEND_CN,
+                Optional.empty(), List.of(notified::incrementAndGet));
         assertThat(empty.runOnce()).isEmpty();
         assertThat(notified.get()).isEqualTo(1);
     }

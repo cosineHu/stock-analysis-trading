@@ -1,9 +1,11 @@
 package com.cosine.stock.app.ai.assistant;
 
-import org.junit.jupiter.api.Test;
-
+import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -74,7 +76,7 @@ final class PendingActionsTest {
         PendingActions actions = new PendingActions(120, clock::get);
         actions.register("old", "sync_data", Map.of());
         // 越过 timeout + 60s 的清扫阈值
-        clock.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(200));
+        clock.set(TimeUnit.SECONDS.toNanos(200));
         actions.register("fresh", "sync_data", Map.of());
         assertThat(actions.names()).containsKey("fresh").doesNotContainKey("old");
     }
@@ -82,7 +84,7 @@ final class PendingActionsTest {
     @Test
     void argsAreCopiedDefensively() {
         PendingActions actions = new PendingActions();
-        java.util.HashMap<String, Object> mutable = new java.util.HashMap<>(Map.of("symbol", "600519.SH"));
+        HashMap<String, Object> mutable = new HashMap<>(Map.of("symbol", "600519.SH"));
         PendingActions.Pending pending = actions.register("c1", "add_to_watchlist", mutable);
         mutable.put("symbol", "000001.SZ");
         assertThat(pending.args()).containsEntry("symbol", "600519.SH");

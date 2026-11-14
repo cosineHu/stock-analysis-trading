@@ -2,13 +2,17 @@ package com.cosine.stock.adapter.web;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.ErrorHttpStatus;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RestControllerAdvice;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /**
  * 全局 BizException 处理：错误码 → HTTP 状态查 {@link ErrorHttpStatus} 注册表
@@ -39,14 +43,14 @@ public class GlobalExceptionHandler {
         // 手工序列化 + 显式 content-type：SSE 预检（Accept: text/event-stream）场景下
         // Map 反射写会因内容协商失败变 500 空体（票 M4-03，TSP {detail} 形状须可写）
         return ResponseEntity.status(status)
-                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(toJson(body));
     }
 
     private static String toJson(Map<String, Object> body) {
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(body);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            return new ObjectMapper().writeValueAsString(body);
+        } catch (JsonProcessingException ex) {
             return "{\"success\":false,\"message\":\"error serialization failed\"}";
         }
     }

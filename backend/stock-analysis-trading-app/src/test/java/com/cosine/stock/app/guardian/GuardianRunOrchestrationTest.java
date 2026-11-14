@@ -1,15 +1,20 @@
 package com.cosine.stock.app.guardian;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository;
-import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -28,11 +33,11 @@ class GuardianRunOrchestrationTest {
         final MapStub map = new MapStub();
 
         static final class MapStub {
-            final java.util.concurrent.ConcurrentHashMap<String, String[]> rows =
-                    new java.util.concurrent.ConcurrentHashMap<>();   // runId -> {userId, status}
+            final ConcurrentHashMap<String, String[]> rows =
+                    new ConcurrentHashMap<>();   // runId -> {userId, status}
 
-            final java.util.concurrent.ConcurrentHashMap<String, String> signatures =
-                    new java.util.concurrent.ConcurrentHashMap<>();
+            final ConcurrentHashMap<String, String> signatures =
+                    new ConcurrentHashMap<>();
         }
 
         StubRepo() {
@@ -121,7 +126,7 @@ class GuardianRunOrchestrationTest {
             executed.countDown();
         }, dataDir());
         var run = exe.submit(7L, Map.of(), "manual", null);
-        assertThat(executed.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(executed.await(5, TimeUnit.SECONDS)).isTrue();
         for (int i = 0; i < 100 && !run.done(); i++) {
             Thread.sleep(20);
         }
@@ -155,7 +160,7 @@ class GuardianRunOrchestrationTest {
         AtomicReference<GuardianRunRegistry.GuardianRun> first = new AtomicReference<>();
         GuardianRunExe exe = new GuardianRunExe(registry, run -> {
             try {
-                gate.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                gate.await(5, TimeUnit.SECONDS);
             } catch (InterruptedException ignored) {
             }
         }, dataDir());
@@ -165,7 +170,7 @@ class GuardianRunOrchestrationTest {
         }
         // 第二提交（任意用户）→ 409 单飞
         assertThatThrownBy(() -> exe.submit(8L, Map.of(), "manual", null))
-                .isInstanceOf(com.alibaba.cola.exception.BizException.class)
+                .isInstanceOf(BizException.class)
                 .hasMessageContaining("已有守护复验任务在运行");
         gate.countDown();
     }
@@ -190,7 +195,7 @@ class GuardianRunOrchestrationTest {
             registry.complete(run, GuardianRunIndexRepository.STATUS_CANCELLED, null, null);
         }, dataDir());
         var run = exe.submit(7L, Map.of(), "manual", null);
-        started.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        started.await(5, TimeUnit.SECONDS);
         assertThat(registry.cancel(7L, run.runId())).isTrue();
         for (int i = 0; i < 100 && !run.done(); i++) {
             Thread.sleep(20);
@@ -219,21 +224,21 @@ class GuardianRunOrchestrationTest {
     void requestValidationIsFailClosed() {
         GuardianRunExe exe = new GuardianRunExe(registry, run -> { }, dataDir());
         assertThatThrownBy(() -> exe.validate(Map.of("mode", "nope")))
-                .isInstanceOf(com.alibaba.cola.exception.BizException.class);
+                .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> exe.validate(Map.of("strategy_ids", "not-a-list")))
-                .isInstanceOf(com.alibaba.cola.exception.BizException.class);
+                .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> exe.validate(Map.of("strategy_ids", List.of("../x"))))
-                .isInstanceOf(com.alibaba.cola.exception.BizException.class);
+                .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> exe.validate(Map.of("thresholds", Map.of("k_max", 9))))
-                .isInstanceOf(com.alibaba.cola.exception.BizException.class);
+                .isInstanceOf(BizException.class);
         // 合法形状规整：mode 缺省 recheck，strategy_ids 归一字符串
         var clean = exe.validate(Map.of("strategy_ids", List.of("a.b-c")));
         assertThat(clean.get("mode")).isEqualTo("recheck");
         assertThat(clean.get("strategy_ids")).isEqualTo(List.of("a.b-c"));
     }
 
-    private com.cosine.stock.infrastructure.config.DataProperties dataDir() {
-        var props = new com.cosine.stock.infrastructure.config.DataProperties();
+    private DataProperties dataDir() {
+        var props = new DataProperties();
         props.setDir("./data");
         return props;
     }

@@ -1,29 +1,25 @@
 package com.cosine.stock.app.event;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.client.exception.EventErrors;
 import com.cosine.stock.client.util.SafeEcho;
-import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.domain.market.TradingCalendar;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.util.JsonSchemaUtils;
+
 import jakarta.annotation.PostConstruct;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -32,6 +28,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Component;
 
 /**
  * 事件影响 AI 分析（票 M8-02，spec Q3）：**轻量单轮**结构化 LLM（不复用 M5
@@ -69,7 +73,7 @@ public class EventAnalysisExe {
     private volatile JsonNode warmedSchema;
     private final Object schemaLock = new Object();
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public EventAnalysisExe(EventCalendarQryExe calendarQry, TradingCalendar calendar,
                             FuyaoClient fuyao, ObjectProvider<Model> modelProvider,
                             EventRepository events, FuyaoKeyResolver fuyaoKeys,

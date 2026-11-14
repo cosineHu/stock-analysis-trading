@@ -1,10 +1,34 @@
 package com.cosine.stock;
 
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.indicator.HaltDayFilter;
+import com.cosine.stock.domain.indicator.LimitStreak;
+import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicatorCalculator;
+import com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -21,22 +45,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.CookieHandler;
-import java.net.CookieManager;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
-import java.time.Duration;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -225,7 +233,7 @@ class KlineApiFlowTest {
     @Test
     @Order(5)
     void readsRealTspPartitionCopy() throws Exception {
-        org.junit.jupiter.api.Assumptions.assumeTrue(
+        Assumptions.assumeTrue(
                 Files.isDirectory(dataDir.resolve("kline_daily/date=2025-09-08")),
                 "real TSP partitions not copied (source dir missing)");
         HttpClient c = loginClient();
@@ -251,9 +259,9 @@ class KlineApiFlowTest {
         assertThat(resp.get("status").asInt()).isEqualTo(200);
 
         List<KlineRow> history = symbolHistory("600519.SH");
-        List<KlineRow> input = com.cosine.stock.domain.indicator.HaltDayFilter.filter(history);
-        var trend = com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator.compute(input);
-        var osc = com.cosine.stock.domain.indicator.OscillatorVolatilityIndicatorCalculator.compute(input);
+        List<KlineRow> input = HaltDayFilter.filter(history);
+        var trend = TrendBasicIndicatorCalculator.compute(input);
+        var osc = OscillatorVolatilityIndicatorCalculator.compute(input);
         int n = input.size();
         int first = n - 3;
 
@@ -289,9 +297,9 @@ class KlineApiFlowTest {
         LocalDate aheadDate = LocalDate.of(2026, 1, 8);
         KlineRow ahead = new KlineRow("600519.SH", aheadDate, 1520.0, 1530.0, 1515.0, 1525.0,
                 61000.0, 9.3e9);
-        enrichedRepository.upsert(List.of(com.cosine.stock.domain.indicator.EnrichedRow
+        enrichedRepository.upsert(List.of(EnrichedRow
                 .builder(ahead, ahead)
-                .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+                .streaks(new LimitStreak(0, 0))
                 .build()));
 
         HttpClient c = loginClient();
@@ -317,7 +325,7 @@ class KlineApiFlowTest {
                 }
             }
         }
-        rows.sort(java.util.Comparator.comparing(KlineRow::date));
+        rows.sort(Comparator.comparing(KlineRow::date));
         return rows;
     }
 

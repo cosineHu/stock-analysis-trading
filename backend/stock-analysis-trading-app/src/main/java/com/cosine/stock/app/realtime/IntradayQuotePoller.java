@@ -7,11 +7,9 @@ import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.domain.market.TradingDayProbe;
 import com.cosine.stock.domain.market.TradingDayVerdict;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
+
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.ZonedDateTime;
@@ -23,6 +21,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
 
 /**
  * 盘中行情轮询全局单例（票12）。
@@ -72,7 +75,7 @@ public class IntradayQuotePoller {
     }
 
     /** 票 M3-05：完整装配（探针 + 轮询节拍监听者；无监听者为既有形态）。 */
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public IntradayQuotePoller(SnapshotFetcher fetcher, SnapshotCache cache,
                                Optional<QuotePushPort> push, RealtimeProperties properties,
                                Clock clock, Optional<TradingDayProbe> tradingDayProbe,

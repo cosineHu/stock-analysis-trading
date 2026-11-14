@@ -1,18 +1,20 @@
 package com.cosine.stock.testfix;
 
+import com.cosine.stock.domain.indicator.HaltDayFilter;
 import com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -62,7 +64,7 @@ class TrendBasicIndicatorGoldenTest {
         for (Map.Entry<String, List<KlineRow>> e : bySymbol.entrySet()) {
             String symbol = e.getKey();
             List<KlineRow> rows = e.getValue();   // seedKline 已按 date 升序
-            List<KlineRow> effective = com.cosine.stock.domain.indicator.HaltDayFilter.filter(rows);
+            List<KlineRow> effective = HaltDayFilter.filter(rows);
             List<KlineRow> adjusted = ForwardAdjustmentCalculator.forwardAdjust(
                     effective, factorsBySymbol.getOrDefault(symbol, List.of()));
             List<TrendBasicIndicators> indicators = TrendBasicIndicatorCalculator.compute(adjusted);

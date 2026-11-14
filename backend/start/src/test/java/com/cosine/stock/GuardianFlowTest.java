@@ -1,7 +1,22 @@
 package com.cosine.stock;
 
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.indicator.LimitStreak;
+import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.testsupport.Api;
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -19,14 +34,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Instant;
-import java.util.List;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -198,7 +205,7 @@ class GuardianFlowTest {
         // overview：skipped check 在位（skipped=true、reason 指明窗口不足）
         var overview = Api.call(port, client, "GET", "/api/backtest/guardian/overview");
         assertThat(overview.get("status").asInt()).isEqualTo(200);
-        com.fasterxml.jackson.databind.JsonNode skipItem = null;
+        JsonNode skipItem = null;
         for (var it : overview.at("/body/items")) {
             if ("s_skip".equals(it.path("strategy_id").asText())) {
                 skipItem = it;
@@ -282,8 +289,8 @@ class GuardianFlowTest {
         assertThat(again.at("/body/strategy_id").asText()).isEqualTo(comboId);
         // overview 出现组合档案（自动入护：pending + trailing_reference 基线）
         var overview = Api.call(port, client, "GET", "/api/backtest/guardian/overview");
-        com.fasterxml.jackson.databind.JsonNode comboItem = null;
-        for (com.fasterxml.jackson.databind.JsonNode item : overview.at("/body/items")) {
+        JsonNode comboItem = null;
+        for (JsonNode item : overview.at("/body/items")) {
             if (comboId.equals(item.path("strategy_id").asText())) {
                 comboItem = item;
                 break;
@@ -306,8 +313,8 @@ class GuardianFlowTest {
         assertThat(run.at("/strategy_info/execution_backend").asText()).isEqualTo("composite");
         // 策略目录含组合（source=composite，前端可直跑）
         var strategies = Api.call(port, client, "GET", "/api/screener/strategies");
-        com.fasterxml.jackson.databind.JsonNode comboEntry = null;
-        for (com.fasterxml.jackson.databind.JsonNode preset : strategies.at("/body/presets")) {
+        JsonNode comboEntry = null;
+        for (JsonNode preset : strategies.at("/body/presets")) {
             if (comboId.equals(preset.path("id").asText())) {
                 comboEntry = preset;
                 break;
@@ -335,37 +342,37 @@ class GuardianFlowTest {
      * consecutive_limit_ups（streak≥2）在末端窗口各自确定触发。
      */
     private void seedStreakPanel(String comboId) throws Exception {
-        List<java.time.LocalDate> dates = new java.util.ArrayList<>();
-        java.time.LocalDate day = java.time.LocalDate.of(2026, 1, 5);
+        List<LocalDate> dates = new ArrayList<>();
+        LocalDate day = LocalDate.of(2026, 1, 5);
         while (dates.size() < 34) {
             if (day.getDayOfWeek().getValue() <= 5) {
                 dates.add(day);
             }
             day = day.plusDays(1);
         }
-        java.time.LocalDate[] streakDates = dates.subList(30, 34)
-                .toArray(new java.time.LocalDate[0]);
+        LocalDate[] streakDates = dates.subList(30, 34)
+                .toArray(new LocalDate[0]);
         double[] streakCloses = {11.0, 12.1, 13.31, 14.64};
         int[] streaks = {1, 2, 3, 4};
-        List<com.cosine.stock.domain.indicator.EnrichedRow> rows = new java.util.ArrayList<>();
+        List<EnrichedRow> rows = new ArrayList<>();
         for (int i = 0; i < 30; i++) {
-            java.time.LocalDate date = dates.get(i);
-            var raw = new com.cosine.stock.domain.market.KlineRow("600001.SH", date,
+            LocalDate date = dates.get(i);
+            var raw = new KlineRow("600001.SH", date,
                     9.95, 10.1, 9.9, 10.0, 1_000_000.0, 8e8);
-            rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
-                    .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+            rows.add(EnrichedRow.builder(raw, raw)
+                    .streaks(new LimitStreak(0, 0))
                     .turnoverRate(5.0)
                     .build());
         }
         for (int i = 0; i < 4; i++) {
-            java.time.LocalDate date = streakDates[i];
+            LocalDate date = streakDates[i];
             double close = streakCloses[i];
             double prevClose = i == 0 ? 10.0 : streakCloses[i - 1];
             // 涨停形态：高开 3%+、收盘=最高（涨停锁板由矩阵锁标志按 close/raw_close 现算）
-            var raw = new com.cosine.stock.domain.market.KlineRow("600001.SH", date,
+            var raw = new KlineRow("600001.SH", date,
                     prevClose * 1.05, close, prevClose * 1.02, close, 2_000_000.0, 1.6e9);
-            rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
-                    .streaks(new com.cosine.stock.domain.indicator.LimitStreak(streaks[i], 0))
+            rows.add(EnrichedRow.builder(raw, raw)
+                    .streaks(new LimitStreak(streaks[i], 0))
                     .turnoverRate(8.0)
                     .build());
         }
@@ -373,7 +380,7 @@ class GuardianFlowTest {
     }
 
     /** /strategy/run 异步发起 → 轮询至 done，回终态 result。 */
-    private com.fasterxml.jackson.databind.JsonNode awaitStrategyRun(String body)
+    private JsonNode awaitStrategyRun(String body)
             throws Exception {
         for (int i = 0; i < 120; i++) {
             var resp = Api.call(port, client, "POST", "/api/backtest/strategy/run", body);
@@ -458,7 +465,7 @@ class GuardianFlowTest {
     private static void seedEnrichedDirs(int days) throws Exception {
         Path enriched = dataDir.resolve("kline_daily_enriched");
         Files.createDirectories(enriched);
-        java.time.LocalDate d = java.time.LocalDate.of(2026, 1, 5);
+        LocalDate d = LocalDate.of(2026, 1, 5);
         int added = 0;
         while (added < days) {
             if (d.getDayOfWeek().getValue() <= 5) {
@@ -500,7 +507,7 @@ class GuardianFlowTest {
     }
 
     /** 轮询 run 详情至终态（上限 ~60s）。 */
-    private com.fasterxml.jackson.databind.JsonNode awaitRun(String runId) throws Exception {
+    private JsonNode awaitRun(String runId) throws Exception {
         for (int i = 0; i < 300; i++) {
             var res = Api.call(port, client, "GET",
                     "/api/backtest/guardian/runs/" + runId);

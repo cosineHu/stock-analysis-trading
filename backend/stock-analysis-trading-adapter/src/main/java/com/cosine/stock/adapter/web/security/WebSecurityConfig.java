@@ -3,8 +3,12 @@ package com.cosine.stock.adapter.web.security;
 import com.cosine.stock.infrastructure.security.AccessTokenCodec;
 import com.cosine.stock.infrastructure.storage.auth.AuthTokenStore;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
+
+import java.time.Clock;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -12,8 +16,6 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
-
-import java.time.Clock;
 
 /**
  * Web 安全过滤链（ADR-0006：统一登录体系；TSP 兼容端点同样走本链，
@@ -68,7 +70,7 @@ public class WebSecurityConfig {
                     // 依赖，ReportTspController GET 门面已移除）；写操作与用户级面
                     // （自选/提醒/研究/跟踪/设置/管道/挖掘）仍一律认证。仅放 GET，
                     // POST/PUT/DELETE 落 anyRequest().authenticated()。
-                    .requestMatchers(org.springframework.http.HttpMethod.GET,
+                    .requestMatchers(HttpMethod.GET,
                             "/api/overview/**",
                             "/api/intraday/indices",
                             "/api/index/daily",

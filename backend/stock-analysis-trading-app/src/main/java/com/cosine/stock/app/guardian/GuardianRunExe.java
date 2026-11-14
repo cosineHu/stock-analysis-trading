@@ -2,15 +2,17 @@ package com.cosine.stock.app.guardian;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.GuardianErrors;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
+import com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,6 +20,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 守护 run 提交编排（票02；MiningRunExe.submit 骨架换皮 + 上游
@@ -91,11 +97,11 @@ public class GuardianRunExe {
                 }
             } catch (Exception e) {
                 log.error("guardian run {} execute failed: {}", id,
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
                 if (!run.done()) {
                     registry.complete(run, GuardianRunIndexRepositoryStatus.FAILED,
                             run.summary(),
-                            com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                            SafeEcho.sanitize(e.toString()));
                 }
             }
         });
@@ -105,9 +111,9 @@ public class GuardianRunExe {
     /** 状态常量间接引用（可读性；值与 infra 仓储同集）。 */
     private static final class GuardianRunIndexRepositoryStatus {
         static final String SUCCEEDED =
-                com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository.STATUS_SUCCEEDED;
+                GuardianRunIndexRepository.STATUS_SUCCEEDED;
         static final String FAILED =
-                com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository.STATUS_FAILED;
+                GuardianRunIndexRepository.STATUS_FAILED;
 
         private GuardianRunIndexRepositoryStatus() {
         }
@@ -221,7 +227,7 @@ public class GuardianRunExe {
                     .orElse(null);
         } catch (Exception e) {
             log.warn("guardian enriched calendar scan failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
             return null;
         }
     }
@@ -237,7 +243,7 @@ public class GuardianRunExe {
                         .filter(p -> p.getFileName().toString().endsWith(".json"))
                         .filter(p -> !GuardianProfileStore.COMBINATIONS_FILE
                                 .equals(p.getFileName().toString()))
-                        .sorted(java.util.Comparator.comparing(
+                        .sorted(Comparator.comparing(
                                 p -> p.getFileName().toString()))
                         .toList();
                 for (Path p : files) {
@@ -248,7 +254,7 @@ public class GuardianRunExe {
                 }
             } catch (Exception e) {
                 log.warn("guardian profile digest scan failed: {}",
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
         }
         String digest;
@@ -266,8 +272,8 @@ public class GuardianRunExe {
 
     private static String toJson(Object value) {
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return new ObjectMapper().writeValueAsString(value);
+        } catch (JsonProcessingException e) {
             throw new IllegalStateException("guardian request serialization failed", e);
         }
     }

@@ -1,13 +1,16 @@
 package com.cosine.stock.domain.market;
 
-import org.junit.jupiter.api.Test;
-
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.Set;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -53,8 +56,8 @@ class TradingDayProbeTest {
 
     // ZonedDateTime.of 的快捷包装（避免测试里重复 ZoneId）
     static final class ZonedDateTimeSkip {
-        static java.time.ZonedDateTime of(LocalDate d, int h, int m) {
-            return java.time.ZonedDateTime.of(d, java.time.LocalTime.of(h, m), CN);
+        static ZonedDateTime of(LocalDate d, int h, int m) {
+            return ZonedDateTime.of(d, LocalTime.of(h, m), CN);
         }
     }
 
@@ -142,12 +145,12 @@ class TradingDayProbeTest {
         assertThat(p.probeCount()).isEqualTo(1);
 
         // 4 分钟内：缓存命中，不重探
-        clock.advance(java.time.Duration.ofMinutes(4));
+        clock.advance(Duration.ofMinutes(4));
         assertThat(p.isTradingDay()).isEqualTo(TradingDayVerdict.UNKNOWN);
         assertThat(p.probeCount()).isEqualTo(1);
 
         // 6 分钟后：重探，此刻戳出现 → 交易日
-        clock.advance(java.time.Duration.ofMinutes(2));
+        clock.advance(Duration.ofMinutes(2));
         q.latest = ZonedDateTimeSkip.of(tue, 10, 5).toInstant();
         assertThat(p.isTradingDay()).isEqualTo(TradingDayVerdict.TRADING);
         assertThat(p.probeCount()).isEqualTo(2);
@@ -178,7 +181,7 @@ class TradingDayProbeTest {
 
         cal.available = true;                            // 次探：日历可用，仅含 9/30
         cal.days = Set.of(eve);
-        clock.advance(java.time.Duration.ofMinutes(2));   // 10/1 00:01，仍在 5min TTL 内
+        clock.advance(Duration.ofMinutes(2));   // 10/1 00:01，仍在 5min TTL 内
         assertThat(p.isTradingDay()).isEqualTo(TradingDayVerdict.NOT_TRADING);
         assertThat(p.probeCount()).isEqualTo(2);
     }
@@ -199,7 +202,7 @@ class TradingDayProbeTest {
             this.zone = zone;
         }
 
-        void advance(java.time.Duration d) {
+        void advance(Duration d) {
             instant = instant.plus(d);
         }
 

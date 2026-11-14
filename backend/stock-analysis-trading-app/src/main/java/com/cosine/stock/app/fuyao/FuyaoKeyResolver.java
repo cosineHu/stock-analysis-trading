@@ -3,15 +3,17 @@ package com.cosine.stock.app.fuyao;
 import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
-
-import java.util.Optional;
-import java.util.function.Supplier;
 
 /**
  * fuyao 密钥归属解析（架构巡检 C1 归一，2026-09-11）：唯一解析链——
@@ -124,7 +126,7 @@ public class FuyaoKeyResolver {
     /** 工具线程桥接（原 ResearchTools/FuyaoMcpGateway 双份收敛至此单点）。 */
     private <T> T withOwner(String ownerUsername, Supplier<T> body) {
         SecurityContext ctx = SecurityContextHolder.createEmptyContext();
-        ctx.setAuthentication(new UsernamePasswordAuthenticationToken(ownerUsername, "N/A", java.util.List.of()));
+        ctx.setAuthentication(new UsernamePasswordAuthenticationToken(ownerUsername, "N/A", List.of()));
         SecurityContextHolder.setContext(ctx);
         try {
             return body.get();

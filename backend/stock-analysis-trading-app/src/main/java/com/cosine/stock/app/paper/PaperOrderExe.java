@@ -2,18 +2,25 @@ package com.cosine.stock.app.paper;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.PaperErrors;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 订单执行（票04；对偶上游 paper.py 订单面 create_order / cancel_order /
@@ -214,7 +221,7 @@ public class PaperOrderExe {
         double price = PaperRules.applySlippage(rawPrice, side, slippageBps);
 
         // 涨跌停检查（基于上一交易日 raw close；无上日收盘跳过——新股/数据缺失，:656-665）
-        Double prev = market.prevClose(symbol, assetType, java.time.LocalDate.parse(day));
+        Double prev = market.prevClose(symbol, assetType, LocalDate.parse(day));
         if (prev != null) {
             var limits = PaperRules.limitPrices(prev, symbol, assetType);
             if ("buy".equals(side) && price >= limits.up()) {
@@ -364,7 +371,7 @@ public class PaperOrderExe {
             List<Map<String, Object>> pending = new ArrayList<>(store.listOrders(userId, accountId).stream()
                     .filter(o -> "pending".equals(o.get("status"))).toList());
             pending.sort(Comparator.comparing(PaperOrderExe::orderSortKey));
-            java.time.LocalDate date = java.time.LocalDate.parse(day);
+            LocalDate date = LocalDate.parse(day);
             for (Map<String, Object> order : pending) {
                 String assetType = String.valueOf(order.getOrDefault("asset_type", "stock"));
                 var bar = market.dailyBar(str(order.get("symbol")), assetType, date);
@@ -393,10 +400,10 @@ public class PaperOrderExe {
             }
 
             // 除权调整（仅持仓标的；同 symbol 同日幂等——重跑不二次乘因子，:989-1018）
-            Map<String, java.util.Set<String>> applied = new LinkedHashMap<>();
+            Map<String, Set<String>> applied = new LinkedHashMap<>();
             for (Map<String, Object> f : store.loadFills(userId, accountId)) {
                 if ("corp_action".equals(f.get("kind"))) {
-                    applied.computeIfAbsent(str(f.get("symbol")), k -> new java.util.HashSet<>())
+                    applied.computeIfAbsent(str(f.get("symbol")), k -> new HashSet<>())
                             .add(str(f.get("date")));
                 }
             }
@@ -487,9 +494,9 @@ public class PaperOrderExe {
     }
 
     static String newId(String prefix) {
-        String ts = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-        String suffix = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 6);
+        String ts = LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
+                .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6);
         return prefix + "_" + ts + "_" + suffix;
     }
 

@@ -1,14 +1,16 @@
 package com.cosine.stock.app.mining;
 
-import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.MiningErrors;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
@@ -17,6 +19,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 挖掘 run 提交编排（票 M4.5-03；COLA executor 惯例，BacktestJobExe 同位）——
@@ -355,14 +359,14 @@ public class MiningRunExe {
 
     private static String sha256Hex(String raw) {
         try {
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder(digest.length * 2);
             for (byte b : digest) {
                 sb.append(String.format("%02x", b));
             }
             return sb.toString();
-        } catch (java.security.NoSuchAlgorithmException e) {
+        } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
     }

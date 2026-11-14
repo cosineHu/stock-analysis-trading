@@ -1,6 +1,7 @@
 package com.cosine.stock.domain.market;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /**
  * 分钟K行（票12）：datetime 为北京墙钟（TickFlow 毫秒时间戳折算）。
@@ -25,6 +26,6 @@ public record MinuteKlineRow(
 
     /** datetime 对应的 UTC 毫秒（Parquet 落盘键，与北京墙钟折算互逆）。 */
     public long tsMs() {
-        return datetime.atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();
+        return datetime.atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();
     }
 }

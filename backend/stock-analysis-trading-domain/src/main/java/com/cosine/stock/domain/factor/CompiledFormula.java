@@ -3,6 +3,7 @@ package com.cosine.stock.domain.factor;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -25,8 +26,8 @@ import java.util.TreeSet;
 public record CompiledFormula(
         boolean ok,
         List<FactorDslError> errors,
-        java.util.Set<String> dependencies,
-        java.util.Set<String> referencedFactors,
+        Set<String> dependencies,
+        Set<String> referencedFactors,
         int warmupBars,
         boolean crossSectional,
         String formulaText,
@@ -35,7 +36,7 @@ public record CompiledFormula(
 
     /** 兼容构造（未收集窗口的既有调用点 → 空窗口表）。 */
     public CompiledFormula(boolean ok, List<FactorDslError> errors,
-                           java.util.Set<String> dependencies, java.util.Set<String> referencedFactors,
+                           Set<String> dependencies, Set<String> referencedFactors,
                            int warmupBars, boolean crossSectional, String formulaText,
                            FactorExpression expression) {
         this(ok, errors, dependencies, referencedFactors, warmupBars, crossSectional,
@@ -59,8 +60,8 @@ public record CompiledFormula(
     }
 
     /** E013 缺列清单（面板缺少的必需列；空 = 可求值）。 */
-    public java.util.Set<String> missingColumns(FactorMatrix matrix) {
-        java.util.Set<String> missing = new TreeSet<>();
+    public Set<String> missingColumns(FactorMatrix matrix) {
+        Set<String> missing = new TreeSet<>();
         for (String column : dependencies) {
             if (!matrix.hasColumn(column)) {
                 missing.add(column);

@@ -2,10 +2,12 @@ package com.cosine.stock.domain.indicator;
 
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -43,7 +45,7 @@ class TrendBasicIndicatorCalculatorTest {
     }
 
     private static List<KlineRow> closes(double... values) {
-        return java.util.stream.IntStream.range(0, values.length)
+        return IntStream.range(0, values.length)
                 .mapToObj(i -> row(D0.plusDays(i), values[i]))
                 .toList();
     }
@@ -68,7 +70,7 @@ class TrendBasicIndicatorCalculatorTest {
     @Test
     void ma20AndMa60WindowsNullUntilFull() {
         int n = 60;
-        List<KlineRow> rows = closes(java.util.stream.IntStream.rangeClosed(1, n).asDoubleStream().toArray());
+        List<KlineRow> rows = closes(IntStream.rangeClosed(1, n).asDoubleStream().toArray());
         List<TrendBasicIndicators> out = TrendBasicIndicatorCalculator.compute(rows);
 
         assertThat(out.get(18).ma20()).isNull();

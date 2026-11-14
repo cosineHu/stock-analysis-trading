@@ -2,19 +2,21 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
 import com.cosine.stock.client.exception.MonitorErrors;
+import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 指数行情端点族（用户反馈 2026-09-13「指数板块日K加载失败」——vendored Indices 页
@@ -127,7 +129,7 @@ public class IndexTspController {
     private record ParquetKlineRepositoryRow(String date, double open, double high, double low,
                                              double close, Double volume, Double amount) {
 
-        static List<ParquetKlineRepositoryRow> of(List<com.cosine.stock.domain.market.KlineRow> rows) {
+        static List<ParquetKlineRepositoryRow> of(List<KlineRow> rows) {
             List<ParquetKlineRepositoryRow> out = new ArrayList<>(rows.size());
             for (var r : rows) {
                 out.add(new ParquetKlineRepositoryRow(r.date().toString(), r.open(), r.high(),

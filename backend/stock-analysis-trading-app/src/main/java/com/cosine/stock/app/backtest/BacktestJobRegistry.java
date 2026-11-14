@@ -1,11 +1,11 @@
 package com.cosine.stock.app.backtest;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.BacktestErrors;
-import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
+import jakarta.annotation.PreDestroy;
+
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
@@ -18,6 +18,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
 
 /**
  * 回测任务注册表（移植 TSP api/backtest.py {@code _BacktestJob}/_running_jobs 内存态
@@ -60,7 +65,7 @@ public class BacktestJobRegistry {
 
     /** 等待队列已满（TSP WorkBusyError 对偶；QUOTA_EXCEEDED 码 → 全局 429）。 */
     public static final class WorkBusyException
-            extends com.alibaba.cola.exception.BizException {
+            extends BizException {
         public WorkBusyException(String message) {
             super(BacktestErrors.QUOTA_EXCEEDED, message);
         }
@@ -174,7 +179,7 @@ public class BacktestJobRegistry {
     private final RevisionSource revisionSource;
 
     /** 生产构造（世代失效启用）。 */
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public BacktestJobRegistry(RevisionSource revisionSource) {
         this.revisionSource = revisionSource;
         startSweeper();
@@ -215,7 +220,7 @@ public class BacktestJobRegistry {
         String raw = user + "|" + canonicalPayload;
         try {
             MessageDigest md5 = MessageDigest.getInstance("MD5");
-            byte[] digest = md5.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] digest = md5.digest(raw.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < 6; i++) {   // md5 前 12 个 hex 字符（TSP [:12] 同长）
                 sb.append(String.format("%02x", digest[i]));

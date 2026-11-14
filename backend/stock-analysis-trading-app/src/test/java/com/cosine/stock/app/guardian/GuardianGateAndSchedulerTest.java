@@ -1,15 +1,24 @@
 package com.cosine.stock.app.guardian;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.setting.executor.SettingResolveQryExe;
 import com.cosine.stock.infrastructure.config.DataProperties;
+import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -29,7 +38,7 @@ class GuardianGateAndSchedulerTest {
     }
 
     /** SettingResolve 桩（可编程 slot limit / enabled）。 */
-    static final class CfgStub extends com.cosine.stock.app.setting.executor.SettingResolveQryExe {
+    static final class CfgStub extends SettingResolveQryExe {
         int slotLimit = 10;
         boolean enabled = false;
 
@@ -66,9 +75,9 @@ class GuardianGateAndSchedulerTest {
         Files.writeString(custom.resolve("other_strategy.py"), "x");   // 非 mined_ 前缀不计
         assertThat(gate.countMinedStrategies()).isEqualTo(2);
         cfg.slotLimit = 2;
-        assertThat(org.assertj.core.api.Assertions.catchThrowable(
+        assertThat(Assertions.catchThrowable(
                 gate::enforceMinedSlotLimit))
-                .isInstanceOf(com.alibaba.cola.exception.BizException.class)
+                .isInstanceOf(BizException.class)
                 .hasMessageContaining("名额已满");
         // limit=0 → 不限
         cfg.slotLimit = 0;
@@ -120,7 +129,7 @@ class GuardianGateAndSchedulerTest {
         //    工作日断言跳过、周末断言视当天而定）
         cfg.enabled = true;
         Map<String, Object> first = scheduler.runDailyGuardian();
-        if (java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+        if (LocalDate.now(ZoneId.of("Asia/Shanghai"))
                 .getDayOfWeek().getValue() <= 4) {
             assertThat(first.get("status")).isEqualTo("triggered");
             // 3) 同日二次回调 → already_claimed
@@ -133,17 +142,17 @@ class GuardianGateAndSchedulerTest {
     /** UserRepository 是 Spring Data 接口——JDK 代理桩只应答 admin 查询。 */
     private UserRepository adminRepo() {
         // 9 参全量构造器 package-private（仅持久化面用）——公共 4 参构造 + 反射补 id
-        com.cosine.stock.infrastructure.storage.user.UserEntity admin =
-                new com.cosine.stock.infrastructure.storage.user.UserEntity(
+        UserEntity admin =
+                new UserEntity(
                         "admin", "x", "admin", "ADMIN");
         try {
-            java.lang.reflect.Field id = admin.getClass().getDeclaredField("id");
+            Field id = admin.getClass().getDeclaredField("id");
             id.setAccessible(true);
             id.set(admin, 42L);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
-        return (UserRepository) java.lang.reflect.Proxy.newProxyInstance(
+        return (UserRepository) Proxy.newProxyInstance(
                 UserRepository.class.getClassLoader(),
                 new Class<?>[]{UserRepository.class},
                 (proxy, method, args) -> {

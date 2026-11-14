@@ -1,14 +1,16 @@
 package com.cosine.stock.infrastructure.storage.track;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
-
 import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * track 三表访问（票 M4-09，V16；JdbcTemplate 纯 store——MonitorRuleRepository
@@ -266,8 +268,8 @@ public class TrackRepository {
         return count == null ? 0L : count;
     }
 
-    private static TrackRegistrationRow registrationRow(java.sql.ResultSet rs)
-            throws java.sql.SQLException {
+    private static TrackRegistrationRow registrationRow(ResultSet rs)
+            throws SQLException {
         return new TrackRegistrationRow(rs.getLong("id"), rs.getLong("user_id"),
                 rs.getString("strategy_ref"), rs.getString("params"), rs.getString("status"),
                 rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());

@@ -1,17 +1,21 @@
 package com.cosine.stock.app.screener;
 
 import com.cosine.stock.domain.indicator.HaltDayFilter;
+import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Predicate;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 初筛 Stage-1（票 M2-07 两阶段编排第一阶段）：标的池 → 数据就绪性 → 流动性/
@@ -90,7 +94,7 @@ public class ScreenerStage1Exe {
     }
 
     private Stage1Result select(LocalDate asOf, Collection<String> pool,
-                                java.util.function.Predicate<StrategyBar> gate) {
+                                Predicate<StrategyBar> gate) {
         LocalDate day = resolveAsOf(asOf);
         if (day == null) {
             return new Stage1Result(null, List.of());   // 冷启动：无任何 enriched 落盘
@@ -111,7 +115,7 @@ public class ScreenerStage1Exe {
                 candidates.add(new Candidate(row.symbol(), bar));
             }
         }
-        candidates.sort(java.util.Comparator.comparing(Candidate::symbol));
+        candidates.sort(Comparator.comparing(Candidate::symbol));
         return new Stage1Result(day, List.copyOf(candidates));
     }
 
@@ -146,7 +150,7 @@ public class ScreenerStage1Exe {
         Set<String> out = new LinkedHashSet<>();
         for (String raw : pool) {
             try {
-                out.add(com.cosine.stock.domain.market.Thscode.normalize(raw));
+                out.add(Thscode.normalize(raw));
             } catch (IllegalArgumentException ignored) {
                 // 非法代码：不入池（不中断整次筛选）
             }

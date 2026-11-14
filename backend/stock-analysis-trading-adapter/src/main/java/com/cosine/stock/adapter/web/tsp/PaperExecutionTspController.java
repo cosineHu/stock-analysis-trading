@@ -4,7 +4,12 @@ import com.cosine.stock.app.paper.PaperExecutionScheduler;
 import com.cosine.stock.app.paper.PaperExecutionServiceExe;
 import com.cosine.stock.app.paper.PaperExecutionStore;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -12,9 +17,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * 模拟盘执行通道（paper-execution）5 路由真做（票05；.scratch/paper-exec/
@@ -106,7 +108,7 @@ public class PaperExecutionTspController {
         }
     }
 
-    @org.springframework.web.bind.annotation.ExceptionHandler(WorkerUnavailableException.class)
+    @ExceptionHandler(WorkerUnavailableException.class)
     public ResponseEntity<Map<String, Object>> workerUnavailable(WorkerUnavailableException e) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", false);

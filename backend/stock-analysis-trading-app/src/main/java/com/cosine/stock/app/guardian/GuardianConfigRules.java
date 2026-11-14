@@ -3,6 +3,7 @@ package com.cosine.stock.app.guardian;
 import com.alibaba.cola.exception.BizException;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -77,7 +78,7 @@ public final class GuardianConfigRules {
                 "guardian_lab_mined_slot_limit", 0, 50);
         GuardianConfig merged = normalize(new GuardianConfig(
                 scheduleEnabled, watchPct, retirePct, kMax, slot));
-        Set<String> changed = new java.util.LinkedHashSet<>();
+        Set<String> changed = new LinkedHashSet<>();
         if (merged.scheduleEnabled() != current.scheduleEnabled()) {
             changed.add("guardian_schedule_enabled");
         }

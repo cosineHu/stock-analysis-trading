@@ -7,6 +7,31 @@ import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.setting.UserConfigValueRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.DoubleUnaryOperator;
+import java.util.function.IntUnaryOperator;
+import java.util.function.Predicate;
+
+import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -24,23 +49,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.CookieHandler;
-import java.net.CookieManager;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.function.DoubleUnaryOperator;
-import java.util.function.IntUnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -145,7 +153,7 @@ class BacktestApiFlowTest {
         return c;
     }
 
-    private static JsonNode wrap(HttpResponse<String> raw) throws java.io.IOException {
+    private static JsonNode wrap(HttpResponse<String> raw) throws IOException {
         String body = raw.body() == null || raw.body().isEmpty() ? "null" : raw.body();
         return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + body + "}");
     }
@@ -166,21 +174,21 @@ class BacktestApiFlowTest {
     /** 逐行 SSE 收集器（只增列表：awaitLine 非破坏检索，drain 快照全量行）。 */
     static final class LineCollector {
         final List<String> received = new ArrayList<>();
-        volatile java.io.InputStream body;
+        volatile InputStream body;
 
-        void startReading(java.io.InputStream stream) {
+        void startReading(InputStream stream) {
             this.body = stream;
             Thread t = new Thread(() -> {
-                try (java.io.InputStream in = stream;
-                     java.io.BufferedReader r = new java.io.BufferedReader(
-                             new java.io.InputStreamReader(in, StandardCharsets.UTF_8))) {
+                try (InputStream in = stream;
+                     BufferedReader r = new BufferedReader(
+                             new InputStreamReader(in, StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = r.readLine()) != null) {
                         synchronized (received) {
                             received.add(line);
                         }
                     }
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                     // 服务端断开：读线程退出
                 }
             }, "sse-reader");
@@ -189,16 +197,16 @@ class BacktestApiFlowTest {
         }
 
         void cancel() {
-            java.io.InputStream in = body;
+            InputStream in = body;
             if (in != null) {
                 try {
                     in.close();
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                 }
             }
         }
 
-        String awaitLine(java.util.function.Predicate<String> predicate, Duration timeout)
+        String awaitLine(Predicate<String> predicate, Duration timeout)
                 throws InterruptedException {
             long deadline = System.nanoTime() + timeout.toNanos();
             while (System.nanoTime() < deadline) {
@@ -235,7 +243,7 @@ class BacktestApiFlowTest {
                         URI.create(uri("/api/backtest/strategy/stream" + qs)))
                 .header("Accept", "text/event-stream")
                 .GET().build();
-        HttpResponse<java.io.InputStream> response = c.send(request,
+        HttpResponse<InputStream> response = c.send(request,
                 HttpResponse.BodyHandlers.ofInputStream());
         LineCollector collector = new LineCollector();
         String raw = null;
@@ -244,7 +252,7 @@ class BacktestApiFlowTest {
         } else {
             try {
                 raw = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
-            } catch (java.io.IOException ignored) {
+            } catch (IOException ignored) {
             }
         }
         return new SseConnect(response.statusCode(), collector, raw);
@@ -496,8 +504,8 @@ class BacktestApiFlowTest {
         connect.body().cancel();
     }
 
-    static final java.util.concurrent.atomic.AtomicReference<String> MAIN_RUN_ID =
-            new java.util.concurrent.atomic.AtomicReference<>();
+    static final AtomicReference<String> MAIN_RUN_ID =
+            new AtomicReference<>();
 
     /** 主流程用户会话（跨用例复用：重连/同参复用同一 job）。 */
     HttpClient alice;
@@ -644,7 +652,7 @@ class BacktestApiFlowTest {
         assertThat(basic.at("/stats/n_trades").asInt())
                 .isEqualTo(strategy.at("/stats/n_trades").asInt());
         assertThat(basic.at("/stats/total_return").asDouble())
-                .isEqualTo(strategy.at("/stats/total_return").asDouble(), org.assertj.core.data.Offset.offset(1e-9));
+                .isEqualTo(strategy.at("/stats/total_return").asDouble(), Offset.offset(1e-9));
         assertThat(basic.at("/stats/win_rate").asDouble())
                 .isEqualTo(strategy.at("/stats/win_rate").asDouble());
         assertThat(basic.get("trades").size()).isEqualTo(strategy.get("trades").size());

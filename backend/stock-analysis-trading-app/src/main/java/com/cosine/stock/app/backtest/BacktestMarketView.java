@@ -6,10 +6,8 @@ import com.cosine.stock.domain.backtest.StrategyBacktestService;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
@@ -19,6 +17,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
 
 /**
  * 回测面板装载视图（票 M4-03）：enriched Parquet 分区区间 →
@@ -56,7 +59,7 @@ public class BacktestMarketView {
     private final PanelCache<StrategyBacktestService.PanelData> cache;
 
     /** 生产构造（双构造需显式指认注入点）。 */
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public BacktestMarketView(ParquetEnrichedRepository enrichedRepository) {
         this(enrichedRepository, new PanelCache<>(4, 180_000L));
     }
@@ -155,7 +158,7 @@ public class BacktestMarketView {
                 + String.join(",", normalized);
         try {
             MessageDigest digest = MessageDigest.getInstance("MD5");
-            byte[] bytes = digest.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] bytes = digest.digest(raw.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < 8; i++) {
                 sb.append(String.format("%02x", bytes[i]));

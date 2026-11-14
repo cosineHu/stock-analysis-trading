@@ -1,7 +1,7 @@
 package com.cosine.stock.testfix;
 
-import com.cosine.stock.domain.backtest.MatcherConfig;
 import com.cosine.stock.domain.backtest.MarketMatrix;
+import com.cosine.stock.domain.backtest.MatcherConfig;
 import com.cosine.stock.domain.backtest.NumericCompat;
 import com.cosine.stock.domain.backtest.SimResult;
 import com.cosine.stock.domain.backtest.StrategyBacktestService;
@@ -11,10 +11,6 @@ import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -22,8 +18,14 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -100,7 +102,7 @@ final class StrategyBacktestEndToEndTest {
     }
 
     private static double num(Object v) {
-        return ((Number) java.util.Objects.requireNonNull(v)).doubleValue();
+        return ((Number) Objects.requireNonNull(v)).doubleValue();
     }
 
     private static Double optNum(Object v) {
@@ -108,7 +110,7 @@ final class StrategyBacktestEndToEndTest {
     }
 
     private static long lng(Object v) {
-        return ((Number) java.util.Objects.requireNonNull(v)).longValue();
+        return ((Number) Objects.requireNonNull(v)).longValue();
     }
 
     /** 编排请求（open_t+1 默认口径、5 槽 80% 敞口，留足现金/整手余量）。 */

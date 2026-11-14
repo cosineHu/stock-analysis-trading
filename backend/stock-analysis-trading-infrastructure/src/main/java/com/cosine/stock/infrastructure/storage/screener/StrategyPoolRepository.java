@@ -1,10 +1,12 @@
 package com.cosine.stock.infrastructure.storage.screener;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * strategy_pool_state 表访问（V36；JdbcTemplate 纯 store——CustomFactorRepository
@@ -54,7 +56,7 @@ public class StrategyPoolRepository {
                 """, userId, revision, groupsJson, poolJson, metaJson);
     }
 
-    private static PoolStateRow row(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+    private static PoolStateRow row(ResultSet rs, int i) throws SQLException {
         return new PoolStateRow(rs.getLong("user_id"), rs.getLong("revision"),
                 rs.getString("groups"), rs.getString("pool"), rs.getString("meta"));
     }

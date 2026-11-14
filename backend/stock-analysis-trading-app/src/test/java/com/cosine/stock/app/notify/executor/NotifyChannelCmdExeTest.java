@@ -9,12 +9,14 @@ import com.cosine.stock.client.exception.NotifyErrors;
 import com.cosine.stock.domain.notify.ChannelType;
 import com.cosine.stock.domain.notify.EventType;
 import com.cosine.stock.infrastructure.security.SecretCrypto;
-import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,8 +33,8 @@ class NotifyChannelCmdExeTest {
         boolean fail = false;
 
         @Override
-        public java.util.Set<ChannelType> supports() {
-            return java.util.Set.of(ChannelType.FEISHU_WEBHOOK, ChannelType.WECOM_WEBHOOK,
+        public Set<ChannelType> supports() {
+            return Set.of(ChannelType.FEISHU_WEBHOOK, ChannelType.WECOM_WEBHOOK,
                     ChannelType.EMAIL, ChannelType.GENERIC_WEBHOOK);
         }
 
@@ -84,11 +86,11 @@ class NotifyChannelCmdExeTest {
                         e -> assertThat(e.getErrCode()).isEqualTo(NotifyErrors.SCHEMA_INVALID));
         assertThatThrownBy(() -> NotifyChannelCmdExe.parse(new NotifyChannelCmd(
                 "x", "email",
-                java.util.Map.of("smtp_host", "s", "smtp_port", "465", "from", "a@b.c",
+                Map.of("smtp_host", "s", "smtp_port", "465", "from", "a@b.c",
                         "to", Map.of("nested", 1)), true)))
                 .hasMessageContaining("to");
         assertThatThrownBy(() -> NotifyChannelCmdExe.parse(new NotifyChannelCmd(
-                "x", "email", Map.of("to", java.util.List.of("nested")), true)))
+                "x", "email", Map.of("to", List.of("nested")), true)))
                 .isInstanceOfSatisfying(BizException.class,
                         e -> assertThat(e.getErrCode()).isEqualTo(NotifyErrors.SCHEMA_INVALID));
         assertThatThrownBy(() -> NotifyChannelCmdExe.parse(new NotifyChannelCmd(

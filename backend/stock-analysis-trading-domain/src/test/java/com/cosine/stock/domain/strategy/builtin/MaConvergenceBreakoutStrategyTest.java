@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -29,7 +32,7 @@ class MaConvergenceBreakoutStrategyTest {
     private StrategyWindow window(double todayClose, double todayMa5, double historySpreadPct,
                                   Double volRatio, Double changePct, int historyBars) {
         double half = 10.0 * historySpreadPct / 200.0;
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < historyBars; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.0)
                     .trend(10.0, 10.0 + half, 10.0 - half, 10.0, 1.0, 0.0).build());
@@ -66,7 +69,7 @@ class MaConvergenceBreakoutStrategyTest {
     void insufficientHistoryFailsClosed() {
         // 历史与今日 ma20 缺失（窗口不足的真实形态）→ tight 恒假 → squeeze 恒假
         double half = 0.05;
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 9; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.0)
                     .trend(10.0, 10.0 + half, null, 10.0, 1.0, 0.0).build());

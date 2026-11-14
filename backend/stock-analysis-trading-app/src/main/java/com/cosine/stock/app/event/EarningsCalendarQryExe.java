@@ -4,18 +4,20 @@ import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 个股级预约披露查询（票 M8-01b，spec Q2 供给路径④）：东财 datacenter
@@ -107,8 +109,8 @@ public class EarningsCalendarQryExe {
                 }
             }
         }
-        rows.sort(java.util.Comparator.comparing(EarningsRow::symbol,
-                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
+        rows.sort(Comparator.comparing(EarningsRow::symbol,
+                Comparator.nullsLast(Comparator.naturalOrder())));
         return new EarningsView(date.toString(), false, null, List.copyOf(rows));
     }
 

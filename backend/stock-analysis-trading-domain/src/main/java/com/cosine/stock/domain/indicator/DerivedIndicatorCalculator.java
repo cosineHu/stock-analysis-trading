@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 
@@ -192,9 +193,9 @@ public final class DerivedIndicatorCalculator {
     public static final class State {
         private final Deque<Double> closeWindow = new ArrayDeque<>(MAX_CLOSE_WINDOW);
         /** 近 10 个 volume（含当日）；LinkedList 容纳 null=未披露（ArrayDeque 拒绝 null）。 */
-        private final Deque<Double> volumeWindow = new java.util.LinkedList<>();
+        private final Deque<Double> volumeWindow = new LinkedList<>();
         /** 近 20 个日收益（含当日，首行 null）；LinkedList 容纳 null。 */
-        private final Deque<Double> dailyPctWindow = new java.util.LinkedList<>();
+        private final Deque<Double> dailyPctWindow = new LinkedList<>();
 
         private Double prevClose;
         private Double ema5;

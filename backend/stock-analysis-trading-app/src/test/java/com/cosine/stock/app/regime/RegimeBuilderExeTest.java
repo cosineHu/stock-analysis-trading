@@ -5,12 +5,15 @@ import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RegimeBuilderExeTest {
 
     @TempDir
-    java.nio.file.Path tempDir;
+    Path tempDir;
 
     private static final List<LocalDate> DAYS = tradingDays(LocalDate.of(2026, 3, 2), 30);
 
@@ -110,7 +113,7 @@ class RegimeBuilderExeTest {
         var latest = exe.latestQuery();
         assertThat(latest.get("row")).isNotNull();
         @SuppressWarnings("unchecked")
-        var row = (java.util.Map<String, Object>) latest.get("row");
+        var row = (Map<String, Object>) latest.get("row");
         assertThat(LocalDate.parse(String.valueOf(row.get("date")))).isEqualTo(DAYS.get(29));
         // 末日涨家：AAA +0.5% 与 BBB 断板日 +0.1% 均为涨 → 2 家（首日无前值不计）
         assertThat((int) row.get("up_count")).isEqualTo(2);
@@ -145,7 +148,7 @@ class RegimeBuilderExeTest {
         int totalDays = 0;
         for (Object segObj : (List<?>) phases.get("segments")) {
             @SuppressWarnings("unchecked")
-            var seg = (java.util.Map<String, Object>) segObj;
+            var seg = (Map<String, Object>) segObj;
             assertThat(String.valueOf(seg.get("phase")))
                     .isIn("ice", "ignite", "rally", "climax", "ebb", "repair");
             totalDays += (int) seg.get("days");
@@ -165,7 +168,7 @@ class RegimeBuilderExeTest {
         // 区间重算只保留区间内行（全量从未跑过 → 恰 10 行）
         assertThat((int) history.get("total")).isEqualTo(10);
         @SuppressWarnings("unchecked")
-        var rows = (List<java.util.Map<String, Object>>) history.get("rows");
+        var rows = (List<Map<String, Object>>) history.get("rows");
         assertThat(LocalDate.parse(String.valueOf(rows.get(0).get("date"))))
                 .isEqualTo(DAYS.get(20));
         // 首区间日的 MA20 上方占比 > 0（warmup 前缀生效——AAA 全程缓涨在 MA20 上方）
@@ -204,7 +207,7 @@ class RegimeBuilderExeTest {
         // i=27（BBB 3 连板日）：limit_up=1、max_consecutive=3、ge3=1、promoPool≥1
         var history = exe.historyQuery(DAYS.get(27), DAYS.get(27), 120);
         @SuppressWarnings("unchecked")
-        var rows = (List<java.util.Map<String, Object>>) history.get("rows");
+        var rows = (List<Map<String, Object>>) history.get("rows");
         var day = rows.getFirst();
         assertThat((int) day.get("limit_up")).isEqualTo(1);
         assertThat((int) day.get("max_consecutive")).isEqualTo(3);

@@ -10,13 +10,15 @@ import com.cosine.stock.domain.factor.FactorMatrix;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.factor.FactorTrialIc;
 import com.cosine.stock.domain.strategy.StrategyBar;
-import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.TreeSet;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 因子试算（票 M4-05，TSP POST /api/factors/trial 的 app 编排镜像）。
@@ -110,7 +112,7 @@ public class FactorTrialExe {
      */
     private static TrialOutcome rejectForeignRefs(long userId, CompiledFormula compiled) {
         for (String ref : compiled.referencedFactors()) {
-            java.util.OptionalLong owner = CustomFactorSpecs.ownUserIdOf(ref);
+            OptionalLong owner = CustomFactorSpecs.ownUserIdOf(ref);
             if (owner.isPresent() && owner.getAsLong() != userId) {
                 Map<String, Object> body = new LinkedHashMap<>();
                 String message = "不支持的因子: " + ref;

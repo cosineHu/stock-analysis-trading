@@ -6,10 +6,7 @@ import com.cosine.stock.domain.market.LimitUpPoolEntry;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.reactive.function.client.WebClient;
+import com.github.tomakehurst.wiremock.matching.EqualToPattern;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -20,6 +17,11 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -185,10 +187,10 @@ class LadderOfficialExeTest {
         LadderOfficialExe exe = exe(60);
         // final 未就绪（3002）→ live 兜底（09:25 落定窗口语义）
         upstream.stubFor(get(urlPathEqualTo(AUCTION_PATH))
-                .withQueryParam("stage", new com.github.tomakehurst.wiremock.matching.EqualToPattern("final"))
+                .withQueryParam("stage", new EqualToPattern("final"))
                 .willReturn(aResponse().withHeader("Content-Type", "application/json").withBody(ERROR_3002)));
         upstream.stubFor(get(urlPathEqualTo(AUCTION_PATH))
-                .withQueryParam("stage", new com.github.tomakehurst.wiremock.matching.EqualToPattern("live"))
+                .withQueryParam("stage", new EqualToPattern("live"))
                 .willReturn(aResponse().withHeader("Content-Type", "application/json").withBody(AUCTION_LIVE_OK)));
         LocalDate day = LocalDate.of(2026, 9, 7);
 

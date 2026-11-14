@@ -1,9 +1,11 @@
 package com.cosine.stock.domain.indicator;
 
 import com.cosine.stock.domain.market.KlineRow;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -64,7 +66,7 @@ class EnrichedRowTest {
     void requiresSameSymbolAndDateForRawAndAdjusted() {
         KlineRow raw = new KlineRow("600519.SH", D0, 10, 10, 10, 10, 1.0, 1.0);
         KlineRow adjusted = new KlineRow("000001.SZ", D0, 5, 5, 5, 5, 1.0, 1.0);
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        Assertions.assertThrows(IllegalArgumentException.class,
                 () -> EnrichedRow.builder(raw, adjusted));
     }
 }

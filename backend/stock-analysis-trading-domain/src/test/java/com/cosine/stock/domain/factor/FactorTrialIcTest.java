@@ -1,12 +1,13 @@
 package com.cosine.stock.domain.factor;
 
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -94,7 +95,7 @@ class FactorTrialIcTest {
     @Test
     void allNullFactorReportsMessage() {
         double[] factor = new double[12];
-        java.util.Arrays.fill(factor, Double.NaN);
+        Arrays.fill(factor, Double.NaN);
         FactorTrialIc.TrialIcResult result = FactorTrialIc.compute(panel, factor, 40);
         assertThat(result.ok()).isTrue();
         assertThat(result.nDates()).isZero();
@@ -107,7 +108,7 @@ class FactorTrialIcTest {
     void zeroVarianceCrossSectionReportsMessage() {
         // 因子常数截面 → 秩零方差 → corr null → 无有效 IC 截面
         double[] factor = new double[12];
-        java.util.Arrays.fill(factor, 1.0);
+        Arrays.fill(factor, 1.0);
         FactorTrialIc.TrialIcResult result = FactorTrialIc.compute(panel, factor, 40);
         assertThat(result.nDates()).isZero();
         assertThat(result.message()).contains("无有效 IC 截面");

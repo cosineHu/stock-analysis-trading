@@ -1,9 +1,24 @@
 package com.cosine.stock;
 
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.io.IOException;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.StreamSupport;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -21,18 +36,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
-
-import java.net.CookieManager;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.file.Path;
-import java.util.List;
-import java.time.Duration;
-import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -70,8 +73,8 @@ class FinancialSyncApiFlowTest {
         try {
             // 静态 @TempDir 注入晚于 DynamicPropertySource 求值（CI 实测 dataDir=null），
             // 与 KlineSyncRepairFlowTest 同法：Files.createTempDirectory 静态助手
-            return java.nio.file.Files.createTempDirectory("financial-sync-s1");
-        } catch (java.io.IOException e) {
+            return Files.createTempDirectory("financial-sync-s1");
+        } catch (IOException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -180,7 +183,7 @@ class FinancialSyncApiFlowTest {
 
         // 后台虚拟线程异步落盘：轮询 /status 至 income 行数到位
         Path part = dataDir.resolve("financials").resolve("income").resolve("part.parquet");
-        for (int i = 0; i < 100 && !java.nio.file.Files.exists(part); i++) {
+        for (int i = 0; i < 100 && !Files.exists(part); i++) {
             Thread.sleep(100);
         }
         assertThat(part).exists();
@@ -188,7 +191,7 @@ class FinancialSyncApiFlowTest {
         assertThat(income.status()).isEqualTo(200);
         JsonNode data = income.body().path("data");
         assertThat(data.isArray()).isTrue();
-        JsonNode first = java.util.stream.StreamSupport.stream(data.spliterator(), false)
+        JsonNode first = StreamSupport.stream(data.spliterator(), false)
                 .filter(r -> "600519.SH".equals(r.path("symbol").asText()))
                 .findFirst().orElseThrow();
         assertThat(first.path("revenue").asDouble()).isEqualTo(150.5);

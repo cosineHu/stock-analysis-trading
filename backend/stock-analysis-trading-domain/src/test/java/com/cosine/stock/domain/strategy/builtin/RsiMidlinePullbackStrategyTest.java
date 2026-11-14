@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -25,7 +28,7 @@ class RsiMidlinePullbackStrategyTest {
 
     /** 7 根 bar：RSI 序列注入（barsAgo 0..5），收盘/ma60/ma20 固定多头。 */
     private StrategyWindow window(List<Double> rsiSeries) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < rsiSeries.size(); i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(11.0)
                     .trend(11.5, 11.2, 11.0, 10.0, 1.0, 0.005)

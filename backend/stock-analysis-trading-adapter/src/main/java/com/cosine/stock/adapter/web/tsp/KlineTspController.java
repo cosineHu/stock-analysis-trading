@@ -1,26 +1,34 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.kline.executor.DailyKlineSyncExe;
 import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
+import com.cosine.stock.app.kline.executor.MinuteGapRepairExe;
+import com.cosine.stock.app.market.executor.MinuteGapScanExe;
+import com.cosine.stock.app.paper.PaperRules;
 import com.cosine.stock.app.realtime.executor.MinuteKlineQryExe;
 import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicators;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.MinuteKlineRow;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * TSP 兼容 K线端点（ADR-0006 双风格：本包返回原生 JSON，不走 COLA Response 包装）。
@@ -47,18 +55,18 @@ public class KlineTspController {
     private final KlineDailyQryExe klineDailyQryExe;
     private final MinuteKlineQryExe minuteKlineQryExe;
     private final TspInstrumentCatalog instrumentCatalog;
-    private final com.cosine.stock.app.market.executor.MinuteGapScanExe minuteGapScanExe;
-    private final com.cosine.stock.app.kline.executor.DailyKlineSyncExe dailyKlineSync;
-    private final com.cosine.stock.app.kline.executor.MinuteGapRepairExe minuteGapRepair;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
+    private final MinuteGapScanExe minuteGapScanExe;
+    private final DailyKlineSyncExe dailyKlineSync;
+    private final MinuteGapRepairExe minuteGapRepair;
+    private final ParquetInstrumentsRepository instruments;
 
     public KlineTspController(KlineDailyQryExe klineDailyQryExe,
                               MinuteKlineQryExe minuteKlineQryExe,
                               TspInstrumentCatalog instrumentCatalog,
-                              com.cosine.stock.app.market.executor.MinuteGapScanExe minuteGapScanExe,
-                              com.cosine.stock.app.kline.executor.DailyKlineSyncExe dailyKlineSync,
-                              com.cosine.stock.app.kline.executor.MinuteGapRepairExe minuteGapRepair,
-                              com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
+                              MinuteGapScanExe minuteGapScanExe,
+                              DailyKlineSyncExe dailyKlineSync,
+                              MinuteGapRepairExe minuteGapRepair,
+                              ParquetInstrumentsRepository instruments) {
         this.klineDailyQryExe = klineDailyQryExe;
         this.minuteKlineQryExe = minuteKlineQryExe;
         this.instrumentCatalog = instrumentCatalog;
@@ -76,7 +84,7 @@ public class KlineTspController {
         // 区间模式要求起止齐全（api-contract §2.3：start_date+end_date 二选一形态）
         if (days == null && (start_date == null || end_date == null)) {
             if (start_date != null || end_date != null) {
-                throw new com.alibaba.cola.exception.BizException("KLINE-001",
+                throw new BizException("KLINE-001",
                         "区间查询需同时提供 start_date 与 end_date");
             }
             days = 120;
@@ -111,7 +119,7 @@ public class KlineTspController {
     @PostMapping("/daily-batch")
     public Map<String, Object> dailyBatch(@RequestBody DailyBatchCmd cmd) {
         if (cmd == null || cmd.symbols() == null || cmd.symbols().isEmpty()) {
-            throw new com.alibaba.cola.exception.BizException("KLINE-003", "symbols is required");
+            throw new BizException("KLINE-003", "symbols is required");
         }
         int days = cmd.days() == null ? 12 : cmd.days();
         Map<String, Object> data = new LinkedHashMap<>();
@@ -130,7 +138,7 @@ public class KlineTspController {
     @PostMapping("/minute-batch")
     public Map<String, Object> minuteBatch(@RequestBody MinuteBatchCmd cmd) {
         if (cmd == null || cmd.symbols() == null || cmd.symbols().isEmpty()) {
-            throw new com.alibaba.cola.exception.BizException("KLINE-002", "symbols is required");
+            throw new BizException("KLINE-002", "symbols is required");
         }
         LocalDateTime since = cmd.since() == null || cmd.since().isBlank()
                 ? null : LocalDateTime.parse(cmd.since(), MINUTE_DATETIME);
@@ -158,7 +166,7 @@ public class KlineTspController {
         Map.Entry<String, List<MinuteKlineRow>> entry = result.data().isEmpty()
                 ? Map.entry(symbol, List.<MinuteKlineRow>of())
                 : result.data().entrySet().iterator().next();
-        LocalDate targetDate = date != null ? date : LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        LocalDate targetDate = date != null ? date : LocalDate.now(ZoneId.of("Asia/Shanghai"));
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("symbol", entry.getKey());
@@ -373,22 +381,22 @@ public class KlineTspController {
     @PostMapping("/repair_minute_gaps")
     public Map<String, Object> repairMinuteGaps(
             @RequestBody(required = false) Map<String, Object> body) {
-        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
-        int maxRows = com.cosine.stock.app.kline.executor.MinuteGapRepairExe.MAX_GAP_ROWS;
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        int maxRows = MinuteGapRepairExe.MAX_GAP_ROWS;
         List<String> symbols;
         Map<LocalDate, List<String>> targets = null;
         if (body != null && body.containsKey("targets")) {
             Object rawTargets = body.get("targets");
             if (body.containsKey("symbols") || !(rawTargets instanceof List<?> list)
                     || list.isEmpty() || list.size() > maxRows) {
-                throw new com.alibaba.cola.exception.BizException("KLINE-004",
+                throw new BizException("KLINE-004",
                         "targets 必须单独传入 1 至 " + maxRows + " 条缺口");
             }
             targets = new LinkedHashMap<>();
             for (Object raw : list) {
                 if (!(raw instanceof Map<?, ?> target) || !(target.get("symbol") instanceof String symbol)
                         || symbol.isBlank()) {
-                    throw new com.alibaba.cola.exception.BizException("KLINE-004", "缺口必须包含有效标的代码");
+                    throw new BizException("KLINE-004", "缺口必须包含有效标的代码");
                 }
                 Object rawDate = target.get("date");
                 String value = rawDate instanceof String text ? text : null;
@@ -396,10 +404,10 @@ public class KlineTspController {
                 try {
                     day = LocalDate.parse(value == null ? "" : value);
                 } catch (RuntimeException e) {
-                    throw new com.alibaba.cola.exception.BizException("KLINE-004", "缺口日期必须为 YYYY-MM-DD");
+                    throw new BizException("KLINE-004", "缺口日期必须为 YYYY-MM-DD");
                 }
                 if (!day.toString().equals(value) || day.isAfter(today)) {
-                    throw new com.alibaba.cola.exception.BizException("KLINE-004",
+                    throw new BizException("KLINE-004",
                             "缺口日期必须为 YYYY-MM-DD 且不能在未来");
                 }
                 targets.computeIfAbsent(day, d -> new ArrayList<>()).add(symbol.trim());
@@ -410,13 +418,13 @@ public class KlineTspController {
         } else {
             Object rawSymbols = body == null ? null : body.get("symbols");
             if (!(rawSymbols instanceof List<?> list) || list.isEmpty() || list.size() > maxRows) {
-                throw new com.alibaba.cola.exception.BizException("KLINE-004",
+                throw new BizException("KLINE-004",
                         "symbols 必须是 1 至 " + maxRows + " 只标的的列表");
             }
             List<String> parsed = new ArrayList<>();
             for (Object item : list) {
                 if (!(item instanceof String symbol) || symbol.isBlank()) {
-                    throw new com.alibaba.cola.exception.BizException("KLINE-004", "标的代码必须是非空字符串");
+                    throw new BizException("KLINE-004", "标的代码必须是非空字符串");
                 }
                 parsed.add(symbol.trim());
             }
@@ -439,7 +447,7 @@ public class KlineTspController {
     public Map<String, Object> syncDaily(@RequestParam String symbol,
                                          @RequestParam(defaultValue = "250") int days) {
         if (days < 10 || days > 2000) {
-            throw new com.alibaba.cola.exception.BizException("KLINE-006", "days 取值范围为 10 至 2000");
+            throw new BizException("KLINE-006", "days 取值范围为 10 至 2000");
         }
         int rows = dailyKlineSync.sync(List.of(symbol), days);
         return Map.of("symbol", symbol, "rows_written", rows);
@@ -447,14 +455,14 @@ public class KlineTspController {
 
     /** 分钟缺口补拉仅支持股票（上游 resolve_asset_type 同语义；目录面缺失按前缀规则兜底）。 */
     private void requireStockOnly(List<String> symbols) {
-        Map<String, com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository.InstrumentRow>
+        Map<String, ParquetInstrumentsRepository.InstrumentRow>
                 catalog = instruments.all();
         for (String symbol : symbols) {
             var row = catalog.get(symbol);
             String type = row != null && row.type() != null && !row.type().isBlank()
-                    ? row.type() : com.cosine.stock.app.paper.PaperRules.assetTypeOf(symbol);
+                    ? row.type() : PaperRules.assetTypeOf(symbol);
             if (!"stock".equals(type)) {
-                throw new com.alibaba.cola.exception.BizException("KLINE-005",
+                throw new BizException("KLINE-005",
                         "分钟缺口补拉仅支持股票, ETF 和指数请使用各自的数据入口");
             }
         }

@@ -1,12 +1,14 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.market.MinuteKlineRow;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,13 +35,13 @@ class ParquetMinuteKlineRepositoryTest {
 
         assertThat(dataDir.resolve("kline_minute/date=2026-01-05/part.parquet")).exists();
 
-        List<MinuteKlineRow> rows = repo.readDay("600519.SH", java.time.LocalDate.of(2026, 1, 5));
+        List<MinuteKlineRow> rows = repo.readDay("600519.SH", LocalDate.of(2026, 1, 5));
         assertThat(rows).hasSize(2);
         assertThat(rows.get(0).datetime()).isEqualTo(LocalDateTime.of(2026, 1, 5, 9, 31));
         assertThat(rows.get(0).open()).isNull();       // 未披露不补零
         assertThat(rows.get(1).amount()).isNull();
         assertThat(rows.get(1).close()).isEqualTo(1489.0);
-        assertThat(repo.readDay("000001.SZ", java.time.LocalDate.of(2026, 1, 5))).hasSize(1);
+        assertThat(repo.readDay("000001.SZ", LocalDate.of(2026, 1, 5))).hasSize(1);
     }
 
     @Test
@@ -50,7 +52,7 @@ class ParquetMinuteKlineRepositoryTest {
         // 形成中最后一根被动态刷新：同 (symbol,ts) 覆盖而非追加
         repo.upsert(List.of(new MinuteKlineRow("600519.SH", ts, 1481.0, 1490.0, 1480.0, 1489.0, 200.0, 300.0)));
 
-        List<MinuteKlineRow> rows = repo.readDay("600519.SH", java.time.LocalDate.of(2026, 1, 5));
+        List<MinuteKlineRow> rows = repo.readDay("600519.SH", LocalDate.of(2026, 1, 5));
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0).close()).isEqualTo(1489.0);
         assertThat(rows.get(0).volume()).isEqualTo(200.0);

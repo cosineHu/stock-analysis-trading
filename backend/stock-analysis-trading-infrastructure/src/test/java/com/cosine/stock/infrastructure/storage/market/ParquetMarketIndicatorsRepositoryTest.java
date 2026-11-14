@@ -1,13 +1,15 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.indicator.MarketIndicators;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+
+import org.assertj.core.data.Offset;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,14 +63,14 @@ class ParquetMarketIndicatorsRepositoryTest {
         assertThat(m.breadth().changeKnownCount()).isEqualTo(2);
         assertThat(m.concentration().top10PctGainShare()).isEqualTo(1.0);
         assertThat(m.concentration().top10AmountShare()).isCloseTo(1300.0 / 2400.0,
-                org.assertj.core.data.Offset.offset(1e-12));
+                Offset.offset(1e-12));
         assertThat(m.temperature().trendBreadthScore()).isZero();
         assertThat(m.temperature().advanceParticipationScore()).isEqualTo(100.0);
         assertThat(m.temperature().liquidityScore()).isEqualTo(60.0);
         assertThat(m.temperature().speculationScore()).isEqualTo(5.0);
         assertThat(m.temperature().score()).isEqualTo(41.25);
         assertThat(m.activeMarketIndex()).isCloseTo(1077.0833,
-                org.assertj.core.data.Offset.offset(1e-9));
+                Offset.offset(1e-9));
     }
 
     @Test

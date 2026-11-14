@@ -1,14 +1,16 @@
 package com.cosine.stock.infrastructure.storage.datasource;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * 用户数据集路由偏好存储（user_dataset_routing，票18）：JdbcTemplate upsert
@@ -61,7 +63,7 @@ public class UserDatasetRoutingStore {
                 userId, dataset);
     }
 
-    private static void bind(PreparedStatement ps, UserRoute route) throws java.sql.SQLException {
+    private static void bind(PreparedStatement ps, UserRoute route) throws SQLException {
         ps.setLong(1, route.userId());
         ps.setString(2, route.dataset());
         ps.setString(3, route.provider());
@@ -70,7 +72,7 @@ public class UserDatasetRoutingStore {
                 route.updatedAt() == null ? Instant.now() : route.updatedAt()));
     }
 
-    private static UserRoute map(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static UserRoute map(ResultSet rs) throws SQLException {
         return new UserRoute(rs.getLong("user_id"), rs.getString("dataset"),
                 rs.getString("provider"), rs.getInt("priority"),
                 rs.getTimestamp("updated_at").toInstant());

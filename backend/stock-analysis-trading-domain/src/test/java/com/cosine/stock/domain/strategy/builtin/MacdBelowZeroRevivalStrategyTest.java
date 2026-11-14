@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,7 +30,7 @@ class MacdBelowZeroRevivalStrategyTest {
 
     /** 12 根 bar：收盘缓降后今日新低 9.0；DIF 零下注入（今日/10 日前=第 2 根）。 */
     private StrategyWindow window(double todayClose, double difToday, double difTenAgo, double ma20) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 10; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.5 - i * 0.05)
                     .macd(i == 1 ? difTenAgo : -0.8, -0.6).build());
@@ -62,7 +65,7 @@ class MacdBelowZeroRevivalStrategyTest {
     @Test
     void partialHistoryStillComputesPriorMinLikeFmin() {
         // 仅 6 根：fmin 部分语义——prior_min 取可得 5 根的最小值 9.6，今日 9.0 ≤ → 新低成立
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         double[] closes = {10.0, 9.9, 9.8, 9.7, 9.6, 9.0};
         for (int i = 0; i < closes.length; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(closes[i])

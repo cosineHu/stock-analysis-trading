@@ -1,6 +1,17 @@
 package com.cosine.stock;
 
 import com.cosine.stock.testsupport.Api;
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -14,15 +25,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -150,7 +152,7 @@ class RejectSurfaceLiftFlowTest {
 
     // ── helpers ──
 
-    private record MultipartResult(int status, com.fasterxml.jackson.databind.JsonNode json) { }
+    private record MultipartResult(int status, JsonNode json) { }
 
     private MultipartResult postMultipart(String path, String filename, String content)
             throws Exception {
@@ -167,7 +169,7 @@ class RejectSurfaceLiftFlowTest {
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        com.fasterxml.jackson.databind.JsonNode json;
+        JsonNode json;
         try {
             json = Api.JSON.readTree(response.body());
         } catch (Exception e) {

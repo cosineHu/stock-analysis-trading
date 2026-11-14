@@ -5,14 +5,17 @@ import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.valuation.ValuationQueryExe;
 import com.cosine.stock.app.valuation.ValuationRefreshExe;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CompositeMerge;
+import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.screener.ScreenerRunRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -24,6 +27,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 精筛 + 两阶段编排入口（票 M2-07 第二阶段）：
@@ -156,7 +161,7 @@ public class ScreenerRunExe {
      * {@code mergeResults}（排名归一加权融合 + 并/交准入）→ 行取首个命中子的
      * 展示字段 + 融合分（上游 _run_composite_strategy 展示行同构）。
      */
-    private ScreenerRunResult runComposite(com.cosine.stock.domain.strategy.CompositeStrategy combo,
+    private ScreenerRunResult runComposite(CompositeStrategy combo,
                                            Collection<String> pool, LocalDate asOf) {
         long t0 = System.nanoTime();
         ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool);
@@ -188,7 +193,7 @@ public class ScreenerRunExe {
             }
             childScores.add(scores);
         }
-        Map<String, Double> fused = com.cosine.stock.domain.strategy.CompositeMerge.mergeResults(
+        Map<String, Double> fused = CompositeMerge.mergeResults(
                 childScores, weights,
                 comboParams.string("merge_mode"), comboParams.integer("min_confirm"));
         List<Map<String, Object>> mergedRows = new ArrayList<>();
@@ -218,14 +223,14 @@ public class ScreenerRunExe {
      * 在其上不可用。
      */
     public ScreenerRunResult runPreset(BuiltinStrategy strategy, ScreenerStage1Exe.Stage1Result stage1,
-                                       Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows,
+                                       Map<String, List<StrategyBar>> windows,
                                        long userId) {
         return runStrategy(strategy, defaultParams(strategy), stage1, windows, userId);
     }
 
     private ScreenerRunResult runStrategy(BuiltinStrategy strategy, StrategyParams params,
                                           ScreenerStage1Exe.Stage1Result stage1,
-                                          Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows,
+                                          Map<String, List<StrategyBar>> windows,
                                           long userId) {
         long t0 = System.nanoTime();
         if (!stage1.ready()) {
@@ -282,7 +287,7 @@ public class ScreenerRunExe {
         }
         List<Map<String, Object>> rows = new ArrayList<>();
         if (stage1.ready()) {
-            Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows = windowsFor(stage1);
+            Map<String, List<StrategyBar>> windows = windowsFor(stage1);
             for (ScreenerStage1Exe.Candidate candidate : stage1.candidates()) {
                 var bars = windows.get(candidate.symbol());
                 if (bars == null || bars.isEmpty()) {
@@ -329,7 +334,7 @@ public class ScreenerRunExe {
 
     /** 条件求值：估值列走估值视图，bar 列走字段表；null → NaN fail-closed。 */
     private static double evaluate(ScreenerFields.Condition condition, String symbol,
-                                   com.cosine.stock.domain.strategy.StrategyBar bar,
+                                   StrategyBar bar,
                                    ValuationContext ctx) {
         if (ScreenerFields.VALUATION_COLUMNS.contains(condition.column())) {
             Double v = ctx.value(symbol, condition.column());
@@ -386,7 +391,7 @@ public class ScreenerRunExe {
      */
     private List<Map<String, Object>> evaluate(BuiltinStrategy strategy, StrategyParams params,
                                                ScreenerStage1Exe.Stage1Result stage1,
-                                               Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows) {
+                                               Map<String, List<StrategyBar>> windows) {
         List<ScreenerStage1Exe.Candidate> candidates = stage1.candidates();
         List<StrategyWindow> aligned = new ArrayList<>(candidates.size());
         for (ScreenerStage1Exe.Candidate candidate : candidates) {
@@ -446,14 +451,14 @@ public class ScreenerRunExe {
             // 追加保留上限（票07 评审）：同 (user, strategy, as_of) 只留最近 20 条
             runRepository.trimKeepingLatest(userId, strategyKey, asOf,
                     ScreenerRunRepository.RETENTION_PER_DAY);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             throw new IllegalStateException("screener snapshot serialize failed", e);
         }
         queryExe.evictCache(userId);
     }
 
     /** 候选窗口装配（symbol 升序；评估日对齐由前缀截断保证）。 */
-    private Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windowsFor(
+    private Map<String, List<StrategyBar>> windowsFor(
             ScreenerStage1Exe.Stage1Result stage1) {
         return marketView.loadWindows(stage1.candidates().stream()
                 .map(ScreenerStage1Exe.Candidate::symbol).toList(), stage1.asOf());
@@ -464,7 +469,7 @@ public class ScreenerRunExe {
      * {@link #runPreset(BuiltinStrategy, ScreenerStage1Exe.Stage1Result, Map, long)}
      * 传入各策略——逐策略重复读 120 个分区是纯浪费，且会把评估自身逼进超时防护）。
      */
-    Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windowsForBatch(
+    Map<String, List<StrategyBar>> windowsForBatch(
             ScreenerStage1Exe.Stage1Result stage1) {
         return windowsFor(stage1);
     }

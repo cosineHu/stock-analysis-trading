@@ -23,18 +23,21 @@ import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * AI 按需分析执行器（票02/03；上游 financial_analyzer / stock_analyzer /
@@ -177,7 +180,7 @@ public class AiAnalyzeExe {
      */
     @SuppressWarnings("unchecked")
     public void streamRotationAnalysis(Integer days, String kind, Integer level,
-                                       String focus, java.util.function.Consumer<String> out) {
+                                       String focus, Consumer<String> out) {
         String dim = "industry".equals(kind) ? "行业" : "概念";
         String page = "industry".equals(kind) ? "行业分析" : "概念分析";
         Map<String, Object> rotation = rpsRotation.rotation(days, kind, level);
@@ -208,7 +211,7 @@ public class AiAnalyzeExe {
     private String rotationUserPrompt(RpsSignals.Families signals, int days,
                                       List<String> dates, String focus, String dim) {
         List<String> datesAsc = new ArrayList<>(dates);
-        java.util.Collections.reverse(datesAsc);
+        Collections.reverse(datesAsc);
         String dateRange = datesAsc.isEmpty() ? "—"
                 : datesAsc.get(0) + " ~ " + datesAsc.get(datesAsc.size() - 1);
 
@@ -216,7 +219,7 @@ public class AiAnalyzeExe {
         sb.append("# ").append(dim).append("涨幅轮动数据 (最近 ").append(days)
                 .append(" 个交易日: ").append(dateRange).append(")\n\n");
         sb.append("## 大盘背景\n").append(indicesSection(
-                java.time.LocalDate.now().toString())).append("\n");
+                LocalDate.now().toString())).append("\n");
         sb.append("(涨跌家数、情绪、涨停数等维度本部署无数据段;数据不支持时直言无法判断,不要编造数字。)\n\n");
         sb.append("## 轮动信号 (排名时间方向: 左→右 = 旧→新, 排名越小越强)\n\n");
         sb.append(signalBlock("🎯 主线 (连续霸榜)", signals.persistentLeaders())).append("\n\n");
@@ -262,7 +265,7 @@ public class AiAnalyzeExe {
         try {
             List<ChatResponse> responses = model.stream(messages, null, null)
                     .collectList()
-                    .block(java.time.Duration.ofMinutes(3));
+                    .block(Duration.ofMinutes(3));
             if (responses != null) {
                 for (ChatResponse response : responses) {
                     if (response.getContent() == null) {
@@ -400,7 +403,7 @@ public class AiAnalyzeExe {
     /** 指数段（复盘；指数报价面在位才产段）。 */
     private String indicesSection(String asOf) {
         try {
-            var quotes = indexQuotes.quotes(java.util.List.of("000001.SH", "399001.SZ", "399006.SZ"));
+            var quotes = indexQuotes.quotes(List.of("000001.SH", "399001.SZ", "399006.SZ"));
             StringBuilder sb = new StringBuilder("## 主要指数\n");
             int count = 0;
             for (var q : quotes) {
@@ -426,7 +429,7 @@ public class AiAnalyzeExe {
         try {
             return new String(getClass().getClassLoader()
                     .getResourceAsStream("ai_analyze/" + name + "_system.md").readAllBytes(),
-                    java.nio.charset.StandardCharsets.UTF_8);
+                    StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new IllegalStateException("system prompt resource missing: " + name, e);
         }

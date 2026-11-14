@@ -3,15 +3,16 @@ package com.cosine.stock.app.screener;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.screener.ScreenerRunExe.ScreenerRunResult;
 import com.cosine.stock.app.screener.ScreenerStage1Exe.Stage1Result;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 批量执行（票 M2-07，POST /api/screener/run_all）：strategy_ids 为 null =
@@ -42,13 +46,13 @@ public class ScreenerRunAllExe {
     private final ScreenerStage1Exe stage1Exe;
     private final ScreenerRunExe runExe;
     private final StrategyRegistry registry;
-    private final com.cosine.stock.app.user.executor.UserContextResolver userContext;
+    private final UserContextResolver userContext;
     private final long strategyTimeoutMs;
 
     public ScreenerRunAllExe(ScreenerStage1Exe stage1Exe,
                              ScreenerRunExe runExe,
                              StrategyRegistry registry,
-                             com.cosine.stock.app.user.executor.UserContextResolver userContext,
+                             UserContextResolver userContext,
                              @Value("${app.screener.strategy-timeout-ms:30000}") long strategyTimeoutMs) {
         this.stage1Exe = stage1Exe;
         this.runExe = runExe;
@@ -79,8 +83,8 @@ public class ScreenerRunAllExe {
         }
 
         // 窗口只装配一次（候选集对所有策略相同）
-        Map<String, List<com.cosine.stock.domain.strategy.StrategyBar>> windows =
-                new java.util.HashMap<>(runExe.windowsForBatch(stage1));
+        Map<String, List<StrategyBar>> windows =
+                new HashMap<>(runExe.windowsForBatch(stage1));
         ExecutorService worker = newWorker();
         try {
             for (BuiltinStrategy strategy : strategies) {

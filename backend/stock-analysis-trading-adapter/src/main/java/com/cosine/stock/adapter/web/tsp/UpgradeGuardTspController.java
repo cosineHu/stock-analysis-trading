@@ -1,13 +1,15 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 升级保护守卫（TSP {@code app/api/upgrade_guard.py} 对偶，4 端点）。
@@ -45,8 +47,8 @@ public class UpgradeGuardTspController {
         body.put("reason", NOT_APPLICABLE);
         body.put("scanning", false);
         body.put("pending_report", null);
-        body.put("modified", java.util.List.of());
-        body.put("added", java.util.List.of());
+        body.put("modified", List.of());
+        body.put("added", List.of());
         return body;
     }
 

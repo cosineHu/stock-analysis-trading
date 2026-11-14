@@ -1,19 +1,20 @@
 package com.cosine.stock.app.upstream;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
-
 import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.infrastructure.upstream.PortTraceReader;
 import com.cosine.stock.infrastructure.upstream.UpstreamLockReader;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-
-import java.time.Clock;
-import java.time.Instant;
-import java.util.List;
 
 /**
  * 上游 checkpoint 聚合查询（票 M7-01，spec Q1/Q2/Q4/Q6）：lock 面 × 只读 git
@@ -88,7 +89,7 @@ public class UpstreamCheckpointQryExe {
 
     private CheckpointsView build() {
         List<UpstreamLockReader.LockEntry> entries = lockReader.read();
-        List<SourceView> sources = new java.util.ArrayList<>();
+        List<SourceView> sources = new ArrayList<>();
         for (UpstreamLockReader.LockEntry e : entries) {
             sources.add(assess(e));
         }

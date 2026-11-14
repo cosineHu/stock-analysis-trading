@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 注册跟踪参数快照（票 M4-09）：track_registrations.params jsonb 的 Java 形态 +
@@ -50,7 +51,7 @@ public record TrackParams(
     };
 
     /** 快照顶层键白名单（未知键 fail-closed 拒绝——拼写错误静默丢弃 = 静默变口径）。 */
-    private static final java.util.Set<String> SNAPSHOT_KEYS = java.util.Set.of(
+    private static final Set<String> SNAPSHOT_KEYS = Set.of(
             "strategy_ref", "entry_strategies", "exit_strategies", "params",
             "matcher", "symbols", "start_date");
 

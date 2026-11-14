@@ -3,7 +3,8 @@ package com.cosine.stock.app.monitor;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.AlertErrors;
 import com.cosine.stock.infrastructure.storage.monitor.AlertRepository;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.util.ArrayList;
@@ -11,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+
+import org.springframework.stereotype.Component;
 
 /**
  * alerts 端点族用例（票 M3-04，api-contract §2.7；语义逐条镜像 TSP
@@ -213,12 +216,12 @@ public class AlertExe {
         return Math.round(value * 10000.0) / 10000.0;
     }
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper JSON =
+            new ObjectMapper();
 
     private static Map<String, Object> readJson(String json) {
         try {
-            return JSON.readValue(json, new com.fasterxml.jackson.core.type.TypeReference<>() {
+            return JSON.readValue(json, new TypeReference<>() {
             });
         } catch (Exception e) {
             throw new IllegalStateException("alert payload deserialization failed", e);

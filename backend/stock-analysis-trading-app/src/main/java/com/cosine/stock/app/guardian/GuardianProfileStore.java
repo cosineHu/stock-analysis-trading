@@ -1,10 +1,9 @@
 package com.cosine.stock.app.guardian;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.config.DataProperties;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +20,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 守护策略档案持久化（JSON 面，对偶上游 services/guardian_store.py）：
@@ -136,7 +139,7 @@ public class GuardianProfileStore {
                         .toList()) {
                     try {
                         Map<String, Object> value = JSON.readValue(Files.readString(p, StandardCharsets.UTF_8),
-                                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+                                new TypeReference<Map<String, Object>>() { });
                         if (!STATUSES.contains(String.valueOf(value.get("status")))) {
                             log.warn("guardian profile has invalid status, skipped: {}",
                                     p.getFileName());
@@ -145,12 +148,12 @@ public class GuardianProfileStore {
                         out.add(value);
                     } catch (Exception e) {
                         log.warn("guardian profile unreadable, skipped: {}",
-                                com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                                SafeEcho.sanitize(e.toString()));
                     }
                 }
             } catch (IOException e) {
                 log.warn("guardian profile dir scan failed: {}",
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
             out.sort(Comparator.comparing(m -> String.valueOf(m.get("updated_at"))));
             return out;
@@ -262,11 +265,11 @@ public class GuardianProfileStore {
             }
             try {
                 Map<String, Object> value = JSON.readValue(Files.readString(path, StandardCharsets.UTF_8),
-                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+                        new TypeReference<Map<String, Object>>() { });
                 return Integer.valueOf(1).equals(value.get("schema_version")) ? value : null;
             } catch (Exception e) {
                 log.info("guardian combinations unreadable, treated as none: {}",
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
                 return null;
             }
         } finally {
@@ -300,7 +303,7 @@ public class GuardianProfileStore {
         }
         try {
             Map<String, Object> value = JSON.readValue(Files.readString(path, StandardCharsets.UTF_8),
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+                    new TypeReference<Map<String, Object>>() { });
             String status = String.valueOf(value.get("status"));
             if (!STATUSES.contains(status)) {
                 log.warn("guardian profile has invalid status, ignored: {} {}", strategyId, status);
@@ -309,7 +312,7 @@ public class GuardianProfileStore {
             return Optional.of(value);
         } catch (Exception e) {
             log.warn("guardian profile unreadable: {} {}",
-                    strategyId, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    strategyId, SafeEcho.sanitize(e.toString()));
             return Optional.empty();
         }
     }

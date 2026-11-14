@@ -2,11 +2,10 @@ package com.cosine.stock.testfix;
 
 import com.cosine.stock.domain.indicator.DerivedIndicatorCalculator;
 import com.cosine.stock.domain.indicator.DerivedIndicators;
+import com.cosine.stock.domain.indicator.HaltDayFilter;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -14,6 +13,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -65,7 +67,7 @@ class DerivedIndicatorGoldenTest {
         adjustedBySymbol = new LinkedHashMap<>();
         for (Map.Entry<String, List<KlineRow>> e : bySymbol.entrySet()) {
             adjustedBySymbol.put(e.getKey(), ForwardAdjustmentCalculator.forwardAdjust(
-                    com.cosine.stock.domain.indicator.HaltDayFilter.filter(e.getValue()),
+                    HaltDayFilter.filter(e.getValue()),
                     factorsBySymbol.getOrDefault(e.getKey(), List.of())));
         }
     }

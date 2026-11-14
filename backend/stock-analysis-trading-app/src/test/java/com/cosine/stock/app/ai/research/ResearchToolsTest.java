@@ -1,15 +1,19 @@
 package com.cosine.stock.app.ai.research;
 
+import com.cosine.stock.app.strategy.StrategyLibrary;
+
 import io.agentscope.core.model.ToolSchema;
 import io.agentscope.core.tool.Toolkit;
-import org.junit.jupiter.api.Test;
-import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -21,7 +25,7 @@ class ResearchToolsTest {
 
     private static ResearchTools tools(Duration timeout) {
         return new ResearchTools("tooluser", null, null, null, null, null,
-                new com.cosine.stock.app.strategy.StrategyLibrary(), timeout);
+                new StrategyLibrary(), timeout);
     }
 
     @Test
@@ -78,7 +82,7 @@ class ResearchToolsTest {
         String cut = ResearchTools.truncate(big, ResearchTools.MAX_RESULT_BYTES);
         assertThat(cut).startsWith("x");
         assertThat(cut).endsWith("上限]");
-        assertThat(cut.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+        assertThat(cut.getBytes(StandardCharsets.UTF_8).length)
                 .isLessThanOrEqualTo(ResearchTools.MAX_RESULT_BYTES + 64);
     }
 
@@ -87,7 +91,7 @@ class ResearchToolsTest {
         // 截断点落在 3 字节中文字符中间时回退到字符边界
         String chinese = "量".repeat(20_000);   // 60_000 字节 > 32KB
         String cut = ResearchTools.truncate(chinese, 1_024);
-        assertThat(cut.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+        assertThat(cut.getBytes(StandardCharsets.UTF_8).length)
                 .isLessThanOrEqualTo(1_024 + 64);
         assertThat(cut).endsWith("上限]");
     }

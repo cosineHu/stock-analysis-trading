@@ -1,18 +1,22 @@
 package com.cosine.stock.app.market.executor;
 
+import com.alibaba.cola.exception.BizException;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
-
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.Charset;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -145,10 +149,10 @@ final class ExtDataFileExeTest {
 
     @Test
     void corruptExcelIsHonestBadShape() {
-        byte[] junk = "not an excel file".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        byte[] junk = "not an excel file".getBytes(StandardCharsets.UTF_8);
+        Assertions.assertThatThrownBy(
                         () -> ExtDataFileExe.parseTable(".xlsx", junk, new ArrayList<>()))
-                .isInstanceOf(com.alibaba.cola.exception.BizException.class)
+                .isInstanceOf(BizException.class)
                 .hasMessageContaining("Excel 解析失败");
     }
 }

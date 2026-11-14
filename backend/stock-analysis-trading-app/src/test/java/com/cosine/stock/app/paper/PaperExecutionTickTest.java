@@ -1,8 +1,6 @@
 package com.cosine.stock.app.paper;
 
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -10,6 +8,11 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -116,8 +119,8 @@ class PaperExecutionTickTest {
         var result = new PaperExecutionTickExe.SignalResult(
                 new LinkedHashMap<>(Map.of(
                         "600000.SH", 1.0, "600519.SH", 2.0, "601318.SH", 3.0)),
-                java.util.Set.of(),
-                new java.util.TreeMap<>(Map.of(
+                Set.of(),
+                new TreeMap<>(Map.of(
                         "600000.SH", 10.0, "600519.SH", 10.0, "601318.SH", 10.0)));
         var state = rig.store().load(7, "exec1").orElseThrow();
         var acc = rig.accounts().findAccount(7, "exec1").orElseThrow();
@@ -157,7 +160,7 @@ class PaperExecutionTickTest {
                 PaperOrderExeTest.seedFill(1, "2020-01-02", "600519.SH", 200, 10.0));
         rig.ledger().materialize(7, "exec1");
         var result = new PaperExecutionTickExe.SignalResult(
-                new LinkedHashMap<>(), java.util.Set.of("600519.SH"),
+                new LinkedHashMap<>(), Set.of("600519.SH"),
                 Map.of("600519.SH", 11.0));
         var state = rig.store().load(7, "exec1").orElseThrow();
         var acc = rig.accounts().findAccount(7, "exec1").orElseThrow();

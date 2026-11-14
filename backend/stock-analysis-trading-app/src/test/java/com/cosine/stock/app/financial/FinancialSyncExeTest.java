@@ -5,13 +5,8 @@ import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -20,11 +15,20 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -50,7 +54,7 @@ class FinancialSyncExeTest {
     @BeforeAll
     static void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress(0), 0);
-        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4));
+        server.setExecutor(Executors.newFixedThreadPool(4));
         server.createContext("/", exchange -> {
             seenQueries.add(exchange.getRequestURI().getPath() + "?" + exchange.getRequestURI().getQuery());
             String path = exchange.getRequestURI().getPath();
@@ -169,13 +173,13 @@ class FinancialSyncExeTest {
 
         // A 只拉最新期（limit=1，新期 revenue=200）；B 新标的补 8 期历史
         // 上游按 period_end_ms 降序（最新在前）→ 列表最新排首，limit=1 截断取最新
-        List<java.time.LocalDate> quarters = List.of(
-                java.time.LocalDate.of(2024, 12, 31), java.time.LocalDate.of(2024, 9, 30),
-                java.time.LocalDate.of(2024, 6, 30), java.time.LocalDate.of(2024, 3, 31),
-                java.time.LocalDate.of(2023, 12, 31), java.time.LocalDate.of(2023, 9, 30),
-                java.time.LocalDate.of(2023, 6, 30), java.time.LocalDate.of(2023, 3, 31));
+        List<LocalDate> quarters = List.of(
+                LocalDate.of(2024, 12, 31), LocalDate.of(2024, 9, 30),
+                LocalDate.of(2024, 6, 30), LocalDate.of(2024, 3, 31),
+                LocalDate.of(2023, 12, 31), LocalDate.of(2023, 9, 30),
+                LocalDate.of(2023, 6, 30), LocalDate.of(2023, 3, 31));
         List<String> items = new ArrayList<>();
-        for (java.time.LocalDate d : quarters) {
+        for (LocalDate d : quarters) {
             // wire ms = epochDay×86400000 − 28800000，即上海零点口径
             long ms = d.toEpochDay() * 86_400_000L - 28_800_000L;
             items.add("{\"period_end_ms\":" + ms + ",\"report_date_ms\":" + ms
@@ -407,7 +411,7 @@ class FinancialSyncExeTest {
     @Test
     void isoOfMsConvertsShanghaiMidnight() {
         // 2024-12-31 上海零点（UTC 前日 16:00）
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var mapper = new ObjectMapper();
         assertThat(FinancialSyncExe.isoOfMs(mapper.valueToTree(1735574400000L)))
                 .isEqualTo("2024-12-31");
         assertThat(FinancialSyncExe.isoOfMs(mapper.nullNode())).isNull();
@@ -416,7 +420,7 @@ class FinancialSyncExeTest {
 
     @Test
     void reportQuarterParsesFyAndQ() {
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var mapper = new ObjectMapper();
         assertThat(FinancialSyncExe.reportQuarter(mapper.valueToTree("FY"))).isEqualTo(4);
         assertThat(FinancialSyncExe.reportQuarter(mapper.valueToTree("Q1"))).isEqualTo(1);
         assertThat(FinancialSyncExe.reportQuarter(mapper.valueToTree("3"))).isEqualTo(3);
@@ -426,7 +430,7 @@ class FinancialSyncExeTest {
 
     @Test
     void toFloatNeverFabricates() {
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var mapper = new ObjectMapper();
         assertThat(FinancialSyncExe.toFloat(mapper.valueToTree("0.15"))).isEqualTo(0.15);
         assertThat(FinancialSyncExe.toFloat(mapper.valueToTree(3))).isEqualTo(3.0);
         assertThat(FinancialSyncExe.toFloat(mapper.nullNode())).isNull();

@@ -1,10 +1,6 @@
 package com.cosine.stock.app.market.executor;
 
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.apache.avro.generic.GenericRecord;
-import org.apache.parquet.avro.AvroParquetReader;
-import org.apache.parquet.io.LocalInputFile;
-import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,11 +10,17 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.io.LocalInputFile;
+import org.springframework.stereotype.Component;
 
 /**
  * 分钟数据完整性体检（TSP {@code app/services/minute_gaps.py} 对偶）。
@@ -278,7 +280,7 @@ public class MinuteGapScanExe {
                         }
                     })
                     .filter(d -> d != null)
-                    .sorted(java.util.Comparator.reverseOrder())
+                    .sorted(Comparator.reverseOrder())
                     .toList();
         } catch (Exception e) {
             return List.of();

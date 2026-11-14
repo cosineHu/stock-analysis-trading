@@ -5,20 +5,23 @@ import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.domain.notify.ChannelType;
 import com.cosine.stock.domain.notify.EventType;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
-
 import com.cosine.stock.infrastructure.storage.notify.NotificationRouteStore;
-import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
-
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,7 +40,7 @@ class NotifyDispatchExeTest {
         }
 
         void advanceTo(LocalTime utcTime) {
-            java.time.ZonedDateTime zdt = now.atZone(ZoneId.of("UTC"))
+            ZonedDateTime zdt = now.atZone(ZoneId.of("UTC"))
                     .with(utcTime);
             now = zdt.toInstant();
         }
@@ -61,15 +64,15 @@ class NotifyDispatchExeTest {
     /** 记录型假网关：可对指定渠道注入失败。 */
     static class RecordingGateway implements NotifyGateway {
         final List<Delivery> deliveries = new ArrayList<>();
-        final java.util.Set<ChannelType> supportedTypes;
-        final java.util.Set<Long> failingChannels = new java.util.HashSet<>();
+        final Set<ChannelType> supportedTypes;
+        final Set<Long> failingChannels = new HashSet<>();
 
         RecordingGateway(ChannelType... types) {
-            this.supportedTypes = new java.util.LinkedHashSet<>(List.of(types));
+            this.supportedTypes = new LinkedHashSet<>(List.of(types));
         }
 
         @Override
-        public java.util.Set<ChannelType> supports() {
+        public Set<ChannelType> supports() {
             return supportedTypes;
         }
 
@@ -101,12 +104,12 @@ class NotifyDispatchExeTest {
         }
 
         @Override
-        public java.util.List<NotificationRouteStore.NotifyRoute> listByUser(long userId) {
+        public List<NotificationRouteStore.NotifyRoute> listByUser(long userId) {
             return routes.values().stream().filter(r -> r.userId() == userId).toList();
         }
 
         @Override
-        public java.util.List<NotificationRouteStore.NotifyRoute> listEnabledByEventType(String eventType) {
+        public List<NotificationRouteStore.NotifyRoute> listEnabledByEventType(String eventType) {
             return routes.values().stream()
                     .filter(r -> r.eventType().equals(eventType) && r.enabled())
                     .toList();

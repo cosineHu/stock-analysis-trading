@@ -1,14 +1,16 @@
 package com.cosine.stock.domain.factor;
 
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
-
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,8 +41,8 @@ class FactorDslTest {
         dates = new ArrayList<>();
         double[] close = new double[18];
         double[] volume = new double[18];
-        java.util.Arrays.fill(close, Double.NaN);
-        java.util.Arrays.fill(volume, Double.NaN);
+        Arrays.fill(close, Double.NaN);
+        Arrays.fill(volume, Double.NaN);
         int i = 0;
         for (String symbol : List.of("A", "B", "C")) {
             for (int d = 0; d < 6; d++) {
@@ -538,14 +540,14 @@ class FactorDslTest {
 
     private static double[] nan(int n) {
         double[] out = new double[n];
-        java.util.Arrays.fill(out, Double.NaN);
+        Arrays.fill(out, Double.NaN);
         return out;
     }
 
     private static Set<String> codeOf(String formula) {
         CompiledFormula compiled = FactorDsl.compile(formula, registry);
         assertThat(compiled.ok()).as("应编译失败: %s", formula).isFalse();
-        Set<String> codes = new java.util.TreeSet<>();
+        Set<String> codes = new TreeSet<>();
         compiled.errors().forEach(e -> codes.add(e.code()));
         return codes;
     }

@@ -1,5 +1,7 @@
 package com.cosine.stock.app.ai.executor;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,7 +62,7 @@ final class AiProbeExeTest {
     /** 每条结果都必须带 note：否则用户会以为测试成功=保存成功。 */
     @Test
     void everyResultCarriesNotSaveableNote() {
-        for (var result : java.util.List.of(
+        for (var result : List.of(
                 exe("", "", "").probe(null, null, null),
                 exe("", "", "").probe("sk", "", ""),
                 exe("", "", "").probe("sk", "https://x.example.com", ""))) {

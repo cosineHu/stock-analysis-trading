@@ -1,6 +1,12 @@
 package com.cosine.stock;
 
 import com.cosine.stock.testsupport.Api;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -14,10 +20,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -299,7 +301,7 @@ class ScatteredCloseoutFlowTest {
             }
             Thread.sleep(200);
         }
-        org.junit.jupiter.api.Assertions.fail("25s 内未见完整性报告落盘");
+        Assertions.fail("25s 内未见完整性报告落盘");
     }
 
     // ── watchlist/prepare 端到端：先入自选再补齐 ──

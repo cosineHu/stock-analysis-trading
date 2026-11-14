@@ -8,6 +8,21 @@ import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRep
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import org.apache.avro.generic.GenericRecord;
 import org.apache.parquet.avro.AvroParquetReader;
 import org.apache.parquet.io.LocalInputFile;
@@ -19,16 +34,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 /**
  * AI 报告列表 + 财务状态 + 市场环境覆盖（parity 清扫，对照上游 api）。
@@ -117,7 +122,7 @@ public class ReportsRegimeTspController {
                     tables.put(table.getFileName().toString(), t);
                     if (latest > 0) {
                         lastSync.put(table.getFileName().toString(),
-                                java.time.Instant.ofEpochMilli(latest).toString());
+                                Instant.ofEpochMilli(latest).toString());
                     }
                     totalRows += rows;
                 }
@@ -137,7 +142,7 @@ public class ReportsRegimeTspController {
     @GetMapping("/api/regime/coverage")
     public Map<String, Object> regimeCoverage() {
         List<ParquetMarketIndicatorsRepository.DatedIndicators> all =
-                marketIndicators.readRange(java.time.LocalDate.of(2000, 1, 1), java.time.LocalDate.now());
+                marketIndicators.readRange(LocalDate.of(2000, 1, 1), LocalDate.now());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("rows", all.size());
         body.put("earliest_date", all.isEmpty() ? null : all.get(0).date().toString());
@@ -259,7 +264,7 @@ public class ReportsRegimeTspController {
         if (value instanceof ByteBuffer bb) {
             byte[] bytes = new byte[bb.remaining()];
             bb.duplicate().get(bytes);
-            return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            return new String(bytes, StandardCharsets.UTF_8);
         }
         return value;
     }
@@ -276,7 +281,7 @@ public class ReportsRegimeTspController {
     @PostMapping("/api/financials/sync/{table}")
     public Map<String, Object> financialSync(
             @PathVariable String table) {
-        java.util.Set<String> valid = new java.util.HashSet<>(
+        Set<String> valid = new HashSet<>(
                 FinancialTableStore.TABLES);
         valid.add("all");
         if (!valid.contains(table)) {

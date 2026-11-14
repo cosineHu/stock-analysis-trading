@@ -1,5 +1,6 @@
 package com.cosine.stock.domain.factor;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -31,7 +32,7 @@ public final class FactorCoverage {
 
     /** 以给定输入列集对注册表全部因子做档位推导（目录顺序保持）。 */
     public static FactorCoverage of(FactorRegistry registry, Set<String> availableColumns) {
-        List<Availability> entries = new java.util.ArrayList<>();
+        List<Availability> entries = new ArrayList<>();
         for (FactorSpec spec : registry.all(null, false)) {
             Set<String> missing = new TreeSet<>();
             for (String dep : registry.dependenciesOf(spec.id())) {

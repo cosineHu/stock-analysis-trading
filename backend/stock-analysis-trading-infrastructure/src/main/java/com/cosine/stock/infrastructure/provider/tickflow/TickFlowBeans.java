@@ -3,18 +3,21 @@ package com.cosine.stock.infrastructure.provider.tickflow;
 import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
+import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
+
+import java.time.Clock;
+
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.web.reactive.function.client.WebClient;
-
-import java.time.Clock;
 
 /**
  * 数据面装配（票10）：TickFlow 客户端（限速走 tiers.yaml 档位表）
@@ -38,7 +41,7 @@ public class TickFlowBeans {
 
     /** @Primary：既有消费方（dump 导入/enriched/K 线查询）均指个股面，无 qualifier 注入。 */
     @Bean
-    @org.springframework.context.annotation.Primary
+    @Primary
     public ParquetKlineRepository parquetKlineRepository(DataProperties properties) {
         return new ParquetKlineRepository(properties.getDir());
     }
@@ -60,8 +63,8 @@ public class TickFlowBeans {
     }
 
     @Bean
-    public com.cosine.stock.infrastructure.storage.market.ExtDataStore extDataStore(DataProperties properties) {
-        return new com.cosine.stock.infrastructure.storage.market.ExtDataStore(properties.getDir());
+    public ExtDataStore extDataStore(DataProperties properties) {
+        return new ExtDataStore(properties.getDir());
     }
 
     @Bean

@@ -15,14 +15,16 @@ import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * AI 信号/策略定义生成（STRATEGY-501 信号级；上游 api/signals.py
@@ -133,7 +135,7 @@ public class SignalGenerateExe {
     public Map<String, Object> buildDefinition(int step, String name, String description,
                                                String direction, String rules,
                                                String currentCode, String instruction,
-                                               java.util.function.Consumer<String> deltaSink) {
+                                               Consumer<String> deltaSink) {
         // 参数校验先于 AI 配置闸（无效 step 400 优先于 AI-001）
         String prompt = buildPrompt(step, name, description, direction, rules,
                 currentCode, instruction);
@@ -197,7 +199,7 @@ public class SignalGenerateExe {
 
     /** 流式收集（deltaSink 非空时逐 chunk 回调——build/stream 面）。 */
     private String streamLlm(List<Msg> messages, double temperature, Integer maxTokens,
-                             java.util.function.Consumer<String> deltaSink) {
+                             Consumer<String> deltaSink) {
         StringBuilder text = new StringBuilder();
         GenerateOptions.Builder options =
                 GenerateOptions.builder().temperature(temperature);
@@ -269,9 +271,9 @@ public class SignalGenerateExe {
     // ── LLM 文本 → JSON 三级容错提取（上游 _extract_json_object 直移；
     //    Jackson 在 app 层——domain 生产面零序列化依赖）──────────────────
 
-    private static final java.util.regex.Pattern FENCED_JSON_RE =
-            java.util.regex.Pattern.compile("```(?:json)?\\s*\\n?(.*?)```",
-                    java.util.regex.Pattern.DOTALL);
+    private static final Pattern FENCED_JSON_RE =
+            Pattern.compile("```(?:json)?\\s*\\n?(.*?)```",
+                    Pattern.DOTALL);
     private static final ObjectMapper JSON =
             new ObjectMapper();
 

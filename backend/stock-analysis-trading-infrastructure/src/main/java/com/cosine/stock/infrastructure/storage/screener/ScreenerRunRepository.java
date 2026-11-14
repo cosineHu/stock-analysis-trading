@@ -1,13 +1,14 @@
 package com.cosine.stock.infrastructure.storage.screener;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
 import java.sql.Date;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * screener_runs 访问（票 M2-07，JdbcTemplate——「可见缓存日/当日全量」两种读形
@@ -92,7 +93,7 @@ public class ScreenerRunRepository {
     public Optional<LocalDate> maxAsOfDay(long userId) {
         return jdbc.query("SELECT MAX(as_of) AS as_of FROM screener_runs WHERE user_id = ?",
                         (rs, i) -> rs.getDate("as_of"), userId).stream()
-                .filter(java.util.Objects::nonNull)   // MAX 空集 → 单行 NULL
+                .filter(Objects::nonNull)   // MAX 空集 → 单行 NULL
                 .findFirst()
                 .map(Date::toLocalDate);
     }

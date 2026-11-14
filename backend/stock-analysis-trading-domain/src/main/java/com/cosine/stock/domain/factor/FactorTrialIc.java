@@ -1,7 +1,10 @@
 package com.cosine.stock.domain.factor;
 
+import com.cosine.stock.domain.backtest.NumericCompat;
+
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -84,7 +87,7 @@ public final class FactorTrialIc {
 
         // 次日报（段内 shift(-1)；末日/NaN → NaN）
         double[] nextReturn = new double[totalRows];
-        java.util.Arrays.fill(nextReturn, Double.NaN);
+        Arrays.fill(nextReturn, Double.NaN);
         for (int s = 0; s < matrix.segmentCount(); s++) {
             int start = matrix.segmentStart(s);
             int end = matrix.segmentEnd(s);
@@ -175,7 +178,7 @@ public final class FactorTrialIc {
         for (int i = 0; i < n; i++) {
             order[i] = i;
         }
-        java.util.Arrays.sort(order, (a, b) -> Double.compare(values[a], values[b]));
+        Arrays.sort(order, (a, b) -> Double.compare(values[a], values[b]));
         double[] ranks = new double[n];
         int i = 0;
         while (i < n) {
@@ -229,6 +232,6 @@ public final class FactorTrialIc {
     }
 
     private static double round(double value, int digits) {
-        return com.cosine.stock.domain.backtest.NumericCompat.pyRound(value, digits);
+        return NumericCompat.pyRound(value, digits);
     }
 }

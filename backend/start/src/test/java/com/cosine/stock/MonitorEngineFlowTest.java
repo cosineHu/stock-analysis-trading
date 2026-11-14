@@ -1,10 +1,15 @@
 package com.cosine.stock;
 
+import com.cosine.stock.app.monitor.MonitorEngineExe;
+import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
+import com.cosine.stock.domain.indicator.MarketIndicators;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.security.SecretCrypto;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
@@ -13,6 +18,33 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntToDoubleFunction;
+import java.util.function.IntUnaryOperator;
+import java.util.function.Predicate;
+
+import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -34,23 +66,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -216,16 +231,16 @@ class MonitorEngineFlowTest {
     int port;
 
     @Autowired
-    com.cosine.stock.app.monitor.MonitorEngineExe engine;
+    MonitorEngineExe engine;
 
     @Autowired
-    com.cosine.stock.app.realtime.executor.SnapshotCache snapshotCache;
+    SnapshotCache snapshotCache;
 
     @Autowired
     ParquetEnrichedRepository enrichedRepository;
 
     @Autowired
-    com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository
+    ParquetMarketIndicatorsRepository
             marketIndicatorRepository;
 
     @Autowired
@@ -281,13 +296,13 @@ class MonitorEngineFlowTest {
 
         // 行情快照（盘中覆盖源）：600519 -5%、000001 -5%、600001 +10%
         snapshotCache.replaceAll(List.of(
-                new com.cosine.stock.domain.market.SnapshotQuote(
+                new SnapshotQuote(
                         MOUTAI, "贵州茅台", 1600.0, 1684.21, null, null, null, null, null,
                         -5.0, NOW.get().toEpochMilli()),
-                new com.cosine.stock.domain.market.SnapshotQuote(
+                new SnapshotQuote(
                         FLAT, "平安银行", 19.0, 20.0, null, null, null, null, null,
                         -5.0, NOW.get().toEpochMilli()),
-                new com.cosine.stock.domain.market.SnapshotQuote(
+                new SnapshotQuote(
                         STREAK, "连板序列股", 13.31, 12.1, null, null, null, null, null,
                         10.0, NOW.get().toEpochMilli())));
 
@@ -364,8 +379,8 @@ class MonitorEngineFlowTest {
         seed(MOUTAI, i -> 1500.0, i -> 0);
     }
 
-    void seed(String symbol, java.util.function.IntToDoubleFunction closeAt,
-              java.util.function.IntUnaryOperator streakUps) {
+    void seed(String symbol, IntToDoubleFunction closeAt,
+              IntUnaryOperator streakUps) {
         List<EnrichedRow> rows = new ArrayList<>();
         List<LocalDate> days = days();
         for (int i = 1; i <= days.size(); i++) {
@@ -425,19 +440,19 @@ class MonitorEngineFlowTest {
 
     static final class LineCollector {
         final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>();
-        volatile java.io.InputStream body;
+        volatile InputStream body;
 
-        void startReading(java.io.InputStream stream) {
+        void startReading(InputStream stream) {
             this.body = stream;
             Thread t = new Thread(() -> {
-                try (java.io.InputStream in = stream;
-                     java.io.BufferedReader r = new java.io.BufferedReader(
-                             new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
+                try (InputStream in = stream;
+                     BufferedReader r = new BufferedReader(
+                             new InputStreamReader(in, StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = r.readLine()) != null) {
                         lines.add(line);
                     }
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                     // 服务端断开/取消：读线程退出
                 }
             }, "engine-sse-reader");
@@ -446,16 +461,16 @@ class MonitorEngineFlowTest {
         }
 
         void cancel() {
-            java.io.InputStream in = body;
+            InputStream in = body;
             if (in != null) {
                 try {
                     in.close();
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                 }
             }
         }
 
-        String awaitLine(java.util.function.Predicate<String> predicate, Duration timeout)
+        String awaitLine(Predicate<String> predicate, Duration timeout)
                 throws InterruptedException {
             long deadline = System.nanoTime() + timeout.toNanos();
             List<String> seen = new ArrayList<>();
@@ -472,7 +487,7 @@ class MonitorEngineFlowTest {
             return null;
         }
 
-        void assertNoLine(java.util.function.Predicate<String> predicate, Duration timeout)
+        void assertNoLine(Predicate<String> predicate, Duration timeout)
                 throws InterruptedException {
             long deadline = System.nanoTime() + timeout.toNanos();
             List<String> seen = new ArrayList<>();
@@ -495,7 +510,7 @@ class MonitorEngineFlowTest {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/intraday/stream"))
                 .header("Accept", "text/event-stream")
                 .GET().build();
-        HttpResponse<java.io.InputStream> response = c.sendAsync(
+        HttpResponse<InputStream> response = c.sendAsync(
                         request, HttpResponse.BodyHandlers.ofInputStream())
                 .orTimeout(10, TimeUnit.SECONDS).join();
         LineCollector collector = new LineCollector();
@@ -504,7 +519,7 @@ class MonitorEngineFlowTest {
         } else {
             try {
                 response.body().close();
-            } catch (java.io.IOException ignored) {
+            } catch (IOException ignored) {
             }
         }
         return new SseConnect(response.statusCode(), collector);
@@ -615,7 +630,7 @@ class MonitorEngineFlowTest {
                 .isEqualTo(5));
         var requests = WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/engine")));
         assertThat(requests.get(0).getHeader("X-Notify-Token")).isEqualTo(SECRET);
-        String body = new String(requests.get(0).getBody(), java.nio.charset.StandardCharsets.UTF_8);
+        String body = new String(requests.get(0).getBody(), StandardCharsets.UTF_8);
         assertThat(body).doesNotContain(SECRET);
 
         // strategy 首轮只记基线（TSP 镜像）：零策略事件
@@ -702,7 +717,7 @@ class MonitorEngineFlowTest {
             assertThat(event.path("source").asText()).isEqualTo("price");
             assertThat(event.path("price").asDouble()).isEqualTo(1666.0);   // 竞价价（快照 1600/拟收 1500 均非）
             assertThat(event.path("change_pct").asDouble())
-                    .isCloseTo(0.041, org.assertj.core.data.Offset.offset(1e-9));   // auction_pct 4.1% → 小数
+                    .isCloseTo(0.041, Offset.offset(1e-9));   // auction_pct 4.1% → 小数
             assertThat(event.path("message").asText()).contains("现价 1666");
 
             // 竞价就绪 → 跳过原因清空
@@ -909,11 +924,11 @@ class MonitorEngineFlowTest {
         assertThat(engine.status().get("market_skip_reason")).isNotNull();
 
         // M2-05 产物落盘（温度计 72 > 60）→ 命中
-        marketIndicatorRepository.upsert(LAST, new com.cosine.stock.domain.indicator.MarketIndicators(
-                new com.cosine.stock.domain.indicator.MarketIndicators.Breadth(
+        marketIndicatorRepository.upsert(LAST, new MarketIndicators(
+                new MarketIndicators.Breadth(
                         100, 50, 40, 30, 0.5, 0.4, 0.3, 60, 100),
-                new com.cosine.stock.domain.indicator.MarketIndicators.Concentration(0.35, 0.4),
-                new com.cosine.stock.domain.indicator.MarketIndicators.Temperature(
+                new MarketIndicators.Concentration(0.35, 0.4),
+                new MarketIndicators.Temperature(
                         70.0, 65.0, 80.0, 75.0, 72.0),
                 1050.0));
         engine.onQuoteTick();
@@ -948,12 +963,12 @@ class MonitorEngineFlowTest {
         assertThat(alertsByRule(alertsOf(alice), "eng_abnormal_edge")).isEmpty();
 
         // 翻转 fixture：3 日动量 11.5/10−1 = 15% → 接近度 0.75 ≥ 0.7 → False→True 告警
-        List<com.cosine.stock.domain.indicator.EnrichedRow> rows = new ArrayList<>();
+        List<EnrichedRow> rows = new ArrayList<>();
         double close = 11.5;
-        com.cosine.stock.domain.market.KlineRow raw = new com.cosine.stock.domain.market.KlineRow(
+        KlineRow raw = new KlineRow(
                 ABN, LAST, close * 0.995, close * 1.01, close * 0.99, close, 1_500_000.0, 5e8);
-        rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
-                .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+        rows.add(EnrichedRow.builder(raw, raw)
+                .streaks(new LimitStreak(0, 0))
                 .turnoverRate(5.0)
                 .build());
         enrichedRepository.upsert(rows);
@@ -965,7 +980,7 @@ class MonitorEngineFlowTest {
         assertThat(event.path("type").asText()).isEqualTo("abnormal_up");
         assertThat(event.path("abnormal_window").asText()).isEqualTo("3d");
         assertThat(event.path("abnormal_closeness").asDouble())
-                .isCloseTo(0.75, org.assertj.core.data.Offset.offset(1e-9));
+                .isCloseTo(0.75, Offset.offset(1e-9));
         assertThat(event.path("abnormal_threshold").asDouble()).isEqualTo(0.2);
         assertThat(event.path("message").asText()).contains("3d偏离值").contains("主板")
                 .contains("接近异常波动阈值");
@@ -1020,12 +1035,12 @@ class MonitorEngineFlowTest {
             assertThat(alertsByRule(alertsOf(alice), "eng_abnormal_reason")).isEmpty();
 
             // 翻转 fixture：3d 15% → 接近度 0.75 ≥ 0.7 → 触发 + 原因注入
-            List<com.cosine.stock.domain.indicator.EnrichedRow> rows = new ArrayList<>();
+            List<EnrichedRow> rows = new ArrayList<>();
             double close = 11.5;
-            com.cosine.stock.domain.market.KlineRow raw = new com.cosine.stock.domain.market.KlineRow(
+            KlineRow raw = new KlineRow(
                     ABN2, LAST, close * 0.995, close * 1.01, close * 0.99, close, 1_500_000.0, 5e8);
-            rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
-                    .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+            rows.add(EnrichedRow.builder(raw, raw)
+                    .streaks(new LimitStreak(0, 0))
                     .turnoverRate(5.0)
                     .build());
             enrichedRepository.upsert(rows);
@@ -1053,7 +1068,7 @@ class MonitorEngineFlowTest {
             var requests = WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/engine")));
             assertThat(requests).isNotEmpty();
             assertThat(requests.stream().anyMatch(r -> new String(r.getBody(),
-                    java.nio.charset.StandardCharsets.UTF_8).contains("原因: 主力资金持续流入")))
+                    StandardCharsets.UTF_8).contains("原因: 主力资金持续流入")))
                     .isTrue();
         });
     }
@@ -1075,12 +1090,12 @@ class MonitorEngineFlowTest {
         engine.onQuoteTick();   // 首轮观测
         assertThat(alertsByRule(alertsOf(alice), "eng_abnormal_degrade")).isEmpty();
 
-        List<com.cosine.stock.domain.indicator.EnrichedRow> rows = new ArrayList<>();
+        List<EnrichedRow> rows = new ArrayList<>();
         double close = 11.5;
-        com.cosine.stock.domain.market.KlineRow raw = new com.cosine.stock.domain.market.KlineRow(
+        KlineRow raw = new KlineRow(
                 ABN3, LAST, close * 0.995, close * 1.01, close * 0.99, close, 1_500_000.0, 5e8);
-        rows.add(com.cosine.stock.domain.indicator.EnrichedRow.builder(raw, raw)
-                .streaks(new com.cosine.stock.domain.indicator.LimitStreak(0, 0))
+        rows.add(EnrichedRow.builder(raw, raw)
+                .streaks(new LimitStreak(0, 0))
                 .turnoverRate(5.0)
                 .build());
         enrichedRepository.upsert(rows);
@@ -1098,13 +1113,13 @@ class MonitorEngineFlowTest {
     /** 全标的快照重种（统一带量：volume 入参 + 既有价/涨跌幅语义不变）。 */
     void seedVolumeSnapshots(double volume) {
         snapshotCache.replaceAll(List.of(
-                new com.cosine.stock.domain.market.SnapshotQuote(
+                new SnapshotQuote(
                         MOUTAI, "贵州茅台", 1600.0, 1684.21, null, null, null, volume, volume * 1e4,
                         -5.0, NOW.get().toEpochMilli()),
-                new com.cosine.stock.domain.market.SnapshotQuote(
+                new SnapshotQuote(
                         FLAT, "平安银行", 19.0, 20.0, null, null, null, volume, volume * 1e4,
                         -5.0, NOW.get().toEpochMilli()),
-                new com.cosine.stock.domain.market.SnapshotQuote(
+                new SnapshotQuote(
                         STREAK, "连板序列股", 13.31, 12.1, null, null, null, volume, volume * 1e4,
                         10.0, NOW.get().toEpochMilli())));
     }
@@ -1217,7 +1232,7 @@ class MonitorEngineFlowTest {
                 .isGreaterThanOrEqualTo(webhookBefore + 2));
         var requests = WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/engine")));
         assertThat(requests.stream().anyMatch(r -> new String(r.getBody(),
-                java.nio.charset.StandardCharsets.UTF_8).contains("止盈到位"))).isTrue();
+                StandardCharsets.UTF_8).contains("止盈到位"))).isTrue();
     }
 
     /** 到期提醒端到端 + cooldown 幂等：per-day 冷却键（lot_{id}_d|_date_{today}）、

@@ -1,17 +1,8 @@
 package com.cosine.stock.infrastructure.notify.webpush;
 
 import com.sun.net.httpserver.HttpServer;
-import nl.martijndwars.webpush.Utils;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
 
-import javax.crypto.Cipher;
-import javax.crypto.KeyAgreement;
-import javax.crypto.Mac;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
+import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.AlgorithmParameters;
@@ -23,10 +14,27 @@ import java.security.SecureRandom;
 import java.security.Security;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
+import java.security.spec.ECParameterSpec;
+import java.security.spec.ECPoint;
+import java.security.spec.ECPublicKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyAgreement;
+import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+import nl.martijndwars.webpush.Utils;
+
+import org.bouncycastle.jce.interfaces.ECPrivateKey;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -88,7 +96,7 @@ class WebPushSenderTest {
 
     static String vapidPrivateBase64() {
         return B64URL.encodeToString(
-                Utils.encode((org.bouncycastle.jce.interfaces.ECPrivateKey) vapidKeys.getPrivate()));
+                Utils.encode((ECPrivateKey) vapidKeys.getPrivate()));
     }
 
     static String userP256dhBase64() {
@@ -190,10 +198,10 @@ class WebPushSenderTest {
 
         AlgorithmParameters params = AlgorithmParameters.getInstance("EC");
         params.init(new ECGenParameterSpec("secp256r1"));
-        java.security.spec.ECParameterSpec spec = params.getParameterSpec(java.security.spec.ECParameterSpec.class);
-        java.security.spec.ECPoint point = decodePoint(serverPub);
+        ECParameterSpec spec = params.getParameterSpec(ECParameterSpec.class);
+        ECPoint point = decodePoint(serverPub);
         PublicKey serverKey = KeyFactory.getInstance("ECDH", "BC")
-                .generatePublic(new java.security.spec.ECPublicKeySpec(point, spec));
+                .generatePublic(new ECPublicKeySpec(point, spec));
 
         KeyAgreement agreement = KeyAgreement.getInstance("ECDH", "BC");
         agreement.init(userKeys.getPrivate());
@@ -217,12 +225,12 @@ class WebPushSenderTest {
         return new String(plain, 0, plain.length - 1, StandardCharsets.UTF_8);   // 去填充分隔符 0x02
     }
 
-    static java.security.spec.ECPoint decodePoint(byte[] encoded) {
+    static ECPoint decodePoint(byte[] encoded) {
         assertThat(encoded[0]).isEqualTo((byte) 0x04);
         int fieldLen = (encoded.length - 1) / 2;
-        return new java.security.spec.ECPoint(
-                new java.math.BigInteger(1, Arrays.copyOfRange(encoded, 1, 1 + fieldLen)),
-                new java.math.BigInteger(1, Arrays.copyOfRange(encoded, 1 + fieldLen, encoded.length)));
+        return new ECPoint(
+                new BigInteger(1, Arrays.copyOfRange(encoded, 1, 1 + fieldLen)),
+                new BigInteger(1, Arrays.copyOfRange(encoded, 1 + fieldLen, encoded.length)));
     }
 
     static byte[] concat(byte[]... arrays) {

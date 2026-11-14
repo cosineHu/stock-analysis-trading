@@ -2,6 +2,7 @@ package com.cosine.stock.domain.factor;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 因子输入列集（票 M4-05）：因子平台在本里程碑数据面上的列边界声明。
@@ -36,7 +37,7 @@ public final class FactorInputs {
     /** 数据面实际可用输入列（47 列 = 48 − turnover_rate）。 */
     public static final Set<String> AVAILABLE_COLUMNS = PANEL_COLUMNS.stream()
             .filter(c -> !NOT_WIRED.contains(c))
-            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            .collect(Collectors.toUnmodifiableSet());
 
     /** 面板列集 Set 形态（内置 virtual 表达式的内部标识符宇宙，编译用）。 */
     public static final Set<String> PANEL_COLUMNS_SET = Set.copyOf(PANEL_COLUMNS);

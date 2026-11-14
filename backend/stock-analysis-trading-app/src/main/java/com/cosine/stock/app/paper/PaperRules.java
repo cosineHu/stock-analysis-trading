@@ -2,6 +2,7 @@ package com.cosine.stock.app.paper;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -177,7 +178,7 @@ public final class PaperRules {
 
     /** 北京当日 ISO（cn_today 对偶）。 */
     public static String cnToday() {
-        return java.time.LocalDate.now(BEIJING).toString();
+        return LocalDate.now(BEIJING).toString();
     }
 
     /** 北京当前 ISO 时间戳（cn_now().isoformat() 对偶）。 */

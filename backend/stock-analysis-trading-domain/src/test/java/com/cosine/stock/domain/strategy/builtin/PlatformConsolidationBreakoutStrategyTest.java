@@ -1,12 +1,15 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,7 +26,7 @@ class PlatformConsolidationBreakoutStrategyTest {
     /** 11 根 bar：前 10 根窄幅平台 high 10.2 / low 9.8；今日 bar 可调。 */
     private StrategyWindow window(double todayHigh, double todayLow, double todayClose,
                                   Double volRatio) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 10; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).ohlc(10.0, 10.2, 9.8, 10.0).build());
         }
@@ -43,7 +46,7 @@ class PlatformConsolidationBreakoutStrategyTest {
     @Test
     void widePriorRangeBlocks() {
         // 昨日 bar 拉宽平台：prior high 11 → 振幅 12% > 8%
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 9; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).ohlc(10.0, 10.2, 9.8, 10.0).build());
         }

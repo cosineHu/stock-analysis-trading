@@ -1,11 +1,13 @@
 package com.cosine.stock.app.monitor;
 
 import com.cosine.stock.domain.monitor.MonitorRuleFields;
-import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
 
 /**
  * GET /api/monitor-rules/options 用例（票 M3-03）——前端表单选项集，
@@ -38,7 +40,7 @@ public class MonitorOptionsExe {
 
     /** 枚举选项 {key,label}（TSP options 同表文案）。 */
     private static List<Map<String, Object>> options(String[][] pairs) {
-        List<Map<String, Object>> out = new java.util.ArrayList<>(pairs.length);
+        List<Map<String, Object>> out = new ArrayList<>(pairs.length);
         for (String[] pair : pairs) {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("key", pair[0]);

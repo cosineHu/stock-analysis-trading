@@ -7,9 +7,6 @@ import com.cosine.stock.infrastructure.storage.notify.DeviceTokenStore;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -17,6 +14,8 @@ import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -27,6 +26,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -209,7 +212,7 @@ class JPushGatewayTest {
         return new JPushGateway(channels, store,
                 "http://127.0.0.1:" + server.getAddress().getPort(),
                 "test-appkey", "test-secret",
-                HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build());
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
     }
 
     private NotifyGateway.Delivery delivery(long channelId) {
@@ -241,8 +244,8 @@ class JPushGatewayTest {
         PushDispatchTest.Channels channels = new PushDispatchTest.Channels();
         channels.save(channelOf(7L, 1L));
         DeviceTokens store = new DeviceTokens();
-        store.save(new DeviceTokenEntity(7L, "android", "jpush", "rid-1", "1.0.0", java.time.Instant.now()));
-        store.save(new DeviceTokenEntity(7L, "android", "jpush", "rid-2", "1.0.0", java.time.Instant.now()));
+        store.save(new DeviceTokenEntity(7L, "android", "jpush", "rid-1", "1.0.0", Instant.now()));
+        store.save(new DeviceTokenEntity(7L, "android", "jpush", "rid-2", "1.0.0", Instant.now()));
 
         NotifyGateway.SendResult result = gateway(channels, store).send(delivery(1L));
 
@@ -265,7 +268,7 @@ class JPushGatewayTest {
         PushDispatchTest.Channels channels = new PushDispatchTest.Channels();
         channels.save(channelOf(7L, 1L));
         DeviceTokens store = new DeviceTokens();
-        store.save(new DeviceTokenEntity(7L, "android", "jpush", "rid-gone", "1.0.0", java.time.Instant.now()));
+        store.save(new DeviceTokenEntity(7L, "android", "jpush", "rid-gone", "1.0.0", Instant.now()));
         status = 200;
         responseBody = "{\"error\":{\"code\":1011,\"message\":\"cannot find device by audience\"}}";
 

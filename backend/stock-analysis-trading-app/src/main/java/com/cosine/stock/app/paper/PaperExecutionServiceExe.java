@@ -1,14 +1,15 @@
 package com.cosine.stock.app.paper;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
-
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 执行通道绑定面（票02；对偶上游 service.py :100-212）：preview / bind /
@@ -125,12 +126,12 @@ public class PaperExecutionServiceExe {
             state.put("bound_at", PaperRules.cnNowIso());
             state.put("last_bar", previous != null ? previous.get("last_bar") : null);
             state.put("events", previous != null && previous.get("events") instanceof List<?> ev
-                    ? new java.util.ArrayList<>(ev) : new java.util.ArrayList<>());
+                    ? new ArrayList<>(ev) : new ArrayList<>());
             state.put("risk", new LinkedHashMap<>());
             state.put("exits", new LinkedHashMap<>());
 
             // 事务面：legacy 规则禁用 + 空账户费率同步；任一异常全量回滚（:166-181）
-            List<String> disabledRules = new java.util.ArrayList<>();
+            List<String> disabledRules = new ArrayList<>();
             try {
                 for (Map<String, Object> rule : enabledRules) {
                     autoRules.setEnabled(userId, accountId, String.valueOf(rule.get("id")), false);
@@ -192,7 +193,7 @@ public class PaperExecutionServiceExe {
 
     /** list 绑定（bindings 行：account/name/enabled/status/message）。 */
     public List<Map<String, Object>> list(long userId) {
-        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> state : store.listAll(userId)) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("account", state.get("account"));

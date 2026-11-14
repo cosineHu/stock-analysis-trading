@@ -5,6 +5,20 @@ import com.cosine.stock.app.watchlist.WatchlistEnrichedQryExe;
 import com.cosine.stock.app.watchlist.WatchlistExe;
 import com.cosine.stock.app.watchlist.WatchlistPrepareExe;
 import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+
+import java.io.IOException;
+import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -14,11 +28,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * TSP 兼容 watchlist 端点族（票 M3-01，ADR-0006 原生 JSON、无 COLA 包装；
@@ -57,13 +67,13 @@ public class WatchlistTspController {
     private final WatchlistQuoteQryExe quoteQryExe;
     private final WatchlistEnrichedQryExe enrichedQryExe;
     private final WatchlistPrepareExe prepareExe;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
+    private final ParquetInstrumentsRepository instruments;
 
     public WatchlistTspController(WatchlistExe watchlistExe,
                                   WatchlistQuoteQryExe quoteQryExe,
                                   WatchlistEnrichedQryExe enrichedQryExe,
                                   WatchlistPrepareExe prepareExe,
-                                  com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
+                                  ParquetInstrumentsRepository instruments) {
         this.watchlistExe = watchlistExe;
         this.quoteQryExe = quoteQryExe;
         this.enrichedQryExe = enrichedQryExe;
@@ -89,7 +99,7 @@ public class WatchlistTspController {
         if (text.isBlank()) {
             throw new BizException("WL-IMPORT-400", "请输入要导入的股票代码");
         }
-        java.util.LinkedHashSet<String> codes = new java.util.LinkedHashSet<>();
+        LinkedHashSet<String> codes = new LinkedHashSet<>();
         for (String raw : text.split("[\\s,，;；、|]+")) {
             String token = raw.trim();
             if (!token.isEmpty()) {
@@ -108,7 +118,7 @@ public class WatchlistTspController {
                 byCode.putIfAbsent(row.code(), row);
             }
         }
-        java.util.Set<String> existing = new java.util.LinkedHashSet<>();
+        Set<String> existing = new LinkedHashSet<>();
         for (Map<String, Object> entry : watchlistExe.listEntries()) {
             existing.add(String.valueOf(entry.get("symbol")));
         }
@@ -168,10 +178,10 @@ public class WatchlistTspController {
      * </ul>
      */
     @PostMapping(value = "/import-csv",
-            consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Map<String, Object> importCsv(
-            @org.springframework.web.bind.annotation.RequestParam("file")
-            org.springframework.web.multipart.MultipartFile file) throws java.io.IOException {
+            @RequestParam("file")
+            MultipartFile file) throws IOException {
         String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
         String contentType = file.getContentType() == null ? "" : file.getContentType();
         boolean typeOk = contentType.startsWith("text/csv") || contentType.startsWith("text/plain")
@@ -207,7 +217,7 @@ public class WatchlistTspController {
     private static String decode(byte[] raw) {
         for (String charset : new String[]{"UTF-8", "GB18030"}) {
             try {
-                String text = new String(raw, java.nio.charset.Charset.forName(charset));
+                String text = new String(raw, Charset.forName(charset));
                 if (text.startsWith("\uFEFF")) {
                     text = text.substring(1);
                 }
@@ -224,7 +234,7 @@ public class WatchlistTspController {
 
     /** 行解析 + 代码/名称双通道解析（watchlist_csv.py:76-202 对偶）。 */
     private List<Map<String, Object>> parseCsvCandidates(String text) {
-        java.util.regex.Pattern codeRe = java.util.regex.Pattern.compile("(?<!\\d)(\\d{6})(?!\\d)");
+        Pattern codeRe = Pattern.compile("(?<!\\d)(\\d{6})(?!\\d)");
         String[] lines = text.split("\r\n|\n|\r");
         boolean useTab = false;
         for (String line : lines) {
@@ -235,9 +245,9 @@ public class WatchlistTspController {
             }
         }
         var all = instruments.all();
-        Map<String, com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository.InstrumentRow> byCode =
+        Map<String, ParquetInstrumentsRepository.InstrumentRow> byCode =
                 new LinkedHashMap<>();
-        Map<String, com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository.InstrumentRow> byName =
+        Map<String, ParquetInstrumentsRepository.InstrumentRow> byName =
                 new LinkedHashMap<>();
         for (var row : all.values()) {
             if (row.code() != null && !row.code().isBlank()) {
@@ -247,8 +257,8 @@ public class WatchlistTspController {
                 byName.putIfAbsent(row.name(), row);
             }
         }
-        java.util.LinkedHashMap<String, Map<String, Object>> bySymbol = new LinkedHashMap<>();
-        java.util.LinkedHashMap<String, Map<String, Object>> unmatched = new LinkedHashMap<>();
+        LinkedHashMap<String, Map<String, Object>> bySymbol = new LinkedHashMap<>();
+        LinkedHashMap<String, Map<String, Object>> unmatched = new LinkedHashMap<>();
         for (String line : lines) {
             if (line.isBlank()) {
                 continue;
@@ -269,7 +279,7 @@ public class WatchlistTspController {
                     nameCandidate = cell;
                 }
             }
-            var row = codes.stream().map(byCode::get).filter(java.util.Objects::nonNull)
+            var row = codes.stream().map(byCode::get).filter(Objects::nonNull)
                     .findFirst().orElse(null);
             if (row == null && nameCandidate != null) {
                 row = byName.get(nameCandidate);
@@ -288,7 +298,7 @@ public class WatchlistTspController {
             // 无码无名行（表头）→ 丢弃
         }
         // already_in_watchlist 回查（import-codes 同口径）
-        java.util.Set<String> existing = new java.util.LinkedHashSet<>();
+        Set<String> existing = new LinkedHashSet<>();
         for (Map<String, Object> entry : watchlistExe.listEntries()) {
             existing.add(String.valueOf(entry.get("symbol")));
         }

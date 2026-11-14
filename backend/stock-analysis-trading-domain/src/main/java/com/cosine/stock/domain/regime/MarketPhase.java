@@ -1,5 +1,6 @@
 package com.cosine.stock.domain.regime;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -130,7 +131,7 @@ public final class MarketPhase {
             }
         }
         if (firstValid < 0) {
-            java.util.Arrays.fill(out, 0.0);
+            Arrays.fill(out, 0.0);
         } else {
             for (int i = 0; i < firstValid; i++) {
                 out[i] = out[firstValid];

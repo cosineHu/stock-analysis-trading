@@ -5,17 +5,21 @@ import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.domain.market.AnomalyReason;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoAnomalyNormalizer;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 异动解释层（票 M3-07，INTEGRATION-PLAN §10.10）：fuyao anomaly-analysis-stock
@@ -133,8 +137,8 @@ public class AnomalyReasonExe implements AlertReasonEnricher {
      */
     public Map<String, AnomalyReason> reasonsOf(List<String> symbols) {
         long now = clock.millis();
-        Map<String, AnomalyReason> out = new java.util.LinkedHashMap<>();
-        List<String> missing = new java.util.ArrayList<>();
+        Map<String, AnomalyReason> out = new LinkedHashMap<>();
+        List<String> missing = new ArrayList<>();
         for (String symbol : symbols) {
             if (symbol == null || symbol.isBlank()) {
                 continue;
@@ -182,7 +186,7 @@ public class AnomalyReasonExe implements AlertReasonEnricher {
                     }
                     continue;
                 }
-                Map<String, AnomalyReason> bySymbol = new java.util.HashMap<>();
+                Map<String, AnomalyReason> bySymbol = new HashMap<>();
                 for (AnomalyReason reason : normalizer.normalize(data.get())) {
                     bySymbol.putIfAbsent(reason.thscode(), reason);   // 多标签多行：首行胜出
                 }

@@ -6,18 +6,21 @@ import com.cosine.stock.domain.market.AuctionQuote;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.springframework.stereotype.Component;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 市场总览读面（票 M2-07）：market-snapshot 聚合 + 连板梯队（limit-ladder）。
@@ -40,13 +43,13 @@ public class ScreenerMarketQryExe {
     private final ParquetEnrichedRepository enrichedRepository;
     private final ScreenerMarketView marketView;
     private final LadderOfficialExe ladderOfficial;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
+    private final ParquetInstrumentsRepository instruments;
     private final Clock clock;
 
     public ScreenerMarketQryExe(ParquetEnrichedRepository enrichedRepository,
                                 ScreenerMarketView marketView,
                                 LadderOfficialExe ladderOfficial,
-                                com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
+                                ParquetInstrumentsRepository instruments,
                                 Clock clock) {
         this.enrichedRepository = enrichedRepository;
         this.marketView = marketView;
@@ -109,7 +112,7 @@ public class ScreenerMarketQryExe {
                 && ladderOfficial.auctionWindowActive(day)) {
             // 竞价窗口且官方池为空：竞价触板 pending（final 优先 live 兜底在 Exe 内）
             List<String> candidates = new ArrayList<>(prevConsec.keySet());
-            java.util.Collections.sort(candidates);
+            Collections.sort(candidates);
             auctionQuotes = ladderOfficial.auction(day, candidates).orElse(List.of());
             if (!auctionQuotes.isEmpty()) {
                 pendingRows = ScreenerLadderAssembler.auctionPendingRows(auctionQuotes, prevConsec, day);

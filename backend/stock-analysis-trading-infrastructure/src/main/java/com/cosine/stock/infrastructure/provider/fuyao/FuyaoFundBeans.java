@@ -1,9 +1,13 @@
 package com.cosine.stock.infrastructure.provider.fuyao;
 
 import com.cosine.stock.infrastructure.config.DataProperties;
+
+import java.time.Duration;
+
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 
 /**
@@ -19,10 +23,10 @@ public class FuyaoFundBeans {
     @Bean
     public FuyaoFundClient fuyaoFundClient(DataProperties properties) {
         reactor.netty.http.client.HttpClient netty = reactor.netty.http.client.HttpClient.create()
-                .responseTimeout(java.time.Duration.ofSeconds(10));
+                .responseTimeout(Duration.ofSeconds(10));
         WebClient client = WebClient.builder()
                 .baseUrl(properties.getFuyao().getBaseUrl())
-                .clientConnector(new org.springframework.http.client.reactive.ReactorClientHttpConnector(netty))
+                .clientConnector(new ReactorClientHttpConnector(netty))
                 .build();
         return new FuyaoFundClient(client, Sleeper.threadSleep());
     }

@@ -9,10 +9,13 @@ import com.cosine.stock.infrastructure.storage.audit.AuditLog;
 import com.cosine.stock.infrastructure.storage.audit.AuditLogRepository;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 import com.cosine.stock.infrastructure.storage.notify.NotificationRouteStore;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalTime;
+import java.util.Arrays;
 import java.util.List;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 事件路由 CRUD（票17）：事件类型 → 渠道集合（单事件可命中多渠道，AC4）+
@@ -35,7 +38,7 @@ public class NotifyRouteCmdExe {
     }
 
     /** 设置（upsert）某事件类型的路由。 */
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public NotifyRouteVO put(long userId, NotifyRouteCmd cmd) {
         EventType eventType = EventType.from(cmd.eventType());
         if (cmd.channelIds() == null || cmd.channelIds().isEmpty()) {
@@ -74,7 +77,7 @@ public class NotifyRouteCmdExe {
 
     private static NotifyRouteVO toVO(NotificationRouteStore.NotifyRoute route) {
         return new NotifyRouteVO(route.eventType(),
-                java.util.Arrays.stream(route.channelIds()).boxed().toList(),
+                Arrays.stream(route.channelIds()).boxed().toList(),
                 route.throttleSec(),
                 route.quietStart() == null ? null : route.quietStart().toString(),
                 route.quietEnd() == null ? null : route.quietEnd().toString(),

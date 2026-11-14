@@ -1,12 +1,15 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -21,7 +24,7 @@ class ActiveLimitGeneStrategyTest {
 
     /** 61 根 bar：60 根历史（3 根触板）+ 今日休整 bar。 */
     private StrategyWindow window(double todayChange, double todayVolRatio) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 60; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10)
                     .consec(i % 20 == 1 || i % 20 == 2 ? 1 : 0, 0).build());
@@ -48,7 +51,7 @@ class ActiveLimitGeneStrategyTest {
 
     @Test
     void insufficientLimitCountBlocks() {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 60; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10).consec(0, 0).build());
         }
@@ -61,7 +64,7 @@ class ActiveLimitGeneStrategyTest {
     @Test
     void geneCooldownExits() {
         // 60 日涨停计数 1 < min_limit_count − 1 = 2 → 出场
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 60; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10)
                     .consec(i == 5 ? 1 : 0, 0).build());

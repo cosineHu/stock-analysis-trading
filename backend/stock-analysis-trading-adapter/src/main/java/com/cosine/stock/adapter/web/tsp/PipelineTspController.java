@@ -1,23 +1,29 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
+import com.cosine.stock.client.util.SafeEcho;
+import com.cosine.stock.infrastructure.config.RealtimeProperties;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.time.Clock;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 
 /**
  * 管道任务端点族（parity 清扫收口：原 501 空形桩 → 真 pipeline_jobs 任务面）。
@@ -43,14 +49,14 @@ public class PipelineTspController {
     private final PipelineJobRunner runner;
     private final PipelineJobStore jobStore;
     private final Clock clock;
-    private final com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe adjustmentSync;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
-    private final com.cosine.stock.infrastructure.config.RealtimeProperties realtimeProperties;
+    private final AdjustmentSyncExe adjustmentSync;
+    private final ParquetInstrumentsRepository instruments;
+    private final RealtimeProperties realtimeProperties;
 
     public PipelineTspController(PipelineJobRunner runner, PipelineJobStore jobStore, Clock clock,
-                                 com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe adjustmentSync,
-                                 com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
-                                 com.cosine.stock.infrastructure.config.RealtimeProperties realtimeProperties) {
+                                 AdjustmentSyncExe adjustmentSync,
+                                 ParquetInstrumentsRepository instruments,
+                                 RealtimeProperties realtimeProperties) {
         this.runner = runner;
         this.jobStore = jobStore;
         this.clock = clock;
@@ -161,7 +167,7 @@ public class PipelineTspController {
                 jobStore.succeed(ADJ_FACTOR_JOB, today, System.currentTimeMillis() - started);
             } catch (RuntimeException e) {
                 jobStore.fail(ADJ_FACTOR_JOB, today, System.currentTimeMillis() - started,
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
         });
         String jobId = null;
@@ -186,7 +192,7 @@ public class PipelineTspController {
         var all = instruments.all();
         if (!all.isEmpty()) {
             List<String> symbols = new ArrayList<>(all.keySet());
-            java.util.Collections.sort(symbols);
+            Collections.sort(symbols);
             return symbols;
         }
         return realtimeProperties.getPoll().getSymbols();

@@ -6,6 +6,20 @@ import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.SignalErrors;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,17 +28,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * 自定义信号（策略页 CustomSignalDialog 数据面，parity 清扫）。
@@ -240,8 +243,8 @@ public class CustomSignalTspController {
      * 8 小时前；列表排序亦按字符串字典序，秒精度保证同秒内可比。
      */
     private static String now() {
-        return java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
+        return LocalDateTime.now()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
     }
 
     private void write(String id, Map<String, Object> signal) {
@@ -251,7 +254,7 @@ public class CustomSignalTspController {
             Path tmp = dir.resolve(id + ".json." + System.nanoTime() + ".tmp");
             Files.writeString(tmp, JSON.writeValueAsString(signal));
             Files.move(tmp, dir.resolve(id + ".json"),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             throw SignalErrors.saveFailed(e.getMessage());
         }

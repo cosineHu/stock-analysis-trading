@@ -1,13 +1,15 @@
 package com.cosine.stock.infrastructure.storage.monitor;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * lots 访问（票 M3-08，V15 单表；JdbcTemplate 纯 store——列式读写形与
@@ -98,7 +100,7 @@ public class LotRepository {
         return jdbc.update("DELETE FROM lots WHERE user_id = ? AND id = ?", userId, id);
     }
 
-    private static LotRow row(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static LotRow row(ResultSet rs) throws SQLException {
         return new LotRow(rs.getLong("id"), rs.getLong("user_id"), rs.getString("symbol"),
                 rs.getBigDecimal("qty"), rs.getBigDecimal("cost_price"),
                 rs.getObject("buy_date", LocalDate.class), rs.getBigDecimal("target_pct"),

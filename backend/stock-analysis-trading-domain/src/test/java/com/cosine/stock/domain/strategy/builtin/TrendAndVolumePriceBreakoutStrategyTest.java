@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,7 +28,7 @@ class TrendAndVolumePriceBreakoutStrategyTest {
     private final VolumePriceSurgeStrategy volumePrice = new VolumePriceSurgeStrategy();
 
     private StrategyWindow trendWindow(double todayClose, Double volRatio) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i <= 60; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.0 + i * 0.02)
                     .trend(11.0, 10.8, 10.5, 10.0, volRatio, 0.01).build());
@@ -56,7 +59,7 @@ class TrendAndVolumePriceBreakoutStrategyTest {
     @Test
     void volumePriceSurgeNeedsCross() {
         // 昨收 11.18 > 昨 ma20 10.5 → 今日已在上方、非上穿 → 不中
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i <= 60; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(10.0 + i * 0.02)
                     .trend(11.0, 10.8, 10.5, 10.0, 2.1, 0.01).build());
@@ -67,7 +70,7 @@ class TrendAndVolumePriceBreakoutStrategyTest {
         assertThat(volumePrice.evaluate(w, TestBars.defaults(volumePrice)).hit()).isFalse();
 
         // 构造真上穿：昨收在 ma20 下方、今收上方
-        var cross = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var cross = new ArrayList<StrategyBar>();
         cross.add(TestBars.bar(SYM, D0).close(9.5).trend(9.6, 9.8, 10.0, 9.0, 2.1, -0.01).build());
         cross.add(TestBars.bar(SYM, D0.plusDays(1)).ohlc(10.1, 10.6, 10.0, 10.5)
                 .trend(10.2, 9.9, 10.0, 9.0, 2.1, 0.01).build());

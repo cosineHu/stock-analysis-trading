@@ -4,11 +4,10 @@ import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.apache.avro.generic.GenericRecord;
-import org.apache.parquet.avro.AvroParquetReader;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +22,11 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Stream;
+
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.io.LocalInputFile;
 
 /**
  * testfix fixtures 装载（票01）：fixtures/ 随模块入库，classpath 定位根目录。
@@ -100,7 +104,7 @@ final class Fixtures {
             }
             try {
                 cachedRoot = Paths.get(url.toURI()).getParent();
-            } catch (java.net.URISyntaxException e) {
+            } catch (URISyntaxException e) {
                 throw new IllegalStateException("invalid fixtures resource url: " + url, e);
             }
         }
@@ -237,8 +241,8 @@ final class Fixtures {
     /** generic 读取（BacktestFixtures 复用同一 avro generic 读取路径）。 */
     static List<GenericRecord> readAll(Path file) {
         List<GenericRecord> records = new ArrayList<>();
-        try (org.apache.parquet.hadoop.ParquetReader<GenericRecord> reader = AvroParquetReader
-                .<GenericRecord>builder(new org.apache.parquet.io.LocalInputFile(file))
+        try (ParquetReader<GenericRecord> reader = AvroParquetReader
+                .<GenericRecord>builder(new LocalInputFile(file))
                 .build()) {
             GenericRecord rec;
             while ((rec = reader.read()) != null) {

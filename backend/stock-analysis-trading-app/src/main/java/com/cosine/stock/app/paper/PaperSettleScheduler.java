@@ -1,13 +1,15 @@
 package com.cosine.stock.app.paper;
 
 import com.cosine.stock.app.pipeline.PipelineCompletionListener;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
+import com.cosine.stock.client.util.SafeEcho;
 
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 模拟盘盘后结算挂点（票04；对偶上游 daily_pipeline.py paper_settle 阶段
@@ -40,7 +42,7 @@ public class PaperSettleScheduler implements PipelineCompletionListener {
             settleAll(tradeDate);
         } catch (Exception e) {
             log.warn("paper settle failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
     }
 
@@ -61,7 +63,7 @@ public class PaperSettleScheduler implements PipelineCompletionListener {
                     corpActions += summary.get("corp_actions") instanceof Number n ? n.intValue() : 0;
                 } catch (Exception e) {
                     log.warn("paper settle {} for user {}: {}", accountId, userId,
-                            com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                            SafeEcho.sanitize(e.toString()));
                 }
             }
         }

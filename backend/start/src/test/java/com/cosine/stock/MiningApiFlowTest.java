@@ -5,8 +5,26 @@ import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.testsupport.Api;
+import com.cosine.stock.testsupport.MiningStrategySeed;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
@@ -29,21 +47,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -72,8 +75,8 @@ class MiningApiFlowTest {
      * 365 天筛选窗会随日历漂移刮出夹具尾部（225 日夹具结束于 2025-11-14，
      * today−365 逐日逼近并越过它，尾部样本逐日缩水直至 t 统计门槛翻转——
      * 2026-11-11 CI 双次红的根因）。显式窗口让筛选面恒为全夹具，确定性。 */
-    static final java.time.LocalDate FIXTURE_FIRST = java.time.LocalDate.of(2025, 1, 6);
-    static final java.time.LocalDate FIXTURE_LAST =
+    static final LocalDate FIXTURE_FIRST = LocalDate.of(2025, 1, 6);
+    static final LocalDate FIXTURE_LAST =
             tradingDays(FIXTURE_FIRST, TRADING_DAYS).get(TRADING_DAYS - 1);
     /**
      * 8 标的：L1 初筛需要可检出的截面动量结构——2 标的正弦夹具在 b8303417f
@@ -136,7 +139,7 @@ class MiningApiFlowTest {
      * 把请求引用的 ma_golden_cross 种子补入 strategies/custom。
      */
     static void seedStrategy() throws Exception {
-        com.cosine.stock.testsupport.MiningStrategySeed.seedGoldenCross(dataDir);
+        MiningStrategySeed.seedGoldenCross(dataDir);
     }
 
     // ─────────────────────────────────────────────── AC: 全流程
@@ -397,7 +400,7 @@ class MiningApiFlowTest {
         assertThat(marker).as("幂等标记（ApplicationReadyEvent 已跑）").isRegularFile();
         assertThat(Files.readString(marker, StandardCharsets.UTF_8))
                 .as("标记内容与上游同款格式").startsWith("seeded: ");
-        List<String> vendored = com.cosine.stock.testsupport.MiningStrategySeed.vendoredSeedNames();
+        List<String> vendored = MiningStrategySeed.vendoredSeedNames();
         assertThat(vendored).as("vendored 种子面非空").isNotEmpty();
         for (String name : vendored) {
             assertThat(custom.resolve(name)).as("启动补种 " + name).isRegularFile();
@@ -474,7 +477,7 @@ class MiningApiFlowTest {
             Process p = new ProcessBuilder(PYTHON, "-c",
                     "import numpy, polars, duckdb, psutil, pydantic, pydantic_settings")
                     .redirectErrorStream(true).start();
-            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+            if (!p.waitFor(30, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
                 return false;
             }

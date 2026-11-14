@@ -1,28 +1,31 @@
 package com.cosine.stock.app.market.executor;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.setting.executor.SettingResolveQryExe;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.indicator.MarketIndicators;
 import com.cosine.stock.domain.market.KlineRow;
-import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import com.cosine.stock.infrastructure.storage.setting.ConfigDefinitionEntity;
 import com.cosine.stock.infrastructure.storage.setting.ConfigDefinitionRepository;
 import com.cosine.stock.infrastructure.storage.setting.UserConfigValueRepository;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -146,7 +149,7 @@ class MarketIndicatorsExeTest {
 
         settings.setUserValue(7L, WEIGHTS_KEY,
                 "{\"trendBreadth\":-1,\"advanceParticipation\":0,\"liquidity\":0,\"speculation\":0}");
-        BizException bad = org.assertj.core.api.Assertions.catchThrowableOfType(
+        BizException bad = Assertions.catchThrowableOfType(
                 () -> exe.compute(D2, 7L), BizException.class);
         assertThat(bad).isNotNull();
         assertThat(bad.getErrCode()).isEqualTo("MKT-001");
@@ -162,7 +165,7 @@ class MarketIndicatorsExeTest {
                 new SettingResolveQryExe(new ConfigDefinitionRepositoryTestDouble(),
                         userValues, (u, p) -> Optional.empty()));
         enrichedRepo.upsert(List.of(row("600519.SH", D1, 10.0, 11.0, 100.0, 0)));
-        BizException unregistered = org.assertj.core.api.Assertions.catchThrowableOfType(
+        BizException unregistered = Assertions.catchThrowableOfType(
                 () -> orphan.compute(D1, 0L), BizException.class);
         assertThat(unregistered).isNotNull();
         assertThat(unregistered.getErrCode()).isEqualTo("CFG-001");
@@ -187,7 +190,7 @@ class MarketIndicatorsExeTest {
         public List<ConfigDefinitionEntity> findByCategoryOrderBySort(String category) {
             return store.values().stream()
                     .filter(e -> category.equals(e.getCategory()))
-                    .sorted(java.util.Comparator.comparing(ConfigDefinitionEntity::getSort))
+                    .sorted(Comparator.comparing(ConfigDefinitionEntity::getSort))
                     .toList();
         }
 

@@ -1,16 +1,18 @@
 package com.cosine.stock.app.strategy;
 
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
 import org.yaml.snakeyaml.Yaml;
-
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
 
 /**
  * 自然语言策略资产库（吸收矩阵 2026-09-13，DSA strategies/*.yaml 原文移植）：
@@ -66,7 +68,7 @@ public class StrategyLibrary {
             Resource[] files = new PathMatchingResourcePatternResolver()
                     .getResources("classpath*:strategies/*.yaml");
             Yaml yaml = new Yaml();
-            return java.util.Arrays.stream(files)
+            return Arrays.stream(files)
                     .map(r -> {
                         try (var in = r.getInputStream()) {
                             return (Map<String, Object>) yaml.load(in);
@@ -75,7 +77,7 @@ public class StrategyLibrary {
                         }
                     })
                     .map(StrategyLibrary::toAsset)
-                    .sorted(java.util.Comparator.comparing(StrategyAsset::name))
+                    .sorted(Comparator.comparing(StrategyAsset::name))
                     .toList();
         } catch (Exception e) {
             log.warn("strategy library load failed (空库降级，不影响会话): {}", e.toString());

@@ -4,14 +4,12 @@ import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.market.executor.MinuteGapScanExe;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.market.InstrumentTable;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowMinuteNormalizer;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -22,6 +20,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 分钟缺口定向补拉（撤 KLINE-501 repair 半边）：按 (symbol, date) 分组批量
@@ -115,7 +117,7 @@ public class MinuteGapRepairExe {
                         added, remaining);
             } catch (Exception e) {
                 jobStore.fail(JOB_NAME, today, System.currentTimeMillis() - started,
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
         });
         String jobId = jobStore.find(JOB_NAME, today)

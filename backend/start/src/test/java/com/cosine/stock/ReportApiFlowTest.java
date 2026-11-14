@@ -2,12 +2,24 @@ package com.cosine.stock;
 
 import com.cosine.stock.app.ai.AnalysisReport;
 import com.cosine.stock.app.ai.ReportRenderExe;
-import com.cosine.stock.infrastructure.storage.report.ReportRepository;
 import com.cosine.stock.domain.report.Provenance;
 import com.cosine.stock.domain.report.Report;
+import com.cosine.stock.infrastructure.storage.report.ReportRepository;
 import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -26,15 +38,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -267,8 +270,8 @@ class ReportApiFlowTest {
     @Order(6)
     void unknownReportIdIsNotFoundWithSafeEcho() throws Exception {
         String bogus = "no-such-report!@#";
-        JsonNode res = Api.call(port, alice, "GET", "/api/ai/reports/" + java.net.URLEncoder
-                .encode(bogus, java.nio.charset.StandardCharsets.UTF_8), null);
+        JsonNode res = Api.call(port, alice, "GET", "/api/ai/reports/" + URLEncoder
+                .encode(bogus, StandardCharsets.UTF_8), null);
         assertThat(res.get("status").asInt()).isEqualTo(404);
         assertThat(res.at("/body/errCode").asText()).isEqualTo("REPORT-NF");
         // safe() 回显：白名单字符过滤（!@# 被滤除，字母与连字符保留）

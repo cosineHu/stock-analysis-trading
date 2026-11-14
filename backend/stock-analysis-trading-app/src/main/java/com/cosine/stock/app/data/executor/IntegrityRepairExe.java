@@ -1,15 +1,13 @@
 package com.cosine.stock.app.data.executor;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowDailyNormalizer;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -19,6 +17,11 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
 
 /**
  * 逐日精准回补（撤 INTEGRITY-501；上游 {@code repair_daily.repair_integrity_issues}
@@ -68,7 +71,7 @@ public class IntegrityRepairExe {
                               @Qualifier("parquetIndexKlineRepository") ParquetKlineRepository indexRepo,
                               ParquetInstrumentsRepository instruments,
                               SystemDataSourceKeys systemKeys,
-                              com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
+                              DataProperties dataProperties) {
         this.scanExe = scanExe;
         this.tickFlow = tickFlow;
         this.stockRepo = stockRepo;
@@ -133,7 +136,7 @@ public class IntegrityRepairExe {
                     failures.add(asset + " " + day + "：数据源未返回当日数据");
                 }
             } catch (RuntimeException e) {
-                failures.add(asset + " " + day + "：" + com.cosine.stock.client.util.SafeEcho
+                failures.add(asset + " " + day + "：" + SafeEcho
                         .sanitize(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
             }
         }
@@ -251,7 +254,7 @@ public class IntegrityRepairExe {
             }
         } catch (IOException e) {
             log.info("integrity repair: clear corrupt partition failed ({} {}): {}", table, day,
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
     }
 

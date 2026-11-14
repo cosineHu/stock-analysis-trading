@@ -10,12 +10,6 @@ import com.cosine.stock.domain.factor.FactorSpec;
 import com.cosine.stock.infrastructure.storage.factor.CustomFactorRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -24,6 +18,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 自定义/复合因子用户态（票 M4-06，TSP api/factors.py P3 CRUD + store.py
@@ -199,8 +201,8 @@ public class CustomFactorExe {
             throw new CustomFactorException(404, "因子不存在: " + factorId);
         }
         // 词元级引用匹配（LIKE 前缀子串会误报 u1_uf_mom × u1_uf_mom_x）
-        java.util.regex.Pattern token =
-                java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(registryId)
+        Pattern token =
+                Pattern.compile(Pattern.quote(registryId)
                         + "(?![A-Za-z0-9_])");
         List<String> references = new ArrayList<>();
         for (CustomFactorRepository.CustomFactorRow row : repository.listAll()) {

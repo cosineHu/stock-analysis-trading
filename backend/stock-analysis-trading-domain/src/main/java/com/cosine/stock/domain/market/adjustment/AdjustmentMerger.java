@@ -2,6 +2,7 @@ package com.cosine.stock.domain.market.adjustment;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,7 +66,7 @@ public final class AdjustmentMerger {
                 merged.add(t);
             }
         }
-        merged.sort(java.util.Comparator.comparing(AdjustmentEvent::symbol)
+        merged.sort(Comparator.comparing(AdjustmentEvent::symbol)
                 .thenComparing(AdjustmentEvent::exDate));
         return new MergeResult(List.copyOf(merged), List.copyOf(exceeded), List.copyOf(within));
     }

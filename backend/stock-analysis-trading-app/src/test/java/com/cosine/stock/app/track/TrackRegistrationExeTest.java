@@ -4,15 +4,17 @@ import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.TrackErrors;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.storage.track.TrackRepository;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -54,10 +56,10 @@ class TrackRegistrationExeTest {
         }
 
         @Override
-        public synchronized java.util.Optional<TrackRegistrationRow> find(long userId, long id) {
+        public synchronized Optional<TrackRegistrationRow> find(long userId, long id) {
             TrackRegistrationRow row = store.get(id);
             return row == null || row.userId() != userId
-                    ? java.util.Optional.empty() : java.util.Optional.of(row);
+                    ? Optional.empty() : Optional.of(row);
         }
 
         @Override

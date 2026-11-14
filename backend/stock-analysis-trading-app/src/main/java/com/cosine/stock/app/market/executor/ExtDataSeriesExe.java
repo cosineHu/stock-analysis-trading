@@ -2,12 +2,16 @@ package com.cosine.stock.app.market.executor;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 扩展表序列查询（撤 EXTDATA-501 series 半边；上游 {@code ext_series} 对偶）。
@@ -217,7 +221,7 @@ public class ExtDataSeriesExe {
 
     private static String requireDate(String raw) {
         try {
-            var day = java.time.LocalDate.parse(raw.trim());
+            var day = LocalDate.parse(raw.trim());
             if (!day.toString().equals(raw.trim())) {
                 throw new IllegalArgumentException();
             }
@@ -231,11 +235,11 @@ public class ExtDataSeriesExe {
         return value == null ? "" : String.valueOf(value);
     }
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper VALUE_MAPPER =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper VALUE_MAPPER =
+            new ObjectMapper();
 
     private static Object plain(Object node) {
-        if (node instanceof com.fasterxml.jackson.databind.JsonNode n) {
+        if (node instanceof JsonNode n) {
             return VALUE_MAPPER.convertValue(n, Object.class);
         }
         return node;

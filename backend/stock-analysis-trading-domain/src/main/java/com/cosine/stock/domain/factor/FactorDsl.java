@@ -1,6 +1,7 @@
 package com.cosine.stock.domain.factor;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -8,6 +9,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.DoubleBinaryOperator;
+import java.util.function.DoubleUnaryOperator;
 
 /**
  * 因子公式 DSL 编译器（票 M4-05，TSP dsl.py 逐段移植，baseline e9359c4fa77e）。
@@ -922,7 +925,7 @@ public final class FactorDsl {
     }
 
     private static FactorExpression unaryGuarded(FactorExpression operand,
-                                                 java.util.function.DoubleUnaryOperator fn) {
+                                                 DoubleUnaryOperator fn) {
         return matrix -> {
             double[] values = operand.eval(matrix);
             if (values == null) {
@@ -943,7 +946,7 @@ public final class FactorDsl {
 
     private static double[] fill(int rows, double value) {
         double[] out = new double[rows];
-        java.util.Arrays.fill(out, value);
+        Arrays.fill(out, value);
         return out;
     }
 
@@ -1084,7 +1087,7 @@ public final class FactorDsl {
             return Math.signum(value);
         }
 
-        private static double[] elementwise(double[] a, double[] b, java.util.function.DoubleBinaryOperator fn) {
+        private static double[] elementwise(double[] a, double[] b, DoubleBinaryOperator fn) {
             double[] out = new double[a.length];
             for (int i = 0; i < a.length; i++) {
                 out[i] = Double.isNaN(a[i]) || Double.isNaN(b[i]) ? Double.NaN : fn.applyAsDouble(a[i], b[i]);
@@ -1245,7 +1248,7 @@ public final class FactorDsl {
         /** 滚动分位（Polars nearest 插值 = floor(idx+0.5)，探测锁定）。 */
         static double quantileNearest(double[] window, double q) {
             double[] sorted = window.clone();
-            java.util.Arrays.sort(sorted);
+            Arrays.sort(sorted);
             double idx = q * (sorted.length - 1);
             int nearest = (int) Math.floor(idx + 0.5);
             return sorted[nearest];
@@ -1307,7 +1310,7 @@ public final class FactorDsl {
                         sorted[m++] = values[row];
                     }
                 }
-                java.util.Arrays.sort(sorted);
+                Arrays.sort(sorted);
                 for (int row : rows) {
                     if (Double.isNaN(values[row])) {
                         continue;
@@ -1408,7 +1411,7 @@ public final class FactorDsl {
 
         private static double[] nanOf(int length) {
             double[] out = new double[length];
-            java.util.Arrays.fill(out, Double.NaN);
+            Arrays.fill(out, Double.NaN);
             return out;
         }
     }

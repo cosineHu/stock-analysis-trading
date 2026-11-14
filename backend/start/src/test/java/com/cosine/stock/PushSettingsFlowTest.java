@@ -1,10 +1,42 @@
 package com.cosine.stock;
 
+import com.cosine.stock.app.notify.executor.SystemEventBridge;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.math.BigInteger;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.AlgorithmParameters;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.ECParameterSpec;
+import java.security.spec.ECPoint;
+import java.security.spec.ECPublicKeySpec;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Base64;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyAgreement;
+import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
 import nl.martijndwars.webpush.Utils;
+
+import org.bouncycastle.jce.interfaces.ECPublicKey;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,29 +54,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import javax.crypto.Cipher;
-import javax.crypto.KeyAgreement;
-import javax.crypto.Mac;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
-import java.net.CookieManager;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.security.AlgorithmParameters;
-import java.security.KeyFactory;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.PublicKey;
-import java.security.SecureRandom;
-import java.security.Security;
-import java.security.spec.ECGenParameterSpec;
-import java.util.Arrays;
-import java.util.Base64;
-import java.time.Duration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -96,7 +105,7 @@ class PushSettingsFlowTest {
     static String pushEndpointUrl;
     static String p256dh;
     static String auth;
-    static java.security.KeyPair userKeys;
+    static KeyPair userKeys;
     static int portValue;
 
     @LocalServerPort
@@ -106,7 +115,7 @@ class PushSettingsFlowTest {
     JdbcTemplate jdbc;
 
     @Autowired
-    com.cosine.stock.app.notify.executor.SystemEventBridge bridge;
+    SystemEventBridge bridge;
 
     @BeforeAll
     static void setUp() throws Exception {
@@ -119,7 +128,7 @@ class PushSettingsFlowTest {
         userGen.initialize(new ECGenParameterSpec("secp256r1"));
         userKeys = userGen.generateKeyPair();
         p256dh = B64URL.encodeToString(Utils.encode(
-                (org.bouncycastle.jce.interfaces.ECPublicKey) userKeys.getPublic()));
+                (ECPublicKey) userKeys.getPublic()));
         byte[] authBytes = new byte[16];
         new SecureRandom().nextBytes(authBytes);
         auth = B64URL.encodeToString(authBytes);
@@ -311,19 +320,19 @@ class PushSettingsFlowTest {
 
         AlgorithmParameters params = AlgorithmParameters.getInstance("EC");
         params.init(new ECGenParameterSpec("secp256r1"));
-        var spec = params.getParameterSpec(java.security.spec.ECParameterSpec.class);
-        var point = new java.security.spec.ECPoint(
-                new java.math.BigInteger(1, Arrays.copyOfRange(serverPub, 1, 33)),
-                new java.math.BigInteger(1, Arrays.copyOfRange(serverPub, 33, 65)));
+        var spec = params.getParameterSpec(ECParameterSpec.class);
+        var point = new ECPoint(
+                new BigInteger(1, Arrays.copyOfRange(serverPub, 1, 33)),
+                new BigInteger(1, Arrays.copyOfRange(serverPub, 33, 65)));
         PublicKey serverKey = KeyFactory.getInstance("ECDH", "BC")
-                .generatePublic(new java.security.spec.ECPublicKeySpec(point, spec));
+                .generatePublic(new ECPublicKeySpec(point, spec));
 
         KeyAgreement agreement = KeyAgreement.getInstance("ECDH", "BC");
         agreement.init(userKeys.getPrivate());
         agreement.doPhase(serverKey, true);
         byte[] ecdhSecret = agreement.generateSecret();
 
-        byte[] userPub = Utils.encode((org.bouncycastle.jce.interfaces.ECPublicKey)
+        byte[] userPub = Utils.encode((ECPublicKey)
                 Utils.loadPublicKey(p256dh));
         byte[] ikm = hkdf(B64URL_DECODE.decode(auth), ecdhSecret,
                 concat("WebPush: info".getBytes(StandardCharsets.UTF_8), new byte[]{0},

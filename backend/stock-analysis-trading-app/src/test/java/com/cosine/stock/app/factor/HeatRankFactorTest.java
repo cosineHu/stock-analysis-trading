@@ -11,15 +11,19 @@ import com.cosine.stock.domain.factor.FactorSpec;
 import com.cosine.stock.domain.factor.HeatColumns;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.hotness.FuyaoHotSnapshotRepository;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.reactive.function.client.WebClient;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -227,25 +231,25 @@ class HeatRankFactorTest {
     }
 
     /** 固定钟（loader 纯读路径不消费时刻，占位注入）。 */
-    private static final class ClockStub extends java.time.Clock {
+    private static final class ClockStub extends Clock {
 
-        static java.time.Clock system() {
+        static Clock system() {
             return new ClockStub();
         }
 
         @Override
-        public java.time.ZoneId getZone() {
-            return java.time.ZoneId.of("UTC");
+        public ZoneId getZone() {
+            return ZoneId.of("UTC");
         }
 
         @Override
-        public java.time.Clock withZone(java.time.ZoneId zone) {
+        public Clock withZone(ZoneId zone) {
             return this;
         }
 
         @Override
-        public java.time.Instant instant() {
-            return java.time.Instant.EPOCH;
+        public Instant instant() {
+            return Instant.EPOCH;
         }
     }
 }

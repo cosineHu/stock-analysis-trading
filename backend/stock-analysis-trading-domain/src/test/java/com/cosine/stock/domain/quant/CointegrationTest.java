@@ -1,8 +1,9 @@
 package com.cosine.stock.domain.quant;
 
-import org.junit.jupiter.api.Test;
-
 import java.util.Random;
+
+import org.assertj.core.data.Offset;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,7 +34,7 @@ class CointegrationTest {
         assertThat(r.n()).isEqualTo(n);
         // EG 单样本 OLS 的 β 估计方差可观（样本相关噪声 ~0.1 量级），断言锚定
         // 量级/方向正确而非点精确——点精度是多次重复平均的性质
-        assertThat(r.beta()).isCloseTo(0.5, org.assertj.core.data.Offset.offset(0.12));
+        assertThat(r.beta()).isCloseTo(0.5, Offset.offset(0.12));
         assertThat(r.coint5Pct()).isTrue();
         assertThat(r.coint1Pct()).isTrue();
         assertThat(r.adfStat()).isLessThan(Cointegration.CRIT_5PCT);

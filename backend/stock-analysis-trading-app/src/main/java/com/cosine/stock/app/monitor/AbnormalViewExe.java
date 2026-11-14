@@ -2,13 +2,15 @@ package com.cosine.stock.app.monitor;
 
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.screener.ScreenerMarketView;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.SnapshotQuote;
+import com.cosine.stock.domain.market.TradingCalendar;
 import com.cosine.stock.domain.monitor.AbnormalMoves;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.springframework.stereotype.Component;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -18,6 +20,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 异动监控视图（票 M3-07，api-contract §2.7 双端点）：TSP app/services/
@@ -80,16 +84,16 @@ public class AbnormalViewExe {
     private final ParquetEnrichedRepository enrichedRepository;
     private final ScreenerMarketView marketView;
     private final SnapshotCache snapshotCache;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
+    private final ParquetInstrumentsRepository instruments;
     private final Clock clock;
-    private final com.cosine.stock.domain.market.TradingCalendar tradingCalendar;
+    private final TradingCalendar tradingCalendar;
 
     public AbnormalViewExe(ParquetEnrichedRepository enrichedRepository,
                            ScreenerMarketView marketView,
                            SnapshotCache snapshotCache,
-                           com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
+                           ParquetInstrumentsRepository instruments,
                            Clock clock,
-                           com.cosine.stock.domain.market.TradingCalendar tradingCalendar) {
+                           TradingCalendar tradingCalendar) {
         this.enrichedRepository = enrichedRepository;
         this.marketView = marketView;
         this.snapshotCache = snapshotCache;
@@ -466,7 +470,7 @@ public class AbnormalViewExe {
 
     private LocalDate cnToday() {
         return ZonedDateTime.now(clock)
-                .withZoneSameInstant(com.cosine.stock.domain.market.MarketSessions.CN_TZ)
+                .withZoneSameInstant(MarketSessions.CN_TZ)
                 .toLocalDate();
     }
 

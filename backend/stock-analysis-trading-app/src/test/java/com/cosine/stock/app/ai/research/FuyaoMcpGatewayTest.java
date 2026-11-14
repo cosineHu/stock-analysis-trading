@@ -3,13 +3,16 @@ package com.cosine.stock.app.ai.research;
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
-import io.agentscope.core.tool.mcp.McpClientWrapper;
+
 import io.agentscope.core.tool.Toolkit;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import io.agentscope.core.tool.mcp.McpClientWrapper;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -82,7 +85,7 @@ class FuyaoMcpGatewayTest {
                 .orElse(null);
         if (meta != null) {
             String text = String.valueOf(meta.callTool("get_meta_tickers_search",
-                    java.util.Map.of("q", "贵州茅台")).block(Duration.ofSeconds(30)));
+                    Map.of("q", "贵州茅台")).block(Duration.ofSeconds(30)));
             System.out.println("[fuyao-mcp] meta disambiguation: " + text);
             assertThat(text).as("meta 消歧应命中 600519").contains("600519");
         }

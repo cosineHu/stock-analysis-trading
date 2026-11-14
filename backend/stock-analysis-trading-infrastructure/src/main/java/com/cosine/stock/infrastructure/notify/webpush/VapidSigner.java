@@ -1,7 +1,5 @@
 package com.cosine.stock.infrastructure.notify.webpush;
 
-import nl.martijndwars.webpush.jwt.JwtFactory;
-
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.InvalidKeyException;
@@ -10,10 +8,13 @@ import java.security.NoSuchProviderException;
 import java.security.Signature;
 import java.security.SignatureException;
 import java.security.interfaces.ECPrivateKey;
+import java.security.interfaces.ECPublicKey;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Map;
 import java.util.TreeMap;
+
+import nl.martijndwars.webpush.jwt.JwtFactory;
 
 /**
  * VAPID 令牌签名器（票 M9-06）：RFC 8292 ES256 JWT，实现 webpush 库的可插拔
@@ -90,7 +91,7 @@ public final class VapidSigner implements JwtFactory {
     }
 
     /** 供单测自签自验：裸 r||s 重建 DER → BC 验签（与签名同 provider 族）。 */
-    static boolean verify(String token, java.security.interfaces.ECPublicKey publicKey) {
+    static boolean verify(String token, ECPublicKey publicKey) {
         int split = token.lastIndexOf('.');
         if (split < 0) {
             return false;

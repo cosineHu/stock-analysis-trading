@@ -7,21 +7,26 @@ import com.cosine.stock.app.user.executor.UserRegisterCmdExe;
 import com.cosine.stock.client.dto.LoginCmd;
 import com.cosine.stock.client.dto.RegisterCmd;
 import com.cosine.stock.client.dto.UserVO;
+import com.cosine.stock.infrastructure.config.AuthProperties;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * TSP 兼容认证端点（票19，api-contract §2.2，原生 JSON 无 COLA 包装）：
@@ -49,18 +54,18 @@ public class AuthTspController {
     private final LoginQryExe loginQryExe;
     private final SessionAuthenticator sessionAuthenticator;
     private final String bridgeUsername;
-    private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
-    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
-    private final com.cosine.stock.infrastructure.config.AuthProperties authProperties;
+    private final PasswordEncoder passwordEncoder;
+    private final JdbcTemplate jdbc;
+    private final AuthProperties authProperties;
 
     public AuthTspController(UserRepository userRepository,
                              UserRegisterCmdExe registerCmdExe,
                              LoginQryExe loginQryExe,
                              SessionAuthenticator sessionAuthenticator,
                              @Value("${app.auth.tsp-bridge-username:admin}") String bridgeUsername,
-                             org.springframework.security.crypto.password.PasswordEncoder passwordEncoder,
-                             org.springframework.jdbc.core.JdbcTemplate jdbc,
-                             com.cosine.stock.infrastructure.config.AuthProperties authProperties) {
+                             PasswordEncoder passwordEncoder,
+                             JdbcTemplate jdbc,
+                             AuthProperties authProperties) {
         this.userRepository = userRepository;
         this.registerCmdExe = registerCmdExe;
         this.loginQryExe = loginQryExe;
@@ -105,12 +110,12 @@ public class AuthTspController {
     }
 
     /** POST /api/auth/change-password：验旧密码 → BCrypt 换新 + 清锁定计数（parity 清扫）。 */
-    @org.springframework.web.bind.annotation.PostMapping("/change-password")
+    @PostMapping("/change-password")
     public Map<String, Object> changePassword(@RequestBody Map<String, Object> body) {
-        org.springframework.security.core.Authentication authentication =
-                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
-                || authentication instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
+                || authentication instanceof AnonymousAuthenticationToken) {
             throw new BizException("AUTH-TSP-003", "未登录");
         }
         String username = authentication.getName();

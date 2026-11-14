@@ -11,6 +11,29 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntToDoubleFunction;
+import java.util.function.IntUnaryOperator;
+import java.util.function.Predicate;
+
+import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -29,19 +52,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -204,8 +214,8 @@ class AlertApiFlowTest {
         seed(NOT_POOLED, i -> 1500.0, i -> 0);
     }
 
-    void seed(String symbol, java.util.function.IntToDoubleFunction closeAt,
-              java.util.function.IntUnaryOperator streakUps) {
+    void seed(String symbol, IntToDoubleFunction closeAt,
+              IntUnaryOperator streakUps) {
         List<EnrichedRow> rows = new ArrayList<>();
         List<LocalDate> days = days();
         for (int i = 1; i <= days.size(); i++) {
@@ -510,7 +520,7 @@ class AlertApiFlowTest {
             assertThat(hit.get("sealed_value").asDouble()).isEqualTo(8800000.5);
             assertThat(hit.get("sealed_metric").asText()).isEqualTo("sealed_amount");
             assertThat(hit.get("current_sealed_vol").asDouble()).isCloseTo(4000.0,
-                    org.assertj.core.data.Offset.offset(0.01));   // 8.8e6 / (22.0×100)
+                    Offset.offset(0.01));   // 8.8e6 / (22.0×100)
 
             // not_triggered：池内 52,000,000 > 阈值（逐字 reason）+ 池外（封单数据缺失）
             assertThat(resp.at("/body/not_triggered").size()).isEqualTo(2);
@@ -545,7 +555,7 @@ class AlertApiFlowTest {
         assertThat(vol.at("/body/triggered/0/message").asText())
                 .isEqualTo("炸板预警 · 封单 4,000 手 ≤ 10,000 手");
         assertThat(vol.at("/body/triggered/0/current_sealed_vol").asDouble())
-                .isCloseTo(4000.0, org.assertj.core.data.Offset.offset(0.01));
+                .isCloseTo(4000.0, Offset.offset(0.01));
         assertThat(vol.at("/body/not_triggered/0/symbol").asText()).isEqualTo(POOL_STREAK3);
         assertThat(vol.at("/body/not_triggered/0/reason").asText())
                 .isEqualTo("封单 39,068 > 阈值 10,000");
@@ -697,7 +707,7 @@ class AlertApiFlowTest {
                 .isEqualTo(2));
         var requests = WEBHOOK.findAll(postRequestedFor(urlPathEqualTo("/hook/trigger")));
         assertThat(requests.get(0).getHeader("X-Notify-Token")).isEqualTo(SECRET);
-        String body = new String(requests.get(0).getBody(), java.nio.charset.StandardCharsets.UTF_8);
+        String body = new String(requests.get(0).getBody(), StandardCharsets.UTF_8);
         assertThat(body).contains("炸板预警 · 封单");
         assertThat(body).doesNotContain(SECRET);
     }
@@ -804,19 +814,19 @@ class AlertApiFlowTest {
     /** 逐行收集的 SSE 订阅者。 */
     static final class LineCollector {
         final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>();
-        volatile java.io.InputStream body;
+        volatile InputStream body;
 
-        void startReading(java.io.InputStream stream) {
+        void startReading(InputStream stream) {
             this.body = stream;
             Thread t = new Thread(() -> {
-                try (java.io.InputStream in = stream;
-                     java.io.BufferedReader r = new java.io.BufferedReader(
-                             new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
+                try (InputStream in = stream;
+                     BufferedReader r = new BufferedReader(
+                             new InputStreamReader(in, StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = r.readLine()) != null) {
                         lines.add(line);
                     }
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                     // 服务端断开/取消：读线程退出
                 }
             }, "alert-sse-reader");
@@ -825,17 +835,17 @@ class AlertApiFlowTest {
         }
 
         void cancel() {
-            java.io.InputStream in = body;
+            InputStream in = body;
             if (in != null) {
                 try {
                     in.close();
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                 }
             }
         }
 
         /** 拉行直到 predicate 命中；超时 fail（失败不悬挂）。 */
-        String awaitLine(java.util.function.Predicate<String> predicate, Duration timeout)
+        String awaitLine(Predicate<String> predicate, Duration timeout)
                 throws InterruptedException {
             long deadline = System.nanoTime() + timeout.toNanos();
             List<String> seen = new ArrayList<>();
@@ -853,7 +863,7 @@ class AlertApiFlowTest {
         }
 
         /** 断言 timeout 内无匹配行（零 SSE 副作用面；心跳行兜底证明流活着）。 */
-        void assertNoLine(java.util.function.Predicate<String> predicate, Duration timeout)
+        void assertNoLine(Predicate<String> predicate, Duration timeout)
                 throws InterruptedException {
             long deadline = System.nanoTime() + timeout.toNanos();
             List<String> seen = new ArrayList<>();
@@ -876,7 +886,7 @@ class AlertApiFlowTest {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/intraday/stream"))
                 .header("Accept", "text/event-stream")
                 .GET().build();
-        HttpResponse<java.io.InputStream> response = c.sendAsync(
+        HttpResponse<InputStream> response = c.sendAsync(
                         request, HttpResponse.BodyHandlers.ofInputStream())
                 .orTimeout(10, TimeUnit.SECONDS).join();
         LineCollector collector = new LineCollector();
@@ -885,7 +895,7 @@ class AlertApiFlowTest {
         } else {
             try {
                 response.body().close();
-            } catch (java.io.IOException ignored) {
+            } catch (IOException ignored) {
             }
         }
         return new SseConnect(response.statusCode(), collector);

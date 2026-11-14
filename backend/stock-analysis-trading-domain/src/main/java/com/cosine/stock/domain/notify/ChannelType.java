@@ -3,6 +3,7 @@ package com.cosine.stock.domain.notify;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.NotifyErrors;
 
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -193,7 +194,7 @@ public enum ChannelType {
 
     /** 归一化：去首尾空白 + 拒绝未登记字段 + 值长度上限（防滥用，fail-closed）。 */
     Map<String, String> normalized(Map<String, String> config) {
-        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        Map<String, String> out = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : config.entrySet()) {
             String field = entry.getKey();
             if (!allowedFields.contains(field)) {

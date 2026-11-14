@@ -1,9 +1,7 @@
 package com.cosine.stock.domain.backtest;
 
-import org.junit.jupiter.api.Test;
-
-import java.util.List;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -11,6 +9,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -22,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PanelCacheTest {
 
     /** 可控单调时钟（纳秒）。 */
-    private static final class MutableClock implements java.util.function.LongSupplier {
+    private static final class MutableClock implements LongSupplier {
         private final AtomicLong now = new AtomicLong();
 
         void advanceNanos(long delta) {

@@ -2,10 +2,13 @@ package com.cosine.stock.domain.indicator;
 
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -48,7 +51,7 @@ class DerivedIndicatorCalculatorTest {
     }
 
     private static List<KlineRow> closes(double... values) {
-        return java.util.stream.IntStream.range(0, values.length)
+        return IntStream.range(0, values.length)
                 .mapToObj(i -> row(D0.plusDays(i), values[i]))
                 .toList();
     }
@@ -145,7 +148,7 @@ class DerivedIndicatorCalculatorTest {
 
     @Test
     void volMa10IncludesCurrentDayAndNullVolumePoisonsWindow() {
-        List<KlineRow> rows = new java.util.ArrayList<>();
+        List<KlineRow> rows = new ArrayList<>();
         for (int i = 0; i < 12; i++) {
             rows.add(row(D0.plusDays(i), 10 + i, 10.0 * (i + 1)));
         }
@@ -155,7 +158,7 @@ class DerivedIndicatorCalculatorTest {
         assertThat(out.get(10).volMa10()).isEqualTo(65.0);      // mean(20,…,110)
 
         // 窗口含 null volume（未披露）→ 整窗 null
-        List<KlineRow> withNull = new java.util.ArrayList<>();
+        List<KlineRow> withNull = new ArrayList<>();
         for (int i = 0; i < 11; i++) {
             withNull.add(row(D0.plusDays(i), 10 + i, i == 5 ? null : 10.0 * (i + 1)));
         }
@@ -180,7 +183,7 @@ class DerivedIndicatorCalculatorTest {
         assertThat(out.get(59).low60d()).isEqualTo(50.0);       // close_0
 
         // 极值取自 <b>close</b> 而非 high/low 价：high_60d 不含窗口内 high 价
-        List<KlineRow> ohlcRows = new java.util.ArrayList<>();
+        List<KlineRow> ohlcRows = new ArrayList<>();
         for (int i = 0; i < 60; i++) {
             double close = 50 + i;
             ohlcRows.add(new KlineRow("600000.SH", D0.plusDays(i),

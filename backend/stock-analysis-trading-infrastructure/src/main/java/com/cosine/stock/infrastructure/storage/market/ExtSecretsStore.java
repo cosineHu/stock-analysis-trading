@@ -1,10 +1,8 @@
 package com.cosine.stock.infrastructure.storage.market;
 
+import com.cosine.stock.infrastructure.config.DataProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +13,10 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 扩展数据拉取凭据库（上游 app/secrets_store.py 对偶）：{@code {data.dir}/
@@ -34,7 +36,7 @@ public class ExtSecretsStore {
     private final Path file;
     private final Object lock = new Object();
 
-    public ExtSecretsStore(com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
+    public ExtSecretsStore(DataProperties dataProperties) {
         this.file = Path.of(dataProperties.getDir(), "user_data", "secrets.json");
     }
 

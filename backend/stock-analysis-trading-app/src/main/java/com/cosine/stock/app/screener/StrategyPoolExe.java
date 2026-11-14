@@ -5,7 +5,6 @@ import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.StrategyPoolErrors;
 import com.cosine.stock.infrastructure.storage.screener.StrategyPoolRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -17,6 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 策略池与策略库元数据（TSP v0.3.35 services/strategy_pool.py 逐条回移）。
@@ -314,7 +316,7 @@ public class StrategyPoolExe {
     // ------------------------------------------------------------ 内部
 
     /** 变更模板：读 → 校验/改 → 有变化才写（写 = revision+1 落库）。 */
-    private State mutate(java.util.function.Predicate<State> mutation) {
+    private State mutate(Predicate<State> mutation) {
         State state = load();
         boolean changed = mutation.test(state);
         return changed ? write(state) : state;

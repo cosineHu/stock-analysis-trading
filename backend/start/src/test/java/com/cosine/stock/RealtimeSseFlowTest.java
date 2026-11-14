@@ -4,6 +4,30 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -20,21 +44,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.CookieHandler;
-import java.net.CookieManager;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpResponse.BodyHandlers;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -89,7 +98,7 @@ class RealtimeSseFlowTest {
                                 + "\"close\":[1486.0,1489.0],\"volume\":[1200.0,980.0],\"amount\":[1789.0,null]}}}")));
     }
 
-    @org.junit.jupiter.api.AfterAll
+    @AfterAll
     static void stopUpstream() {
         TICKFLOW.stop();
     }
@@ -165,20 +174,20 @@ class RealtimeSseFlowTest {
     /** 逐行收集的 SSE 订阅者（ofInputStream + 后台读线程）。 */
     static final class LineCollector {
         final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>();
-        volatile java.io.InputStream body;
+        volatile InputStream body;
         volatile Thread reader;
 
-        void startReading(java.io.InputStream stream) {
+        void startReading(InputStream stream) {
             this.body = stream;
             Thread t = new Thread(() -> {
-                try (java.io.InputStream in = stream;
-                     java.io.BufferedReader r = new java.io.BufferedReader(
-                             new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
+                try (InputStream in = stream;
+                     BufferedReader r = new BufferedReader(
+                             new InputStreamReader(in, StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = r.readLine()) != null) {
                         lines.add(line);
                     }
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                     // 服务端断开/取消：读线程退出
                 }
             }, "sse-reader");
@@ -188,17 +197,17 @@ class RealtimeSseFlowTest {
         }
 
         void cancel() {
-            java.io.InputStream in = body;
+            InputStream in = body;
             if (in != null) {
                 try {
                     in.close();
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                 }
             }
         }
 
         /** 拉行直到 predicate 命中；超时 fail（失败不悬挂）。 */
-        String awaitLine(java.util.function.Predicate<String> predicate, Duration timeout)
+        String awaitLine(Predicate<String> predicate, Duration timeout)
                 throws InterruptedException {
             long deadline = System.nanoTime() + timeout.toNanos();
             List<String> seen = new ArrayList<>();
@@ -225,7 +234,7 @@ class RealtimeSseFlowTest {
             HttpRequest request = HttpRequest.newBuilder(URI.create(uri("/api/intraday/stream")))
                     .header("Accept", "text/event-stream")
                     .GET().build();
-            HttpResponse<java.io.InputStream> response = c.sendAsync(
+            HttpResponse<InputStream> response = c.sendAsync(
                             request, BodyHandlers.ofInputStream())
                     .orTimeout(10, TimeUnit.SECONDS).join();
             LineCollector collector = new LineCollector();
@@ -234,7 +243,7 @@ class RealtimeSseFlowTest {
             } else {
                 try {
                     response.body().close();
-                } catch (java.io.IOException ignored) {
+                } catch (IOException ignored) {
                 }
             }
             return new SseConnect(response.statusCode(), collector);
@@ -257,7 +266,7 @@ class RealtimeSseFlowTest {
     @Order(2)
     @Timeout(60)
     void s1EndToEndQuotesUpdatedPushedFromPoller() throws Exception {
-        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(45), () -> {
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(45), () -> {
             HttpClient c = loginClient();
             SseConnect connect = openStream(c);
             try {
@@ -277,7 +286,7 @@ class RealtimeSseFlowTest {
     @Order(3)
     @Timeout(30)
     void perUserConnectionCapRejectsWith429() throws Exception {
-        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
             HttpClient c = loginClient();
             SseConnect first = openStream(c);
             SseConnect second = openStream(c);
@@ -298,7 +307,7 @@ class RealtimeSseFlowTest {
     @Order(4)
     @Timeout(30)
     void reconnectAfterDisconnectResumesSubscription() throws Exception {
-        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
             HttpClient c = loginClient();
             SseConnect first = openStream(c);
             assertThat(first.status()).isEqualTo(200);
@@ -319,7 +328,7 @@ class RealtimeSseFlowTest {
     @Order(5)
     @Timeout(30)
     void intradayStatusAndRefreshShape() throws Exception {
-        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
             HttpClient c = loginClient();
             Resp refresh = call(c, "POST", "/api/intraday/refresh", null);
             assertThat(refresh.status()).isEqualTo(200);
@@ -343,7 +352,7 @@ class RealtimeSseFlowTest {
     @Order(6)
     @Timeout(30)
     void minuteBatchContractShapeAndPreferLocal() throws Exception {
-        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
             HttpClient c = loginClient();
             Resp resp = call(c, "POST", "/api/kline/minute-batch",
                     "{\"symbols\":[\"600519.SH\"],\"date\":\"2026-01-05\"}");

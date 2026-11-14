@@ -2,19 +2,22 @@ package com.cosine.stock.app.guardian;
 
 import com.cosine.stock.app.backtest.BacktestJobExe;
 import com.cosine.stock.app.backtest.BacktestRequests;
+import com.cosine.stock.app.setting.executor.SettingResolveQryExe;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,7 +38,7 @@ class GuardianRecheckExeTest {
 
         final List<Map<String, Object>> script;
         final AtomicInteger cursor = new AtomicInteger();
-        final List<Call> calls = new java.util.ArrayList<>();
+        final List<Call> calls = new ArrayList<>();
 
         StubBacktest(List<Map<String, Object>> script) {
             super(null, null, null, null, null, null, null);
@@ -86,7 +89,7 @@ class GuardianRecheckExeTest {
     }
 
     /** SettingResolveQryExe 桩：回默认值面（config 键值经 GuardianConfigRules 兜底）。 */
-    static final class SettingStub extends com.cosine.stock.app.setting.executor.SettingResolveQryExe {
+    static final class SettingStub extends SettingResolveQryExe {
         SettingStub() {
             super(null, null, null);
         }
@@ -112,7 +115,7 @@ class GuardianRecheckExeTest {
         store.createBaseline("s_ok", "trailing_reference", "sharpe", LocalDate.of(2026, 6, 1).toString(),
                 new LinkedHashMap<>(), Map.of());
         // 段脚本：首段=标定（score 1.0），复验 4 段各 score 0.95 → healthy
-        List<Map<String, Object>> script = new java.util.ArrayList<>();
+        List<Map<String, Object>> script = new ArrayList<>();
         script.add(stats(1.0, 300, -0.15));
         for (int i = 0; i < 4; i++) {
             script.add(stats(0.95, 40, -0.10));
@@ -177,7 +180,7 @@ class GuardianRecheckExeTest {
         store.createBaseline("s_cap", "mining_gate", "sharpe", LocalDate.of(2026, 6, 1).toString(),
                 Map.of("score", 1.0, "n_trades", 200), Map.of());
         // 段脚本：4 段中第 3 段抛错 → missing=1 → 即使退化 0.6 也封顶 watch
-        List<Map<String, Object>> script = new java.util.ArrayList<>();
+        List<Map<String, Object>> script = new ArrayList<>();
         script.add(stats(0.4, 50, -0.12));
         script.add(stats(0.4, 50, -0.12));
         script.add(Map.of("__throw__", "engine boom"));
@@ -213,7 +216,7 @@ class GuardianRecheckExeTest {
                 Map.of("score", 1.0), Map.of());
         store.createBaseline("s_b", "mining_gate", "sharpe", LocalDate.of(2026, 6, 1).toString(),
                 Map.of("score", 1.0), Map.of());
-        List<Map<String, Object>> script = new java.util.ArrayList<>();
+        List<Map<String, Object>> script = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
             script.add(stats(0.98, 40, -0.10));
         }

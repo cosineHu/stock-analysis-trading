@@ -12,14 +12,16 @@ import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 策略窗口视图（票 M2-07）：从 enriched Parquet 组装 {@link StrategyWindow}
@@ -51,8 +53,8 @@ public class ScreenerMarketView {
     }
 
     /** enriched 最新交易日（无任何落盘 → 空——冷启动降级判定）。 */
-    public java.util.Optional<LocalDate> latestDate() {
-        return java.util.Optional.ofNullable(enrichedRepository.latestPartitionDate());
+    public Optional<LocalDate> latestDate() {
+        return Optional.ofNullable(enrichedRepository.latestPartitionDate());
     }
 
     /**

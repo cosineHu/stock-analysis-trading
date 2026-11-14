@@ -1,5 +1,7 @@
 package com.cosine.stock.domain.strategy;
 
+import com.cosine.stock.domain.backtest.NumericCompat;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -261,7 +263,7 @@ public final class CompositeMerge {
                 }
             }
             fused.put(entry.getKey(),
-                    com.cosine.stock.domain.backtest.NumericCompat.pyRound(
+                    NumericCompat.pyRound(
                             blended / total * 100.0, 4));
         }
         return fused;

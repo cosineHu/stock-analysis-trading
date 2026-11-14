@@ -1,14 +1,17 @@
 package com.cosine.stock.app.paper;
 
+import com.cosine.stock.client.util.SafeEcho;
+
 import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 执行通道 15s tick 调度器（票04；对偶上游 routes.py lifespan + 15s worker）：
@@ -56,7 +59,7 @@ public class PaperExecutionScheduler {
             tickExe.tick();
         } catch (Exception e) {
             log.warn("paper-execution tick failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         } finally {
             ticking.set(false);
         }

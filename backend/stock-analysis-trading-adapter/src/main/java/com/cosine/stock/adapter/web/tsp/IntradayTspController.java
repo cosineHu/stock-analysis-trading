@@ -4,8 +4,19 @@ import com.cosine.stock.adapter.web.realtime.SseEmitterRegistry;
 import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
 import com.cosine.stock.app.realtime.IntradayQuotePoller;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
+import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,10 +25,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 /**
  * TSP 兼容盘中实时端点（票12，api-contract §2.1/§2.3，原生 JSON 无 COLA 包装）：
@@ -35,12 +42,12 @@ public class IntradayTspController {
     private final SnapshotCache cache;
     private final RealtimeProperties properties;
     private final IndexQuoteQryExe indexQuotes;
-    private final com.cosine.stock.infrastructure.config.DataProperties dataProperties;
+    private final DataProperties dataProperties;
 
     public IntradayTspController(SseEmitterRegistry emitters, IntradayQuotePoller poller,
                                  SnapshotCache cache, RealtimeProperties properties,
                                  IndexQuoteQryExe indexQuotes,
-                                 com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
+                                 DataProperties dataProperties) {
         this.emitters = emitters;
         this.poller = poller;
         this.cache = cache;
@@ -69,20 +76,20 @@ public class IntradayTspController {
     }
 
     private void putVersionIfPresent(Map<String, Object> out, String kind, String subdirectory) {
-        java.nio.file.Path dir = java.nio.file.Paths.get(dataProperties.getDir(), subdirectory);
-        if (!java.nio.file.Files.isDirectory(dir)) {
+        Path dir = Paths.get(dataProperties.getDir(), subdirectory);
+        if (!Files.isDirectory(dir)) {
             return;
         }
         try {
-            long mtime = java.nio.file.Files.getLastModifiedTime(dir).toInstant().getEpochSecond();
+            long mtime = Files.getLastModifiedTime(dir).toInstant().getEpochSecond();
             out.put(kind, String.valueOf(mtime));
-        } catch (java.io.IOException ignored) {
+        } catch (IOException ignored) {
             // 读不到 mtime 就不给该键（同上：不编造）
         }
     }
 
     /** SSE 握手：未登录在安全过滤链即被 401 拒绝；单用户超并发上限 → 429。 */
-    @GetMapping(path = "/stream", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    @GetMapping(path = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(Authentication authentication) {
         String username = authentication.getName();
         // 握手（connected 注释 + retry 锚点）由 registry 在锁内完成，避免与心跳/推送交错

@@ -3,6 +3,8 @@ package com.cosine.stock.domain.setting;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.LlmErrors;
 
+import java.util.Locale;
+
 /**
  * LLM 供应商类型（票16）：schema fail-closed 校验 + 已知供应商默认根地址。
  *
@@ -35,7 +37,7 @@ public enum LlmProviderType {
 
     /** 小写 slug（入库 provider_type 列；API 大小写不敏感）。 */
     public String code() {
-        return name().toLowerCase(java.util.Locale.ROOT);
+        return name().toLowerCase(Locale.ROOT);
     }
 
     public String defaultBaseUrl() {
@@ -52,7 +54,7 @@ public enum LlmProviderType {
             throw LlmErrors.providerInvalid(raw);
         }
         try {
-            return valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+            return valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw LlmErrors.providerInvalid(raw);
         }
@@ -74,7 +76,7 @@ public enum LlmProviderType {
         if (trimmed.isEmpty()) {
             if (requiresExplicitBaseUrl) {
                 throw LlmErrors.schemaInvalid("base_url",
-                        name().toLowerCase(java.util.Locale.ROOT) + " 必须显式提供 base_url");
+                        name().toLowerCase(Locale.ROOT) + " 必须显式提供 base_url");
             }
             return defaultBaseUrl;
         }

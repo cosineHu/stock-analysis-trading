@@ -3,13 +3,15 @@ package com.cosine.stock.app.setting.executor;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.domain.setting.ConfigChain;
 import com.cosine.stock.domain.setting.ConfigValueType;
+import com.cosine.stock.infrastructure.security.SecretCrypto;
 import com.cosine.stock.infrastructure.storage.setting.ConfigDefinitionEntity;
 import com.cosine.stock.infrastructure.storage.setting.ConfigDefinitionRepository;
 import com.cosine.stock.infrastructure.storage.setting.UserConfigValueRepository;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.util.Optional;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 配置解析（票09）：优先级链 = 注册表默认 → SYSTEM(0 号用户) → 用户覆盖 → 用户密钥。
@@ -58,7 +60,7 @@ public class SettingResolveQryExe {
             String source = (userSecret != null) ? "user_secret"
                     : (userValue != null && !userValue.isBlank()) ? "user"
                     : (systemValue != null && !systemValue.isBlank()) ? "system" : "registry_default";
-            return new Resolved(com.cosine.stock.infrastructure.security.SecretCrypto.mask(value), source);
+            return new Resolved(SecretCrypto.mask(value), source);
         }
 
         String source = firstSource(userSecret, userValue, systemValue, def.getDefaultValue());

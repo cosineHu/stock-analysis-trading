@@ -1,14 +1,16 @@
 package com.cosine.stock.infrastructure.storage.watchlist;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
 import java.sql.Array;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * watchlist 自选存储（票 M3-01，V12 三表；JdbcTemplate 复合查询为主——
@@ -214,7 +216,7 @@ public class WatchlistRepository {
 
     // ------------------------------------------------------------- 辅助
 
-    private static ItemRow item(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static ItemRow item(ResultSet rs) throws SQLException {
         Array ids = rs.getArray("group_ids");
         Long[] groupIds = ids == null ? new Long[0] : (Long[]) ids.getArray();
         return new ItemRow(rs.getLong("id"), rs.getLong("user_id"), rs.getString("symbol"),
@@ -224,7 +226,7 @@ public class WatchlistRepository {
     }
 
     private static Array groupIdsArray(PreparedStatement ps, List<Long> groupIds)
-            throws java.sql.SQLException {
+            throws SQLException {
         Long[] boxed = groupIds.toArray(Long[]::new);
         return ps.getConnection().createArrayOf("bigint", boxed);
     }

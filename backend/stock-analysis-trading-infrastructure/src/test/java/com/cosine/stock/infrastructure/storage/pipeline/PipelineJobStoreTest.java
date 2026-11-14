@@ -2,13 +2,10 @@ package com.cosine.stock.infrastructure.storage.pipeline;
 
 import com.cosine.stock.infrastructure.config.PersistenceConfig;
 import com.cosine.stock.infrastructure.storage.AbstractPersistenceTest;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.Date;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -16,6 +13,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -93,7 +96,7 @@ class PipelineJobStoreTest extends AbstractPersistenceTest {
         AtomicInteger wins = new AtomicInteger();
         try {
             CountDownLatch start = new CountDownLatch(1);
-            List<Future<?>> futures = new java.util.ArrayList<>();
+            List<Future<?>> futures = new ArrayList<>();
             for (int i = 0; i < threads; i++) {
                 futures.add(pool.submit(() -> {
                     try {
@@ -114,7 +117,7 @@ class PipelineJobStoreTest extends AbstractPersistenceTest {
             assertThat(wins.get()).isEqualTo(1);
             assertThat(jdbc.queryForObject(
                     "SELECT count(*) FROM pipeline_jobs WHERE job_name = 'post-market' AND trade_date = ?",
-                    Integer.class, java.sql.Date.valueOf(day))).isEqualTo(1);
+                    Integer.class, Date.valueOf(day))).isEqualTo(1);
         } finally {
             pool.shutdownNow();
             // 清理已提交的残留行（绕开测试事务回滚）
@@ -130,7 +133,7 @@ class PipelineJobStoreTest extends AbstractPersistenceTest {
         PipelineJobStore store = store();
         // 崩溃残留：一行 RUNNING（不会由本进程收敛）
         jdbc.update("INSERT INTO pipeline_jobs (job_name, trade_date, status, started_at) "
-                + "VALUES ('post-market', ?, 'RUNNING', now())", java.sql.Date.valueOf(TODAY));
+                + "VALUES ('post-market', ?, 'RUNNING', now())", Date.valueOf(TODAY));
 
         int recovered = store.markInterruptedRunningFailed();
         assertThat(recovered).isEqualTo(1);

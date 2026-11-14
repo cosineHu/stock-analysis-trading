@@ -1,15 +1,17 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.review.executor.AuctionBenchmarkQryExe;
 import com.cosine.stock.app.review.executor.DragonTigerQryExe;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 复盘页数据面（上游 api/market_recap.py 两端点对偶，fuyao 专有）。
@@ -57,7 +59,7 @@ public class MarketRecapTspController {
         try {
             return LocalDate.parse(date);
         } catch (DateTimeParseException e) {
-            throw new com.alibaba.cola.exception.BizException("RECAP-002",
+            throw new BizException("RECAP-002",
                     "date 格式应为 YYYY-MM-DD, 收到: " + date);
         }
     }

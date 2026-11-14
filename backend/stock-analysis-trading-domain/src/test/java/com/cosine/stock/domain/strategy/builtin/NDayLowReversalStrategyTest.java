@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,7 +27,7 @@ class NDayLowReversalStrategyTest {
 
     /** 61 根 bar：前 60 根缓降到 10.5，今日低点反转 bar（OHLC 可调）。 */
     private StrategyWindow window(double open, double close, Double volRatio) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 60; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(11.0 - i * 0.01).build());
         }
@@ -36,7 +39,7 @@ class NDayLowReversalStrategyTest {
     @Test
     void bullishReversalAtLowHits() {
         // 前日最低收盘 10.5（第 60 根 11.0−59×0.01=10.41）→ 今日 close 10.4 即 60 日新低
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 60; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(11.0 - i * 0.01).build());
         }
@@ -61,7 +64,7 @@ class NDayLowReversalStrategyTest {
         raw.put("require_n_day_low", false);
         StrategyParams p = StrategyParams.of(strategy.paramsSchema(), raw);
         // 非新低（close 高于前 60 日最低）也可因其余条件成立
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i < 60; i++) {
             bars.add(TestBars.bar(SYM, D0.plusDays(i)).close(9.0).build());
         }

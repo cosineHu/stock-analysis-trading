@@ -1,12 +1,20 @@
 package com.cosine.stock.adapter.web.workbench;
 
-import com.cosine.stock.client.exception.EventErrors;
 import com.alibaba.cola.exception.BizException;
-import com.cosine.stock.app.event.EventAdminCmdExe;
 import com.cosine.stock.app.event.EarningsCalendarQryExe;
+import com.cosine.stock.app.event.EventAdminCmdExe;
 import com.cosine.stock.app.event.EventAnalysisExe;
 import com.cosine.stock.app.event.EventCalendarQryExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.client.exception.EventErrors;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,11 +22,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.time.LocalDate;
-import java.util.List;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * 事件日历端点（票 M8-01，spec 冻结契约）：GET /api/events/calendar（窗口规则
@@ -147,7 +150,7 @@ public class EventController {
         if (startDate == null || endDate == null) {
             throw new BizException("EVT-001", "须提供 date 或 start+end（yyyy-MM-dd）");
         }
-        List<Object> views = new java.util.ArrayList<>();
+        List<Object> views = new ArrayList<>();
         for (EarningsCalendarQryExe.EarningsView view : earnings.byRange(startDate, endDate)) {
             views.add(earningsPayload(view));
         }
@@ -166,7 +169,7 @@ public class EventController {
     /** JSON 文本→Jackson2 树再转 Object（Jackson3 直序列化 JsonNode 元数据垃圾坑，M5/M7 同款）。 */
     private static Object rawJson(String json) {
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper()
+            return new ObjectMapper()
                     .readValue(json, Object.class);
         } catch (Exception e) {
             return null;

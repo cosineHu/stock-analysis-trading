@@ -9,12 +9,14 @@ import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -201,7 +203,7 @@ class StrategyBacktestServiceTest {
         bars.put("A.SZ", List.of(
                 bar("A.SZ", D1, 10.0, 10.2, 9.9, 10.0, 9.5, 10.0, 9.0, 1.0),
                 bar("A.SZ", D2, 10.0, 10.7, 10.3, 10.5, 9.8, 10.0, 9.0, 1.0)));
-        Map<String, String> names = new java.util.HashMap<>();
+        Map<String, String> names = new HashMap<>();
         names.put("A.SZ", null);
         StrategyBacktestService.StrategyBacktestRequest request =
                 StrategyBacktestService.StrategyBacktestRequest.builder()

@@ -1,14 +1,18 @@
 package com.cosine.stock.app.backtest;
 
 import com.cosine.stock.app.user.executor.UserContextResolver;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 回测证据链（吸收改进项 07，VT agent/src/strategy_discovery/evidence_harness.py
@@ -157,12 +161,12 @@ public class BacktestEvidenceExe {
             return null;
         }
         try {
-            com.fasterxml.jackson.databind.ObjectMapper mapper =
-                    new com.fasterxml.jackson.databind.ObjectMapper();
-            mapper.configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS,
+            ObjectMapper mapper =
+                    new ObjectMapper();
+            mapper.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS,
                     true);
             byte[] bytes = mapper.writeValueAsBytes(config);
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
             StringBuilder sb = new StringBuilder();
             for (byte b : digest) {
                 sb.append(String.format("%02x", b));

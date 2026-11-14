@@ -1,17 +1,19 @@
 package com.cosine.stock.app.guardian;
 
 import com.cosine.stock.infrastructure.storage.guardian.GuardianRunIndexRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 守护 run 注册表（票02；{@link com.cosine.stock.app.mining.MiningRunRegistry}
@@ -191,7 +193,7 @@ public class GuardianRunRegistry {
     private static String writeJson(Object value) {
         try {
             return JSON.writeValueAsString(value);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             throw new IllegalStateException("guardian payload serialization failed", e);
         }
     }

@@ -1,10 +1,10 @@
 package com.cosine.stock.app.data.executor;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.util.SafeEcho;
+import com.cosine.stock.infrastructure.config.DataProperties;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,6 +20,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 日K 完整性自检（上游 services/integrity_check.py 的<b>收窄口径</b>真做）。
@@ -60,7 +64,7 @@ public class IntegrityScanExe {
 
     private final Path dataDir;
 
-    public IntegrityScanExe(com.cosine.stock.infrastructure.config.DataProperties dataProperties) {
+    public IntegrityScanExe(DataProperties dataProperties) {
         this.dataDir = Path.of(dataProperties.getDir());
     }
 
@@ -86,11 +90,11 @@ public class IntegrityScanExe {
         }
         try {
             Map<String, Object> value = JSON.readValue(Files.readString(path),
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+                    new TypeReference<Map<String, Object>>() { });
             return Integer.valueOf(1).equals(value.get("version")) ? value : null;
         } catch (Exception e) {
             log.info("integrity report unreadable, treated as none: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
             return null;
         }
     }
@@ -193,7 +197,7 @@ public class IntegrityScanExe {
             });
         } catch (IOException e) {
             log.info("partition listing failed for {}: {}", table,
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
         return out;
     }

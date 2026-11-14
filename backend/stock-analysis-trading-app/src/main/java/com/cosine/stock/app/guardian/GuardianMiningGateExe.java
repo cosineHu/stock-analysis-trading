@@ -1,15 +1,19 @@
 package com.cosine.stock.app.guardian;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.exception.GuardianErrors;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 挖掘发布 → 守护自动入护的旁路面（票09；对偶上游
@@ -61,8 +65,8 @@ public class GuardianMiningGateExe {
         }
         int active = countMinedStrategies();
         if (active >= limit) {
-            throw new com.alibaba.cola.exception.BizException(
-                    com.cosine.stock.client.exception.GuardianErrors.ACTIVE_RUN_EXISTS,
+            throw new BizException(
+                    GuardianErrors.ACTIVE_RUN_EXISTS,
                     "挖掘策略发布名额已满（" + active + "/" + limit + "，"
                             + "守护配置 lab_mined_slot_limit）；请先 drop 部分策略或调高名额");
         }
@@ -95,7 +99,7 @@ public class GuardianMiningGateExe {
                     latestEnrichedDate(), metrics, provenance);
         } catch (Exception e) {
             log.warn("guardian mining_gate baseline bypass failed (publish unaffected): {} {}",
-                    publishedId, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    publishedId, SafeEcho.sanitize(e.toString()));
         }
     }
 
@@ -111,7 +115,7 @@ public class GuardianMiningGateExe {
                     .count();
         } catch (Exception e) {
             log.warn("mined strategy count scan failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
             return 0;
         }
     }
@@ -129,7 +133,7 @@ public class GuardianMiningGateExe {
                     .orElse(null);
         } catch (Exception e) {
             log.warn("guardian enriched calendar scan failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
             return null;
         }
     }

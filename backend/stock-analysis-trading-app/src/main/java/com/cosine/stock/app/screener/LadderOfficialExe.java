@@ -13,10 +13,7 @@ import com.cosine.stock.infrastructure.provider.fuyao.FuyaoLimitBreakPoolNormali
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoLimitUpPoolNormalizer;
 import com.cosine.stock.infrastructure.provider.fuyao.PageSize;
 import com.cosine.stock.infrastructure.provider.fuyao.TsMillis;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -25,10 +22,17 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 涨停官方口径取数（票 M3-02）：fuyao 涨停池/炸板池/连板天梯 + 竞价快照，
@@ -195,7 +199,7 @@ public class LadderOfficialExe {
 
     @FunctionalInterface
     private interface PoolCall<T> {
-        Optional<com.fasterxml.jackson.databind.JsonNode> call(String key, TsMillis dateMs,
+        Optional<JsonNode> call(String key, TsMillis dateMs,
                                                                PageSize page);
     }
 
@@ -204,7 +208,7 @@ public class LadderOfficialExe {
      * 任一页 3002 未就绪 → 整体按未就绪处理（抛出 → 全量回退，不出半套官方口径）。
      */
     private <T> PoolFetch<T> fetchPool(String key, TsMillis dateMs,
-                                       java.util.function.Function<com.fasterxml.jackson.databind.JsonNode, List<T>> normalize,
+                                       Function<JsonNode, List<T>> normalize,
                                        PoolCall<T> call) {
         List<T> rows = new ArrayList<>();
         Long timestamp = null;
@@ -243,7 +247,7 @@ public class LadderOfficialExe {
                     .filter(d -> asOf.toString().equals(d.date()))
                     .findFirst()
                     .orElseGet(() -> days.stream()
-                            .max(java.util.Comparator.comparing(LadderDayRow::date))
+                            .max(Comparator.comparing(LadderDayRow::date))
                             .orElseThrow());
             Map<String, Integer> boards = new HashMap<>();
             for (LadderDayRow.LadderBoardStock s : target.allStocks()) {

@@ -8,9 +8,8 @@ import com.cosine.stock.domain.notify.QuietHours;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 import com.cosine.stock.infrastructure.storage.notify.NotificationRouteStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -22,6 +21,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 通知分发（票17 AC4/AC5）：事件 → 路由 → 多渠道投递。
@@ -202,8 +205,8 @@ public class NotifyDispatchExe implements SystemEventRouter {
     /** 敏感 secret 是打包 JSON（{"secret":...}/{"password":...}），取唯一值；非 JSON 按原文。 */
     private static String secretValueOf(String secretJson) {
         try {
-            com.fasterxml.jackson.databind.JsonNode root =
-                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(secretJson);
+            JsonNode root =
+                    new ObjectMapper().readTree(secretJson);
             if (root.isObject()) {
                 var names = root.fieldNames();
                 if (names.hasNext()) {

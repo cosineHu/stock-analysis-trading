@@ -2,16 +2,12 @@ package com.cosine.stock.app.mining;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.factor.CandidateExe;
+import com.cosine.stock.app.guardian.GuardianMiningGateExe;
 import com.cosine.stock.client.exception.MiningErrors;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.storage.factor.ResearchCandidateRepository.CandidateRow;
 import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository;
 import com.fasterxml.jackson.databind.JsonNode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Component;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -37,6 +33,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
 
 /**
  * 挖掘候选升格/发布（票 M4.5-05④⑤；TSP {@code mining_candidates.py}
@@ -139,7 +141,7 @@ public class MiningCandidatePromotionExe {
     private final StrategyRegistry strategies;
     private final MiningSidecarProperties properties;
     private final JdbcTemplate jdbc;
-    private final com.cosine.stock.app.guardian.GuardianMiningGateExe guardianGate;
+    private final GuardianMiningGateExe guardianGate;
 
     public MiningCandidatePromotionExe(MiningDataPlane dataPlane,
                                        MiningResultProjector projector,
@@ -147,7 +149,7 @@ public class MiningCandidatePromotionExe {
                                        StrategyRegistry strategies,
                                        MiningSidecarProperties properties,
                                        JdbcTemplate jdbc,
-                                       com.cosine.stock.app.guardian.GuardianMiningGateExe guardianGate) {
+                                       GuardianMiningGateExe guardianGate) {
         this.dataPlane = dataPlane;
         this.projector = projector;
         this.registry = registry;

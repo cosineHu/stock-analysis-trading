@@ -4,16 +4,18 @@ import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.domain.market.adjustment.AdjustmentEvent;
 import com.cosine.stock.domain.market.adjustment.AdjustmentSource;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -66,9 +68,9 @@ class TickFlowAdjFactorWireMockTest {
         List<AdjustmentEvent> events = new TickFlowAdjFactorNormalizer().normalize(data);
 
         upstream.verify(getRequestedFor(urlPathEqualTo("/v1/klines/ex_factors"))
-                .withHeader("x-api-key", com.github.tomakehurst.wiremock.client.WireMock.equalTo("tk-key"))
+                .withHeader("x-api-key", WireMock.equalTo("tk-key"))
                 .withQueryParam("symbols",
-                        com.github.tomakehurst.wiremock.client.WireMock.equalTo("600519.SH,000001.SZ")));
+                        WireMock.equalTo("600519.SH,000001.SZ")));
         assertThat(events).containsExactlyInAnyOrder(
                 new AdjustmentEvent("600519.SH", LocalDate.of(2026, 6, 10),
                         AdjustmentSource.TICKFLOW, 0, 0, null, null, 1.3072),
@@ -85,8 +87,8 @@ class TickFlowAdjFactorWireMockTest {
 
         client(tiers).adjFactorsBatch(null, List.of("600519.SH"), 1000L, 2000L);
         upstream.verify(getRequestedFor(urlPathEqualTo("/v1/klines/ex_factors"))
-                .withQueryParam("start_time", com.github.tomakehurst.wiremock.client.WireMock.equalTo("1000"))
-                .withQueryParam("end_time", com.github.tomakehurst.wiremock.client.WireMock.equalTo("2000")));
+                .withQueryParam("start_time", WireMock.equalTo("1000"))
+                .withQueryParam("end_time", WireMock.equalTo("2000")));
     }
 
     @Test

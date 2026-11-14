@@ -7,20 +7,22 @@ import com.cosine.stock.domain.factor.FactorBacktestService;
 import com.cosine.stock.domain.factor.FactorMaterializer;
 import com.cosine.stock.domain.factor.FactorMatrix;
 import com.cosine.stock.domain.factor.FactorRegistry;
-import com.cosine.stock.domain.factor.FactorStatsV2;
 import com.cosine.stock.domain.factor.FactorSpec;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
+import com.cosine.stock.domain.factor.FactorStatsV2;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 因子检验编排（票 M4-07，TSP api/backtest.py factor_run/factor_batch +
@@ -405,7 +407,7 @@ public class FactorBacktestExe {
 
     private Range resolveRange(LocalDate start, boolean startExplicitNull, LocalDate end) {
         LocalDate resolvedEnd = end != null ? end
-                : java.util.Optional.ofNullable(panelLoader.latestDate()).orElse(LocalDate.now());
+                : Optional.ofNullable(panelLoader.latestDate()).orElse(LocalDate.now());
         LocalDate resolvedStart;
         if (startExplicitNull) {
             resolvedStart = LocalDate.of(1900, 1, 1);   // 显式 null = 全历史（_resolve_start）

@@ -5,8 +5,6 @@ import com.cosine.stock.domain.indicator.LimitStreakCalculator;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -14,7 +12,11 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -112,7 +114,7 @@ class ConsecutiveLimitUpGoldenTest {
         assertThat(names.keySet().stream()
                 .filter(s -> PriceLimits.isRiskWarningName(names.get(s)))
                 .map(s -> s.startsWith("60") || s.startsWith("00") ? s : null)
-                .filter(java.util.Objects::nonNull)
+                .filter(Objects::nonNull)
                 .count()).isGreaterThanOrEqualTo(3);
     }
 }

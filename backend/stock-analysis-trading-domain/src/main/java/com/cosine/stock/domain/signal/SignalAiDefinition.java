@@ -1,6 +1,7 @@
 package com.cosine.stock.domain.signal;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,7 +50,7 @@ public final class SignalAiDefinition {
         public List<Map<String, Object>> conditionsAsMaps() {
             List<Map<String, Object>> out = new ArrayList<>();
             for (Condition c : conditions) {
-                Map<String, Object> m = new java.util.LinkedHashMap<>();
+                Map<String, Object> m = new LinkedHashMap<>();
                 m.put("left", c.left());
                 m.put("op", c.op());
                 m.put("right", c.right());
@@ -66,7 +67,7 @@ public final class SignalAiDefinition {
      * {@link IllegalArgumentException}（中文错误，上游 ValueError 同文案族）。
      */
     public static Definition parseAndValidate(Object raw) {
-        if (!(raw instanceof java.util.Map<?, ?> map)) {
+        if (!(raw instanceof Map<?, ?> map)) {
             throw new IllegalArgumentException("AI 返回的 JSON 不是对象");
         }
         Object nameRaw = map.get("name");
@@ -91,7 +92,7 @@ public final class SignalAiDefinition {
 
     /** 单条件归一化（上游 _normalize_condition 直移）。 */
     private static Condition normalizeCondition(Object item) {
-        if (!(item instanceof java.util.Map<?, ?> c)) {
+        if (!(item instanceof Map<?, ?> c)) {
             throw new IllegalArgumentException("条件的每一项必须是 JSON 对象");
         }
         Object leftRaw = c.get("left");

@@ -5,7 +5,6 @@ import com.cosine.stock.domain.backtest.LimitLockFlags;
 import com.cosine.stock.domain.backtest.SimResult;
 import com.cosine.stock.domain.backtest.SimStats;
 import com.cosine.stock.domain.backtest.TradeRecord;
-import org.apache.avro.generic.GenericRecord;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -13,6 +12,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.apache.avro.generic.GenericRecord;
 
 /**
  * 回测 golden fixture 装载（M4 票01，scripts/testfix/generate_backtest_fixtures.py 产出）。
@@ -430,7 +431,7 @@ final class BacktestFixtures {
         return builder.build();
     }
 
-    private static String dateText(java.time.LocalDate date) {
+    private static String dateText(LocalDate date) {
         return date == null ? null : date.toString();
     }
 

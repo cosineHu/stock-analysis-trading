@@ -1,13 +1,15 @@
 package com.cosine.stock.infrastructure.storage.event;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * 事件域仓储（票 M8-01，V28）。手工事件（source=manual）落库；窗口规则事件
@@ -54,7 +56,7 @@ public class EventRepository {
                 """, (rs, i) -> row(rs), id).stream().findFirst();
     }
 
-    private static EventRow row(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static EventRow row(ResultSet rs) throws SQLException {
         return new EventRow(rs.getString("id"), rs.getString("kind"), rs.getString("title"),
                 rs.getDate("start_date").toLocalDate(), rs.getDate("end_date").toLocalDate(),
                 rs.getString("scope"), rs.getString("source"), rs.getString("note"),

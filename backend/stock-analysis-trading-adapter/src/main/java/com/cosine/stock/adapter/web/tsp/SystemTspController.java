@@ -2,16 +2,29 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.ModelFactory;
+import com.cosine.stock.app.ai.executor.AiProbeExe;
+import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
+import com.cosine.stock.app.notify.executor.NotifyChannelCmdExe;
 import com.cosine.stock.app.realtime.IntradayQuotePoller;
+import com.cosine.stock.app.setting.executor.PreferenceWriteExe;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
-import org.springframework.core.env.Environment;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RestController;
+import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.core.env.Environment;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * TSP 兼容系统/设置端点（票19，api-contract §2.2/§2.3/§2.10，原生 JSON 无 COLA 包装）。
@@ -31,20 +44,20 @@ public class SystemTspController {
     private final RealtimeProperties properties;
     private final IntradayQuotePoller poller;
     private final Environment env;
-    private final com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes;
-    private final com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe;
-    private final com.cosine.stock.app.setting.executor.PreferenceWriteExe preferenceWriteExe;
-    private final com.cosine.stock.app.user.executor.UserContextResolver userContext;
-    private final com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository channelRepository;
-    private final com.cosine.stock.app.notify.executor.NotifyChannelCmdExe notifyChannelCmdExe;
+    private final IndexQuoteQryExe indexQuotes;
+    private final AiProbeExe aiProbeExe;
+    private final PreferenceWriteExe preferenceWriteExe;
+    private final UserContextResolver userContext;
+    private final NotificationChannelRepository channelRepository;
+    private final NotifyChannelCmdExe notifyChannelCmdExe;
 
     public SystemTspController(RealtimeProperties properties, IntradayQuotePoller poller, Environment env,
-                               com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes,
-                               com.cosine.stock.app.ai.executor.AiProbeExe aiProbeExe,
-                               com.cosine.stock.app.setting.executor.PreferenceWriteExe preferenceWriteExe,
-                               com.cosine.stock.app.user.executor.UserContextResolver userContext,
-                               com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository channelRepository,
-                               com.cosine.stock.app.notify.executor.NotifyChannelCmdExe notifyChannelCmdExe) {
+                               IndexQuoteQryExe indexQuotes,
+                               AiProbeExe aiProbeExe,
+                               PreferenceWriteExe preferenceWriteExe,
+                               UserContextResolver userContext,
+                               NotificationChannelRepository channelRepository,
+                               NotifyChannelCmdExe notifyChannelCmdExe) {
         this.properties = properties;
         this.poller = poller;
         this.env = env;
@@ -89,7 +102,7 @@ public class SystemTspController {
         body.put("ai_configured", ModelFactory.isConfigured(aiKey, aiBaseUrl, aiModel));
         body.put("ai_model", aiModel);
         body.put("ai_user_agent", "");
-        var auth = org.springframework.security.core.context.SecurityContextHolder
+        var auth = SecurityContextHolder
                 .getContext().getAuthentication();
         body.put("username", auth == null || !auth.isAuthenticated()
                 || "anonymousUser".equals(auth.getName()) ? null : auth.getName());
@@ -148,7 +161,7 @@ public class SystemTspController {
     }
 
     /** PUT /api/analysis-menus/reorder：菜单项恒空，重排为幂等 no-op。 */
-    @org.springframework.web.bind.annotation.PutMapping("/api/analysis-menus/reorder")
+    @PutMapping("/api/analysis-menus/reorder")
     public Map<String, Object> analysisMenusReorder() {
         return Map.of("ok", true);
     }
@@ -162,7 +175,7 @@ public class SystemTspController {
     @GetMapping("/api/settings/capability-matrix")
     public Map<String, Object> capabilityMatrix() {
         boolean fuyaoReady = !env.getProperty("FUYAO_API_KEY", "").isBlank();
-        List<Map<String, Object>> caps = new java.util.ArrayList<>();
+        List<Map<String, Object>> caps = new ArrayList<>();
         caps.add(cap("daily_data_provider", "日线数据", "日K 线拉取", "daily",
                 "tickflow", false, fuyaoReady));
         caps.add(cap("realtime_data_provider", "实时行情", "盘中实时推送", "realtime",
@@ -210,14 +223,14 @@ public class SystemTspController {
     }
 
     /** POST /api/settings/ai：env 驱动部署不支持界面覆写（如实 400，AI 已在位）。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/ai")
+    @PostMapping("/api/settings/ai")
     public Map<String, Object> saveAiSettings() {
         throw new BizException("SETTINGS-AI-001",
                 "AI 由 .env 配置管理（AI_API_KEY/AI_BASE_URL/AI_MODEL_NAME），本部署不支持界面覆写");
     }
 
     /** DELETE /api/settings/ai：同上，不支持清空。 */
-    @org.springframework.web.bind.annotation.DeleteMapping("/api/settings/ai")
+    @DeleteMapping("/api/settings/ai")
     public Map<String, Object> clearAiSettings() {
         throw new BizException("SETTINGS-AI-001", "AI 由 .env 配置管理，不支持界面清空");
     }
@@ -235,10 +248,10 @@ public class SystemTspController {
      *
      * <p>失败仍返回 200 + {@code ok=false}（前端内联展示在徽章，不触发全局 toast）。
      */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/ai/test")
+    @PostMapping("/api/settings/ai/test")
     public Map<String, Object> testAiSettings(@RequestBody(required = false) Map<String, Object> req) {
         Map<String, Object> safe = req == null ? Map.of() : req;
-        com.cosine.stock.app.ai.executor.AiProbeExe.ProbeResult result = aiProbeExe.probe(
+        AiProbeExe.ProbeResult result = aiProbeExe.probe(
                 asText(safe.get("api_key")), asText(safe.get("base_url")), asText(safe.get("model")));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", result.ok());
@@ -269,7 +282,7 @@ public class SystemTspController {
     }
 
     /** POST /api/settings/tickflow-key：none 档部署不消费 TickFlow Key（如实拒绝）。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/tickflow-key")
+    @PostMapping("/api/settings/tickflow-key")
     public Map<String, Object> saveTickflowKey() {
         throw new BizException("SETTINGS-TF-001", "本部署为 local/none 档，不消费 TickFlow Key");
     }
@@ -282,32 +295,32 @@ public class SystemTspController {
     }
 
     /** POST /api/settings/data-sources/test：无自定义源可测（语义拒绝，非 404）。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/data-sources/test")
+    @PostMapping("/api/settings/data-sources/test")
     public Map<String, Object> testSource() {
         throw new BizException("SETTINGS-DS-001", "本部署无自定义数据源可测试");
     }
 
     /** POST /api/settings/plugin-key：插件机制未开放（语义拒绝，非 404）。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/plugin-key")
+    @PostMapping("/api/settings/plugin-key")
     public Map<String, Object> savePluginKey() {
         throw new BizException("SETTINGS-PLUG-001", "插件数据源机制本部署未开放");
     }
 
     /** POST /api/settings/data-sources/reload：数据源清单为静态投影，重载幂等。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/data-sources/reload")
+    @PostMapping("/api/settings/data-sources/reload")
     public Map<String, Object> reloadSources() {
         return Map.of("ok", true, "count", 2);
     }
 
     /** POST /api/capabilities/redetect：能力面为静态投影，重探幂等。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/capabilities/redetect")
+    @PostMapping("/api/capabilities/redetect")
     public Map<String, Object> redetect() {
         return Map.of("ok", true);
     }
 
     /** POST /api/data/refresh-cache（上游语义：重建服务端内存缓存，不同步数据）：
      *  本仓真实缓存 = 指数行情 TTL memo（强失效重建）；enriched 直读 parquet 无缓存。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/data/refresh-cache")
+    @PostMapping("/api/data/refresh-cache")
     public Map<String, Object> refreshCache() {
         indexQuotes.invalidate();
         return Map.of("ok", true);
@@ -318,43 +331,43 @@ public class SystemTspController {
         return Map.of("ok", false, "msg", "本部署未开放该维护操作（防止误删本地数据面）");
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/data/clear")
+    @PostMapping("/api/data/clear")
     public Map<String, Object> dataClear() {
         return maintenanceDisabled();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/kline/extend_history")
+    @PostMapping("/api/kline/extend_history")
     public Map<String, Object> klineExtendHistory() {
         return maintenanceDisabled();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/kline/clear_minute")
+    @PostMapping("/api/kline/clear_minute")
     public Map<String, Object> klineClearMinute() {
         return maintenanceDisabled();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/kline/repair_daily")
+    @PostMapping("/api/kline/repair_daily")
     public Map<String, Object> klineRepairDaily() {
         return maintenanceDisabled();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/kline/sync_minute")
+    @PostMapping("/api/kline/sync_minute")
     public Map<String, Object> klineSyncMinute() {
         return maintenanceDisabled();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/kline/sync_minute_single")
+    @PostMapping("/api/kline/sync_minute_single")
     public Map<String, Object> klineSyncMinuteSingle() {
         return maintenanceDisabled();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/kline/rebuild_enriched")
+    @PostMapping("/api/kline/rebuild_enriched")
     public Map<String, Object> klineRebuildEnriched() {
         return maintenanceDisabled();
     }
 
     /** POST /api/index/sync_instruments：指数目录随 parquet 懒加载，无独立同步面 → 幂等 ok。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/index/sync_instruments")
+    @PostMapping("/api/index/sync_instruments")
     public Map<String, Object> indexSyncInstruments() {
         return Map.of("ok", true, "msg", "指数目录由本地 parquet 懒加载，无需同步");
     }
@@ -378,7 +391,7 @@ public class SystemTspController {
     @GetMapping("/api/settings/preferences")
     public Map<String, Object> preferences() {
         Map<String, Object> body = preferenceDefaults();
-        var auth = org.springframework.security.core.context.SecurityContextHolder
+        var auth = SecurityContextHolder
                 .getContext().getAuthentication();
         body.put("username", auth == null || !auth.isAuthenticated()
                 || "anonymousUser".equals(auth.getName()) ? null : auth.getName());
@@ -394,7 +407,7 @@ public class SystemTspController {
     /** GET /api/settings/preferences/{name}：按名取单项（parity 清扫：PUT-only 路径的
      *  合成 GET 也不再 404）；未知名 404 诚实。 */
     @GetMapping("/api/settings/preferences/{name}")
-    public Map<String, Object> preferenceByName(@org.springframework.web.bind.annotation.PathVariable String name) {
+    public Map<String, Object> preferenceByName(@PathVariable String name) {
         Object value = preferenceDefaults().get(name);
         if (value == null && name.startsWith("wecom")) {
             value = "";
@@ -493,9 +506,9 @@ public class SystemTspController {
      * <p>为什么不全部落库：`minute-sync` 落库后用户会看到「已开启」，而分钟同步调度
      * 根本不存在——那是说了做不到，比 404 更糟。
      */
-    @org.springframework.web.bind.annotation.PutMapping("/api/settings/preferences/{slug}")
+    @PutMapping("/api/settings/preferences/{slug}")
     public Map<String, Object> writePreference(
-            @org.springframework.web.bind.annotation.PathVariable String slug,
+            @PathVariable String slug,
             @RequestBody(required = false) Map<String, Object> body) {
         return preferenceWriteExe.write(slug, body);
     }
@@ -511,9 +524,9 @@ public class SystemTspController {
      * channel → 渠道类型映射后取该用户第一条同类型渠道复用渠道 testSend
      * （同生产推送路径；max_attempts 语义由 gateway 单次尝试承担）。
      */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/preferences/webhook-test")
+    @PostMapping("/api/settings/preferences/webhook-test")
     public Map<String, Object> testWebhookPreference(
-            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+            @RequestBody(required = false) Map<String, Object> body) {
         String channel = body == null ? "" : String.valueOf(body.getOrDefault("channel", ""));
         String typeCode = switch (channel) {
             case "feishu" -> "feishu_webhook";
@@ -549,7 +562,7 @@ public class SystemTspController {
     }
 
     /** POST /api/settings/preferences/limit-ladder-monitor/run：巡检子系统未建 → 如实拒绝。 */
-    @org.springframework.web.bind.annotation.PostMapping("/api/settings/preferences/limit-ladder-monitor/run")
+    @PostMapping("/api/settings/preferences/limit-ladder-monitor/run")
     public Map<String, Object> runLimitLadderMonitor() {
         throw new BizException("PREF-501", "限价阶梯巡检本部署未建，无法触发");
     }

@@ -5,16 +5,18 @@ import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.domain.strategy.StrategyParam;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -71,7 +73,7 @@ class CompositeBacktestServiceTest {
             }
 
             @Override
-            public List<com.cosine.stock.domain.strategy.StrategyParam> paramsSchema() {
+            public List<StrategyParam> paramsSchema() {
                 return List.of();
             }
 
@@ -109,7 +111,7 @@ class CompositeBacktestServiceTest {
             }
 
             @Override
-            public List<com.cosine.stock.domain.strategy.StrategyParam> paramsSchema() {
+            public List<StrategyParam> paramsSchema() {
                 return List.of();
             }
 
@@ -146,7 +148,7 @@ class CompositeBacktestServiceTest {
             }
 
             @Override
-            public List<com.cosine.stock.domain.strategy.StrategyParam> paramsSchema() {
+            public List<StrategyParam> paramsSchema() {
                 return List.of();
             }
 

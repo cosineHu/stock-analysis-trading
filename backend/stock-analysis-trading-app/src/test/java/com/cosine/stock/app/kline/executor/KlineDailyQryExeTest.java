@@ -14,14 +14,16 @@ import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -101,7 +103,7 @@ class KlineDailyQryExeTest {
         assertThat(result.symbol()).isEqualTo(SYMBOL);
         assertThat(result.rows()).hasSize(10);
         assertThat(result.rows()).extracting(r -> r.kline().date())
-                .containsExactlyElementsOf(java.util.stream.IntStream.range(120, 130)
+                .containsExactlyElementsOf(IntStream.range(120, 130)
                         .mapToObj(KlineDailyQryExeTest::day).toList());
 
         List<TrendBasicIndicators> trend = expectedTrend(rawRows(130), List.of());

@@ -1,10 +1,12 @@
 package com.cosine.stock.signal;
 
 import com.cosine.stock.domain.signal.SignalAiDefinition;
-import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -81,7 +83,7 @@ class SignalAiDefinitionTest {
         assertThatThrownBy(() -> SignalAiDefinition.parseAndValidate(Map.of("name", "x", "conditions", List.of())))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("conditions");
         // 超过 8 条
-        List<Object> many = new java.util.ArrayList<>();
+        List<Object> many = new ArrayList<>();
         for (int i = 0; i < 9; i++) {
             many.add(Map.of("left", "close", "op", ">", "right", String.valueOf(i)));
         }

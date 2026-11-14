@@ -3,9 +3,6 @@ package com.cosine.stock.app.mining;
 import com.cosine.stock.app.mining.MiningRunRegistry.MiningRun;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,9 +14,14 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 挖掘 run 结果投影（票 M4.5-04；TSP api/mining.py {@code _project_result} 镜像）。
@@ -164,7 +166,7 @@ public class MiningResultProjector {
             addLabel(labels, row.get("factor_x"));
             addLabel(labels, row.get("factor_y"));
         }
-        java.util.Collections.sort(labels);
+        Collections.sort(labels);
         Map<String, Integer> positions = new LinkedHashMap<>();
         for (int i = 0; i < labels.size(); i++) {
             positions.put(labels.get(i), i);

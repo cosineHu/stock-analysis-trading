@@ -1,13 +1,10 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.data.executor.IntegrityRepairExe;
 import com.cosine.stock.app.data.executor.IntegrityScanExe;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -15,6 +12,12 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 数据完整性巡检（上游 api/data.py /integrity 三端点对偶）。
@@ -38,12 +41,12 @@ public class DataIntegrityTspController {
     static final String REPAIR_JOB = "integrity-repair";
 
     private final IntegrityScanExe scanExe;
-    private final com.cosine.stock.app.data.executor.IntegrityRepairExe repairExe;
+    private final IntegrityRepairExe repairExe;
     private final PipelineJobStore jobStore;
     private final Clock clock;
 
     public DataIntegrityTspController(IntegrityScanExe scanExe,
-                                      com.cosine.stock.app.data.executor.IntegrityRepairExe repairExe,
+                                      IntegrityRepairExe repairExe,
                                       PipelineJobStore jobStore, Clock clock) {
         this.scanExe = scanExe;
         this.repairExe = repairExe;
@@ -74,7 +77,7 @@ public class DataIntegrityTspController {
                 jobStore.succeed(JOB_NAME, today, System.currentTimeMillis() - started);
             } catch (RuntimeException e) {
                 jobStore.fail(JOB_NAME, today, System.currentTimeMillis() - started,
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
         });
         // 短暂等待拿到落库行 id（与 PipelineTspController#run 同构；拿不到退化为任务名寻址）
@@ -120,13 +123,13 @@ public class DataIntegrityTspController {
                 Object error = report.get("repair_error");
                 if (error != null) {
                     jobStore.fail(REPAIR_JOB, today, System.currentTimeMillis() - started,
-                            com.cosine.stock.client.util.SafeEcho.sanitize(String.valueOf(error)));
+                            SafeEcho.sanitize(String.valueOf(error)));
                 } else {
                     jobStore.succeed(REPAIR_JOB, today, System.currentTimeMillis() - started);
                 }
             } catch (RuntimeException e) {
                 jobStore.fail(REPAIR_JOB, today, System.currentTimeMillis() - started,
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
         });
         String jobId = awaitJobId(today);

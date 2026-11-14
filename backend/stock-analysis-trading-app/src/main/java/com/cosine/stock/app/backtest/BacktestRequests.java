@@ -2,6 +2,7 @@ package com.cosine.stock.app.backtest;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.BacktestErrors;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -138,8 +139,8 @@ public final class BacktestRequests {
 
     /** /strategy/run JSON 体（Map 形态透传）→ 同一参数面。 */
     public static StrategyParams fromBody(Map<String, Object> body) {
-        com.fasterxml.jackson.databind.ObjectMapper mapper =
-                new com.fasterxml.jackson.databind.ObjectMapper();
+        ObjectMapper mapper =
+                new ObjectMapper();
         RawQuery raw = new RawQuery(new LinkedHashMap<>());
         for (Map.Entry<String, Object> e : body.entrySet()) {
             Object value = e.getValue();
@@ -159,7 +160,7 @@ public final class BacktestRequests {
         return parse(raw);
     }
 
-    private static String toJson(com.fasterxml.jackson.databind.ObjectMapper mapper, Object value) {
+    private static String toJson(ObjectMapper mapper, Object value) {
         try {
             return mapper.writeValueAsString(value);
         } catch (Exception e) {
@@ -390,7 +391,7 @@ public final class BacktestRequests {
             return Map.of();
         }
         try {
-            Object node = new com.fasterxml.jackson.databind.ObjectMapper()
+            Object node = new ObjectMapper()
                     .readValue(json, Object.class);
             if (node instanceof Map) {
                 return (Map<String, Object>) node;

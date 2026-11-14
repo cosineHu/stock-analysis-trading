@@ -3,8 +3,10 @@ package com.cosine.stock.domain.factor;
 import com.cosine.stock.domain.backtest.NumericCompat;
 
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.IsoFields;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -574,7 +576,7 @@ public final class FactorBacktestService {
         }
         List<String> labels = new ArrayList<>(groupNav.get(0).keySet());
         labels.sort((a, b) -> groupSortKey(a) - groupSortKey(b));
-        long nDays = Math.max(java.time.temporal.ChronoUnit.DAYS.between(start, end), 1);
+        long nDays = Math.max(ChronoUnit.DAYS.between(start, end), 1);
         double years = nDays / 365.25;
         double ann = switch (rebalance) {
             case "weekly" -> 52;
@@ -620,7 +622,7 @@ public final class FactorBacktestService {
                 double mean = sum / n;
                 // 样本标准差（ddof=1，与 engine 的 Sharpe 口径一致——TSP factor.py
                 // L1234-1239；单样本 NaN → 守卫落 0）
-                double[] sample = java.util.Arrays.copyOf(rets, n);
+                double[] sample = Arrays.copyOf(rets, n);
                 double std = NumericCompat.stdSample(sample);
                 sharpe = std > 0 ? mean / std * Math.sqrt(ann) : 0.0;
                 winRate = wins / (double) n;
@@ -779,7 +781,7 @@ public final class FactorBacktestService {
 
     private static double[] nanOf(int length) {
         double[] out = new double[length];
-        java.util.Arrays.fill(out, Double.NaN);
+        Arrays.fill(out, Double.NaN);
         return out;
     }
 

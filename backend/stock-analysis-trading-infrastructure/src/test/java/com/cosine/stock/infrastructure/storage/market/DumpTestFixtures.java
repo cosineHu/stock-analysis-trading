@@ -1,15 +1,17 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.market.KlineRow;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.ZoneId;
+import java.util.List;
+
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.parquet.avro.AvroParquetWriter;
 import org.apache.parquet.io.LocalOutputFile;
-
-import java.io.IOException;
-import java.nio.file.Path;
-import java.time.ZoneId;
 
 /**
  * 票13 测试夹具：按 fuyao dump 契约 schema
@@ -38,7 +40,7 @@ public final class DumpTestFixtures {
     private DumpTestFixtures() {
     }
 
-    public static void write(Path file, java.util.List<KlineRow> rows) throws IOException {
+    public static void write(Path file, List<KlineRow> rows) throws IOException {
         try (var writer = AvroParquetWriter.<GenericRecord>builder(new LocalOutputFile(file))
                 .withSchema(DUMP_SCHEMA)
                 .config("parquet.avro.write-old-list-structure", "false")

@@ -2,15 +2,17 @@ package com.cosine.stock.infrastructure.storage.hotness;
 
 import com.cosine.stock.infrastructure.config.PersistenceConfig;
 import com.cosine.stock.infrastructure.storage.AbstractPersistenceTest;
+
+import java.sql.Date;
+import java.time.LocalDate;
+import java.util.List;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-
-import java.time.LocalDate;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -83,7 +85,7 @@ class FuyaoHotSnapshotRepositoryPersistenceTest extends AbstractPersistenceTest 
                 new FuyaoHotSnapshotRepository.SnapshotInsert("000001.SZ", 4, null)));
         Double heat = jdbc.queryForObject(
                 "SELECT heat FROM fuyao_hot_snapshots WHERE symbol = ? AND snapshot_date = ?",
-                Double.class, "000001.SZ", java.sql.Date.valueOf(D2));
+                Double.class, "000001.SZ", Date.valueOf(D2));
         assertThat(heat).isNull();   // null = 未披露原样保留（禁止补零）
     }
 

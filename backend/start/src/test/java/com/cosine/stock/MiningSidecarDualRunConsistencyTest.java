@@ -6,8 +6,29 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository;
+import com.cosine.stock.testsupport.MiningStrategySeed;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
@@ -27,24 +48,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.TreeSet;
-import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -109,7 +112,7 @@ class MiningSidecarDualRunConsistencyTest {
     @Autowired
     MiningRunRegistry registry;
     @Autowired
-    com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository indexRepository;
+    MiningRunIndexRepository indexRepository;
 
     @BeforeAll
     static void seedDataDir() throws Exception {
@@ -118,7 +121,7 @@ class MiningSidecarDualRunConsistencyTest {
         generation = UUID.randomUUID().toString().replace("-", "");
         seedEnriched();
         seedInstruments();
-        com.cosine.stock.testsupport.MiningStrategySeed.seedGoldenCross(dataDir);
+        MiningStrategySeed.seedGoldenCross(dataDir);
         writeMarker();
         for (String sub : List.of("user_data/strategies", "strategies/custom",
                 "strategies/ai", "strategies/composite")) {
@@ -171,7 +174,7 @@ class MiningSidecarDualRunConsistencyTest {
                 .containsExactlyElementsOf(artifactKeysFromManifest(runIdB));
 
         // 双写留证：编排 run 的 PG 索引行终态与 summary 一致（02 仓库在编排下复验）
-        Optional<com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository.MiningRunRow>
+        Optional<MiningRunIndexRepository.MiningRunRow>
                 row = indexRepository.findByUserAndRun(USER, runIdA);
         assertThat(row).as("(a) PG 索引行存在").isPresent();
         assertThat(row.orElseThrow().status()).as("(a) PG 终态=内存终态").isEqualTo(statusA);

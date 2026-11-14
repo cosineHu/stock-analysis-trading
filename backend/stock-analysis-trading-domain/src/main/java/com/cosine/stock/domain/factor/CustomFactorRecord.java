@@ -1,6 +1,7 @@
 package com.cosine.stock.domain.factor;
 
 import java.time.Instant;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -74,7 +75,7 @@ public record CustomFactorRecord(
     public CustomFactorRecord {
         // 成员表保序（渲染文本/引用扫描序稳定）；防御性拷贝 + 不可变视图
         members = members == null ? null
-                : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(members));
+                : Collections.unmodifiableMap(new LinkedHashMap<>(members));
     }
 
     public boolean isComposite() {

@@ -1,19 +1,23 @@
 package com.cosine.stock.app.notify.gateway;
 
 import com.cosine.stock.domain.notify.ChannelType;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
 
 /**
  * webhook 类渠道网关（票17）：飞书/企微/通用 三种 payload 形状（官方文档口径）：
@@ -102,7 +106,7 @@ public class WebhookNotifyGateway implements NotifyGateway {
         };
     }
 
-    private void applyHeaders(org.springframework.http.HttpHeaders headers, Delivery delivery) {
+    private void applyHeaders(HttpHeaders headers, Delivery delivery) {
         if (delivery.channelType() != ChannelType.GENERIC_WEBHOOK) {
             return;
         }
@@ -117,7 +121,7 @@ public class WebhookNotifyGateway implements NotifyGateway {
         try {
             String stringToSign = epochSeconds + "\n" + secret;
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(stringToSign.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            mac.init(new SecretKeySpec(stringToSign.getBytes(StandardCharsets.UTF_8),
                     "HmacSHA256"));
             byte[] signData = mac.doFinal(new byte[0]);
             return Base64.getEncoder().encodeToString(signData);

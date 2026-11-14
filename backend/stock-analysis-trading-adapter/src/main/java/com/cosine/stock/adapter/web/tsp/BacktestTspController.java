@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.backtest.BacktestEvidenceExe;
 import com.cosine.stock.app.backtest.BacktestJobExe;
 import com.cosine.stock.app.backtest.BacktestJobRegistry;
 import com.cosine.stock.app.backtest.BacktestMarketView;
@@ -9,28 +10,35 @@ import com.cosine.stock.app.backtest.BacktestRequests;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.BacktestErrors;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import jakarta.annotation.PreDestroy;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-
-import jakarta.annotation.PreDestroy;
-import java.io.IOException;
-import java.time.LocalDate;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 
 /**
  * TSP 兼容 backtest 端点族（票 M4-03，ADR-0006 原生 JSON、无 COLA 包装；
@@ -86,15 +94,15 @@ public class BacktestTspController {
     private final BacktestMarketView marketView;
     private final BacktestQuotaService quota;
     private final UserContextResolver users;
-    private final com.cosine.stock.app.backtest.BacktestEvidenceExe evidenceExe;
+    private final BacktestEvidenceExe evidenceExe;
     private final ExecutorService pumpExecutor;
     /** 单用户在开 SSE 流计数（连接关闭/出错/超时均递减）。 */
-    private final Map<String, Integer> openStreams = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Integer> openStreams = new ConcurrentHashMap<>();
 
     public BacktestTspController(BacktestJobExe jobExe, BacktestJobRegistry registry,
                                  BacktestMarketView marketView, BacktestQuotaService quota,
                                  UserContextResolver users,
-                                 com.cosine.stock.app.backtest.BacktestEvidenceExe evidenceExe) {
+                                 BacktestEvidenceExe evidenceExe) {
         this.jobExe = jobExe;
         this.registry = registry;
         this.marketView = marketView;
@@ -199,8 +207,8 @@ public class BacktestTspController {
         log.info("backtest stream: job={}, created={}, user={}", job.key(), launch.created(), user);
 
         SseEmitter emitter = new SseEmitter(0L);
-        java.util.concurrent.atomic.AtomicBoolean dismissed =
-                new java.util.concurrent.atomic.AtomicBoolean(false);
+        AtomicBoolean dismissed =
+                new AtomicBoolean(false);
         Future<?> pump = pumpExecutor.submit(() -> pump(emitter, job));
         Runnable dispose = () -> {
             if (dismissed.compareAndSet(false, true)) {
@@ -253,12 +261,12 @@ public class BacktestTspController {
 
     // 上游更名（B 组 #18）：/optimize/stream → /optimize-robust/{preview,stream}
     @GetMapping("/optimize-robust/preview")
-    public org.springframework.http.ResponseEntity<Map<String, Object>> optimizeRobustPreview() {
+    public ResponseEntity<Map<String, Object>> optimizeRobustPreview() {
         return notEnabled(NOT_ENABLED_DETAIL);
     }
 
     @GetMapping("/optimize-robust/stream")
-    public org.springframework.http.ResponseEntity<Map<String, Object>> optimizeRobustStream() {
+    public ResponseEntity<Map<String, Object>> optimizeRobustStream() {
         return notEnabled(NOT_ENABLED_DETAIL);
     }
 
@@ -269,12 +277,12 @@ public class BacktestTspController {
 
     /** 上游新增 preview 端点（B 组 #18 占位；未启用态同款 501 空形）。 */
     @GetMapping("/walkforward/preview")
-    public org.springframework.http.ResponseEntity<Map<String, Object>> walkforwardPreview() {
+    public ResponseEntity<Map<String, Object>> walkforwardPreview() {
         return notEnabled(WF_NOT_ENABLED_DETAIL);
     }
 
     @GetMapping("/walkforward/stream")
-    public org.springframework.http.ResponseEntity<Map<String, Object>> walkforwardStream() {
+    public ResponseEntity<Map<String, Object>> walkforwardStream() {
         return notEnabled(WF_NOT_ENABLED_DETAIL);
     }
 
@@ -289,7 +297,7 @@ public class BacktestTspController {
      * 记录存储面 → 诚实 404（上游无记录时同 detail 文案）。
      */
     @GetMapping("/strategy/runs/{runId}/evidence")
-    public Map<String, Object> strategyRunEvidence(@org.springframework.web.bind.annotation.PathVariable
+    public Map<String, Object> strategyRunEvidence(@PathVariable
                                                    String runId) {
         throw new BizException(BacktestErrors.RUN_NOT_FOUND,
                 "该回测没有版本记录，旧结果可重新回测生成（run_id=" + runId + "）");
@@ -355,15 +363,15 @@ public class BacktestTspController {
 
     // ── 小工具 ────────────────────────────────────────────────────────
 
-    private static org.springframework.http.ResponseEntity<Map<String, Object>> notEnabled(
+    private static ResponseEntity<Map<String, Object>> notEnabled(
             String detail) {
         // 501 形状（任务创建端点未启用）：{detail} 与 TSP HTTPException 形状一致，
         // 前端预检 fetch 探测后走「未启用」降级
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("detail", detail);
         body.put("message", detail);
-        return org.springframework.http.ResponseEntity.status(
-                org.springframework.http.HttpStatus.NOT_IMPLEMENTED).body(body);
+        return ResponseEntity.status(
+                HttpStatus.NOT_IMPLEMENTED).body(body);
     }
 
     private static Map<String, Object> notEnabledCancel() {

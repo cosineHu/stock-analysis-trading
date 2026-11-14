@@ -1,5 +1,6 @@
 package com.cosine.stock.domain.market;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -27,7 +28,7 @@ public record LadderDayRow(
 
     /** 全部梯队成员拼接（梯队降序：seven_over → two_board），供按代码索引。 */
     public List<LadderBoardStock> allStocks() {
-        List<LadderBoardStock> out = new java.util.ArrayList<>();
+        List<LadderBoardStock> out = new ArrayList<>();
         for (List<LadderBoardStock> tier : List.of(sevenOver, sixBoard, fiveBoard,
                 fourBoard, threeBoard, twoBoard)) {
             if (tier != null) {

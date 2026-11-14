@@ -18,22 +18,21 @@ import com.cosine.stock.domain.factor.FactorMatrix;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -43,6 +42,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
  * AI 助手工具实现（TSP {@code app/custom/assistant/tools.py} 的 {@code _LOCAL_TOOLS} 对偶）。
@@ -176,7 +181,7 @@ public class AssistantToolGateway {
     private Object getStockQuote(Map<String, Object> args) {
         List<String> symbols = symbols(args, "symbols", 20);
         List<SnapshotQuote> quotes = new ArrayList<>();
-        Set<String> cached = new java.util.HashSet<>();
+        Set<String> cached = new HashSet<>();
         for (SnapshotQuote quote : snapshotCache.values()) {
             cached.add(quote.symbol());
         }
@@ -210,7 +215,7 @@ public class AssistantToolGateway {
         row.put("amount", quote.amount());
         row.put("change_pct", quote.changePct());
         row.put("epoch_millis", quote.epochMillis());
-        row.values().removeIf(java.util.Objects::isNull);
+        row.values().removeIf(Objects::isNull);
         return row;
     }
 
@@ -235,7 +240,7 @@ public class AssistantToolGateway {
                 item.put("change_pct", (row.kline().close() - previousClose) / previousClose * 100.0);
             }
             previousClose = row.kline().close();
-            item.values().removeIf(java.util.Objects::isNull);
+            item.values().removeIf(Objects::isNull);
             rows.add(item);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -377,8 +382,8 @@ public class AssistantToolGateway {
             Files.createDirectories(file.getParent());
             Path tmp = file.resolveSibling(id + ".json." + System.nanoTime() + ".tmp");
             Files.writeString(tmp, JSON.writeValueAsString(signal), StandardCharsets.UTF_8);
-            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } catch (java.io.IOException e) {
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
             throw new IllegalStateException("信号写入失败: " + e.getMessage(), e);
         }
         return Map.of("signal_id", id, "column", "csg_" + id,

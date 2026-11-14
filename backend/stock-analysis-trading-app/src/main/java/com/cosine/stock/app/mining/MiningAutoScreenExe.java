@@ -1,11 +1,11 @@
 package com.cosine.stock.app.mining;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.factor.FactorBacktestExe;
 import com.cosine.stock.client.exception.MiningErrors;
 import com.cosine.stock.domain.backtest.NumericCompat;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.factor.FactorSpec;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -14,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import org.springframework.stereotype.Component;
 
 /**
  * L1 自动初筛（票 M4.5-05①；TSP {@code auto_mining.py} 的
@@ -63,11 +65,11 @@ public class MiningAutoScreenExe {
 
     private static final Set<String> ASSET_TYPES = Set.of("stock", "etf");
 
-    private final com.cosine.stock.app.factor.FactorBacktestExe factorBacktest;
+    private final FactorBacktestExe factorBacktest;
     private final FactorRegistry factors;
     private final MiningDataPlane dataPlane;
 
-    public MiningAutoScreenExe(com.cosine.stock.app.factor.FactorBacktestExe factorBacktest,
+    public MiningAutoScreenExe(FactorBacktestExe factorBacktest,
                                FactorRegistry factors, MiningDataPlane dataPlane) {
         this.factorBacktest = factorBacktest;
         this.factors = factors;

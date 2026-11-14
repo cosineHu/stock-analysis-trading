@@ -7,15 +7,17 @@ import com.cosine.stock.infrastructure.security.AccessTokenCodec;
 import com.cosine.stock.infrastructure.storage.auth.AuthTokenEntity;
 import com.cosine.stock.infrastructure.storage.auth.AuthTokenStore;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
-import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+
+import org.springframework.stereotype.Component;
 
 /**
  * App 端 token 认证执行器（M10a 票01，§11.5-1）：refresh opaque 随机 256bit
@@ -146,7 +148,7 @@ public class AuthTokenExe {
     private static String newRefreshToken() {
         byte[] bytes = new byte[REFRESH_BYTES];
         RANDOM.nextBytes(bytes);
-        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     /** refresh 原文 → SHA-256 hex（CHAR(64) 列；原文不落库）。 */

@@ -1,6 +1,9 @@
 package com.cosine.stock.app.strategy;
 
 import com.alibaba.cola.exception.BizException;
+
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,30 +19,30 @@ class SignalAiExtractionTest {
     @Test
     void parsesWholeTextDirectly() {
         Object raw = SignalGenerateExe.extractJsonObject("{\"name\":\"a\",\"conditions\":[]}");
-        assertThat(raw).isInstanceOf(java.util.Map.class);
+        assertThat(raw).isInstanceOf(Map.class);
     }
 
     @Test
     void parsesFencedMarkdownBlock() {
         String text = "好的，以下是生成的信号定义：\n```json\n{\"name\":\"a\",\"conditions\":[]}\n```\n请查收。";
-        assertThat(SignalGenerateExe.extractJsonObject(text)).isInstanceOf(java.util.Map.class);
+        assertThat(SignalGenerateExe.extractJsonObject(text)).isInstanceOf(Map.class);
     }
 
     @Test
     void parsesFirstBraceBlockWithProseAround() {
         String text = "根据您的描述，定义如下：{\"name\":\"a\",\"conditions\":[]} 希望有帮助。";
-        assertThat(SignalGenerateExe.extractJsonObject(text)).isInstanceOf(java.util.Map.class);
+        assertThat(SignalGenerateExe.extractJsonObject(text)).isInstanceOf(Map.class);
     }
 
     @Test
     void trimsTrailingGarbageAndCommas() {
         // 尾随垃圾（闭括号后多余文字）
         assertThat(SignalGenerateExe.extractJsonObject("{\"name\":\"a\",\"conditions\":[]} 备注"))
-                .isInstanceOf(java.util.Map.class);
+                .isInstanceOf(Map.class);
         // 尾逗号（AI 常见错误）
         assertThat(SignalGenerateExe.extractJsonObject(
                 "{\"name\":\"a\",\"conditions\":[{\"left\":\"close\",\"op\":\">\",\"right\":\"1\",}]}"))
-                .isInstanceOf(java.util.Map.class);
+                .isInstanceOf(Map.class);
     }
 
     @Test
@@ -54,6 +57,6 @@ class SignalAiExtractionTest {
     void fencedPreferredOverWholeWhenWholeIsGarbage() {
         // 整段不可解析 + 围栏内可解析 → 提取成功
         String text = "结果：\n```json\n{\"name\":\"a\",\"conditions\":[]}\n```";
-        assertThat(SignalGenerateExe.extractJsonObject(text)).isInstanceOf(java.util.Map.class);
+        assertThat(SignalGenerateExe.extractJsonObject(text)).isInstanceOf(Map.class);
     }
 }

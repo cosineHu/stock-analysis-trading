@@ -1,25 +1,29 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.indicator.MarketIndicators;
-import org.apache.avro.Schema;
-import org.apache.avro.generic.GenericData;
-import org.apache.avro.generic.GenericRecord;
-import org.apache.parquet.avro.AvroParquetReader;
-import org.apache.parquet.avro.AvroParquetWriter;
-import org.apache.parquet.io.LocalInputFile;
-import org.apache.parquet.io.LocalOutputFile;
-import org.apache.parquet.hadoop.ParquetReader;
-import org.apache.parquet.hadoop.ParquetWriter;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
+
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
 
 /**
  * 市场级派生指标 Parquet 存储（票 M2-05）。
@@ -59,7 +63,7 @@ public class ParquetMarketIndicatorsRepository {
     public record DatedIndicators(LocalDate date, MarketIndicators indicators) {
     }
 
-    private final java.nio.file.Path rootDir;
+    private final Path rootDir;
 
     public ParquetMarketIndicatorsRepository(String dataDir) {
         this.rootDir = Paths.get(dataDir, "market_indicators");
@@ -67,17 +71,17 @@ public class ParquetMarketIndicatorsRepository {
 
     /** 写入/覆盖指定交易日快照（同日重算幂等：incoming 胜）。 */
     public synchronized void upsert(LocalDate date, MarketIndicators indicators) {
-        java.nio.file.Path partition = rootDir.resolve("date=" + date);
-        java.nio.file.Path target = partition.resolve("part.parquet");
+        Path partition = rootDir.resolve("date=" + date);
+        Path target = partition.resolve("part.parquet");
         try {
             Files.createDirectories(partition);
-            java.nio.file.Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
+            Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
             writeParquet(tmp, date, indicators);
             try {
-                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
             throw new IllegalStateException("parquet market indicators upsert failed for " + date, e);
@@ -88,7 +92,7 @@ public class ParquetMarketIndicatorsRepository {
      * 最新快照（as-of 语义）：≤ asOf 的最近分区；asOf null = 不设上限。
      */
     public synchronized Optional<DatedIndicators> readLatest(LocalDate asOf) {
-        for (java.nio.file.Path partition : listPartitionsDesc()) {
+        for (Path partition : listPartitionsDesc()) {
             LocalDate date = partitionDate(partition);
             if (asOf != null && date.isAfter(asOf)) {
                 continue;
@@ -102,7 +106,7 @@ public class ParquetMarketIndicatorsRepository {
     /** [start,end] 闭区间快照（升序；端点 null = 该侧不设界）。 */
     public synchronized List<DatedIndicators> readRange(LocalDate start, LocalDate end) {
         List<DatedIndicators> out = new ArrayList<>();
-        for (java.nio.file.Path partition : listPartitionsDesc()) {
+        for (Path partition : listPartitionsDesc()) {
             LocalDate date = partitionDate(partition);
             if (start != null && date.isBefore(start)) {
                 continue;
@@ -116,7 +120,7 @@ public class ParquetMarketIndicatorsRepository {
         return out;
     }
 
-    private void writeParquet(java.nio.file.Path file, LocalDate date, MarketIndicators m)
+    private void writeParquet(Path file, LocalDate date, MarketIndicators m)
             throws IOException {
         MarketIndicators.Breadth b = m.breadth();
         MarketIndicators.Concentration c = m.concentration();
@@ -150,8 +154,8 @@ public class ParquetMarketIndicatorsRepository {
     }
 
     /** 读取分区（每日单行；空/缺文件 → 空列表）。 */
-    private List<DatedIndicators> readPartition(java.nio.file.Path partition) {
-        java.nio.file.Path file = partition.resolve("part.parquet");
+    private List<DatedIndicators> readPartition(Path partition) {
+        Path file = partition.resolve("part.parquet");
         if (!Files.exists(file)) {
             return List.of();
         }
@@ -191,11 +195,11 @@ public class ParquetMarketIndicatorsRepository {
     }
 
     /** date= 分区目录按日期倒序（最新在前）。 */
-    private List<java.nio.file.Path> listPartitionsDesc() {
+    private List<Path> listPartitionsDesc() {
         if (!Files.isDirectory(rootDir)) {
             return List.of();
         }
-        try (Stream<java.nio.file.Path> stream = Files.list(rootDir)) {
+        try (Stream<Path> stream = Files.list(rootDir)) {
             return stream
                     .filter(p -> p.getFileName().toString().startsWith("date="))
                     .sorted(Comparator.comparing(this::partitionDate).reversed())
@@ -205,7 +209,7 @@ public class ParquetMarketIndicatorsRepository {
         }
     }
 
-    private LocalDate partitionDate(java.nio.file.Path partition) {
+    private LocalDate partitionDate(Path partition) {
         String name = partition.getFileName().toString();
         return LocalDate.parse(name.substring("date=".length()));
     }

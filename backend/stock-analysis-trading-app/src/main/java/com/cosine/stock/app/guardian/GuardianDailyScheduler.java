@@ -1,17 +1,19 @@
 package com.cosine.stock.app.guardian;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.pipeline.PipelineCompletionListener;
 import com.cosine.stock.client.exception.GuardianErrors;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
-import com.alibaba.cola.exception.BizException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 守护每日自动复验调度（票10；对偶上游 services/guardian_schedule.py +
@@ -59,7 +61,7 @@ public class GuardianDailyScheduler implements PipelineCompletionListener {
         } catch (Exception e) {
             // 回调面：异常只记日志不抛（上游 lab_schedule.py:14-35 同语义）
             log.warn("daily guardian schedule failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
     }
 

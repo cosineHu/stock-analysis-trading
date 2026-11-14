@@ -7,8 +7,6 @@ import com.cosine.stock.client.exception.MiningErrors;
 import com.cosine.stock.infrastructure.storage.factor.CustomFactorRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,6 +15,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -53,7 +55,7 @@ class MiningCustomFactorExportTest {
     void customDefinitionMatchesTspStoreShape() throws Exception {
         Map<String, Object> def = MiningCustomFactorExporter.toDefinition(
                 row("custom", "uf_mom", "0.5*zscore(u5_uf_mom) + rsi_14", null, "active"),
-                USER, java.util.Set.of("uf_mom"));
+                USER, Set.of("uf_mom"));
 
         // 键序逐键对齐 api/factors.py create_custom_factor definition 字面量
         assertThat(def.keySet()).containsExactly("id", "kind", "version", "label", "group",
@@ -77,7 +79,7 @@ class MiningCustomFactorExportTest {
         Map<String, Object> def = MiningCustomFactorExporter.toDefinition(
                 row("composite", "cf_combo", null,
                         "{\"u5_uf_mom\":0.6,\"u5_cf_x\":0.2,\"rsi_14\":0.2}", "active"),
-                USER, java.util.Set.of("uf_mom", "cf_x", "cf_combo"));
+                USER, Set.of("uf_mom", "cf_x", "cf_combo"));
 
         // composite 以 members 替换 formula（TSP composite 定义无 formula 键——
         // formula_text 由 to_spec 从 members 重推导）；键序同 create_composite_factor
@@ -102,7 +104,7 @@ class MiningCustomFactorExportTest {
         // Jackson 严格 JSON 拒 NaN 字面量，但 1e999 溢出解析为 Infinity——可达路径
         assertThatThrownBy(() -> MiningCustomFactorExporter.toDefinition(
                 row("composite", "cf_combo", null, "{\"u5_uf_mom\": 1e999}", "active"),
-                USER, java.util.Set.of("uf_mom")))
+                USER, Set.of("uf_mom")))
                 .isInstanceOf(BizException.class)
                 .extracting("errCode").isEqualTo(MiningErrors.PARAM_INVALID);
     }
@@ -111,12 +113,12 @@ class MiningCustomFactorExportTest {
     void malformedMembersFailClosed() {
         assertThatThrownBy(() -> MiningCustomFactorExporter.toDefinition(
                 row("composite", "cf_combo", null, "{not-json", "active"),
-                USER, java.util.Set.of("cf_combo")))
+                USER, Set.of("cf_combo")))
                 .isInstanceOf(BizException.class)
                 .extracting("errCode").isEqualTo(MiningErrors.PARAM_INVALID);
         assertThatThrownBy(() -> MiningCustomFactorExporter.toDefinition(
                 row("composite", "cf_combo", null, null, "active"),
-                USER, java.util.Set.of("cf_combo")))
+                USER, Set.of("cf_combo")))
                 .isInstanceOf(BizException.class)
                 .extracting("errCode").isEqualTo(MiningErrors.PARAM_INVALID);
     }
@@ -175,7 +177,7 @@ class MiningCustomFactorExportTest {
                 .extracting("errCode")
                 .isEqualTo(MiningErrors.DATA_UNAVAILABLE);
         assertThatThrownBy(() -> MiningCustomFactorExporter.translateFormula(
-                "u7_uf_theirs + 1", USER, java.util.Set.of("uf_mom")))
+                "u7_uf_theirs + 1", USER, Set.of("uf_mom")))
                 .isInstanceOf(BizException.class)
                 .extracting("errCode")
                 .isEqualTo(MiningErrors.DATA_UNAVAILABLE);
@@ -188,12 +190,12 @@ class MiningCustomFactorExportTest {
         // 贪婪词元：u5_uf_mom_x 整体为一个 slug，不撕裂为 u5_uf_mom
         String out = MiningCustomFactorExporter.translateFormula(
                 "0.5*zscore(u5_uf_mom) + u5_uf_mom_x/2 + rsi_14",
-                USER, java.util.Set.of("uf_mom", "uf_mom_x"));
+                USER, Set.of("uf_mom", "uf_mom_x"));
         assertThat(out).isEqualTo("0.5*zscore(uf_mom) + uf_mom_x/2 + rsi_14");
 
         // 断链（已知集不含）fail-closed
         assertThatThrownBy(() -> MiningCustomFactorExporter.translateFormula(
-                "u5_uf_ghost + 1", USER, java.util.Set.of("uf_mom")))
+                "u5_uf_ghost + 1", USER, Set.of("uf_mom")))
                 .isInstanceOf(BizException.class)
                 .extracting("errCode")
                 .isEqualTo(MiningErrors.DATA_UNAVAILABLE);
@@ -203,16 +205,16 @@ class MiningCustomFactorExportTest {
     void translateMemberKeyResolvesOwnership() {
         // 本用户运行期 id → slug；断链拒止；他用户运行期 id 拒止；内置/基准列原样
         assertThat(MiningCustomFactorExporter.translateMemberKey(
-                "u5_uf_mom", USER, java.util.Set.of("uf_mom"))).isEqualTo("uf_mom");
+                "u5_uf_mom", USER, Set.of("uf_mom"))).isEqualTo("uf_mom");
         assertThat(MiningCustomFactorExporter.translateMemberKey(
-                "turnover_rate", USER, java.util.Set.of())).isEqualTo("turnover_rate");
+                "turnover_rate", USER, Set.of())).isEqualTo("turnover_rate");
         assertThatThrownBy(() -> MiningCustomFactorExporter.translateMemberKey(
-                "u5_uf_ghost", USER, java.util.Set.of("uf_mom")))
+                "u5_uf_ghost", USER, Set.of("uf_mom")))
                 .isInstanceOf(BizException.class)
                 .extracting("errCode")
                 .isEqualTo(MiningErrors.DATA_UNAVAILABLE);
         assertThatThrownBy(() -> MiningCustomFactorExporter.translateMemberKey(
-                "u7_uf_theirs", USER, java.util.Set.of()))
+                "u7_uf_theirs", USER, Set.of()))
                 .isInstanceOf(BizException.class)
                 .extracting("errCode")
                 .isEqualTo(MiningErrors.DATA_UNAVAILABLE);

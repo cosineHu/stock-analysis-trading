@@ -1,13 +1,16 @@
 package com.cosine.stock.app.paper;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -44,10 +47,10 @@ class PaperExecutionBindTest {
 
     /** 单例注册表（测试内共享）。 */
     static final class StrategyRegistryHolder {
-        static final com.cosine.stock.domain.strategy.StrategyRegistry REGISTRY =
-                com.cosine.stock.domain.strategy.StrategyRegistry.withBuiltinDefaults();
+        static final StrategyRegistry REGISTRY =
+                StrategyRegistry.withBuiltinDefaults();
 
-        static com.cosine.stock.domain.strategy.StrategyRegistry registry() {
+        static StrategyRegistry registry() {
             return REGISTRY;
         }
     }
@@ -78,7 +81,7 @@ class PaperExecutionBindTest {
     }
 
     private static int listSize(Object value) {
-        return value instanceof java.util.List<?> l ? l.size() : -1;
+        return value instanceof List<?> l ? l.size() : -1;
     }
 
     @Test

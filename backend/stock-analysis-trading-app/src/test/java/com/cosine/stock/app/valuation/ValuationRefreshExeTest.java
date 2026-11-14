@@ -6,21 +6,11 @@ import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.valuation.ValuationSnapshotRepository;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-import org.springframework.core.io.InputStreamResource;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.support.EncodedResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
-import org.springframework.web.reactive.function.client.WebClient;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Date;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -29,6 +19,19 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.EncodedResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.testcontainers.containers.PostgreSQLContainer;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -116,7 +119,7 @@ class ValuationRefreshExeTest {
         if (url != null) {
             return new InputStreamResource(url.openStream());
         }
-        return new org.springframework.core.io.FileSystemResource(
+        return new FileSystemResource(
                 "../stock-analysis-trading-infrastructure/src/main/resources/db/migration/V11__valuation_snapshots.sql");
     }
 
@@ -188,7 +191,7 @@ class ValuationRefreshExeTest {
         assertThat(((Number) sh.get("pe_mrq")).doubleValue()).isEqualTo(15.2);   // 数值字符串形态入库
         assertThat(((Number) sh.get("pb_mrq")).doubleValue()).isEqualTo(2.5);
         assertThat(sh.get("pcf_ttm")).isNull();   // 未披露语义保留
-        assertThat(sh.get("trade_date")).isEqualTo(java.sql.Date.valueOf(DAY));
+        assertThat(sh.get("trade_date")).isEqualTo(Date.valueOf(DAY));
 
         Map<String, Object> sz = JDBC.queryForMap(
                 "SELECT pe_ttm, pb_mrq, pcf_ttm FROM valuation_snapshots WHERE thscode = '000001.SZ'");
@@ -297,7 +300,7 @@ class ValuationRefreshExeTest {
         while (System.currentTimeMillis() < deadline) {
             List<Double> values = JDBC.queryForList(
                     "SELECT pe_ttm FROM valuation_snapshots WHERE thscode = '600001.SH' AND trade_date = ?",
-                    Double.class, java.sql.Date.valueOf(DAY));
+                    Double.class, Date.valueOf(DAY));
             if (!values.isEmpty()) {
                 pe = values.get(0);
                 if (pe != null && pe == 30.0) {

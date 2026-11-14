@@ -6,18 +6,19 @@ import com.cosine.stock.app.ai.analyze.AiAnalyzeExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
-
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Consumer;
 
 /**
  * AI 按需分析三连（.scratch/ai-analyze/；撤 AI-ANALYZE-501 ×3）：
@@ -42,9 +43,9 @@ public class AiAnalyzeTspController {
 
     public AiAnalyzeTspController(UserContextResolver users, AiAnalyzeExe analyzeExe,
                                   ModelFactory modelFactory,
-                                  @org.springframework.beans.factory.annotation.Value("${AI_API_KEY:}") String aiApiKey,
-                                  @org.springframework.beans.factory.annotation.Value("${AI_BASE_URL:}") String aiBaseUrl,
-                                  @org.springframework.beans.factory.annotation.Value("${AI_MODEL_NAME:}") String aiModelName) {
+                                  @Value("${AI_API_KEY:}") String aiApiKey,
+                                  @Value("${AI_BASE_URL:}") String aiBaseUrl,
+                                  @Value("${AI_MODEL_NAME:}") String aiModelName) {
         this.users = users;
         this.analyzeExe = analyzeExe;
         this.modelFactory = modelFactory;

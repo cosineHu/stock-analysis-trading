@@ -1,19 +1,23 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.factor.FactorDsl;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.factor.FactorSpec;
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,7 +44,7 @@ final class RegisteredFactorScoringTest {
 
     /** 21 根线性渐涨 bar：close[n]/close[0] − 1 = target。 */
     private static StrategyWindow window(String symbol, double target) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>();
+        var bars = new ArrayList<StrategyBar>();
         for (int i = 0; i <= 20; i++) {
             bars.add(TestBars.bar(symbol, D0.plusDays(i)).close(100.0 * (1 + target * i / 20.0))
                     .build());
@@ -74,7 +78,7 @@ final class RegisteredFactorScoringTest {
     /** 注册表 + 一个 DSL 自定义因子（语义等价 momentum_20d）。 */
     private static FactorRegistry registryWithCustom(String id, String formula) {
         FactorRegistry registry = FactorRegistry.withBuiltinDefaults();
-        var compiled = com.cosine.stock.domain.factor.FactorDsl.compile(formula, registry);
+        var compiled = FactorDsl.compile(formula, registry);
         assertThat(compiled.ok()).as("公式编译: %s", formula).isTrue();
         registry.register(new FactorSpec(id, id, "自定义", formula,
                 FactorSpec.Kind.CUSTOM, 1, compiled.dependencies(), compiled.warmupBars(),

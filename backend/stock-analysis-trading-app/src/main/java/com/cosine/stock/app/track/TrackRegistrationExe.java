@@ -2,17 +2,19 @@ package com.cosine.stock.app.track;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.TrackErrors;
+import com.cosine.stock.domain.backtest.MatcherConfig;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.storage.track.TrackRepository;
 import com.cosine.stock.infrastructure.storage.track.TrackRepository.TrackRegistrationRow;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 注册跟踪 CRUD 用例（票 M4-09）：注册（创建含参数快照 fail-closed 校验）、
@@ -171,7 +173,7 @@ public class TrackRegistrationExe {
     /** matcher 序列化（parse 白名单的镜像，声明性命名空间收纳）。 */
     private static final class MatcherJson {
 
-        static void write(Map<String, Object> snapshot, com.cosine.stock.domain.backtest.MatcherConfig m) {
+        static void write(Map<String, Object> snapshot, MatcherConfig m) {
             Map<String, Object> matcher = new LinkedHashMap<>();
             matcher.put("matching", m.matching().name());
             matcher.put("entry_fill", m.entryFill().name());

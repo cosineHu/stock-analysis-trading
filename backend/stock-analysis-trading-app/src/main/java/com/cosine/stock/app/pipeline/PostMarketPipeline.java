@@ -7,13 +7,17 @@ import com.cosine.stock.app.market.executor.MarketIndicatorsExe;
 import com.cosine.stock.app.notify.executor.SystemEventBridge;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-
-import java.util.List;
-import java.util.Optional;
 
 /**
  * 盘后管道（票15；票 M2-04 增 enriched 步骤；票 M2-05 增市场指标步骤）：
@@ -39,14 +43,14 @@ public class PostMarketPipeline implements MarketPipeline {
     private final DataQualityCheckExe qualityCheck;
     private final SystemEventBridge systemEventBridge;
     private final RealtimeProperties properties;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instrumentsRepository;
+    private final ParquetInstrumentsRepository instrumentsRepository;
 
     public PostMarketPipeline(DailyKlineSyncExe dailyKlineSync, AdjustmentSyncExe adjustmentSync,
                               EnrichedUpdateExe enrichedUpdate, MarketIndicatorsExe marketIndicators,
                               UserContextResolver userContextResolver, DataQualityCheckExe qualityCheck,
                               SystemEventBridge systemEventBridge,
                               RealtimeProperties properties,
-            com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instrumentsRepository) {
+            ParquetInstrumentsRepository instrumentsRepository) {
         this.dailyKlineSync = dailyKlineSync;
         this.adjustmentSync = adjustmentSync;
         this.enrichedUpdate = enrichedUpdate;
@@ -67,8 +71,8 @@ public class PostMarketPipeline implements MarketPipeline {
     private List<String> universe() {
         var all = instrumentsRepository.all();
         if (!all.isEmpty()) {
-            List<String> symbols = new java.util.ArrayList<>(all.keySet());
-            java.util.Collections.sort(symbols);
+            List<String> symbols = new ArrayList<>(all.keySet());
+            Collections.sort(symbols);
             log.info("post-market universe: {} symbols from instruments", symbols.size());
             return symbols;
         }

@@ -1,15 +1,21 @@
 package com.cosine.stock.infrastructure.storage.valuation;
 
 import com.cosine.stock.domain.market.ValuationSnapshot;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
 
 import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * valuation_snapshots 访问（票 M2-08，JdbcTemplate）。读形均为复合查询
@@ -83,7 +89,7 @@ public class ValuationSnapshotRepository {
                 ORDER BY trade_date DESC LIMIT ?
                 """.formatted(column, column),
                 (rs, i) -> rs.getDouble(1), thscode, limit);
-        java.util.Collections.reverse(rows);
+        Collections.reverse(rows);
         return rows;
     }
 
@@ -91,12 +97,12 @@ public class ValuationSnapshotRepository {
     public Optional<LocalDate> latestDate() {
         return jdbc.query("SELECT MAX(trade_date) AS trade_date FROM valuation_snapshots",
                         (rs, i) -> rs.getDate("trade_date")).stream()
-                .filter(java.util.Objects::nonNull)
+                .filter(Objects::nonNull)
                 .findFirst()
                 .map(Date::toLocalDate);
     }
 
-    private static ValuationSnapshot snapshotOf(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static ValuationSnapshot snapshotOf(ResultSet rs) throws SQLException {
         return new ValuationSnapshot(
                 rs.getString("thscode"),
                 getNullableDouble(rs, "pe_ttm"),
@@ -106,12 +112,12 @@ public class ValuationSnapshotRepository {
                 getNullableDouble(rs, "pcf_ttm"));
     }
 
-    private static Double getNullableDouble(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+    private static Double getNullableDouble(ResultSet rs, String column) throws SQLException {
         double v = rs.getDouble(column);
         return rs.wasNull() ? null : v;
     }
 
     /** 分位可计算列白名单（history 的动态列名只允许出自这里，杜绝拼接注入）。 */
-    static final java.util.Set<String> VALUATION_COLUMNS =
-            java.util.Set.of("pe_ttm", "pe_mrq", "pb_mrq", "ps_ttm", "pcf_ttm");
+    static final Set<String> VALUATION_COLUMNS =
+            Set.of("pe_ttm", "pe_mrq", "pb_mrq", "ps_ttm", "pcf_ttm");
 }

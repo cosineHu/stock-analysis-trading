@@ -5,6 +5,7 @@ import com.cosine.stock.domain.market.Thscode;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -41,7 +42,7 @@ public final class TickFlowQuoteNormalizer {
                     SnapshotQuote.deriveChangePct(last, prev),
                     ts != null && ts.canConvertToLong() ? ts.asLong() : null));
         }
-        quotes.sort(java.util.Comparator.comparing(SnapshotQuote::symbol));
+        quotes.sort(Comparator.comparing(SnapshotQuote::symbol));
         return quotes;
     }
 

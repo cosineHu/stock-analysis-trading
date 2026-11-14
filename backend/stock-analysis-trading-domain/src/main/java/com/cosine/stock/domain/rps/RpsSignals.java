@@ -1,6 +1,7 @@
 package com.cosine.stock.domain.rps;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,7 +56,7 @@ public final class RpsSignals {
         }
         // 按时间正序（左老右新）处理
         List<String> datesAsc = new ArrayList<>(datesNewestFirst);
-        java.util.Collections.reverse(datesAsc);
+        Collections.reverse(datesAsc);
 
         // 每个成员在各日期的 (排名, 涨幅)；排名 = 列内索引 + 1
         Map<String, Map<String, Cell>> memberByDate = new LinkedHashMap<>();

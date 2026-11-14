@@ -1,6 +1,8 @@
 package com.cosine.stock.domain.factor;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +34,7 @@ public final class FactorMaterializer {
     public static FactorMatrix materialize(FactorMatrix matrix, Iterable<String> factorIds,
                                            FactorRegistry registry) {
         MutableMatrix working = new MutableMatrix(matrix);
-        Set<String> seen = new java.util.HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (String id : factorIds) {
             working = ensure(working, id, registry, seen);
         }
@@ -252,7 +254,7 @@ public final class FactorMaterializer {
 
     private static double[] nanOf(int length) {
         double[] out = new double[length];
-        java.util.Arrays.fill(out, Double.NaN);
+        Arrays.fill(out, Double.NaN);
         return out;
     }
 

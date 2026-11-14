@@ -1,7 +1,12 @@
 package com.cosine.stock.client.exception;
 
-import com.cosine.stock.client.util.SafeEcho;
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.util.SafeEcho;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.SortedSet;
+import java.util.TreeSet;
 
 /**
  * monitor 监控规则域错误码（票 M3-03；与 {@link WatchlistErrors} 同风格）。
@@ -231,21 +236,21 @@ public final class MonitorErrors {
     /** 枚举词表单一来源（client 为分层最底层，domain {@code MonitorRules} 复用同一常量；
      *  不可变包装——词表同时是校验依据，禁止运行时变异）。 */
     public static final class RuleVocabulary {
-        public static final java.util.SortedSet<String> RULE_TYPES = java.util.Collections
-                .unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(
+        public static final SortedSet<String> RULE_TYPES = Collections
+                .unmodifiableSortedSet(new TreeSet<>(List.of(
                         "strategy", "signal", "price", "market",
                         "ladder", "sector", "abnormal", "volume_delta", "date")));
-        public static final java.util.SortedSet<String> SCOPES = java.util.Collections
-                .unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(
+        public static final SortedSet<String> SCOPES = Collections
+                .unmodifiableSortedSet(new TreeSet<>(List.of(
                         "symbols", "all", "sector", "watchlist_group")));
-        public static final java.util.SortedSet<String> DIRECTIONS = java.util.Collections
-                .unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(
+        public static final SortedSet<String> DIRECTIONS = Collections
+                .unmodifiableSortedSet(new TreeSet<>(List.of(
                         "entry", "exit", "both", "up", "down")));
-        public static final java.util.SortedSet<String> SEVERITIES = java.util.Collections
-                .unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(
+        public static final SortedSet<String> SEVERITIES = Collections
+                .unmodifiableSortedSet(new TreeSet<>(List.of(
                         "info", "warn", "critical")));
-        public static final java.util.SortedSet<String> LOGICS = java.util.Collections
-                .unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of("and", "or")));
+        public static final SortedSet<String> LOGICS = Collections
+                .unmodifiableSortedSet(new TreeSet<>(List.of("and", "or")));
         public static final int MAX_CONDITIONS = 8;
 
         private RuleVocabulary() {

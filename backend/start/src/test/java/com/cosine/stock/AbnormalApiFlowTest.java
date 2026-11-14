@@ -1,8 +1,10 @@
 package com.cosine.stock;
 
+import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.LimitStreak;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.testsupport.Api;
@@ -10,6 +12,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.IntToDoubleFunction;
+import java.util.function.IntUnaryOperator;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -27,13 +40,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-
-import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -121,7 +127,7 @@ class AbnormalApiFlowTest {
     ParquetInstrumentsRepository instrumentsRepository;
 
     @Autowired
-    com.cosine.stock.app.realtime.executor.SnapshotCache snapshotCache;
+    SnapshotCache snapshotCache;
 
     HttpClient alice;
 
@@ -167,8 +173,8 @@ class AbnormalApiFlowTest {
     }
 
     /** 通用种子：count 根工作日 bar（open=close×0.995/high=close×1.01/low=close×0.99）。 */
-    void seedBars(String symbol, int count, java.util.function.IntToDoubleFunction closeAt,
-                  java.util.function.IntUnaryOperator streakUps) {
+    void seedBars(String symbol, int count, IntToDoubleFunction closeAt,
+                  IntUnaryOperator streakUps) {
         List<EnrichedRow> rows = new ArrayList<>();
         List<LocalDate> days = businessDaysEndingLast(count);
         for (int i = 1; i <= days.size(); i++) {
@@ -182,8 +188,8 @@ class AbnormalApiFlowTest {
         enrichedRepository.upsert(rows);
     }
 
-    void seedBars(String symbol, java.util.function.IntToDoubleFunction closeAt,
-                  java.util.function.IntUnaryOperator streakUps) {
+    void seedBars(String symbol, IntToDoubleFunction closeAt,
+                  IntUnaryOperator streakUps) {
         seedBars(symbol, 5, closeAt, streakUps);
     }
 
@@ -243,7 +249,7 @@ class AbnormalApiFlowTest {
             }
             day = day.minusDays(1);
         }
-        java.util.Collections.reverse(out);
+        Collections.reverse(out);
         return out;
     }
 
@@ -371,7 +377,7 @@ class AbnormalApiFlowTest {
     void overviewOverlaysLiveSnapshotWhenEnrichedLacksToday() throws Exception {
         // 盘中（includes_today=false）：快照活值叠加 rt_delta（15% + 6% ≈ 21% → closeness ≈1.05）
         // 注：刻意避开 closeness=1.0 边界——status 判定用未取整原始值（TSP _status_of 同语义）
-        snapshotCache.replaceAll(List.of(new com.cosine.stock.domain.market.SnapshotQuote(
+        snapshotCache.replaceAll(List.of(new SnapshotQuote(
                 EDGE, "边缘股", 12.0, 11.32, null, null, null, null, null,
                 6.0, System.currentTimeMillis())));
         try {

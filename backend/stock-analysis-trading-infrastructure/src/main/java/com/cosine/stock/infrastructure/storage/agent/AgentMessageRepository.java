@@ -1,12 +1,14 @@
 package com.cosine.stock.infrastructure.storage.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * 研究 Agent 会话消息仓储（票 M6-04，V27）。消息追加式落库（用户消息发起即写、
@@ -70,7 +72,7 @@ public class AgentMessageRepository {
             return null;
         }
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper().readTree(raw);
+            return new ObjectMapper().readTree(raw);
         } catch (Exception e) {
             return null;
         }

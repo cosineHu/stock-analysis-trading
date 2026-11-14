@@ -1,11 +1,9 @@
 package com.cosine.stock.app.mining;
 
 import com.cosine.stock.infrastructure.storage.mining.MiningRunIndexRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -15,6 +13,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 挖掘 run 注册表（票 M4.5-03 任务②；M4 {@code BacktestJobRegistry} 同款内存态
@@ -209,7 +211,7 @@ public class MiningRunRegistry {
     private static String writeJson(Object value) {
         try {
             return JSON.writeValueAsString(value);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             throw new IllegalStateException("mining payload serialization failed", e);
         }
     }

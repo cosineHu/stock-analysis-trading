@@ -5,14 +5,16 @@ import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -131,11 +133,11 @@ class GuardianCombinationExeTest {
         var profile = profileStore.find(comboId).orElseThrow();
         assertThat(profile.get("status")).isEqualTo("pending");
         @SuppressWarnings("unchecked")
-        var baseline = (java.util.Map<String, Object>) profile.get("baseline");
+        var baseline = (Map<String, Object>) profile.get("baseline");
         assertThat(baseline.get("kind")).isEqualTo("trailing_reference");
         assertThat(baseline.get("data_as_of")).isEqualTo("2026-03-01");
         @SuppressWarnings("unchecked")
-        var provenance = (java.util.Map<String, Object>) baseline.get("provenance");
+        var provenance = (Map<String, Object>) baseline.get("provenance");
         assertThat(provenance.get("kind")).isEqualTo("guardian_combination");
         // 组合定义落档（子策略等权）
         var combo = new CompositeStrategyStore(dataProps()).find(comboId).orElseThrow();

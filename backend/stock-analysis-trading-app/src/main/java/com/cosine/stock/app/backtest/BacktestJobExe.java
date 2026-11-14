@@ -1,6 +1,7 @@
 package com.cosine.stock.app.backtest;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.backtest.BacktestEngine;
 import com.cosine.stock.domain.backtest.MatcherConfig;
@@ -9,15 +10,14 @@ import com.cosine.stock.domain.backtest.SimStats;
 import com.cosine.stock.domain.backtest.StrategyBacktestService;
 import com.cosine.stock.domain.backtest.TradeRecord;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PreDestroy;
+
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,6 +28,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.function.BooleanSupplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 回测执行编排（票 M4-03）：进程内<b>虚拟线程</b>执行（Java 无 GIL，不上子进程）+
@@ -62,7 +66,7 @@ public class BacktestJobExe {
     private final UserContextResolver users;
     private final ParquetMinuteKlineRepository minuteRepo;
     private final TickFlowClient tickFlow;
-    private final com.cosine.stock.app.screener.CompositeStrategyStore compositeStore;
+    private final CompositeStrategyStore compositeStore;
     private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
     /** 虚拟线程执行器（任务自身 CPU 密集但以 IO 等待/长循环为主；上限由配额闸约束）。 */
     private final ExecutorService executor;
@@ -70,7 +74,7 @@ public class BacktestJobExe {
     public BacktestJobExe(BacktestJobRegistry registry, BacktestMarketView marketView,
                           BacktestQuotaService quota, UserContextResolver users,
                           ParquetMinuteKlineRepository minuteRepo, TickFlowClient tickFlow,
-                          com.cosine.stock.app.screener.CompositeStrategyStore compositeStore) {
+                          CompositeStrategyStore compositeStore) {
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
@@ -214,7 +218,7 @@ public class BacktestJobExe {
                 strategy, elapsedMs);
         if (strategy == null) {
             // composite 组合的 strategy_info：id/name/description + source/backend 标注
-            com.cosine.stock.domain.strategy.CompositeStrategy combo =
+            CompositeStrategy combo =
                     compositeStore.find(params.strategyId()).orElseThrow();
             result.put("strategy_info", compositeInfo(combo, params, matcher));
         }
@@ -570,7 +574,7 @@ public class BacktestJobExe {
 
     /** composite 组合的 strategy_info（builtin 形状同构；source/backend 标注 composite）。 */
     private static Map<String, Object> compositeInfo(
-            com.cosine.stock.domain.strategy.CompositeStrategy combo,
+            CompositeStrategy combo,
             BacktestRequests.StrategyParams params,
             MatcherConfig matcher) {
         Map<String, Object> overrides = params.overridesMap();

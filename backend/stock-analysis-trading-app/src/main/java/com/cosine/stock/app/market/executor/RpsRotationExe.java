@@ -4,10 +4,10 @@ import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.rps.RpsSignals;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 维度涨幅轮动矩阵（撤 RPS-501；上游 services/rps_rotation.py
@@ -144,7 +146,7 @@ public class RpsRotationExe {
             datesDesc.add(day.toString());
         }
         // 最新在最前，截最近 window 天
-        java.util.Collections.reverse(datesDesc);
+        Collections.reverse(datesDesc);
         List<String> kept = datesDesc.size() > window
                 ? datesDesc.subList(0, window) : datesDesc;
 

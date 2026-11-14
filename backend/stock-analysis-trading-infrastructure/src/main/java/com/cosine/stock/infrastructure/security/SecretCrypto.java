@@ -1,15 +1,17 @@
 package com.cosine.stock.infrastructure.security;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.Base64;
 
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
-import java.nio.ByteBuffer;
-import java.security.SecureRandom;
-import java.util.Base64;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 用户密钥加密（§9.4/§12.2）：AES-256-GCM。
@@ -56,7 +58,7 @@ public class SecretCrypto {
             new SecureRandom().nextBytes(iv);
             Cipher cipher = Cipher.getInstance(TRANSFORM);
             cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-            byte[] combined = cipher.doFinal(plaintext.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] combined = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
             // GCM 输出 = 密文 || tag（tag 在尾部的 GCM_TAG_BITS/8 字节）
             int tagOffset = combined.length - (GCM_TAG_BITS / 8);
             byte[] ciphertext = new byte[tagOffset];
@@ -82,7 +84,7 @@ public class SecretCrypto {
                     .array();
             Cipher cipher = Cipher.getInstance(TRANSFORM);
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, encrypted.iv()));
-            return new String(cipher.doFinal(combined), java.nio.charset.StandardCharsets.UTF_8);
+            return new String(cipher.doFinal(combined), StandardCharsets.UTF_8);
         } catch (Exception e) {
             throw new IllegalStateException("密钥解密失败（密文损坏或主密钥不匹配）", e);
         }

@@ -1,10 +1,16 @@
 package com.cosine.stock.app.ai.assistant;
 
-import org.junit.jupiter.api.Test;
+import com.cosine.stock.infrastructure.config.DataProperties;
 
+import io.agentscope.core.model.ToolSchema;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,7 +30,7 @@ final class AssistantToolCatalogTest {
 
     @Test
     void toolSchemasAreNonEmptyWithRequiredFields() {
-        List<io.agentscope.core.model.ToolSchema> schemas = AssistantToolCatalog.schemas();
+        List<ToolSchema> schemas = AssistantToolCatalog.schemas();
         assertThat(schemas).isNotEmpty();
         for (var schema : schemas) {
             assertThat(schema.getName()).isNotBlank();
@@ -107,7 +113,7 @@ final class AssistantToolCatalogTest {
 
     @Test
     void historyTruncationKeepsRecentAndStartsWithUser() {
-        List<Map<String, Object>> history = new java.util.ArrayList<>();
+        List<Map<String, Object>> history = new ArrayList<>();
         // 20 条：user/assistant 交替，截断到 16 条后必须以 user 开头
         for (int i = 0; i < 20; i++) {
             history.add(Map.of("role", i % 2 == 0 ? "user" : "assistant", "content", "m" + i));
@@ -158,7 +164,7 @@ final class AssistantToolCatalogTest {
     void truncateCountsUtf8Bytes() {
         String chinese = "中".repeat(100);   // 300 bytes
         String truncated = AssistantToolGateway.truncate(chinese, 100);
-        assertThat(truncated.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+        assertThat(truncated.getBytes(StandardCharsets.UTF_8).length)
                 .isLessThanOrEqualTo(103);   // 100 + "…"(3 bytes)
         assertThat(truncated).endsWith("…");
         assertThat(AssistantToolGateway.truncate("short", 100)).isEqualTo("short");
@@ -173,7 +179,7 @@ final class AssistantToolCatalogTest {
                 "get_factor_values", "check_data_coverage", "add_to_watchlist",
                 "create_signal_strategy", "sync_data");
         List<String> declared = AssistantToolCatalog.schemas().stream()
-                .map(io.agentscope.core.model.ToolSchema::getName).toList();
+                .map(ToolSchema::getName).toList();
         assertThat(declared).as("schema 与分派表必须一一对应（漏一个则模型调用即 500）")
                 .containsExactlyInAnyOrderElementsOf(dispatchable);
     }
@@ -184,7 +190,7 @@ final class AssistantToolCatalogTest {
         // 所有依赖传 null：dispatch 的 default 分支在任何依赖被触碰前就抛错，
         // 而 guarded() 会把异常收敛成 {ok:false, error}——正是要断言的语义。
         AssistantToolGateway gateway = new AssistantToolGateway("tester", 1L,
-                new com.cosine.stock.infrastructure.config.DataProperties(),
+                new DataProperties(),
                 null, null, null, null, null, null, null, null, null, null, null, null, null);
         Map<String, Object> result = gateway.execute("nope_tool", Map.of());
         assertThat(result).containsEntry("ok", false);

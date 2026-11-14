@@ -6,9 +6,6 @@ import com.cosine.stock.domain.market.TradingCalendar;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
 import com.fasterxml.jackson.databind.JsonNode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -17,6 +14,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
 
 /**
  * 事件日历聚合（票 M8-01，spec Q2）：窗口规则现算 + 手工事件自 PG + 当日盘前
@@ -39,7 +41,7 @@ public class EventCalendarQryExe {
     private final FuyaoClient fuyao;
     private final FuyaoKeyResolver fuyaoKeys;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public EventCalendarQryExe(EventRepository events, TradingCalendar calendar,
                                FuyaoClient fuyao, FuyaoKeyResolver fuyaoKeys) {
         this.events = events;
@@ -146,12 +148,12 @@ public class EventCalendarQryExe {
     }
 
     /** 详情：日历事件视图（rule 现算 + manual 同形）。 */
-    public java.util.Optional<EventView> detail(String id) {
+    public Optional<EventView> detail(String id) {
         return findById(id).map(EventCalendarQryExe::toView);
     }
 
     /** 详情分析面（event_analyses jsonb 原串；无分析 → empty）。 */
-    public java.util.Optional<AnalysisJson> analysisOf(String id) {
+    public Optional<AnalysisJson> analysisOf(String id) {
         return events.findAnalysis(id)
                 .map(r -> new AnalysisJson(r.verdictJson(), r.provenanceJson()));
     }

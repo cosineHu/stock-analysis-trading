@@ -1,11 +1,9 @@
 package com.cosine.stock.app.paper;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +14,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +23,10 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 模拟盘账户持久化（文件账本面，对偶上游 strategy/paper.py 的
@@ -137,7 +140,7 @@ public class PaperAccountStore {
             }
         } catch (IOException e) {
             log.warn("paper accounts scan failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
         out.sort(Comparator.comparing(m -> String.valueOf(m.get("created_at"))));
         return out;
@@ -159,7 +162,7 @@ public class PaperAccountStore {
             }
         } catch (IOException e) {
             log.warn("paper account ids scan failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
         out.sort(String::compareTo);
         return out;
@@ -181,9 +184,9 @@ public class PaperAccountStore {
             }
         } catch (IOException e) {
             log.warn("paper user dirs scan failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
-        java.util.Collections.sort(out);
+        Collections.sort(out);
         return out;
     }
 
@@ -289,12 +292,12 @@ public class PaperAccountStore {
                     out.add(JSON.readValue(line, MAP));
                 } catch (Exception e) {
                     log.warn("paper fill line unreadable, skipped: {}",
-                            com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                            SafeEcho.sanitize(e.toString()));
                 }
             }
         } catch (IOException e) {
             log.warn("paper fills read failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
         out.sort(Comparator.comparing(m -> ((Number) m.getOrDefault("seq", 0)).longValue()));
         return out;
@@ -328,12 +331,12 @@ public class PaperAccountStore {
                     out.add(JSON.readValue(line, MAP));
                 } catch (Exception e) {
                     log.warn("paper nav line unreadable, skipped: {}",
-                            com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                            SafeEcho.sanitize(e.toString()));
                 }
             }
         } catch (IOException e) {
             log.warn("paper nav read failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
         }
         out.sort(Comparator.comparing(m -> String.valueOf(m.get("date"))));
         return out;
@@ -451,7 +454,7 @@ public class PaperAccountStore {
             return Optional.of(value);
         } catch (Exception e) {
             log.warn("paper account unreadable: {} {}",
-                    accountId, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    accountId, SafeEcho.sanitize(e.toString()));
             return Optional.empty();
         }
     }
@@ -495,7 +498,7 @@ public class PaperAccountStore {
             return Optional.of(JSON.readValue(Files.readString(path, StandardCharsets.UTF_8), MAP));
         } catch (Exception e) {
             log.warn("paper file unreadable: {} {}",
-                    relative, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    relative, SafeEcho.sanitize(e.toString()));
             return Optional.empty();
         } finally {
             lock.unlock();
@@ -519,12 +522,12 @@ public class PaperAccountStore {
                         out.add(JSON.readValue(Files.readString(p, StandardCharsets.UTF_8), MAP));
                     } catch (Exception e) {
                         log.warn("paper file unreadable, skipped: {}",
-                                com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                                SafeEcho.sanitize(e.toString()));
                     }
                 }
             } catch (IOException e) {
                 log.warn("paper dir scan failed: {}",
-                        com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                        SafeEcho.sanitize(e.toString()));
             }
             out.sort(ascending
                     ? Comparator.comparing(m -> String.valueOf(m.get(sortKey)))

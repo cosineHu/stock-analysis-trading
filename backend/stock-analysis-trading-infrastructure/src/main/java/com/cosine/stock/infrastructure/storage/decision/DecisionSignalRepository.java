@@ -1,13 +1,18 @@
 package com.cosine.stock.infrastructure.storage.decision;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
 
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * decision_signals 存储（V33，候选票 03 决策信号闭环）。系统级产物（同 reports）；
@@ -47,7 +52,7 @@ public class DecisionSignalRepository {
      */
     public record HorizonEval(
             Double close,
-            @com.fasterxml.jackson.annotation.JsonProperty("ret_pct") Double retPct,
+            @JsonProperty("ret_pct") Double retPct,
             Boolean hit) {
     }
 
@@ -160,7 +165,7 @@ public class DecisionSignalRepository {
                 rs.getInt("hits"), rs.getInt("misses")));
     }
 
-    private static SignalRow row(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static SignalRow row(ResultSet rs) throws SQLException {
         return new SignalRow(rs.getLong("id"), rs.getString("report_id"), rs.getString("symbol"),
                 rs.getDate("trade_date").toLocalDate(), rs.getString("period"),
                 rs.getString("action"), (Integer) rs.getObject("score"),
@@ -183,9 +188,9 @@ public class DecisionSignalRepository {
 
     /** nullable double 列写法（ps.setX(null) 无重载，归口此处）。 */
     private static void setDoubleIfPresent(PreparedStatement ps, int index, Double value)
-            throws java.sql.SQLException {
+            throws SQLException {
         if (value == null) {
-            ps.setNull(index, java.sql.Types.DOUBLE);
+            ps.setNull(index, Types.DOUBLE);
         } else {
             ps.setDouble(index, value);
         }

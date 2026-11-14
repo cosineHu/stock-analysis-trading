@@ -1,8 +1,11 @@
 package com.cosine.stock.domain.factor;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -51,27 +54,27 @@ public final class CustomFactorSpecs {
     }
 
     /** 运行期 id 是否为本用户自定义因子；是则解出用户面 factorId。 */
-    public static java.util.Optional<String> ownFactorId(String registryId, long userId) {
+    public static Optional<String> ownFactorId(String registryId, long userId) {
         String prefix = "u" + userId + "_";
         if (registryId != null && registryId.startsWith(prefix)) {
-            return java.util.Optional.of(registryId.substring(prefix.length()));
+            return Optional.of(registryId.substring(prefix.length()));
         }
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     /** 运行期 id 的属主解析（{@code u{digits}_} 前缀；非该形态 = 空 = 内置/基准列）。 */
-    public static java.util.OptionalLong ownUserIdOf(String registryId) {
+    public static OptionalLong ownUserIdOf(String registryId) {
         if (registryId == null || !registryId.startsWith("u") || registryId.length() < 3) {
-            return java.util.OptionalLong.empty();
+            return OptionalLong.empty();
         }
         int end = registryId.indexOf('_', 1);
         if (end <= 1) {
-            return java.util.OptionalLong.empty();
+            return OptionalLong.empty();
         }
         try {
-            return java.util.OptionalLong.of(Long.parseLong(registryId.substring(1, end)));
+            return OptionalLong.of(Long.parseLong(registryId.substring(1, end)));
         } catch (NumberFormatException e) {
-            return java.util.OptionalLong.empty();
+            return OptionalLong.empty();
         }
     }
 
@@ -100,7 +103,7 @@ public final class CustomFactorSpecs {
             return Long.toString((long) weight);
         }
         if (weight != 0.0 && Math.abs(weight) < 1e-3) {
-            return java.math.BigDecimal.valueOf(weight).stripTrailingZeros().toPlainString();
+            return BigDecimal.valueOf(weight).stripTrailingZeros().toPlainString();
         }
         String plain = String.valueOf(weight);
         return plain.endsWith(".0") ? plain.substring(0, plain.length() - 2) : plain;
@@ -214,7 +217,7 @@ public final class CustomFactorSpecs {
     /** 引用属主校验：{@code u{digits}_} 前缀引用必须属于本用户（跨用户越权拒绝）。 */
     private static void requireOwnRefs(Set<String> refs, long userId) {
         for (String ref : refs) {
-            java.util.OptionalLong owner = ownUserIdOf(ref);
+            OptionalLong owner = ownUserIdOf(ref);
             if (owner.isPresent() && owner.getAsLong() != userId) {
                 throw new IllegalArgumentException("未知成员因子: " + ref);
             }

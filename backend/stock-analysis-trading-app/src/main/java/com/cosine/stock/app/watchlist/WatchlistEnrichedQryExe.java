@@ -6,16 +6,20 @@ import com.cosine.stock.app.screener.ScreenerRows;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.valuation.ValuationQueryExe;
 import com.cosine.stock.client.exception.WatchlistErrors;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyWindow;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
-import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
 
 /**
  * GET /api/watchlist/enriched（票 M3-01）：自选股带指标列的行——复用 M2
@@ -38,7 +42,7 @@ public class WatchlistEnrichedQryExe {
 
     private final WatchlistRepository repository;
     private final UserContextResolver userContext;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
+    private final ParquetInstrumentsRepository instruments;
     private final ScreenerMarketView marketView;
     private final ValuationQueryExe valuationQuery;
 
@@ -46,7 +50,7 @@ public class WatchlistEnrichedQryExe {
                                    UserContextResolver userContext,
                                    ScreenerMarketView marketView,
                                    ValuationQueryExe valuationQuery,
-            com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments) {
+            ParquetInstrumentsRepository instruments) {
         this.repository = repository;
         this.userContext = userContext;
         this.instruments = instruments;
@@ -91,7 +95,7 @@ public class WatchlistEnrichedQryExe {
         // added_at 原样透传 ISO 串；pct_since_added 以「加入日（北京日）或之前最近
         // 交易日」的前复权收盘为基准——窗口（预热回看）外的标的整列降级 null
         //（上游超窗降级同语义），无观测不造数
-        Map<String, java.time.Instant> addedAtBySymbol = new LinkedHashMap<>();
+        Map<String, Instant> addedAtBySymbol = new LinkedHashMap<>();
         for (WatchlistRepository.ItemRow item : items) {
             addedAtBySymbol.put(item.symbol(), item.addedAt());
         }
@@ -99,7 +103,7 @@ public class WatchlistEnrichedQryExe {
                 : marketView.loadWindows(symbols, day);
         for (Map<String, Object> row : rows) {
             String symbol = String.valueOf(row.get("symbol"));
-            java.time.Instant addedAt = addedAtBySymbol.get(symbol);
+            Instant addedAt = addedAtBySymbol.get(symbol);
             row.put("added_at", addedAt == null ? null : addedAt.toString());
             row.put("pct_since_added", pctSinceAdded(row, addedAt,
                     windows.get(symbol), day));
@@ -125,13 +129,13 @@ public class WatchlistEnrichedQryExe {
      * 基准 = 加入日（added_at UTC → 北京日）或之前最近一个有行情日的收盘；基准缺失
      * （无 added_at / 窗口外加入 / 当日无行情）→ null。
      */
-    private static Double pctSinceAdded(Map<String, Object> row, java.time.Instant addedAt,
+    private static Double pctSinceAdded(Map<String, Object> row, Instant addedAt,
                                         List<StrategyBar> bars, LocalDate day) {
         if (addedAt == null || bars == null || bars.isEmpty() || day == null) {
             return null;
         }
         LocalDate addedDate = addedAt.atZone(
-                com.cosine.stock.domain.market.MarketSessions.CN_TZ).toLocalDate();
+                MarketSessions.CN_TZ).toLocalDate();
         Double baseClose = null;
         for (StrategyBar bar : bars) {
             if (bar.date().isAfter(addedDate)) {

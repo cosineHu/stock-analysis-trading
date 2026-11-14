@@ -1,28 +1,32 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.market.KlineRow;
-import org.apache.avro.Schema;
-import org.apache.avro.generic.GenericData;
-import org.apache.avro.generic.GenericRecord;
-
-
-import org.apache.parquet.avro.AvroParquetReader;
-import org.apache.parquet.avro.AvroParquetWriter;
-import org.apache.parquet.io.LocalInputFile;
-import org.apache.parquet.io.LocalOutputFile;
-import org.apache.parquet.hadoop.ParquetReader;
-import org.apache.parquet.hadoop.ParquetWriter;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.BinaryOperator;
 import java.util.stream.Stream;
+
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
 
 /**
  * TSP 兼容 Parquet 日K存储（票10）。
@@ -51,7 +55,7 @@ public class ParquetKlineRepository {
               {"name":"amount","type":["null","double"],"default":null}
             ]}""");
 
-    private final java.nio.file.Path klineDir;
+    private final Path klineDir;
 
     public ParquetKlineRepository(String dataDir) {
         this(dataDir, "kline_daily");
@@ -79,7 +83,7 @@ public class ParquetKlineRepository {
 
     /** 通用合并 UPSERT：conflict 决定同键时取已有行还是传入行。 */
     public int upsert(List<KlineRow> rows,
-                      java.util.function.BinaryOperator<KlineRow> conflict) {
+                      BinaryOperator<KlineRow> conflict) {
         Map<LocalDate, List<KlineRow>> byDate = new HashMap<>();
         for (KlineRow row : rows) {
             byDate.computeIfAbsent(row.date(), d -> new ArrayList<>()).add(row);
@@ -93,7 +97,7 @@ public class ParquetKlineRepository {
 
     /** 本地最新交易日（最新 date= 分区）；无数据时 null（冷启动判定用）。 */
     public LocalDate latestPartitionDate() {
-        List<java.nio.file.Path> partitions = listPartitionsDesc();
+        List<Path> partitions = listPartitionsDesc();
         return partitions.isEmpty() ? null : partitionDate(partitions.get(0));
     }
 
@@ -104,7 +108,7 @@ public class ParquetKlineRepository {
 
     /** 读取指定分区的全量行（全部标的）——质量校验的缺失/异常检测输入（票15）。 */
     public List<KlineRow> readPartitionAll(LocalDate date) {
-        java.nio.file.Path partition = klineDir.resolve("date=" + date);
+        Path partition = klineDir.resolve("date=" + date);
         return readPartition(partition, null);
     }
 
@@ -124,9 +128,9 @@ public class ParquetKlineRepository {
      * 替代逐标的 readDaily 的 O(标的×分区) 次文件打开（5558 只 × 246 分区），
      * 整库只开分区数次。分区按日期升序遍历，组内日期升序。
      */
-    public Map<String, List<KlineRow>> readAllGroupedBySymbol(java.util.Set<String> thsCodes) {
+    public Map<String, List<KlineRow>> readAllGroupedBySymbol(Set<String> thsCodes) {
         Map<String, List<KlineRow>> bySymbol = new HashMap<>();
-        List<java.nio.file.Path> partitions = listPartitionsDesc();
+        List<Path> partitions = listPartitionsDesc();
         for (int i = partitions.size() - 1; i >= 0; i--) {
             for (KlineRow row : readPartition(partitions.get(i), null)) {
                 if (thsCodes != null && !thsCodes.contains(row.symbol())) {
@@ -142,7 +146,7 @@ public class ParquetKlineRepository {
     private List<KlineRow> read(String thscode, LocalDate start, LocalDate end, int days) {
         List<KlineRow> rows = new ArrayList<>();
         int partitionsRead = 0;
-        for (java.nio.file.Path partition : listPartitionsDesc()) {
+        for (Path partition : listPartitionsDesc()) {
             LocalDate date = partitionDate(partition);
             if (start == null) {
                 // days 模式：只扫最近 days 个分区（分区=交易日）
@@ -165,9 +169,9 @@ public class ParquetKlineRepository {
     }
 
     private int upsertPartition(LocalDate date, List<KlineRow> incoming,
-                                java.util.function.BinaryOperator<KlineRow> conflict) {
-        java.nio.file.Path partition = klineDir.resolve("date=" + date);
-        java.nio.file.Path target = partition.resolve("part.parquet");
+                                BinaryOperator<KlineRow> conflict) {
+        Path partition = klineDir.resolve("date=" + date);
+        Path target = partition.resolve("part.parquet");
         Map<String, KlineRow> merged = new HashMap<>();
         if (Files.exists(target)) {
             readPartitionFile(target, null).forEach(r -> merged.put(r.symbol(), r));
@@ -175,16 +179,16 @@ public class ParquetKlineRepository {
         incoming.forEach(r -> merged.merge(r.symbol(), r, conflict));
         try {
             Files.createDirectories(partition);
-            java.nio.file.Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
+            Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
             writeParquet(tmp, merged.values().stream()
                     .sorted(Comparator.comparing(KlineRow::symbol))
                     .toList());
             // 目标存在时先原子移动替换（ATOMIC_MOVE 语义即覆盖）
             try {
-                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
             }
             return merged.size();
         } catch (IOException e) {
@@ -192,7 +196,7 @@ public class ParquetKlineRepository {
         }
     }
 
-    private void writeParquet(java.nio.file.Path file, List<KlineRow> rows) throws IOException {
+    private void writeParquet(Path file, List<KlineRow> rows) throws IOException {
         try (ParquetWriter<GenericRecord> writer = AvroParquetWriter.<GenericRecord>builder(
                         new LocalOutputFile(file))
                 .withSchema(SCHEMA)
@@ -213,15 +217,15 @@ public class ParquetKlineRepository {
         }
     }
 
-    private List<KlineRow> readPartition(java.nio.file.Path partition, String thscode) {
-        java.nio.file.Path file = partition.resolve("part.parquet");
+    private List<KlineRow> readPartition(Path partition, String thscode) {
+        Path file = partition.resolve("part.parquet");
         if (!Files.exists(file)) {
             return List.of();
         }
         return readPartitionFile(file, thscode);
     }
 
-    private List<KlineRow> readPartitionFile(java.nio.file.Path file, String thscode) {
+    private List<KlineRow> readPartitionFile(Path file, String thscode) {
         List<KlineRow> rows = new ArrayList<>();
         try (ParquetReader<GenericRecord> reader = AvroParquetReader.<GenericRecord>builder(
                 new LocalInputFile(file)).build()) {
@@ -251,11 +255,11 @@ public class ParquetKlineRepository {
     }
 
     /** date= 分区目录按日期倒序（最新在前）。 */
-    private List<java.nio.file.Path> listPartitionsDesc() {
+    private List<Path> listPartitionsDesc() {
         if (!Files.isDirectory(klineDir)) {
             return List.of();
         }
-        try (Stream<java.nio.file.Path> stream = Files.list(klineDir)) {
+        try (Stream<Path> stream = Files.list(klineDir)) {
             return stream
                     .filter(p -> p.getFileName().toString().startsWith("date="))
                     .sorted(Comparator.comparing(this::partitionDate).reversed())
@@ -265,7 +269,7 @@ public class ParquetKlineRepository {
         }
     }
 
-    private LocalDate partitionDate(java.nio.file.Path partition) {
+    private LocalDate partitionDate(Path partition) {
         String name = partition.getFileName().toString();
         return LocalDate.parse(name.substring("date=".length()));
     }

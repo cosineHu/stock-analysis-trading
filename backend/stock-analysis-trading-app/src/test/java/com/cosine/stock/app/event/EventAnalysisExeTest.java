@@ -4,11 +4,14 @@ import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.domain.market.TradingCalendar;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.agentscope.core.model.Model;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -29,7 +32,7 @@ class EventAnalysisExeTest {
     private static final class ObjectMapperProbe {
         String writeValueAsString(Object o) {
             try {
-                return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(o);
+                return new ObjectMapper().writeValueAsString(o);
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }

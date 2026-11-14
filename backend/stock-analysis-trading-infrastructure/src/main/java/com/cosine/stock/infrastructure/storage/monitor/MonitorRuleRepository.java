@@ -1,11 +1,13 @@
 package com.cosine.stock.infrastructure.storage.monitor;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * monitor_rules 访问（票 M3-03，V13 单表；JdbcTemplate 纯 store——
@@ -88,7 +90,7 @@ public class MonitorRuleRepository {
         return jdbc.update("DELETE FROM monitor_rules WHERE user_id = ? AND id = ?", userId, id);
     }
 
-    private static MonitorRuleRow row(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static MonitorRuleRow row(ResultSet rs) throws SQLException {
         return new MonitorRuleRow(rs.getString("id"), rs.getLong("user_id"), rs.getString("rule"),
                 rs.getBoolean("enabled"), rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("updated_at").toInstant());

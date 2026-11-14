@@ -1,6 +1,8 @@
 package com.cosine.stock.domain.factor;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -120,7 +122,7 @@ public final class FactorRegistry {
      * </ul>
      * 并列输入取最大值；整体取全部因子的最大值（一次取多个 id 时为最坏预热）。
      */
-    public synchronized int warmupBarsOf(java.util.Collection<String> factorIds) {
+    public synchronized int warmupBarsOf(Collection<String> factorIds) {
         Map<String, Integer> warmups = new LinkedHashMap<>();
         for (String fid : calculationOrder(factorIds)) {
             FactorSpec spec = registry.get(fid);
@@ -169,7 +171,7 @@ public final class FactorRegistry {
      * 依赖拓扑序（registry.py {@code factor_calculation_order} 对偶）：保留 DSL
      * 引用的中间因子与组合成员，成环即抛（注册面已有无环闸，此处为二道防线）。
      */
-    public synchronized List<String> calculationOrder(java.util.Collection<String> factorIds) {
+    public synchronized List<String> calculationOrder(Collection<String> factorIds) {
         List<String> ordered = new ArrayList<>();
         Set<String> visited = new LinkedHashSet<>();
         Set<String> visiting = new LinkedHashSet<>();
@@ -210,7 +212,7 @@ public final class FactorRegistry {
     private static final Map<String, Integer> INDICATOR_HISTORY = buildIndicatorHistory();
 
     private static Map<String, Integer> buildIndicatorHistory() {
-        Map<String, Integer> m = new java.util.HashMap<>();
+        Map<String, Integer> m = new HashMap<>();
         for (int n : new int[]{5, 10, 20, 30, 60}) {
             m.put("ma" + n, n);
             m.put("ema" + n, n);
@@ -266,11 +268,11 @@ public final class FactorRegistry {
      * 直穿 compile() fail-closed 契约——注册面拦下，错误在保存时暴露而非编译时爆炸）。
      */
     private void requireAcyclic(FactorSpec spec) {
-        java.util.Set<String> path = new LinkedHashSet<>();
+        Set<String> path = new LinkedHashSet<>();
         visit(spec.id(), spec, path);
     }
 
-    private void visit(String id, FactorSpec pending, java.util.Set<String> path) {
+    private void visit(String id, FactorSpec pending, Set<String> path) {
         if (!path.add(id)) {
             throw new IllegalArgumentException("factor 依赖环: " + id);
         }

@@ -1,15 +1,17 @@
 package com.cosine.stock.infrastructure.storage.factor;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
 import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
 /**
  * research_candidates 表访问（票 M4-07，V18；TSP app/backtest/candidates.py
@@ -107,7 +109,7 @@ public class ResearchCandidateRepository {
                 userId, id) > 0;
     }
 
-    private static CandidateRow row(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+    private static CandidateRow row(ResultSet rs, int i) throws SQLException {
         Timestamp created = rs.getTimestamp("created_at");
         Timestamp updated = rs.getTimestamp("updated_at");
         Date dataAsOf = rs.getDate("data_as_of");

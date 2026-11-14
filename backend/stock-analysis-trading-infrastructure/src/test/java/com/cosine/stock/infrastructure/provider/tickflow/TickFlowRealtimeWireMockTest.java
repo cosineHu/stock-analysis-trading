@@ -3,19 +3,21 @@ package com.cosine.stock.infrastructure.provider.tickflow;
 import com.cosine.stock.domain.market.MinuteKlineRow;
 import com.cosine.stock.domain.market.RateLimitTierTable;
 import com.cosine.stock.domain.market.SnapshotQuote;
-import com.github.tomakehurst.wiremock.WireMockServer;
-import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.reactive.function.client.WebClient;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
+
+import org.assertj.core.data.Offset;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
@@ -86,7 +88,7 @@ class TickFlowRealtimeWireMockTest {
         assertThat(q.name()).isEqualTo("贵州茅台");
         assertThat(q.lastPrice()).isEqualTo(1501.2);
         // TickFlow 无 change_pct → (last-prev)/prev 推导；prev 缺失 → null 不造数
-        assertThat(q.changePct()).isCloseTo(1.7418, org.assertj.core.data.Offset.offset(1e-4));
+        assertThat(q.changePct()).isCloseTo(1.7418, Offset.offset(1e-4));
         SnapshotQuote bare = quotes.stream()
                 .filter(s -> s.symbol().equals("000001.SZ")).findFirst().orElseThrow();
         assertThat(bare.changePct()).isNull();

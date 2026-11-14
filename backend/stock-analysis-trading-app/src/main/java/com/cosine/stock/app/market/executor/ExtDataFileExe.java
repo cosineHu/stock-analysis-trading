@@ -1,16 +1,11 @@
 package com.cosine.stock.app.market.executor;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
-import org.apache.poi.ss.usermodel.Cell;
-import org.apache.poi.ss.usermodel.CellType;
-import org.apache.poi.ss.usermodel.DataFormatter;
-import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.Workbook;
-import org.apache.poi.ss.usermodel.WorkbookFactory;
-import org.springframework.stereotype.Component;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
@@ -28,6 +23,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.springframework.stereotype.Component;
 
 /**
  * 扩展数据本地面（撤 EXTDATA-501 的 upload / detect-fields / fix-symbol 半边）：
@@ -198,7 +203,7 @@ public class ExtDataFileExe {
                 new BizException("EXTDATA-404", "配置 '" + configId + "' 不存在"));
         Map<String, String> lookup = instruments.all().values().stream()
                 .filter(r -> r.code() != null && r.symbol() != null)
-                .collect(java.util.stream.Collectors.toMap(
+                .collect(Collectors.toMap(
                         ParquetInstrumentsRepository.InstrumentRow::code,
                         ParquetInstrumentsRepository.InstrumentRow::symbol, (a, b) -> a));
         List<String> fields = configuredFields(config);
@@ -248,7 +253,7 @@ public class ExtDataFileExe {
                                                  List<Map<String, Object>> rows) {
         Map<String, String> lookup = instruments.all().values().stream()
                 .filter(r -> r.code() != null && r.symbol() != null)
-                .collect(java.util.stream.Collectors.toMap(
+                .collect(Collectors.toMap(
                         ParquetInstrumentsRepository.InstrumentRow::code,
                         ParquetInstrumentsRepository.InstrumentRow::symbol, (a, b) -> a));
         Map<String, Object> symbolMap = asMap(plain(config.raw().path("symbol_map")));
@@ -355,7 +360,7 @@ public class ExtDataFileExe {
      * 损坏/加密/非表格内容 → 400 具体原因，不静默回空表。
      */
     static List<List<String>> parseExcel(byte[] content, List<String> headerOut) {
-        DataFormatter formatter = new DataFormatter(java.util.Locale.ROOT);
+        DataFormatter formatter = new DataFormatter(Locale.ROOT);
         try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(content))) {
             Sheet sheet = workbook.getNumberOfSheets() > 0 ? workbook.getSheetAt(0) : null;
             if (sheet == null || sheet.getLastRowNum() < 0) {
@@ -396,7 +401,7 @@ public class ExtDataFileExe {
             throw e;
         } catch (Exception e) {
             throw new BizException("EXTDATA-002",
-                    "Excel 解析失败: " + com.cosine.stock.client.util.SafeEcho.sanitize(
+                    "Excel 解析失败: " + SafeEcho.sanitize(
                             e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
         }
     }
@@ -661,11 +666,11 @@ public class ExtDataFileExe {
         return out;
     }
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper VALUE_MAPPER =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper VALUE_MAPPER =
+            new ObjectMapper();
 
     private static Object plain(Object node) {
-        if (node instanceof com.fasterxml.jackson.databind.JsonNode n) {
+        if (node instanceof JsonNode n) {
             return VALUE_MAPPER.convertValue(n, Object.class);
         }
         return node;

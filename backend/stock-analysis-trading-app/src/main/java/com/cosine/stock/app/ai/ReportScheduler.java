@@ -2,6 +2,8 @@ package com.cosine.stock.app.ai;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.expert.ExpertOpinion;
+import com.cosine.stock.app.ai.expert.ExpertPromptAssets;
+import com.cosine.stock.app.decision.DecisionSignalExe;
 import com.cosine.stock.app.pipeline.PipelineCompletionListener;
 import com.cosine.stock.app.pipeline.PostMarketPipeline;
 import com.cosine.stock.client.exception.MiningErrors;
@@ -17,14 +19,9 @@ import com.cosine.stock.infrastructure.storage.mining.MiningScheduleRepository;
 import com.cosine.stock.infrastructure.storage.report.ReportRepository;
 import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
+
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -42,6 +39,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Component;
 
 /**
  * 三时段 AI 日报调度（票 M5-04；spec Q3：独立调度器，不塞 PipelineScheduler）。
@@ -134,7 +138,7 @@ public class ReportScheduler implements PipelineCompletionListener {
      * 抽取失败只记日志不影响报告本体；盘后评估在 close 报告后尽力而为。
      */
     @Autowired(required = false)
-    volatile com.cosine.stock.app.decision.DecisionSignalExe decisionSignals;
+    volatile DecisionSignalExe decisionSignals;
 
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean ticking = new AtomicBoolean();
@@ -238,7 +242,7 @@ public class ReportScheduler implements PipelineCompletionListener {
             log.warn("close report generation failed (job result unaffected): {}", e.getMessage());
         }
         // 候选票03：盘后 enriched 就绪 → 前向归因评估（尽力而为，不阻断管道语义）
-        com.cosine.stock.app.decision.DecisionSignalExe signals = decisionSignals;
+        DecisionSignalExe signals = decisionSignals;
         if (signals != null) {
             try {
                 int evaluated = signals.evaluatePending();
@@ -254,7 +258,7 @@ public class ReportScheduler implements PipelineCompletionListener {
     /** 决策信号卡抽取（报告落库后；失败只记日志不回滚报告）。 */
     private void extractDecisionSignal(Report report, AnalysisReport wire,
                                        ReportInputPackSource.Focus focus) {
-        com.cosine.stock.app.decision.DecisionSignalExe signals = decisionSignals;
+        DecisionSignalExe signals = decisionSignals;
         if (signals == null || focus.code() == null || focus.code().isBlank()) {
             return;
         }
@@ -312,12 +316,12 @@ public class ReportScheduler implements PipelineCompletionListener {
         }
         // 方法学指纹（VT RunManifest 移植，吸收矩阵 2026-09-13）：四专家+decision
         // sysPrompt 资产 + 模型标识 → sha256；资产变更即指纹变化，报告页/审计可 diff
-        String methodologyHash = RunManifest.methodologyHash(modelName, java.util.Map.of(
-                "technical", com.cosine.stock.app.ai.expert.ExpertPromptAssets.TECHNICAL_SYSPROMPT,
-                "intel", com.cosine.stock.app.ai.expert.ExpertPromptAssets.INTEL_SYSPROMPT,
-                "risk", com.cosine.stock.app.ai.expert.ExpertPromptAssets.RISK_SYSPROMPT,
-                "specialist", com.cosine.stock.app.ai.expert.ExpertPromptAssets.SPECIALIST_SYSPROMPT,
-                "decision", com.cosine.stock.app.ai.expert.ExpertPromptAssets.DECISION_SYSPROMPT));
+        String methodologyHash = RunManifest.methodologyHash(modelName, Map.of(
+                "technical", ExpertPromptAssets.TECHNICAL_SYSPROMPT,
+                "intel", ExpertPromptAssets.INTEL_SYSPROMPT,
+                "risk", ExpertPromptAssets.RISK_SYSPROMPT,
+                "specialist", ExpertPromptAssets.SPECIALIST_SYSPROMPT,
+                "decision", ExpertPromptAssets.DECISION_SYSPROMPT));
         Provenance provenance = new Provenance(
                 meanCoverage(wire.experts()),
                 lowestConfidence(wire.experts()),

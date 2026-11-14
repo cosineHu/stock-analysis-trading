@@ -1,9 +1,10 @@
 package com.cosine.stock.domain.indicator;
 
-import org.junit.jupiter.api.Test;
-
 import java.util.HashMap;
 import java.util.Map;
+
+import org.assertj.core.data.Offset;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
@@ -22,7 +23,7 @@ class TemperatureWeightsTest {
         assertThat(w.speculation()).isEqualTo(25);
         assertThat(w.trendBreadthShare() + w.advanceParticipationShare()
                 + w.liquidityShare() + w.speculationShare()).isCloseTo(1.0,
-                org.assertj.core.data.Offset.offset(1e-12));
+                Offset.offset(1e-12));
     }
 
     @Test

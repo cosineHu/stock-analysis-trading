@@ -7,12 +7,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 /**
  * TickFlow 日K客户端（票10 tracer bullet）。
@@ -35,7 +39,7 @@ public class TickFlowClient {
     private final Clock clock;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Object rateLock = new Object();
-    private final java.util.Map<String, SlidingWindowRateLimiter> limiters = new java.util.HashMap<>();
+    private final Map<String, SlidingWindowRateLimiter> limiters = new HashMap<>();
 
     public TickFlowClient(WebClient webClient, RateLimitTierTable tierTable, String tier, Clock clock) {
         this.webClient = webClient;
@@ -196,7 +200,7 @@ public class TickFlowClient {
         String body;
         try {
             body = spec.retrieve().bodyToMono(String.class).block();
-        } catch (org.springframework.web.reactive.function.client.WebClientResponseException e) {
+        } catch (WebClientResponseException e) {
             throw TickFlowException.upstream(e.getStatusCode().value(), e.getResponseBodyAsString());
         } catch (RuntimeException e) {
             throw TickFlowException.upstream(-1, String.valueOf(e.getMessage()));

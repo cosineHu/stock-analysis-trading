@@ -1,17 +1,9 @@
 package com.cosine.stock.infrastructure.storage.market;
 
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
-import org.apache.avro.Schema;
-import org.apache.avro.generic.GenericData;
-import org.apache.avro.generic.GenericRecord;
-import org.apache.parquet.avro.AvroParquetReader;
-import org.apache.parquet.avro.AvroParquetWriter;
-import org.apache.parquet.io.LocalInputFile;
-import org.apache.parquet.io.LocalOutputFile;
-import org.apache.parquet.hadoop.ParquetReader;
-import org.apache.parquet.hadoop.ParquetWriter;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -19,9 +11,20 @@ import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
 
 /**
  * TSP 兼容复权因子 Parquet 存储（票14）。
@@ -61,7 +64,7 @@ public class ParquetAdjFactorRepository {
             writeParquet(tmp, List.copyOf(merged.values()));
             try {
                 Files.move(tmp, allFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            } catch (AtomicMoveNotSupportedException e) {
                 Files.move(tmp, allFile, StandardCopyOption.REPLACE_EXISTING);
             }
             return merged.size();
@@ -99,7 +102,7 @@ public class ParquetAdjFactorRepository {
      * O(标的) 次全量读。readAll 文件序即 (symbol, trade_date) 升序，组内天然有序。
      */
     public Map<String, List<AdjustmentFactor>> readAllGroupedBySymbol() {
-        Map<String, List<AdjustmentFactor>> bySymbol = new java.util.LinkedHashMap<>();
+        Map<String, List<AdjustmentFactor>> bySymbol = new LinkedHashMap<>();
         for (AdjustmentFactor f : readAll()) {
             bySymbol.computeIfAbsent(f.symbol(), k -> new ArrayList<>()).add(f);
         }

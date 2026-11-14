@@ -1,13 +1,15 @@
 package com.cosine.stock.app.market.executor;
 
 import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
-import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.stereotype.Component;
 
 /**
  * ext-data 维度成分映射（RPS-501/SECTOR-501 共用；上游
@@ -53,7 +55,7 @@ public class DimensionMapExe {
         if (needles == null) {
             return null;
         }
-        Map<String, Set<String>> memberBySymbol = new java.util.LinkedHashMap<>();
+        Map<String, Set<String>> memberBySymbol = new LinkedHashMap<>();
         Set<String> members = new LinkedHashSet<>();
         for (ExtDataStore.ExtConfigData config : store.list()) {
             String field = dimensionField(config, needles);

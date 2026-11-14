@@ -4,21 +4,27 @@ import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.WatchlistErrors;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.watchlist.WatchlistGroupColor;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository.GroupRow;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository.ItemRow;
-import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * watchlist 自选 CRUD + 分组族用例（票 M3-01，api-contract §2.4 核心端点后端）。
@@ -65,12 +71,12 @@ public class WatchlistExe {
 
     private final WatchlistRepository repository;
     private final UserContextResolver userContext;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
-    private final com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository;
+    private final ParquetInstrumentsRepository instruments;
+    private final ParquetEnrichedRepository enrichedRepository;
 
     public WatchlistExe(WatchlistRepository repository, UserContextResolver userContext,
-                        com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
-                        com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository enrichedRepository) {
+                        ParquetInstrumentsRepository instruments,
+                        ParquetEnrichedRepository enrichedRepository) {
         this.repository = repository;
         this.userContext = userContext;
         this.instruments = instruments;
@@ -269,7 +275,7 @@ public class WatchlistExe {
         }
         long userId = userContext.currentUserId();
         // 上游校验序：先确定来源规则（纯字符串判断、不查库），再校验目标组存在性
-        if (java.util.Objects.equals(sourceGroupId, targetGroupId)) {
+        if (Objects.equals(sourceGroupId, targetGroupId)) {
             throw WatchlistErrors.transferRejected("请选择其他目标分组");
         }
         if ("all".equals(sourceGroupId) && !"copy".equals(action)) {
@@ -361,11 +367,11 @@ public class WatchlistExe {
         if (partitions.size() < 2) {
             return;
         }
-        Map<String, Double> prevClose = new java.util.HashMap<>();
+        Map<String, Double> prevClose = new HashMap<>();
         for (var row : enrichedRepository.readPartitionAll(partitions.get(1))) {
             prevClose.put(row.symbol(), row.close());
         }
-        Map<String, Double> changeBySymbol = new java.util.HashMap<>();
+        Map<String, Double> changeBySymbol = new HashMap<>();
         for (var row : enrichedRepository.readPartitionAll(partitions.get(0))) {
             Double pc = prevClose.get(row.symbol());
             if (pc != null && pc != 0) {
@@ -410,7 +416,7 @@ public class WatchlistExe {
         long userId = userContext.currentUserId();
         List<GroupRow> groups = repository.groups(userId);
         Set<Long> existingIds = groups.stream().map(GroupRow::id)
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+                .collect(Collectors.toCollection(LinkedHashSet::new));
         List<Long> ordered = new ArrayList<>();
         for (String raw : orderedIds == null ? List.<String>of() : orderedIds) {
             Long gid = parseGroupId(raw);

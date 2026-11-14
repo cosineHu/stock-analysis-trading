@@ -15,14 +15,17 @@ import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 推送渠道 CRUD + 测试消息（票17）：
@@ -67,7 +70,7 @@ public class NotifyChannelCmdExe {
         }
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public NotifyChannelVO create(long userId, NotifyChannelCmd cmd) {
         Parsed parsed = parse(cmd);
         requireNameFree(userId, parsed.name(), null);
@@ -84,7 +87,7 @@ public class NotifyChannelCmdExe {
         return toVO(saved);
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public NotifyChannelVO update(long userId, long channelId, NotifyChannelCmd cmd) {
         NotificationChannelEntity existing = loadOwned(userId, channelId);
         Parsed parsed = parse(cmd);
@@ -101,7 +104,7 @@ public class NotifyChannelCmdExe {
         return toVO(saved);
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void delete(long userId, long channelId) {
         NotificationChannelEntity existing = loadOwned(userId, channelId);
         repository.delete(existing);
@@ -171,7 +174,7 @@ public class NotifyChannelCmdExe {
         }
         Map<String, String> out = new LinkedHashMap<>();
         raw.forEach((name, value) -> {
-            if (value instanceof Map || value instanceof java.util.List) {
+            if (value instanceof Map || value instanceof List) {
                 throw NotifyErrors.schemaInvalid(name, "仅允许标量值（字符串/数字/布尔）");
             }
             out.put(name, value == null ? "" : String.valueOf(value));
@@ -194,7 +197,7 @@ public class NotifyChannelCmdExe {
             throw NotifyErrors.schemaInvalid("config", "config 须为 JSON 对象");
         }
         Map<String, String> out = new LinkedHashMap<>();
-        for (java.util.Iterator<Map.Entry<String, JsonNode>> it = root.fields(); it.hasNext(); ) {
+        for (Iterator<Map.Entry<String, JsonNode>> it = root.fields(); it.hasNext(); ) {
             Map.Entry<String, JsonNode> field = it.next();
             JsonNode value = field.getValue();
             out.put(field.getKey(), value.isValueNode() ? value.asText() : value.toString());

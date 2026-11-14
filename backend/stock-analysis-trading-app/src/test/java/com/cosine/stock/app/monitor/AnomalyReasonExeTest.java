@@ -4,10 +4,6 @@ import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,10 +12,16 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -100,7 +102,7 @@ class AnomalyReasonExeTest {
     }
 
     private static Map<String, Object> event(String symbol, String message) {
-        Map<String, Object> event = new java.util.LinkedHashMap<>();
+        Map<String, Object> event = new LinkedHashMap<>();
         event.put("symbol", symbol);
         event.put("message", message);
         return event;
@@ -130,7 +132,7 @@ class AnomalyReasonExeTest {
     @Test
     void enrichSkipsBlankSymbolAndMissingReason() {
         AnomalyReasonExe exe = exe(true);
-        Map<String, Object> noSymbol = new java.util.LinkedHashMap<>();
+        Map<String, Object> noSymbol = new LinkedHashMap<>();
         noSymbol.put("symbol", "");
         noSymbol.put("message", "市场行");
         exe.enrich(noSymbol);

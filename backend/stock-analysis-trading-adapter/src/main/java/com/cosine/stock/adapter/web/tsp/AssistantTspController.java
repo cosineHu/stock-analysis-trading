@@ -1,7 +1,9 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.ai.assistant.AssistantChatExe;
+import com.cosine.stock.app.ai.assistant.AssistantEvents;
 import com.cosine.stock.app.ai.assistant.AssistantSessionStore;
 import com.cosine.stock.app.ai.assistant.AssistantToolCatalog;
 import com.cosine.stock.app.ai.assistant.AssistantToolGateway;
@@ -20,9 +22,26 @@ import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.watchlist.WatchlistExe;
 import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
+import com.cosine.stock.client.exception.AssistantErrors;
 import com.cosine.stock.infrastructure.config.DataProperties;
+
 import io.agentscope.core.model.Model;
+
 import jakarta.annotation.PreDestroy;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -38,18 +57,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
-
-import java.io.IOException;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * AI 对话助手（TSP {@code app/custom/assistant/} 六端点对偶）。
@@ -142,7 +149,7 @@ public class AssistantTspController {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
         // AI_* 缺失时也会装配空 key Model bean——只判 model==null 不够）
-        this.aiConfigured = com.cosine.stock.app.ai.ModelFactory.isConfigured(apiKey, baseUrl, modelName);
+        this.aiConfigured = ModelFactory.isConfigured(apiKey, baseUrl, modelName);
         this.aiProvider = "openai_compat";
         this.aiModelName = modelName == null ? "" : modelName.trim();
         this.sessionStore = sessionStore;
@@ -206,7 +213,7 @@ public class AssistantTspController {
         AtomicLong counter = openStreams.computeIfAbsent(username, k -> new AtomicLong());
         if (counter.incrementAndGet() > MAX_STREAMS_PER_USER) {
             counter.decrementAndGet();
-            throw new BizException(com.cosine.stock.client.exception.AssistantErrors.QUOTA_EXCEEDED,
+            throw new BizException(AssistantErrors.QUOTA_EXCEEDED,
                     "对话流并发数超限（每用户 ≤ " + MAX_STREAMS_PER_USER + "）");
         }
 
@@ -265,7 +272,7 @@ public class AssistantTspController {
                 }
                 long now = System.nanoTime();
                 if (now - lastPing >= TimeUnit.MILLISECONDS.toNanos(HEARTBEAT_MILLIS)) {
-                    if (!trySend(emitter, com.cosine.stock.app.ai.assistant.AssistantEvents.PING + "\n")) {
+                    if (!trySend(emitter, AssistantEvents.PING + "\n")) {
                         return;   // 写入失败 = 连接已断，停止心跳
                     }
                     lastPing = now;
@@ -315,7 +322,7 @@ public class AssistantTspController {
         boolean approve = body != null && Boolean.TRUE.equals(body.get("approve"));
         String decision = pendingActions.resolve(callId, approve);
         if (decision == null) {
-            throw com.cosine.stock.client.exception.AssistantErrors.actionNotFound();
+            throw AssistantErrors.actionNotFound();
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
@@ -341,7 +348,7 @@ public class AssistantTspController {
         if (body == null || !(body.get("messages") instanceof List<?> raw)) {
             return List.of();
         }
-        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        List<Map<String, Object>> out = new ArrayList<>();
         for (Object item : raw) {
             if (item instanceof Map<?, ?> map) {
                 out.add((Map<String, Object>) map);

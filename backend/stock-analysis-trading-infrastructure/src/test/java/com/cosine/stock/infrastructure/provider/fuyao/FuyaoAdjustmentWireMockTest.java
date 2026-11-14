@@ -2,17 +2,19 @@ package com.cosine.stock.infrastructure.provider.fuyao;
 
 import com.cosine.stock.domain.market.adjustment.AdjustmentEvent;
 import com.cosine.stock.domain.market.adjustment.AdjustmentSource;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -62,7 +64,7 @@ class FuyaoAdjustmentWireMockTest {
                                      "dividend_per_share":0.1,"per_share_bonus":0.0}]}}
                                 """.formatted(exMs, exMs + 86_400_000L))));
 
-        Optional<com.fasterxml.jackson.databind.JsonNode> data =
+        Optional<JsonNode> data =
                 client().adjustmentFactors("fy-key", "600519.SH", null, null);
         assertThat(data).isPresent();
         List<AdjustmentEvent> events = new FuyaoAdjustmentNormalizer().normalize(data.get());

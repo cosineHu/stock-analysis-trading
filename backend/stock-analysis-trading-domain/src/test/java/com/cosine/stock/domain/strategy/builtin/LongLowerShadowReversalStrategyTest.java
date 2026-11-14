@@ -1,15 +1,18 @@
 package com.cosine.stock.domain.strategy.builtin;
 
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.TestBars;
-import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,7 +30,7 @@ class LongLowerShadowReversalStrategyTest {
 
     /** 今日 bar：open=close=body，给定 low/high → 下影 = (body−low)/昨收(10.8)×100。 */
     private StrategyWindow window(double body, double low, double high, Double volRatio) {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>(
+        var bars = new ArrayList<StrategyBar>(
                 TestBars.closes(SYM, D0, 11, 11, 11, 11, 11, 10.8));
         bars.add(TestBars.bar(SYM, D0.plusDays(6)).ohlc(body, high, low, body)
                 .volRatio5d(volRatio).build());
@@ -68,7 +71,7 @@ class LongLowerShadowReversalStrategyTest {
 
     @Test
     void belowMa5Exits() {
-        var bars = new java.util.ArrayList<com.cosine.stock.domain.strategy.StrategyBar>(
+        var bars = new ArrayList<StrategyBar>(
                 TestBars.closes(SYM, D0, 11, 11, 11, 11, 11, 10.8));
         bars.add(TestBars.bar(SYM, D0.plusDays(6)).ohlc(10.3, 10.5, 9.0, 10.3)
                 .ma5(10.5).volRatio5d(1.3).build());

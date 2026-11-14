@@ -1,14 +1,16 @@
 package com.cosine.stock.app.guardian;
 
 import com.cosine.stock.infrastructure.config.DataProperties;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -144,7 +146,7 @@ class GuardianProfileStoreTest {
     void combinationsRoundTripTruncatesAndCorruptReadsNull() throws Exception {
         GuardianProfileStore s = store();
         assertThat(s.readCombinations()).isNull();
-        java.util.List<Object> suggestions = new java.util.ArrayList<>();
+        List<Object> suggestions = new ArrayList<>();
         for (int i = 0; i < 12; i++) {
             Map<String, Object> sug = new LinkedHashMap<>();
             sug.put("a", "s" + i);

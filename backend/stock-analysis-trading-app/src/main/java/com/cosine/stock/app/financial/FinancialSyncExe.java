@@ -6,14 +6,14 @@ import com.cosine.stock.infrastructure.provider.fuyao.Sleeper;
 import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.fasterxml.jackson.databind.JsonNode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +21,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
 
 /**
  * 财务表同步（FIN-501；上游 services/financial_sync.py + plugins/fuyao/provider.py
@@ -179,7 +184,7 @@ public class FinancialSyncExe {
     /** 标的全集：instruments 全表（上游 _get_symbols 读 instruments.parquet 同源）。 */
     private List<String> universe() {
         List<String> symbols = new ArrayList<>(instruments.all().keySet());
-        java.util.Collections.sort(symbols);
+        Collections.sort(symbols);
         return symbols;
     }
 
@@ -210,7 +215,7 @@ public class FinancialSyncExe {
         if (!store.hasHistoryKeys(existing)) {
             return store.writeTable(table, fetchStatements(table, symbols, HISTORY_PERIODS, apiKey));
         }
-        Set<String> existingSymbols = new java.util.HashSet<>();
+        Set<String> existingSymbols = new HashSet<>();
         for (Map<String, Object> row : existing) {
             existingSymbols.add(String.valueOf(row.get("symbol")));
         }
@@ -425,7 +430,7 @@ public class FinancialSyncExe {
 
     private void sleep() {
         try {
-            sleeper.sleep(java.time.Duration.ofMillis(INTERVAL_MS));
+            sleeper.sleep(Duration.ofMillis(INTERVAL_MS));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("financial sync interrupted", e);
@@ -447,7 +452,7 @@ public class FinancialSyncExe {
             return null;
         }
         return Instant.ofEpochMilli(ms + SH_MS)
-                .atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
+                .atZone(ZoneOffset.UTC).toLocalDate().toString();
     }
 
     /** 上游 _to_float 直移：null/非数值/非有限 → null（不补零）。 */

@@ -1,16 +1,19 @@
 package com.cosine.stock.infrastructure.provider.eastmoney;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+
+import org.springframework.stereotype.Component;
 
 /**
  * 东方财富 datacenter 公开数据端点客户端（票 M8-01b）：个股级 A 股预约披露。
@@ -71,9 +74,9 @@ public class EastmoneyClient {
                 String url = baseUrl + "/api/data/v1/get?reportName=RPT_PUBLIC_BS_APPOIN"
                         + "&columns=ALL&pageSize=200&pageNumber=" + page
                         + "&sortColumns=APPOINT_PUBLISH_DATE&sortTypes=1"
-                        + "&filter=" + java.net.URLEncoder.encode(
+                        + "&filter=" + URLEncoder.encode(
                                 "(REPORT_DATE='" + reportDate + "')",
-                                java.nio.charset.StandardCharsets.UTF_8);
+                                StandardCharsets.UTF_8);
                 String body = fetchPage(url);
                 if (body == null) {
                     return null;   // 网络/HTTP 失败 → degraded
@@ -236,9 +239,9 @@ public class EastmoneyClient {
             // 不分期拉全会在 200 行分页处截掉占比头部的一般法人——实测教训）
             String probeUrl = baseUrl + "/api/data/v1/get?reportName=RPT_MAIN_ORGHOLDDETAIL"
                     + "&columns=REPORT_DATE&pageSize=1&pageNumber=1"
-                    + "&filter=" + java.net.URLEncoder.encode(
+                    + "&filter=" + URLEncoder.encode(
                             "(SECURITY_CODE=\"" + code + "\")",
-                            java.nio.charset.StandardCharsets.UTF_8)
+                            StandardCharsets.UTF_8)
                     + "&sortColumns=REPORT_DATE&sortTypes=-1";
             String probe = fetchPage(probeUrl);
             if (probe == null) {
@@ -257,9 +260,9 @@ public class EastmoneyClient {
             // 第二步：带报告期 filter 拉该期全量（一页 500 行足够十大流通明细）
             String url = baseUrl + "/api/data/v1/get?reportName=RPT_MAIN_ORGHOLDDETAIL"
                     + "&columns=ALL&pageSize=500&pageNumber=1"
-                    + "&filter=" + java.net.URLEncoder.encode(
+                    + "&filter=" + URLEncoder.encode(
                             "(SECURITY_CODE=\"" + code + "\")(REPORT_DATE='" + latest + "')",
-                            java.nio.charset.StandardCharsets.UTF_8);
+                            StandardCharsets.UTF_8);
             String body = fetchPage(url);
             if (body == null) {
                 return null;

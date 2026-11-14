@@ -1,6 +1,7 @@
 package com.cosine.stock.domain.strategy.builtin;
 
 import com.cosine.stock.domain.factor.FactorInputs;
+import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyParam;
@@ -10,9 +11,12 @@ import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.domain.strategy.WindowFeatures;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -49,18 +53,18 @@ public final class FactorRankResearchStrategy implements BuiltinStrategy, CrossS
     private static final Set<String> VALID_DIRECTIONS = Set.of("high", "low");
 
     /** 注册因子解析面（内置注册表兜底——单测/无 Spring 场景可用）。 */
-    private final com.cosine.stock.domain.factor.FactorRegistry factorRegistry;
+    private final FactorRegistry factorRegistry;
 
     /** 无参构造（内置注册表）：既有单测与注册表默认装配路径。 */
     public FactorRankResearchStrategy() {
-        this(com.cosine.stock.domain.factor.FactorRegistry.withBuiltinDefaults());
+        this(FactorRegistry.withBuiltinDefaults());
     }
 
     /**
      * 携带注册表构造：app 装配传共享单例（含运行期注册的用户自定义/复合因子）。
      * 内置注册表实例不含 uf_/cf_，只有走此构造才能解析用户因子。
      */
-    public FactorRankResearchStrategy(com.cosine.stock.domain.factor.FactorRegistry factorRegistry) {
+    public FactorRankResearchStrategy(FactorRegistry factorRegistry) {
         this.factorRegistry = factorRegistry;
     }
 
@@ -120,7 +124,7 @@ public final class FactorRankResearchStrategy implements BuiltinStrategy, CrossS
         }
         double[] score = new double[n];
         boolean[] allFinite = new boolean[n];
-        java.util.Arrays.fill(allFinite, true);
+        Arrays.fill(allFinite, true);
 
         for (Map.Entry<String, Double> factor : scoring.entrySet()) {
             String name = factor.getKey();
@@ -170,7 +174,7 @@ public final class FactorRankResearchStrategy implements BuiltinStrategy, CrossS
             eligible.sort((a, b) -> Double.compare(score[b], score[a]));   // List.sort 稳定
             eligible = new ArrayList<>(eligible.subList(0, topRank));
         }
-        java.util.Set<Integer> entered = new java.util.HashSet<>(eligible);
+        Set<Integer> entered = new HashSet<>(eligible);
 
         List<StrategySignal> signals = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
@@ -236,7 +240,7 @@ public final class FactorRankResearchStrategy implements BuiltinStrategy, CrossS
             }
             double weight;
             try {
-                weight = ((Number) java.util.Objects.requireNonNull(e.getValue())).doubleValue();
+                weight = ((Number) Objects.requireNonNull(e.getValue())).doubleValue();
             } catch (ClassCastException | NullPointerException ex) {
                 throw new IllegalArgumentException("scoring weight for '" + name + "' must be numeric", ex);
             }

@@ -5,12 +5,13 @@ import com.cosine.stock.app.market.executor.SectorRotationExe;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
-import java.util.Map;
 
 /**
  * 盘中板块切换走势（撤 SECTOR-501；上游 api/sector_rotation.py get_rotation）。
@@ -58,7 +59,7 @@ public class SectorRotationTspController {
         if (!parsed.isArray()) {
             throw new BizException("BAD_SHAPE", paramName + " 需为 JSON 字符串数组");
         }
-        List<String> out = new java.util.ArrayList<>();
+        List<String> out = new ArrayList<>();
         for (var item : parsed) {
             if (!item.isTextual()) {
                 throw new BizException("BAD_SHAPE", paramName + " 需为字符串数组");

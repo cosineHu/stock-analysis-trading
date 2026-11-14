@@ -1,14 +1,19 @@
 package com.cosine.stock.adapter.web.workbench;
 
 import com.alibaba.cola.dto.SingleResponse;
+import com.cosine.stock.adapter.web.security.SessionAuthenticator;
 import com.cosine.stock.app.user.executor.LoginQryExe;
 import com.cosine.stock.app.user.executor.UserRegisterCmdExe;
 import com.cosine.stock.client.dto.LoginCmd;
 import com.cosine.stock.client.dto.RegisterCmd;
 import com.cosine.stock.client.dto.UserVO;
-import com.cosine.stock.adapter.web.security.SessionAuthenticator;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+
+import java.security.Principal;
+import java.util.Map;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,8 +21,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.security.Principal;
 
 /**
  * 工作台认证端点（COLA Response 风格；TSP 兼容端点族见 adapter.web.tsp）。
@@ -62,7 +65,7 @@ public class AuthController {
         UserVO user = loginQryExe.execute(effective, clientIp(request));
         sessionAuthenticator.establish(user, request, response);
         return tspPasswordOnly
-                ? (Object) java.util.Map.of("ok", true)
+                ? (Object) Map.of("ok", true)
                 : SingleResponse.of(user);
     }
 

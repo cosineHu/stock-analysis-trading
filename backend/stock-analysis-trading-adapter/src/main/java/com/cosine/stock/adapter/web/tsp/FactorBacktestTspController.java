@@ -7,12 +7,6 @@ import com.cosine.stock.domain.factor.CustomFactorRecord;
 import com.cosine.stock.domain.factor.CustomFactorSpecs;
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.factor.FactorSpec;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -20,7 +14,16 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * TSP 兼容因子检验端点族（票 M4-07，ADR-0006 原生 JSON；api-contract §2.8）：
@@ -69,7 +72,7 @@ public class FactorBacktestTspController {
         }
         List<Map<String, Object>> columns = new ArrayList<>();
         for (FactorSpec spec : registry.all(null, false)) {
-            java.util.Optional<String> ownFactorId =
+            Optional<String> ownFactorId =
                     CustomFactorSpecs.ownFactorId(spec.id(), userId);
             if (CustomFactorSpecs.ownUserIdOf(spec.id()).isPresent() && ownFactorId.isEmpty()) {
                 continue;   // 他用户动态因子不出列目录
@@ -144,7 +147,7 @@ public class FactorBacktestTspController {
      * columns 收窄同式回「不支持的因子」，不泄露他用户因子的存在性。
      */
     private static boolean foreignCustomFactor(String name, long userId) {
-        java.util.OptionalLong owner = CustomFactorSpecs.ownUserIdOf(name);
+        OptionalLong owner = CustomFactorSpecs.ownUserIdOf(name);
         return owner.isPresent() && owner.getAsLong() != userId;
     }
 
