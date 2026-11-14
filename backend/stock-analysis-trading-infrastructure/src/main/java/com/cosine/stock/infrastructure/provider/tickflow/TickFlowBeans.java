@@ -71,6 +71,13 @@ public class TickFlowBeans {
         return new ParquetInstrumentsRepository(properties.getDir(), "instruments_index");
     }
 
+    /** ETF 标的目录分表（checkpoint §三十四；上游 instruments_etf 物理分存同构）。 */
+    @Bean
+    public ParquetInstrumentsRepository parquetEtfInstrumentsRepository(
+            DataProperties properties) {
+        return new ParquetInstrumentsRepository(properties.getDir(), "instruments_etf");
+    }
+
     @Bean
     public ExtDataStore extDataStore(DataProperties properties) {
         return new ExtDataStore(properties.getDir());

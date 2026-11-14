@@ -1050,3 +1050,19 @@ entry_signal_ids 逐子归因 §三十一 / 组合删除面 §二十四）全部
   不造数）、IndexDailySyncExeTest ×4（三所规范化/核心清单回退/能力闸跳过/
   upsert 幂等行数守恒——TickFlowClient 匿名子类桩，无网络）。SDK 桩形：
   hasCapability 真方法依赖 tierTable（桩内覆写）。
+
+## 三十四、同日廿一程（2026-11-14）：ETF 日K同步链——数据面第二项
+
+§三十三 同构镜像（上游 sync_and_persist_etf_daily 对偶）：
+
+- **存储**：parquetEtfInstrumentsRepository bean（instruments_etf 分表）；
+  kline_etf_daily bean 原已就位（paper 模拟盘定价消费面，bean 注释即「原始价」）。
+- **EtfDailySyncExe**：syncInstruments（type=etf）+ syncDaily（instruments_etf
+  全量；空表两轮后仍空 → 0 行——ETF 无固定清单语义，不回退不造数）；
+  能力闸同款。**raw 直用诚实边界**：ETF 复权面（上游 adj_factor_etf + 复权
+  enriched 窄表）随 ETF 看板票排期——本仓消费方 PaperMarketData 即原始价
+  撮合，上游 kline_etf_daily 原表同为原始价，口径一致。
+- **管道**：PostMarketPipeline 增 etf-daily-sync 步（index 步后，上游
+  daily_pipeline Step 2.3「指数/ETF 同步」本仓拆双步同序）。
+- **测试**：EtfDailySyncExeTest ×4（规范化入库 / 空目录零回退 / 能力闸 /
+  upsert 幂等行数守恒）。

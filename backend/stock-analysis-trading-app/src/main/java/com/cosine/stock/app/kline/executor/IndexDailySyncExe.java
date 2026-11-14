@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.cosine.stock.app.data.executor.GlobalKeyResolution;
+import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
 import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
@@ -55,18 +56,16 @@ public class IndexDailySyncExe {
     private final ParquetKlineRepository indexKline;
     private final ParquetInstrumentsRepository indexInstruments;
     private final SystemDataSourceKeys systemKeys;
-    private final Map<String, String> coreIndexNames;
 
     public IndexDailySyncExe(TickFlowClient client,
                              @Qualifier("parquetIndexKlineRepository") ParquetKlineRepository indexKline,
+                             @Qualifier("parquetIndexInstrumentsRepository")
                              ParquetInstrumentsRepository indexInstruments,
-                             SystemDataSourceKeys systemKeys,
-                             Map<String, String> coreIndexNames) {
+                             SystemDataSourceKeys systemKeys) {
         this.client = client;
         this.indexKline = indexKline;
         this.indexInstruments = indexInstruments;
         this.systemKeys = systemKeys;
-        this.coreIndexNames = coreIndexNames;
     }
 
     /** 指数标的目录同步（SH/SZ/BJ × index）；返回入库数（全空仅 WARN 不抛）。 */
@@ -122,7 +121,7 @@ public class IndexDailySyncExe {
         }
         if (symbols.isEmpty()) {
             // 核心四只固定清单兜底（upstream index_const；无 instruments 面部署同可用）
-            symbols = new ArrayList<>(coreIndexNames.keySet());
+            symbols = new ArrayList<>(IndexQuoteQryExe.CORE_INDEX_NAMES.keySet());
             log.info("instruments_index 为空，回退核心指数固定清单: {} 只", symbols.size());
         }
         symbols.sort(String::compareTo);

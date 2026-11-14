@@ -1,0 +1,133 @@
+package com.cosine.stock.app.kline.executor;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+
+import com.cosine.stock.app.data.executor.GlobalKeyResolution;
+import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.provider.tickflow.TickFlowDailyNormalizer;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
+
+/**
+ * ETF 日K同步（checkpoint §三十四；上游 sync_and_persist_etf_daily 对偶）：
+ * instruments_etf（SH/SZ/BJ × type=etf 免费通道）→ klines.batch →
+ * kline_etf_daily upsert（(symbol,date) 幂等，重跑安全）。
+ *
+ * <p><b>raw 直用（诚实边界）</b>：ETF 有分红/拆分复权面（上游 adj_factor_etf +
+ * enriched 复权窄表），本仓 v1 只落 raw——消费方 {@code PaperMarketData}（模拟盘
+ * 成交定价，bean 注释即「原始价」）按原始价撮合，上游 kline_etf_daily 原表同
+ * 为原始价；复权 enriched 面随 ETF 看板票排期。能力闸与指数同步同款（无
+ * kline.daily.batch 档 → 跳过 0 行不抛）。
+ */
+@Component
+public class EtfDailySyncExe {
+
+    private static final Logger log = LoggerFactory.getLogger(EtfDailySyncExe.class);
+
+    static final List<String> EXCHANGES = List.of("SH", "SZ", "BJ");
+    static final int BATCH_SIZE = 100;
+
+    private final TickFlowClient client;
+    private final TickFlowDailyNormalizer normalizer = new TickFlowDailyNormalizer();
+    private final ParquetKlineRepository etfKline;
+    private final ParquetInstrumentsRepository etfInstruments;
+    private final SystemDataSourceKeys systemKeys;
+
+    public EtfDailySyncExe(TickFlowClient client,
+                           @Qualifier("parquetEtfKlineRepository") ParquetKlineRepository etfKline,
+                           @Qualifier("parquetEtfInstrumentsRepository")
+                           ParquetInstrumentsRepository etfInstruments,
+                           SystemDataSourceKeys systemKeys) {
+        this.client = client;
+        this.etfKline = etfKline;
+        this.etfInstruments = etfInstruments;
+        this.systemKeys = systemKeys;
+    }
+
+    /** ETF 标的目录同步（SH/SZ/BJ × etf）；返回入库数（全空仅 WARN 不抛）。 */
+    public int syncInstruments() {
+        String apiKey = resolveApiKey();
+        List<ParquetInstrumentsRepository.InstrumentRow> rows = new ArrayList<>();
+        for (String exchange : EXCHANGES) {
+            var data = client.instrumentsByExchange(apiKey, exchange, "etf");
+            if (data == null || !data.isArray()) {
+                continue;
+            }
+            for (var item : data) {
+                String symbol = item.path("symbol").asText(null);
+                if (symbol == null || symbol.isBlank()) {
+                    continue;
+                }
+                rows.add(new ParquetInstrumentsRepository.InstrumentRow(
+                        symbol,
+                        item.path("name").asText(null) == null
+                                ? symbol : item.path("name").asText(),
+                        item.path("code").asText(null) == null
+                                ? symbol.split("\\.")[0] : item.path("code").asText(),
+                        item.path("exchange").asText(null) == null
+                                ? exchange : item.path("exchange").asText(),
+                        "etf"));
+            }
+        }
+        etfInstruments.upsert(rows);
+        if (rows.isEmpty()) {
+            log.warn("ETF 标的目录为空（三所 instruments 均未返回 etf 类型）");
+        } else {
+            log.info("ETF 标的目录同步完成: {} 只", rows.size());
+        }
+        return rows.size();
+    }
+
+    /**
+     * ETF 日K同步（days 自然日回看窗）：instruments_etf 全量 symbol（空表先跑
+     * instruments 同步，仍空 → 0 行——ETF 无固定清单语义，不回退不造数）。
+     */
+    public int syncDaily(int days) {
+        if (!client.hasCapability(TickFlowClient.CAP_KLINE_DAILY_BATCH)) {
+            log.info("ETF 日K同步跳过：kline.daily.batch 能力未登记");
+            return 0;
+        }
+        List<String> symbols = new ArrayList<>(etfInstruments.all().keySet());
+        if (symbols.isEmpty()) {
+            syncInstruments();
+            symbols = new ArrayList<>(etfInstruments.all().keySet());
+        }
+        if (symbols.isEmpty()) {
+            return 0;
+        }
+        symbols.sort(String::compareTo);
+        String apiKey = resolveApiKey();
+        long endMs = System.currentTimeMillis();
+        long startMs = LocalDate.now().minusDays(Math.max(days, 1))
+                .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+
+        int total = 0;
+        for (int i = 0; i < symbols.size(); i += BATCH_SIZE) {
+            List<String> chunk = symbols.subList(i, Math.min(i + BATCH_SIZE, symbols.size()));
+            var raw = client.dailyBatch(apiKey, chunk, 10000, startMs, endMs);
+            List<KlineRow> rows = normalizer.normalize(raw);
+            if (rows.isEmpty()) {
+                continue;
+            }
+            total += etfKline.upsert(rows);
+        }
+        log.info("ETF daily synced: {} symbols, +{} rows", symbols.size(), total);
+        return total;
+    }
+
+    /** SYSTEM 链 key 解析（DailyKlineSyncExe 同款：env 优先 → SYSTEM 池兜底 → null）。 */
+    String resolveApiKey() {
+        return GlobalKeyResolution.envThenPool(System.getenv(DailyKlineSyncExe.ENV_KEY),
+                () -> systemKeys.plainValue(DailyKlineSyncExe.PROVIDER_KEY));
+    }
+}

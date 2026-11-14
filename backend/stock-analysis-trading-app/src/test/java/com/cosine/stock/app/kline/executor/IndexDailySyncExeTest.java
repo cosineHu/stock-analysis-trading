@@ -77,14 +77,7 @@ class IndexDailySyncExeTest {
         ParquetInstrumentsRepository indexInstruments =
                 new ParquetInstrumentsRepository(props.getDir(), "instruments_index");
         return new Rig(new IndexDailySyncExe(client, indexKline, indexInstruments,
-                emptyKeys(), IndexQuoteNamesFixture.CORE), indexKline, indexInstruments);
-    }
-
-    /** 核心清单固定量（回退路径用——真实 CORE_INDEX_NAMES 语义镜像）。 */
-    static final class IndexQuoteNamesFixture {
-        static final Map<String, String> CORE = Map.of(
-                "000001.SH", "上证指数", "399001.SZ", "深证成指",
-                "399006.SZ", "创业板指", "899050.BJ", "北证50");
+                emptyKeys()), indexKline, indexInstruments);
     }
 
     @Test
