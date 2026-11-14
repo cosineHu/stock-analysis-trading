@@ -61,7 +61,8 @@ public class MiningDataPlane {
      */
     public Fingerprint fingerprint(String assetType) {
         String type = assetType == null || assetType.isBlank() ? "stock" : assetType;
-        return new Fingerprint(type, generation(type), latestEnrichedDate());
+        // 最新交易日按资产面取（checkpoint §三十九：etf 挖掘指纹不再错拿个股面日历）
+        return new Fingerprint(type, generation(type), latestEnrichedDate(type));
     }
 
     /** 矩阵代际（marker 缺失/损坏/generation 空 → fail-closed 400）。 */
@@ -88,9 +89,16 @@ public class MiningDataPlane {
         }
     }
 
-    /** enriched 分区枚举最新交易日（无分区 → 空串，信息性字段不阻塞指纹固化）。 */
+    /** enriched 分区枚举最新交易日（缺省个股面；无分区 → 空串，信息性字段不阻塞指纹固化）。 */
     public String latestEnrichedDate() {
-        LocalDate latest = new ParquetEnrichedRepository(dataDir().toString()).latestPartitionDate();
+        return latestEnrichedDate("stock");
+    }
+
+    /** 同上（asset_type 路由求值资产面，checkpoint §三十九）。 */
+    public String latestEnrichedDate(String assetType) {
+        String subdir = "etf".equals(assetType) ? "kline_etf_enriched" : "kline_daily_enriched";
+        LocalDate latest = new ParquetEnrichedRepository(dataDir().toString(), subdir)
+                .latestPartitionDate();
         return latest == null ? "" : latest.format(DateTimeFormatter.ISO_LOCAL_DATE);
     }
 

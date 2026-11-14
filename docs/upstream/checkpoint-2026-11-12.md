@@ -1241,3 +1241,6 @@ etf 求值 + 查询面三路路由 + 分钟读侧投影 + 回测 etf 求值—�
   enrichedDirname 路由——此前轮次做对，无需动（survey 记录）。
 - **测试**：FactorPanelLoaderFaceRoutingTest ×2（面隔离互证——etf symbol 落个股
   面必须为空的回归锚；交易日轴/最新交易日按面）。
+- **补遗**：MiningDataPlane.fingerprint 的 latestEnrichedDate 按面取值（etf 挖掘
+  指纹此前错拿个股面日历——信息性字段非阻塞，顺手收口；guardian 族 stock 域调用
+  方经旧签名保留不受影响）。
