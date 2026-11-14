@@ -47,11 +47,12 @@ import java.util.Map;
  * exit_signals / stop_loss 等 Java 侧 META 未接线的元数据给契约允许的默认值）。
  * research_only 不入目录（TSP 同语义，票07 已定）。
  *
- * <p><b>写路径的有意收窄（偏差文档 A5）</b>：config 保存/重置端点校验策略
- * 存在后回 {@code {ok:true}}，但<b>不持久化、不影响运行</b>（M2 运行链为
- * 默认参数，per-user 参数覆盖属后续票）；策略为编译期内置（StrategyRegistry），
- * reload 为 no-op 计数、builtin 删除 fail-closed 400、source 返回合成说明
- * （无 Python 源文件）。AI 建策略族（build/code-save/ai）M2 不实现。
+ * <p><b>写路径终态（偏差文档 A5，checkpoint §二十七撤 shim）</b>：config
+ * 保存/重置端点 per-user 覆盖档真持久化（{@link StrategyConfigExe}），detail/
+ * 目录投影 merge 覆盖值，运行链 params merge 生效（scoring 等族落盘不消费
+ * ——诚实边界见偏差文档 A5 终态行）；组合档删除（§二十四）；策略为编译期
+ * 内置（StrategyRegistry），reload 为 no-op 计数、builtin 删除 fail-closed
+ * 400、source 返回合成说明（无 Python 源文件）。
  */
 @RestController
 public class StrategyTspController {
@@ -296,7 +297,10 @@ public class StrategyTspController {
         // name/description 覆盖（空值不覆盖——上游 `x.get(k) or meta[k]` 同口径）
         applyTextOverride(entry, "name", overrides.get("name"));
         applyTextOverride(entry, "description", overrides.get("description"));
-        applyTextOverride(entry, "display_limit", overrides.get("display_limit"));
+        // 数值/对象键非空即投影（display_limit/max_hold_days/风控五键）
+        if (overrides.get("display_limit") != null) {
+            entry.put("display_limit", overrides.get("display_limit"));
+        }
         Object maxHold = overrides.get("max_hold_days");
         if (maxHold != null) {
             entry.put("max_hold_days", maxHold);

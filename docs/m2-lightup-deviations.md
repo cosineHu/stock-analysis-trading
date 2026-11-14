@@ -19,8 +19,8 @@ Screener 页策略卡真实消费源是 §2.6 的 `GET /api/strategies`（前端
 | A6 | `GET /api/strategies/{id}/source` | M2 策略为编译期内置 Java 类，无 Python 源文件 → code 为合成说明文本、`source:"builtin"`。前端降级行为：「AI 修改」入口可读取后跳转 builder，但 builder 的 build/save 族（D1）未实现 | [shim] + [前端降级] | 随 AI 建策略族排期 |
 | A7 | `POST /api/strategies/reload` | 策略目录无文件系统来源（编译期内置）→ reload 为 no-op 计数 `{ok:true,count:26}`；前端「重载」按钮的 runAll 重跑语义由 run_all 承接 | [shim] | — |
 | A8 | `DELETE /api/strategies/{id}` | 内置策略不可删除 → fail-closed 400（TSP 同语义；自定义策略 M2 无创建通道，故无删除面） | [勘误] | 随自定义策略持久化排期 |
-| A9 | AI 建策略族（`/build`、`/build/stream`、`/code/validate`、`/code/save`、`/composite/save`、`/ai/*`）与 custom-signals 族 | §2.6 虽标 [M2]，但属「新建策略」功能而非点亮必需（本票不建新功能）→ 未实现。前端降级行为：「创建策略 · AI」「叠加策略」对话框可打开，提交时请求失败 toast；监控铃铛（§2.7 [M3] monitor-rules）同此降级 | [勘误] 未实现 | M3+/专属票 |
-| A10 | `POST /api/strategies/run`、`/run-all`（§2.6 形状） | Screener 页不消费（页面走 `/api/screener/run_preset`/`run_all`）→ 本票未实现（避免与票07 端点族功能重复） | [勘误] | 需要时作薄投影补齐 |
+| A9 | AI 建策略族与 custom-signals 族 | **后续里程碑收口（2026-11-14 复核更新）**：ai/test + custom-signals/ai/generate + strategies/build 与 /build/stream 已真做（M3+ STRATEGY-501 信号级，checkpoint §十八）；ai/iterate 已真做（checkpoint §二十三）；composite/save 真做（COMBO-501 §十二）；code/validate、code/save、ai/save 保持 C 档永久拒（Python 执行面部署形态差异，STRATEGY-BUILD-001） | [勘误] 大部分已收口 | 剩余为 C 档永久拒 |
+| A10 | `POST /api/strategies/run`、`/run-all`（§2.6 形状） | **已补齐（复核更新）**：两路由均已实现（run=按 id 执行同 ScreenerRunExe 薄投影、run-all=摘要投影 `{as_of, results:{id:{total,as_of}}}`）；参数覆盖经 §二十七 per-user 档 merge 生效 | [勘误] 已收口 | — |
 
 ## B. 数据面状态（§2.11 标 [M6+]，点亮必需提前）
 
@@ -45,7 +45,7 @@ Screener 页策略卡真实消费源是 §2.6 的 `GET /api/strategies`（前端
 |---|---|---|---|
 | D1 | `screener_auto_run` shim 默认 **false** ≠ TSP 默认 true → 页面进入不自动批量跑（用户在系统设置开启后生效；且前端策略卡列表来自 localStorage 策略池，首访为空池时本就不触发） | [勘误] 维持 M1 B2 shim | 设置持久化票对齐默认值 |
 | D2 | `PUT /api/settings/preferences/screener-result-columns`（结果列配置持久化）未实现 → 前端 catch 回退 localStorage（代码内置容错），列配置仅本地生效 | [前端降级]（M1 E 节写入型偏好未实现的延续） | M2+ 设置持久化 |
-| D3 | watchlist 族（`GET/POST/DELETE /api/watchlist`、`/batch`，§2.4 标 [M1]）仍未实现 → Screener 页自选星标恒空、单只/批量加自选点击失败 toast（M1 C7 勘误延续，M2 未见收口票） | [勘误] 沿用 M1 C7 | 后续票补表 + CRUD |
+| D3 | watchlist 族（`GET/POST/DELETE /api/watchlist`、`/batch`，§2.4 标 [M1]） | **已收口（复核更新）**：WatchlistTspController 全家族在位（enriched 视图 + CRUD）；本行记录的「恒空/toast」降级行为不再成立 | [勘误] 已收口 | — |
 
 ## E. 本票新增/触碰面汇总
 
