@@ -30,7 +30,7 @@
 | B5 | `POST /api/factors/validate` 错误载荷 | 编译失败 → **200 载荷式** `{ok:false, errors:[{code,position,message}]}`（E001–E016 结构化错误码，TSP 同构）非 HTTP 400；空/超长公式（>2000）→ 400；他用户自定义因子引用编译可过但属主校验拒止 400「不支持的因子」（不泄露存在性） | 后端对齐 | — |
 | B6 | `POST /api/factors/trial` | days ∈ [20,120] 缺省 40（TSP 同界）；小数 days 拒绝（pydantic int 同拒，不静默截断）；缺数据/缺列 → 400 E013 结构化错误（E2E 留证 ic_mean/-0.0714 真算面） | 后端对齐 | — |
 | B7 | 自定义/复合因子（票06） | id 模式 `^uf_[a-z0-9_]{1,40}$` / `^cf_…`（store.py 逐字移植）；**注册表共享单例 + `u{userId}_` 前缀防撞**（目录按 user 收窄、跨用户不可见）；run/batch/trial/validate 四面属主校验（审查 Blocker 修复）；删除引用检查 409 `{detail:{message,references}}` + `?force=true` 越过；生命周期 draft→active→watch→retired 迁移矩阵 fail-closed；composite 成员 2~8、保插入序 | 后端对齐（本仓多用户方案，port-trace 裁量已记） | — |
-| B8 | `asset_type` 域 | 目录/检验端点本仓只接受 `stock|etf`（TSP pydantic 口径另有 `index`，本仓不支持——api-contract 已记）；etf 过滤 = 70 项（财务 7 + 热度 2 仅股票） | 后端对齐（已记） | — |
+| B8 | `asset_type` 域 | 目录/检验端点本仓只接受 `stock|etf`（TSP pydantic 口径另有 `index`，本仓不支持——api-contract 已记）；etf 过滤 = 70 项（财务 7 + 热度 2 仅股票）。✅ **检验端点 etf 路由已落地（2026-11-14 checkpoint §三十九）**：asset_type=etf → kline_etf_enriched 面板（此前校验在而路由缺的静默错数据收口）；trial/factor/run/factor/batch 全线程 | 后端对齐（已记）+ §三十九 翻面 | — |
 
 ## C. 因子检验 / 研究候选 / mining 占位（票07，§2.8 = 后端对齐）
 

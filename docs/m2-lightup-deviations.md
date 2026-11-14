@@ -33,7 +33,7 @@ Screener 页策略卡真实消费源是 §2.6 的 `GET /api/strategies`（前端
 | # | 端点 | 偏差 | 收口 | 后续 |
 |---|---|---|---|---|
 | C1 | ScreenerResult.rows | 行 = symbol/date/name(null) + ScreenerFields 全列（bar 指标 + 估值列）。前端列模型消费的部分键不在行内：`change_amount`/`amplitude`/`float_shares`（流通值列）/`annual_vol_20d`/`high_60d`/`low_60d`/`momentum_5d..60d`/`deviate_*`/`signals` → 前端渲染「—」（优雅降级）；`name=null` → 名称列/个股预览标题空（M2 无名称表，M1 C5 同源） | [勘误] 前端降级声明 | 名称/派生列随 instruments 数据面与指标落盘排期 |
-| C2 | `POST /api/screener/run` | 票07 已定语义沿用：空条件 0 行、不套 basic_filter、未知策略（run_preset）400 代 404、timeframe 仅 1d、asset_type 仅 stock（etf fail-closed 400）、无数据 as_of=null | [勘误] 票07 已记录 | — |
+| C2 | `POST /api/screener/run` | 票07 已定语义沿用：空条件 0 行、不套 basic_filter、未知策略（run_preset）400 代 404、timeframe 仅 1d、无数据 as_of=null。asset_type：✅ **etf 已翻面可运行（2026-11-14 checkpoint §三十五）**——SCREENER-007 收窄为 stock\|etf 唯一门（index 400），etf 求值路由 kline_etf_enriched 分表 | [勘误] 票07 已记录 + §三十五 翻面 | — |
 | C3 | `GET /api/screener/limit-ladder` | 现行连板口径：tiers/counts（up/down），无炸板/断板信号列（`status`/`sealed_*` 属 §2.5 [M3]）；Screener 页不消费该端点（LimitUpLadder 页消费），契约形状已在票07 S1 断言 | [勘误] 票07 已记录 | M3 |
 | C4 | `GET /api/overview/market`（§2.5 标 [M2] 大对象） | **Screener 页不消费**（仅 Dashboard/Review 引用）→ 本票不实现（点亮无需，避免臆造 16 组聚合）。E2E 第 12 步留证 404 | [勘误] 未实现 | Dashboard/Review 点亮票按消费面最小实现 |
 
