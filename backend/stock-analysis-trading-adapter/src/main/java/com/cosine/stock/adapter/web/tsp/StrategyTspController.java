@@ -397,6 +397,20 @@ public class StrategyTspController {
         return org.springframework.http.ResponseEntity.ok(emitter);
     }
 
+    /**
+     * POST /api/strategies/ai/iterate：如实拒绝（STRATEGY-501 保留半边）。有界
+     * 「生成→选股验证→诊断回读」闭环依赖工具调用模型与逐轮管线重建，本部署未建。
+     * <b>路由必须存在</b>——拒面语义是 400 带精确原因，不是 404 路由缺失（CI 实测：
+     * 删路由会让 Unported endpoint guard 判新 LIVE 缺口，前端点了就 404）。
+     */
+    @PostMapping("/api/strategies/ai/iterate")
+    public Map<String, Object> aiIterate() {
+        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
+                "策略 AI 迭代需要「生成→选股验证→诊断回读」有界闭环"
+                        + "（依赖工具调用模型与逐轮管线重建），本部署未建；"
+                        + "定义构建走 /api/strategies/build，信号生成走 /api/custom-signals/ai/generate");
+    }
+
     private static String ndjson(Object value) {
         try {
             return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
