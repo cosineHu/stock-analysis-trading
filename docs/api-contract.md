@@ -833,7 +833,9 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
 ```
   → `FactorBacktestResult`（见源 L1145-1161）[M4]
   （`asset_type` 本仓只接受 `'stock'|'etf'`，与实现一致——TSP pydantic 口径另有
-  `'index'`，本仓不支持。）
+  `'index'`，本仓不支持。**asset_type=etf 求值路由 kline_etf_enriched 面板
+  2026-11-14 checkpoint §三十九**：此前校验在而路由缺——etf 请求静默用个股面板
+  算因子的静默错数据收口；`end` 缺省/交易日轴按面日历；`/api/factors/trial` 同路由。）
 - `POST /api/backtest/factor/batch` — 体同上（factor_names: string[]；`asset_type`
   约束同 run）→ `FactorBatchResult`（见源 L1163-1192，含 metrics_v2 NW/FDR 字段）[M4]
 

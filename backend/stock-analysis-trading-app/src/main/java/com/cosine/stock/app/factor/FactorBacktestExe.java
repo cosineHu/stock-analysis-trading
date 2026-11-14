@@ -89,7 +89,8 @@ public class FactorBacktestExe {
                                    Double commissionPct, Double stampTaxPct) {
         long t0 = System.nanoTime();
         String runId = newRunId();
-        Range range = resolveRange(start, startExplicitNull, end);
+        Range range = resolveRange(start, startExplicitNull, end,
+                assetType == null ? "stock" : assetType);
         FactorBacktestService.EvalConfig config = new FactorBacktestService.EvalConfig(
                 factorName, symbols == null ? null : List.copyOf(symbols), range.start(), range.end(),
                 nGroups, rebalance, weight,
@@ -97,7 +98,8 @@ public class FactorBacktestExe {
                 assetType == null ? "stock" : assetType, commissionPct, stampTaxPct);
 
         long userId = users.currentUserId();
-        FactorMatrix matrix = loadPanel(userId, symbols, range.end());
+        FactorMatrix matrix = loadPanel(userId, symbols, range.end(),
+                assetType == null ? "stock" : assetType);
         if (matrix.rowCount() == 0) {
             return runPayload(runId, config, FactorBacktestService.FactorEvalResult
                     .error("无数据, 请检查日期范围或先运行盘后管道"), elapsedMs(t0));
@@ -110,7 +112,8 @@ public class FactorBacktestExe {
                     elapsedMs(t0));
         }
         FactorBacktestService.FactorEvalResult result = FactorBacktestService.evaluate(matrix,
-                factorValues, config, panelLoader.tradingDatesUpTo(range.end()));
+                factorValues, config, panelLoader.tradingDatesUpTo(range.end(),
+                        assetType == null ? "stock" : assetType));
         return runPayload(runId, config, result, elapsedMs(t0));
     }
 
@@ -122,7 +125,8 @@ public class FactorBacktestExe {
                                      Double commissionPct, Double stampTaxPct) {
         long t0 = System.nanoTime();
         String runId = newRunId();
-        Range range = resolveRange(start, startExplicitNull, end);
+        Range range = resolveRange(start, startExplicitNull, end,
+                assetType == null ? "stock" : assetType);
         FactorBacktestService.EvalConfig template = new FactorBacktestService.EvalConfig(
                 null, symbols == null ? null : List.copyOf(symbols), range.start(), range.end(),
                 nGroups, rebalance, weight,
@@ -130,7 +134,8 @@ public class FactorBacktestExe {
                 assetType == null ? "stock" : assetType, commissionPct, stampTaxPct);
 
         long userId = users.currentUserId();
-        FactorMatrix matrix = loadPanel(userId, symbols, range.end());
+        FactorMatrix matrix = loadPanel(userId, symbols, range.end(),
+                assetType == null ? "stock" : assetType);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("run_id", runId);
         body.put("config", batchConfigPayload(factorNames, template));
@@ -168,7 +173,8 @@ public class FactorBacktestExe {
             FactorBacktestService.FactorEvalResult result;
             try {
                 result = FactorBacktestService.evaluate(matrix, factorValues, config,
-                        panelLoader.tradingDatesUpTo(range.end()));
+                        panelLoader.tradingDatesUpTo(range.end(),
+                                assetType == null ? "stock" : assetType));
             } catch (RuntimeException e) {
                 // 单因子失败不能中止整个筛选批次（factor.py 同语义，错误回显 safe()——
                 // Python str(exc) 无类名前缀）
@@ -405,9 +411,11 @@ public class FactorBacktestExe {
     private record Range(LocalDate start, LocalDate end) {
     }
 
-    private Range resolveRange(LocalDate start, boolean startExplicitNull, LocalDate end) {
+    private Range resolveRange(LocalDate start, boolean startExplicitNull, LocalDate end,
+                               String assetType) {
+        // end 缺省按资产面日历（§三十九：etf 面独立分区——不再错拿个股面最新日）
         LocalDate resolvedEnd = end != null ? end
-                : Optional.ofNullable(panelLoader.latestDate()).orElse(LocalDate.now());
+                : Optional.ofNullable(panelLoader.latestDate(assetType)).orElse(LocalDate.now());
         LocalDate resolvedStart;
         if (startExplicitNull) {
             resolvedStart = LocalDate.of(1900, 1, 1);   // 显式 null = 全历史（_resolve_start）
@@ -419,11 +427,15 @@ public class FactorBacktestExe {
         return new Range(resolvedStart, resolvedEnd);
     }
 
-    private FactorMatrix loadPanel(long userId, Set<String> symbols, LocalDate end) {
+    private FactorMatrix loadPanel(long userId, Set<String> symbols, LocalDate end,
+                                   String assetType) {
         panelLoadPermits.acquireUninterruptibly();   // 面板构建单飞（并发轰闸护栏）
         FactorMatrix matrix;
         try {
-            matrix = panelLoader.loadFullHistory(symbols == null ? Set.of() : symbols, end);
+            // 资产面路由（§三十九）：etf → kline_etf_enriched（此前静默个股面板——
+            // 校验在而路由缺的静默错数据）
+            matrix = panelLoader.loadFullHistory(symbols == null ? Set.of() : symbols, end,
+                    assetType);
         } finally {
             panelLoadPermits.release();
         }

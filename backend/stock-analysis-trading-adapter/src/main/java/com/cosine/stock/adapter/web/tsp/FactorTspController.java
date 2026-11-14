@@ -237,7 +237,8 @@ public class FactorTspController {
             return badRequest("days 必须在 [20,120] 内");
         }
         FactorTrialExe.TrialOutcome outcome =
-                trialExe.trial(users.currentUserId(), formula.toString(), days);
+                trialExe.trial(users.currentUserId(), formula.toString(), days,
+                        String.valueOf(assetType));
         return ResponseEntity.status(outcome.status()).body(outcome.body());
     }
 

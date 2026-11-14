@@ -32,6 +32,10 @@ import java.util.TreeMap;
  *
  * <p>装载惯例与 {@link ScreenerMarketView#barsOf} 同一条 golden 构造路径
  * （adjusted 视图 → 停牌剔除 → 三族计算器 zip），不另造第二套特征计算。
+ *
+ * <p><b>资产面路由（checkpoint §三十九）</b>：asset_type=etf → kline_etf_enriched
+ * 分表（此前 etf 请求静默用个股面板——校验在而路由缺的静默错数据，§三十三
+ * 「静默错比炸更险」教训同类）；stock 缺省现行为不变。
  */
 @Component
 public class FactorPanelLoader {
@@ -48,19 +52,35 @@ public class FactorPanelLoader {
     public static final int FULL_MARKET_MAX_PARTITIONS = 240 + 120 + 60;
 
     private final ParquetEnrichedRepository enrichedRepository;
+    private final ParquetEnrichedRepository etfEnrichedRepository;
 
-    public FactorPanelLoader(ParquetEnrichedRepository enrichedRepository) {
+    public FactorPanelLoader(ParquetEnrichedRepository enrichedRepository,
+                             @org.springframework.beans.factory.annotation.Qualifier("parquetEtfEnrichedRepository")
+                             ParquetEnrichedRepository etfEnrichedRepository) {
         this.enrichedRepository = enrichedRepository;
+        this.etfEnrichedRepository = etfEnrichedRepository;
+    }
+
+    /** 求值资产面 → enriched 仓储（上游 enriched_dirname(asset_type) 同映射）。 */
+    private ParquetEnrichedRepository repoOf(String assetType) {
+        return "etf".equals(assetType) ? etfEnrichedRepository : enrichedRepository;
     }
 
     /**
-     * 装载 [数据起点, asOf] 全历史窗（symbol 升序；只含窗口内出现过行情的标的）。
+     * 装载 [数据起点, asOf] 全历史窗（symbol 升序；只含窗口内出现过行情的标的；
+     * 缺省个股面）。
      *
      * @param symbols 候选标的（空/null = 全市场——分区数以
      *                {@link #FULL_MARKET_MAX_PARTITIONS} 为帽）；不含窗口行情的
      *                标的不出现在结果
      */
     public FactorMatrix loadFullHistory(Set<String> symbols, LocalDate asOf) {
+        return loadFullHistory(symbols, asOf, "stock");
+    }
+
+    /** 同上（asset_type 路由求值资产面，checkpoint §三十九）。 */
+    public FactorMatrix loadFullHistory(Set<String> symbols, LocalDate asOf, String assetType) {
+        ParquetEnrichedRepository repo = repoOf(assetType);
         boolean selectSymbols = symbols != null && !symbols.isEmpty();
         Map<String, Map<LocalDate, EnrichedRow>> grid = new HashMap<>();
         if (selectSymbols) {
@@ -68,7 +88,7 @@ public class FactorPanelLoader {
                 grid.put(symbol, new TreeMap<>());
             }
         }
-        List<LocalDate> partitions = new ArrayList<>(enrichedRepository.partitionDatesDesc());
+        List<LocalDate> partitions = new ArrayList<>(repo.partitionDatesDesc());
         partitions.sort(LocalDate::compareTo);
         if (!selectSymbols && partitions.size() > FULL_MARKET_MAX_PARTITIONS) {
             partitions = partitions.subList(partitions.size() - FULL_MARKET_MAX_PARTITIONS,
@@ -80,7 +100,7 @@ public class FactorPanelLoader {
                 continue;
             }
             scanned++;
-            for (EnrichedRow row : enrichedRepository.readPartitionAll(date)) {
+            for (EnrichedRow row : repo.readPartitionAll(date)) {
                 Map<LocalDate, EnrichedRow> days = selectSymbols
                         ? grid.get(row.symbol())
                         : grid.computeIfAbsent(row.symbol(), k -> new TreeMap<>());
@@ -98,15 +118,20 @@ public class FactorPanelLoader {
             }
         }
         FactorMatrix matrix = FactorPanelBuilder.build(windows);
-        log.info("factor panel loaded: symbols={}, rows={}, partitions={}",
-                windows.size(), matrix.rowCount(), scanned);
+        log.info("factor panel loaded: face={}, symbols={}, rows={}, partitions={}",
+                assetType, windows.size(), matrix.rowCount(), scanned);
         return matrix;
     }
 
     /** enriched 交易日轴（≤ asOf 升序——检验共享次期收益的全局交易日入参）。 */
     public List<LocalDate> tradingDatesUpTo(LocalDate asOf) {
+        return tradingDatesUpTo(asOf, "stock");
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public List<LocalDate> tradingDatesUpTo(LocalDate asOf, String assetType) {
         List<LocalDate> out = new ArrayList<>();
-        for (LocalDate date : enrichedRepository.partitionDatesDesc()) {
+        for (LocalDate date : repoOf(assetType).partitionDatesDesc()) {
             if (!date.isAfter(asOf)) {
                 out.add(date);
             }
@@ -117,6 +142,11 @@ public class FactorPanelLoader {
 
     /** enriched 最新交易日（无落盘 → 空）。 */
     public LocalDate latestDate() {
-        return enrichedRepository.latestPartitionDate();
+        return latestDate("stock");
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public LocalDate latestDate(String assetType) {
+        return repoOf(assetType).latestPartitionDate();
     }
 }

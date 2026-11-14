@@ -1220,3 +1220,24 @@ enriched，etf symbol 静默落个股表（= 空 = 假 0），且 asset_type 无
 adj_factor_etf → kline_etf_enriched → kline_etf_minute 全表 + 管道五步 + screener
 etf 求值 + 查询面三路路由 + 分钟读侧投影 + 回测 etf 求值——数据面到消费面全链
 贯通；剩余仅 vendor 前端 ETF 看板页（前端票）。
+
+## 三十九、同日廿六程（2026-11-14）：因子面 asset_type 路由——静默错数据修复
+
+§三十三 教训（「静默错 bean 比炸更险」）在本线程的最后一例实锤：FactorBacktest
+与 /factors/trial 的 asset_type=etf **校验在而路由缺**——FactorPanelLoader 只读
+个股 enriched，etf 请求静默用**个股面板**算因子 IC/分层（不是空，是错数据——
+比 §三十八 回测面的假 0 更危险）。收口：
+
+- **FactorPanelLoader**：双面路由（etf → kline_etf_enriched；loadFullHistory/
+  tradingDatesUpTo/latestDate 增 assetType 参，三参旧签名 stock 委托——既有
+  调用方零改动）。
+- **FactorBacktestExe**：run/batch 两路径全线程（resolveRange end 缺省按面日历、
+  loadPanel、tradingDatesUpTo——此前 config 记 etf 而面板读 stock 的「标注错位」
+  连根拔除）。
+- **FactorTrialExe + FactorTspController /trial**：controller 校验后把 assetType
+  传入 trial（此前丢弃）；ScreenerMarketView 双面路由 §三十六 已备直接复用；
+  javadoc 旧「etf 数据面未建」表述勘误。
+- **mining 面复核**：MiningAvailabilityExe.enrichedPartitionDates(assetType) 已按
+  enrichedDirname 路由——此前轮次做对，无需动（survey 记录）。
+- **测试**：FactorPanelLoaderFaceRoutingTest ×2（面隔离互证——etf symbol 落个股
+  面必须为空的回归锚；交易日轴/最新交易日按面）。

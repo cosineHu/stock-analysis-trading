@@ -32,8 +32,9 @@ import org.springframework.stereotype.Component;
  * <p><b>窗口边界（声明）</b>：复用票03 的 120 分区回看窗，预热超过窗长的公式
  * （momentum_120d/position_240d/distance_to_high_240d 等）输出全空，响应按
  * TSP 语义给 ok=true + message（提示预热窗口）；全量 warmup 预热归票 M4-07
- * FactorBacktestService。asset_type 参数接受 stock/etf（本仓 enriched 面同为
- * A 股票池，etf 数据面未建——与 screener 端点同口径）。
+ * FactorBacktestService。asset_type 参数路由求值资产面（checkpoint §三十九：
+ * etf → kline_etf_enriched——ETF enriched 链 §三十五已通，旧「etf 数据面未建」
+ * 表述勘误；缺省 stock）。
  */
 @Component
 public class FactorTrialExe {
@@ -56,6 +57,12 @@ public class FactorTrialExe {
      * @param days       IC 截面数（20~120，TSP 同界）
      */
     public TrialOutcome trial(long userId, String formula, int days) {
+        return trial(userId, formula, days, "stock");
+    }
+
+    /** 同上（asset_type 路由求值资产面，checkpoint §三十九；ScreenerMarketView
+     * 双面路由 §三十六 已备）。 */
+    public TrialOutcome trial(long userId, String formula, int days, String assetType) {
         CompiledFormula compiled = FactorDsl.compile(formula, registry);
         if (!compiled.ok()) {
             return badRequest(compiled);
@@ -65,14 +72,15 @@ public class FactorTrialExe {
             return foreign;
         }
 
-        var latest = marketView.latestDate();
+        var latest = marketView.latestDate(assetType);
         if (latest.isEmpty()) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("detail", "当前数据目录无可用历史数据, 无法试算");
             return new TrialOutcome(400, body);
         }
 
-        Map<String, List<StrategyBar>> windows = marketView.loadAllWindows(latest.get());
+        Map<String, List<StrategyBar>> windows =
+                marketView.loadAllWindows(latest.get(), assetType);
         FactorMatrix matrix = FactorPanelBuilder.build(windows);
         if (matrix.rowCount() == 0) {
             Map<String, Object> body = new LinkedHashMap<>();
