@@ -1,5 +1,6 @@
 package com.cosine.stock.app.ai.research;
 
+import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
@@ -109,5 +110,32 @@ class ResearchSessionRegistryTest {
         registry.remove("s3");
         assertThat(registry.get("s3")).isNull();
         assertThat(closed[0]).isTrue();
+    }
+
+    @Test
+    void pendingConfirmTakenAtomicallyByMatchingReplyIdOnly() {
+        ResearchSessionRegistry.SessionRuntime runtime =
+                new ResearchSessionRegistry.SessionRuntime(null, List.of(), "user");
+        assertThat(runtime.takePendingConfirm("r1"))
+                .as("无挂起时取走 → null").isNull();
+
+        ToolUseBlock call = ToolUseBlock.builder()
+                .id("call-1").name("run_backtest")
+                .input(Map.of("strategy_id", "ma20"))
+                .build();
+        runtime.setPendingConfirm(new ResearchSessionRegistry.SessionRuntime.PendingConfirm(
+                "r1", List.of(call), System.currentTimeMillis()));
+
+        assertThat(runtime.takePendingConfirm("wrong"))
+                .as("replyId 不匹配 → null 且不清空挂起").isNull();
+        assertThat(runtime.takePendingConfirm("r1"))
+                .as("replyId 匹配 → 原子取走整卡（含原 ToolUseBlock 对象）")
+                .satisfies(p -> {
+                    assertThat(p).isNotNull();
+                    assertThat(p.toolCalls()).hasSize(1);
+                    assertThat(p.toolCalls().get(0)).isSameAs(call);
+                });
+        assertThat(runtime.takePendingConfirm("r1"))
+                .as("取走后再取 → null（幂等防重放）").isNull();
     }
 }

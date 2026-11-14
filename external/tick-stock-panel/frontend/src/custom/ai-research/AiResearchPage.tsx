@@ -11,8 +11,8 @@
 //                             且有 run_id → run card（策略/区间/核心指标），点击深链
 //                             /backtest?run={run_id}；非 succeeded 显示错误文本；
 //                             解析失败显示原始文本折叠；
-//     confirm_required      → HITL 确认/拒绝按钮（M6 管道空载无真实触发，点击仅置
-//                             本地态——续轮 POST 会被轮次互斥 AGENT-STATE 拒绝）；
+//     confirm_required      → HITL 确认/拒绝按钮：决策回传 POST /sessions/{id}/confirm
+//                             （checkpoint §十九）发起续轮，以返回 turn 重开 SSE；
 //     done / error          → 终态：done 记 tokens 页脚并落助手消息；error 红字落流。
 //
 // **SSE 断线语义（对齐后端泵 ResearchTspControllerPump）**：事件 id 单调递增，
@@ -280,9 +280,18 @@ function ToolCallCard({ tool }: { tool: ToolView }) {
   )
 }
 
-/** HITL 确认（M6 空载）：点击仅置本地态，不发起续轮（轮次互斥会 AGENT-STATE 拒绝） */
-function ConfirmBanner({ calls }: { calls: Array<{ id: string; name: string }> }) {
-  const [decision, setDecision] = useState<'confirmed' | 'rejected' | null>(null)
+/** HITL 确认卡（checkpoint §十九）：决策回传 POST /confirm 发起续轮；新轮事件沿同一缓冲，重开流即接上 */
+function ConfirmBanner({
+  calls,
+  busy,
+  decisionError,
+  onDecide,
+}: {
+  calls: Array<{ id: string; name: string }>
+  busy: boolean
+  decisionError: string | null
+  onDecide: (approve: boolean) => void
+}) {
   return (
     <div className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-2">
       <div className="text-[11px] font-medium text-warning">待人工确认的工具调用（HITL）</div>
@@ -291,28 +300,25 @@ function ConfirmBanner({ calls }: { calls: Array<{ id: string; name: string }> }
           <span key={c.id} className="rounded-full border border-border bg-surface px-1.5 py-px font-mono text-[10px] text-secondary">{c.name}</span>
         ))}
       </div>
-      {decision == null ? (
-        <div className="mt-1.5 flex gap-1.5">
-          <button
-            type="button"
-            onClick={() => setDecision('confirmed')}
-            className="inline-flex h-6 items-center rounded-btn border border-bull/40 bg-bull/10 px-2 text-[11px] text-bull hover:bg-bull/20 cursor-pointer"
-          >
-            确认执行
-          </button>
-          <button
-            type="button"
-            onClick={() => setDecision('rejected')}
-            className="inline-flex h-6 items-center rounded-btn border border-bear/40 bg-bear/10 px-2 text-[11px] text-bear hover:bg-bear/20 cursor-pointer"
-          >
-            拒绝
-          </button>
-        </div>
-      ) : (
-        <div className="mt-1.5 text-[11px] text-secondary">
-          {decision === 'confirmed' ? '已确认（本地标记；M6 管道空载，无真实执行链路）' : '已拒绝（本地标记）'}
-        </div>
-      )}
+      {decisionError && <div className="mt-1.5 text-[11px] text-danger">{decisionError}</div>}
+      <div className="mt-1.5 flex gap-1.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onDecide(true)}
+          className="inline-flex h-6 items-center rounded-btn border border-bull/40 bg-bull/10 px-2 text-[11px] text-bull hover:bg-bull/20 cursor-pointer disabled:opacity-50"
+        >
+          确认执行
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onDecide(false)}
+          className="inline-flex h-6 items-center rounded-btn border border-bear/40 bg-bear/10 px-2 text-[11px] text-bear hover:bg-bear/20 cursor-pointer disabled:opacity-50"
+        >
+          拒绝
+        </button>
+      </div>
     </div>
   )
 }
@@ -356,7 +362,13 @@ export function AiResearchPage() {
   const [streaming, setStreaming] = useState(false)
   const [live, setLive] = useState<AssistantView | null>(null)
   const [reconnecting, setReconnecting] = useState(false)
-  const [confirmCalls, setConfirmCalls] = useState<Array<{ id: string; name: string }> | null>(null)
+  /** HITL 挂起确认（checkpoint §十九）：reply_id + 待裁决工具调用；决策回传后清空 */
+  const [confirmReq, setConfirmReq] = useState<{
+    replyId: string
+    calls: Array<{ id: string; name: string }>
+  } | null>(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
+  const [confirmError, setConfirmError] = useState<string | null>(null)
   const [footerTokens, setFooterTokens] = useState<number | null>(null)
 
   // 流式期可变态走 ref（SSE 回调内同步读写，避免闭包旧值）；live 镜像到 state 驱动渲染。
@@ -400,7 +412,7 @@ export function AiResearchPage() {
     setLive(null)
     setStreaming(false)
     setReconnecting(false)
-    setConfirmCalls(null)
+    setConfirmReq(null)
     esRef.current?.close()
     esRef.current = null
   }
@@ -408,7 +420,7 @@ export function AiResearchPage() {
   const resetLive = () => {
     liveRef.current = emptyLive()
     setLive(liveRef.current)
-    setConfirmCalls(null)
+    setConfirmReq(null)
   }
 
   const applySseEvent = (name: SseEventName, payload: Record<string, unknown>, turn: number) => {
@@ -452,7 +464,11 @@ export function AiResearchPage() {
               .map(c => ({ id: String(c.id ?? ''), name: String(c.name ?? '') }))
               .filter(c => c.id !== '' || c.name !== '')
           : []
-        if (calls.length > 0) setConfirmCalls(calls)
+        if (calls.length > 0) {
+          const replyId = typeof payload.reply_id === 'string' ? payload.reply_id : ''
+          // reply_id 缺失（合成回放/旧缓冲）→ 不渲染卡：点了也必 404
+          if (replyId !== '') setConfirmReq({ replyId, calls })
+        }
         break
       }
       case 'done': {
@@ -545,7 +561,7 @@ export function AiResearchPage() {
     setLive(null)
     setStreaming(false)
     setReconnecting(false)
-    setConfirmCalls(null)
+    setConfirmReq(null)
   }
 
   const send = async () => {
@@ -556,7 +572,7 @@ export function AiResearchPage() {
     setItems(prev => [...prev, { kind: 'user', key: userKey, content: text }])
     setStreaming(true)
     setFooterTokens(null)
-    setConfirmCalls(null)
+    setConfirmReq(null)
     liveRef.current = emptyLive()
     setLive(emptyLive())
     const baseSid = sessionIdRef.current
@@ -585,6 +601,31 @@ export function AiResearchPage() {
       liveRef.current = null
       setLive(null)
       setStreaming(false)
+    }
+  }
+
+  /** HITL 决策回传（checkpoint §十九）：POST /confirm 发起续轮，以返回 turn 重开 SSE */
+  const decide = async (approve: boolean) => {
+    const sid = sessionIdRef.current
+    if (!sid || !confirmReq || confirmBusy) return
+    setConfirmBusy(true)
+    setConfirmError(null)
+    const genBefore = streamGenRef.current
+    try {
+      const started = await aiResearchApi.confirmDecision(sid, confirmReq.replyId, approve)
+      if (genBefore !== streamGenRef.current) return // 等待期间切换会话：放弃本地渲染
+      setConfirmReq(null)
+      liveRef.current = emptyLive()
+      setLive(emptyLive())
+      setStreaming(true)
+      setFooterTokens(null)
+      turnRef.current = started.turn
+      openEvents(started.id, started.turn)
+      void queryClient.invalidateQueries({ queryKey: aiResearchQK.root })
+    } catch (err) {
+      setConfirmError(errText(err))
+    } finally {
+      setConfirmBusy(false)
     }
   }
 
@@ -783,7 +824,14 @@ export function AiResearchPage() {
                       <Loader2 className="h-3 w-3 animate-spin" />
                       {reconnecting ? '连接中断，重试中…' : '研究 Agent 正在处理…'}
                     </div>
-                    {confirmCalls != null && <ConfirmBanner calls={confirmCalls} />}
+                    {confirmReq != null && (
+                      <ConfirmBanner
+                        calls={confirmReq.calls}
+                        busy={confirmBusy}
+                        decisionError={confirmError}
+                        onDecide={decide}
+                      />
+                    )}
                   </div>
                 )}
                 <div ref={bottomRef} />

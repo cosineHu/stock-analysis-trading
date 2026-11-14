@@ -125,6 +125,19 @@ export const aiResearchApi = {
       method: 'POST',
       body: JSON.stringify({ message }),
     }),
+  /**
+   * HITL 确认回传（checkpoint §十九）：{reply_id, approve} → {ok, id, role_id, turn}。
+   * 新轮事件沿同一 SSE 缓冲追加——决策成功后以返回的 turn 重开事件流。
+   * 未知/过期 reply_id 或运行时缺席 → 404 AGENT-NF；并发轮次 → 400 AGENT-STATE。
+   */
+  confirmDecision: (id: string, replyId: string, approve: boolean) =>
+    aiResearchRequest<SessionStarted & { ok: boolean }>(
+      `/api/ai/research/sessions/${id}/confirm`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reply_id: replyId, approve }),
+      },
+    ),
   list: (limit = 20) =>
     aiResearchRequest<ResearchSessionList>(`/api/ai/research/sessions?limit=${limit}`),
   detail: (id: string) =>

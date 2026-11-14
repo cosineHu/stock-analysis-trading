@@ -81,6 +81,29 @@ public class ResearchTspController {
         return resp;
     }
 
+    /**
+     * HITL 确认回传（checkpoint §十九）：{reply_id, approve} → 续轮发起
+     * {ok, id, turn}。新轮事件沿同一 SSE 缓冲追加（前端决策后以新 turn 重开流）。
+     * 未知会话 / 运行时缺席 / replyId 不匹配 → 404 AGENT-NF（assistant 确认卡同
+     * 语义）；并发轮次 → 400 AGENT-STATE。
+     */
+    @PostMapping("/sessions/{id}/confirm")
+    public Map<String, Object> confirm(@PathVariable String id,
+                                       @RequestBody Map<String, Object> body) {
+        String replyId = str(body.get("reply_id"));
+        if (replyId == null || replyId.isBlank()) {
+            throw new BizException(AgentErrors.PARAM_INVALID, "reply_id 必填");
+        }
+        boolean approve = Boolean.TRUE.equals(body.get("approve"));
+        ResearchSessionExe.SessionStarted started = sessions.confirmAndResume(id, replyId, approve);
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("ok", true);
+        resp.put("id", started.sessionId());
+        resp.put("role_id", started.roleId());
+        resp.put("turn", started.turn());
+        return resp;
+    }
+
     /** 当前用户会话列表（新→旧）：{items:[...], total}。 */
     @GetMapping("/sessions")
     public Map<String, Object> list(@RequestParam(defaultValue = "20") int limit) {

@@ -615,3 +615,40 @@ STRATEGY-501 的「AI 策略构建需要源码生成 + 沙箱编译」判据在�
 
 **B 档实质清零：可做的面全部真做，剩余拒绝皆为部署形态差异（C 档语义）
 或依赖未接入的外部条件（ai/iterate 工具调用闭环）。**
+
+## 十九、同日六程（2026-11-14）：两轮 CI 实测修复 + 全局风格清扫 + M6 HITL 确认回传补全
+
+**CI 实测两连修**：STRATEGY-501 推送后守卫 job 红——撤 501 时误删了
+ai/iterate 的路由本体（javadoc 写「仍拒」但 @PostMapping 一并删了）：
+拒面语义是 400 带精确原因而非 404 路由缺失，删路由即守卫判新 LIVE
+缺口（前端点了就 404）。恢复路由 + 基线 JSON 显式重写 48→0
+（--write-baseline 留痕）。随后 Build & Test 红于
+StrategyAiApiFlowTest.buildStream——NDJSON 行缺 
+ 终止符：
+ResponseBodyEmitter.send 对 String 原样写出，meta+error 拼成一行，
+readTree 只取首对象；单事件流在 EOF 读半行碰巧能过，潜伏至首个
+多事件断言才暴露。StrategyTspController.ndjson 与
+AiAnalyzeTspController.line 补 +"
+"（AssistantEvents 口径同源本就正确）。
+教训固化：**拒面 = 路由存在 + 如实错误；NDJSON 行必须自带换行**。
+
+**全局风格清扫（用户指令）**：353 文件 1656 处内联全限定名归位 import
+区（脚本 .scratch/fqn-sweep.py，逐行字符级掩码——字符串字面量/文本块/
+注释一律不动；同简名跨包冲突保留内联消歧义；java.lang.X 单层免 import、
+reflect 等子包真 import；掩码坐标从右到左应用无位移）。三处脚本缺陷
+（多替换位移错位/前缀 span 复制成员链/同批新增简名互撞）在编译关前
+全部暴露并修复——全 reactor test-compile BUILD SUCCESS + 非容器单测
+全绿（既有本地 Docker 排除项除外）。
+
+**M6 HITL 确认回传补全（撤偏差 §E 空载声明）**：POST
+/api/ai/research/sessions/{id}/confirm {reply_id, approve} → 决策续轮。
+agentscope 2.0.2 无 stateStore 语义下续轮回放：reply-id 元数据
+（agentscope_confirm_request_reply_id）与挂起 ToolUseBlock 原对象装回
+最后一条 assistant 消息、ConfirmResult 列表元数据
+（agentscope_confirm_results）随补充 user 消息入列——校验全落在回放后
+消息上。registry 登记挂起确认（随 TTL 过期）；SSE confirm_required
+载荷增 reply_id；前端确认卡接真实决策（新 turn 重开 SSE）。
+未知/过期 → 404 AGENT-NF（assistant 确认卡同语义）；并发 → AGENT-STATE。
+M6 工具仍全只读无触发场景——回传面就绪，未来下单类工具标
+require-approval 即触发。测试：registry pending 语义单测 +
+ResearchSessionFlowTest 无 LLM 依赖面（参数 400 / 未知 404）。

@@ -3,6 +3,7 @@ package com.cosine.stock.app.ai.research;
 import com.cosine.stock.client.util.SafeEcho;
 
 import io.agentscope.core.ReActAgent;
+import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 
 import java.util.ArrayList;
@@ -81,6 +82,16 @@ public class ResearchSessionRegistry {
         final AtomicBoolean turnRunning = new AtomicBoolean(false);
         volatile long lastUsedAt = System.currentTimeMillis();
 
+        /**
+         * 待人工确认的挂起动作（HITL 确认回传，checkpoint §十九）：RequireUserConfirmEvent
+         * 发出时登记，决策端点按 replyId 原子取走。随运行时 TTL 一同过期（决策迟了
+         * 即如实 404——agentscope 侧 pending id 亦随运行时消失，语义一致）。
+         */
+        public record PendingConfirm(String replyId, List<ToolUseBlock> toolCalls, long createdAt) {
+        }
+
+        volatile PendingConfirm pendingConfirm;
+
         public SessionRuntime(ReActAgent agent,
                               List<McpClientWrapper> wrappers, String keySource) {
             this.agent = agent;
@@ -94,6 +105,20 @@ public class ResearchSessionRegistry {
 
         public String keySource() {
             return keySource;
+        }
+
+        public void setPendingConfirm(PendingConfirm pending) {
+            this.pendingConfirm = pending;
+        }
+
+        /** 按 replyId 原子取走挂起确认（不存在 / replyId 不匹配 → null，调用方如实 404）。 */
+        public synchronized PendingConfirm takePendingConfirm(String replyId) {
+            PendingConfirm p = pendingConfirm;
+            if (p == null || !p.replyId().equals(replyId)) {
+                return null;
+            }
+            pendingConfirm = null;
+            return p;
         }
     }
 

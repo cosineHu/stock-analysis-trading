@@ -177,6 +177,29 @@ class ResearchSessionFlowTest {
         assertThat(resp.at("/body/detail").asText()).contains("AI_API_KEY");
     }
 
+    @Test
+    @Order(8)
+    void confirmReplyIdRequiredAndUnknownRequestNotFound() throws Exception {
+        // HITL 确认回传（checkpoint §十九）无 LLM 依赖面：参数护栏先于一切（AGENT-001）；
+        // 未知会话 404 AGENT-NF；未知会话上的任意 replyId 同 404（隔离谓词不泄露存在性）。
+        // 真实挂起→决策→续轮链需 LLM 触发 RequireUserConfirmEvent，走 e2e LLM 守卫分支。
+        JsonNode missing = Api.call(port, alice, "POST",
+                "/api/ai/research/sessions/nonexistent24/confirm", "{\"approve\":true}");
+        assertThat(missing.get("status").asInt()).isEqualTo(400);
+        assertThat(missing.at("/body/errCode").asText()).isEqualTo("AGENT-001");
+
+        JsonNode unknown = Api.call(port, alice, "POST",
+                "/api/ai/research/sessions/nonexistent24/confirm",
+                "{\"reply_id\":\"r1\",\"approve\":true}");
+        assertThat(unknown.get("status").asInt()).isEqualTo(404);
+        assertThat(unknown.at("/body/errCode").asText()).isEqualTo("AGENT-NF");
+
+        JsonNode otherUser = Api.call(port, alice, "POST",
+                "/api/ai/research/sessions/aaaaaaaaaaaaaaaaaaaaaaaa/confirm",
+                "{\"reply_id\":\"r1\",\"approve\":false}");
+        assertThat(otherUser.get("status").asInt()).isEqualTo(404);
+    }
+
     /** McpClientWrapper 抽象桩（app 模块注册表测试共用形状的独立实现）。 */
     static McpClientWrapper stubWrapper(String name) {
         return new McpClientWrapper(name) {

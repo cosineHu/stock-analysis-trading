@@ -15,6 +15,7 @@ import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
+import io.agentscope.core.event.ConfirmResult;
 import io.agentscope.core.event.ModelCallEndEvent;
 import io.agentscope.core.event.RequireUserConfirmEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
@@ -28,6 +29,7 @@ import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.model.ChatUsage;
 
 import java.util.ArrayList;
@@ -119,7 +121,7 @@ public class ResearchSessionExe {
         registry.putIfAbsent(sessionId, runtime);
         sessions.insert(sessionId, userId, normalizeTitle(title, text), built.keySource(), role);
         messages.insert(sessionId, 1, "user", text, null, null, null, null);
-        startTurn(new TurnSession(sessionId, username, userId, runtime, 1));
+        startTurn(new TurnSession(sessionId, username, userId, runtime, 1, null));
         return new SessionStarted(sessionId, built.keySource(), role, 1);
     }
 
@@ -149,8 +151,93 @@ public class ResearchSessionExe {
         int turn = messages.maxTurn(sessionId) + 1;
         messages.insert(sessionId, turn, "user", text, null, null, null, null);
         sessions.touch(sessionId);
-        startTurn(new TurnSession(sessionId, username, userId, runtime, turn));
+        startTurn(new TurnSession(sessionId, username, userId, runtime, turn, null));
         return new SessionStarted(sessionId, runtime.keySource(), role, turn);
+    }
+
+    /**
+     * HITL 确认回传（checkpoint §十九，撤 M6 偏差 §E 的空载声明）：按 replyId 原子
+     * 取走挂起确认并发起续轮——续轮输入把 reply-id 元数据与挂起的 ToolUseBlocks
+     * 回放到最后一条 assistant 消息上（agentscope 校验语义：无 stateStore 时传入
+     * history 即记忆），决策以 {@link ConfirmResult} 元数据随续轮入列，agent 据此
+     * 执行已批准调用 / 拒绝未批准调用。
+     *
+     * <p>未知会话 / 运行时缺席（重启、TTL 过期）/ replyId 不匹配 → AGENT-NF 404
+     * （assistant 确认卡同语义：不存在或已过期）；并发轮次经 startTurn CAS →
+     * AGENT-STATE 400。角色沿用会话既有（本端点不改角色）。
+     */
+    public SessionStarted confirmAndResume(String sessionId, String replyId, boolean approve) {
+        long userId = users.currentUserId();
+        String username = users.currentUsername();
+        AgentSessionRepository.AgentSessionRow row = requireOwned(userId, sessionId);
+        registry.sweepExpired();
+        ResearchSessionRegistry.SessionRuntime runtime = registry.get(sessionId);
+        if (runtime == null) {
+            throw new BizException(AgentErrors.SESSION_NOT_FOUND,
+                    "确认请求不存在或已过期（会话运行时不可用）");
+        }
+        ResearchSessionRegistry.SessionRuntime.PendingConfirm pending =
+                runtime.takePendingConfirm(replyId);
+        if (pending == null) {
+            throw new BizException(AgentErrors.SESSION_NOT_FOUND, "确认请求不存在或已过期");
+        }
+        int turn = messages.maxTurn(sessionId) + 1;
+        sessions.touch(sessionId);
+        startTurn(new TurnSession(sessionId, username, userId, runtime, turn,
+                new ResumeConfirm(pending.replyId(), pending.toolCalls(), approve)));
+        String role = row.roleId() == null ? ResearchRoles.NEUTRAL : row.roleId();
+        return new SessionStarted(sessionId, runtime.keySource(), role, turn);
+    }
+
+    /**
+     * 续轮历史回放：把 reply-id 元数据与挂起 ToolUseBlocks 装回最后一条 assistant
+     * 消息（PG 重建的历史只有 TextBlock），决策结果以 {@link ConfirmResult} 元数据
+     * 附在一条补充 user 消息上。agentscope 无 stateStore 时每次调用以传入 history
+     * 为记忆——校验（resolvePendingConfirmRequestReplyId / extractAndValidateConfirmResults）
+     * 全部落在回放后的消息上。
+     */
+    private static void applyResume(List<Msg> history, ResumeConfirm resume) {
+        int last = -1;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if (history.get(i).getRole() == MsgRole.ASSISTANT) {
+                last = i;
+                break;
+            }
+        }
+        if (last < 0) {
+            // 无 assistant 消息（不该发生：confirm 必在 assistant 发起工具后）——原样放行，
+            // 让 agentscope 校验给出真实错误而非本地猜测
+            history.add(Msg.builder().role(MsgRole.USER)
+                    .textContent(resume.approved() ? "（用户已确认执行）" : "（用户已拒绝）")
+                    .metadata(Map.of(Msg.METADATA_CONFIRM_RESULTS,
+                            buildConfirmResults(resume)))
+                    .build());
+            return;
+        }
+        Msg base = history.get(last);
+        String text = base.getTextContent();
+        List<ContentBlock> blocks = new ArrayList<>();
+        if (text != null && !text.isBlank()) {
+            blocks.add(TextBlock.builder().text(text).build());
+        }
+        blocks.addAll(resume.toolCalls());
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put(Msg.METADATA_CONFIRM_REQUEST_REPLY_ID, resume.replyId());
+        history.set(last, base.withContent(blocks).withMetadata(meta));
+        history.add(Msg.builder().role(MsgRole.USER)
+                .textContent(resume.approved()
+                        ? "（用户已确认执行挂起的工具调用）"
+                        : "（用户拒绝了挂起的工具调用）")
+                .metadata(Map.of(Msg.METADATA_CONFIRM_RESULTS, buildConfirmResults(resume)))
+                .build());
+    }
+
+    private static List<ConfirmResult> buildConfirmResults(ResumeConfirm resume) {
+        List<ConfirmResult> results = new ArrayList<>();
+        for (ToolUseBlock call : resume.toolCalls()) {
+            results.add(new ConfirmResult(resume.approved(), call));
+        }
+        return results;
     }
 
     /** 会话摘要视图（架构巡检 C3 治理：web 层不再感知会话仓储行类型）。 */
@@ -195,6 +282,15 @@ public class ResearchSessionExe {
 
     private static Object toToolCalls(JsonNode node) {
         return node == null ? null : TOOL_CALLS_JSON.convertValue(node, Object.class);
+    }
+
+    /** ToolUseBlock 入参 Map → JSON 文本（轨迹落库口径与 ToolCallDelta 累积一致）；失败退 toString。 */
+    private static String argsJson(Map<String, Object> input) {
+        try {
+            return TOOL_CALLS_JSON.writeValueAsString(input == null ? Map.of() : input);
+        } catch (Exception e) {
+            return String.valueOf(input);
+        }
     }
 
     static SessionSummary toSummary(AgentSessionRepository.AgentSessionRow row) {
@@ -244,6 +340,9 @@ public class ResearchSessionExe {
                         .role("user".equals(row.role()) ? MsgRole.USER : MsgRole.ASSISTANT)
                         .content(TextBlock.builder().text(row.content()).build())
                         .build());
+            }
+            if (ts.resume() != null) {
+                applyResume(history, ts.resume());
             }
             RuntimeContext ctx = RuntimeContext.builder()
                     .userId(ts.username())
@@ -299,7 +398,16 @@ public class ResearchSessionExe {
 
     /** 一轮的绑定上下文（虚拟线程携带，免 thread-local 传递；属主 userId 固化供 usage 落库）。 */
     private record TurnSession(String sessionId, String username, long ownerUserId,
-                               ResearchSessionRegistry.SessionRuntime runtime, int turn) {
+                               ResearchSessionRegistry.SessionRuntime runtime, int turn,
+                               ResumeConfirm resume) {
+    }
+
+    /**
+     * HITL 确认回传续轮载荷（checkpoint §十九）：replyId 与挂起的 ToolUseBlocks
+     * 来自注册表 PendingConfirm（同一批对象——agentscope 校验按对象 id 匹配），
+     * approve 为整卡裁决（前端确认卡单对按钮）。
+     */
+    private record ResumeConfirm(String replyId, List<ToolUseBlock> toolCalls, boolean approved) {
     }
 
     /** 轮次事件收集器：增量透传缓冲 + 最终文本/工具轨迹/usage 聚合。 */
@@ -374,8 +482,24 @@ public class ResearchSessionExe {
                 confirm.getToolCalls().forEach(toolUse -> calls.add(Map.of(
                         "id", String.valueOf(toolUse.getId()),
                         "name", String.valueOf(toolUse.getName()))));
+                payload.put("reply_id", confirm.getReplyId());
                 payload.put("tool_calls", calls);
                 buffer.append("confirm_required", payload);
+                // 登记挂起确认（HITL 回传面）：ToolUseBlock 原对象留存——续轮校验按
+                // 对象匹配；同时补齐 toolCalls 轨迹，保证 assistant 行落库含挂起调用
+                ts.runtime().setPendingConfirm(
+                        new ResearchSessionRegistry.SessionRuntime.PendingConfirm(
+                        confirm.getReplyId(), List.copyOf(confirm.getToolCalls()),
+                        System.currentTimeMillis()));
+                for (ToolUseBlock toolUse : confirm.getToolCalls()) {
+                    toolCalls.computeIfAbsent(toolUse.getId(), k -> {
+                        Map<String, Object> record = new LinkedHashMap<>();
+                        record.put("id", toolUse.getId());
+                        record.put("name", toolUse.getName());
+                        record.put("args", truncateArgs(argsJson(toolUse.getInput())));
+                        return record;
+                    });
+                }
             } else if (event instanceof AgentResultEvent result) {
                 resultText = textOf(result.getResult());
             }

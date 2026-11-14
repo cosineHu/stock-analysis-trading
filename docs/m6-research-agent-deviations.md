@@ -20,9 +20,9 @@ M5 `expertModel` bean 是 `stream(false)`——结构化输出走非流式 JSON�
 
 SSE 除透传 `tool_call/tool_result` 外增发 `tool_result_delta`（工具结果文本增量）。前端按 toolCallId 累计：`run_backtest` 的结果 JSON（`{run_id, status, stats:{...}}`）解析后渲染卡片并深链 Backtest 页 `?run={run_id}`；解析失败回退原始文本折叠。服务端 tool_calls jsonb 另存 `args`（2KB 截断）供历史回看。
 
-## E. HITL 管道空载（spec Q4）
+## E. HITL 确认回传（2026-11-14 补全，checkpoint §十九）
 
-`RequireUserConfirmEvent` → SSE `confirm_required` 透传 → 前端渲染确认/拒绝按钮（本地态标记，无服务端回传端点）。M6 工具全只读无触发场景；未来下单类工具标 require-approval 时接确认回传 API 即可（管道已通）。
+**管道已从空载补全为闭环**：`RequireUserConfirmEvent` → SSE `confirm_required`（载荷含 `reply_id` + `tool_calls`，registry 登记 `PendingConfirm`）→ 前端确认/拒绝按钮 → **POST `/api/ai/research/sessions/{id}/confirm` `{reply_id, approve}`**（新）→ 决策续轮。续轮语义（agentscope 2.0.2 无 stateStore——传入 history 即记忆）：把 reply-id 元数据（`agentscope_confirm_request_reply_id`）与挂起的 ToolUseBlock 原对象装回最后一条 assistant 消息、决策以 `ConfirmResult` 列表元数据（`agentscope_confirm_results`）随一条补充 user 消息入列，agent 校验通过后执行已批准调用 / 拒绝未批准调用。未知/过期 replyId、运行时缺席 → 404 AGENT-NF（assistant 确认卡同语义）；并发轮次 → 400 AGENT-STATE。挂起确认随运行时 TTL 一同过期。M6 工具仍全只读（无真实触发场景）——回传面就绪，未来下单类工具标 require-approval 即触发。真实触发链走 e2e LLM 守卫分支（本地无 LLM/ASK 工具，FlowTest 覆盖无 LLM 依赖面：参数 400 / 未知 404）。
 
 ## F. fuyao MCP 真实调用留证状态
 
