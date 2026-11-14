@@ -409,15 +409,21 @@ public class StrategyTspController {
 
     /**
      * POST /api/strategies/ai/iterate：如实拒绝（STRATEGY-501 保留半边）。有界
-     * 「生成→选股验证→诊断回读」闭环依赖工具调用模型与逐轮管线重建，本部署未建。
+     * 「生成→验证→诊断回读」闭环的验证步需候选策略工件的<b>真回测证据</b>（前端
+     * 证据表渲染 total_return/max_drawdown/sharpe/win_rate 四列回测统计）。本仓
+     * 声明式候选暂无求值面（csg_ 布尔列未物化、选股条件 DSL 不支持字段引用/
+     * 偏移/cross），候选定义进不了回测注册面；真回测需 Python 源码工件
+     * （C 档无执行面）或 builtin 编译内 id。工具调用模型非阻塞（验证可确定性化）
+     * ——但验证面本身缺席使证据退化，拒面维持（2026-11-14 踏勘精确化）。
      * <b>路由必须存在</b>——拒面语义是 400 带精确原因，不是 404 路由缺失（CI 实测：
      * 删路由会让 Unported endpoint guard 判新 LIVE 缺口，前端点了就 404）。
      */
     @PostMapping("/api/strategies/ai/iterate")
     public Map<String, Object> aiIterate() {
         throw new BizException("STRATEGY-501",
-                "策略 AI 迭代需要「生成→选股验证→诊断回读」有界闭环"
-                        + "（依赖工具调用模型与逐轮管线重建），本部署未建；"
+                "策略 AI 迭代需要「生成→验证→诊断回读」有界闭环，其验证步依赖候选"
+                        + "工件的真回测证据——本仓声明式候选暂无求值面（csg_ 列未物化），"
+                        + "回测需 Python 执行面（未建）；"
                         + "定义构建走 /api/strategies/build，信号生成走 /api/custom-signals/ai/generate");
     }
 
