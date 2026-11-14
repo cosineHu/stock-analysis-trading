@@ -44,8 +44,13 @@ import org.springframework.stereotype.Component;
  * </ul>
  *
  * <p><b>PanelCache 包裹</b>（票 03 验收项）：LRU + TTL + single-flight——同参数
- * （symbols+start+end 摘要）并发请求合并为一次构建（TSP engine.py PanelCache 原始
- * 语义）；默认档容量 4、TTL 180s（TSP 同量级，容量放宽到并发回测页签数）。
+ * （symbols+start+end+资产面摘要）并发请求合并为一次构建（TSP engine.py PanelCache
+ * 原始语义）；默认档容量 4、TTL 180s（TSP 同量级，容量放宽到并发回测页签数）。
+ *
+ * <p><b>资产面路由（checkpoint §三十八）</b>：asset_type=etf → kline_etf_enriched
+ * 分表（上游 ScreenerService/ScreenerBacktest asset_type 路由同语义；请求显式
+ * asset_type 传参，非目录推断——回测面参数即权威）；stock 现行为不变；缓存键含
+ * 资产面（同区间双面不串缓存）。
  */
 @Component
 public class BacktestMarketView {
@@ -56,19 +61,29 @@ public class BacktestMarketView {
     public static final int LOOKBACK_DAYS = ScreenerMarketView.LOOKBACK_DAYS;
 
     private final ParquetEnrichedRepository enrichedRepository;
+    private final ParquetEnrichedRepository etfEnrichedRepository;
     private final PanelCache<StrategyBacktestService.PanelData> cache;
 
     /** 生产构造（双构造需显式指认注入点）。 */
     @Autowired
-    public BacktestMarketView(ParquetEnrichedRepository enrichedRepository) {
-        this(enrichedRepository, new PanelCache<>(4, 180_000L));
+    public BacktestMarketView(ParquetEnrichedRepository enrichedRepository,
+                              @org.springframework.beans.factory.annotation.Qualifier("parquetEtfEnrichedRepository")
+                              ParquetEnrichedRepository etfEnrichedRepository) {
+        this(enrichedRepository, etfEnrichedRepository, new PanelCache<>(4, 180_000L));
     }
 
     /** 测试注厂（注入小 TTL/容量或受控时钟）。 */
     BacktestMarketView(ParquetEnrichedRepository enrichedRepository,
+                       ParquetEnrichedRepository etfEnrichedRepository,
                        PanelCache<StrategyBacktestService.PanelData> cache) {
         this.enrichedRepository = enrichedRepository;
+        this.etfEnrichedRepository = etfEnrichedRepository;
         this.cache = cache;
+    }
+
+    /** 求值资产面 → enriched 仓储（上游 enriched_dirname(asset_type) 同映射）。 */
+    private ParquetEnrichedRepository repoOf(String assetType) {
+        return "etf".equals(assetType) ? etfEnrichedRepository : enrichedRepository;
     }
     /**
      * 装载 [start, end]（双端闭区间）+ 指标预热的 PanelData；symbols 空表 =
@@ -76,13 +91,19 @@ public class BacktestMarketView {
      */
     public StrategyBacktestService.PanelData load(List<String> symbols, LocalDate start,
                                                   LocalDate end) {
-        return cache.getOrCompute(cacheKey(symbols, start, end),
-                () -> doLoad(symbols, start, end));
+        return load(symbols, start, end, "stock");
+    }
+
+    /** 同上（asset_type 路由求值资产面，checkpoint §三十八；缓存键含面）。 */
+    public StrategyBacktestService.PanelData load(List<String> symbols, LocalDate start,
+                                                  LocalDate end, String assetType) {
+        return cache.getOrCompute(cacheKey(symbols, start, end, assetType),
+                () -> doLoad(symbols, start, end, assetType));
     }
 
     /** 区间前缀缓存身份（#517 对偶）：数据世代 = 「截至 end 的分区面」快照身份。 */
-    private String dataGeneration(LocalDate end) {
-        List<LocalDate> partitions = enrichedRepository.partitionDatesDesc();
+    private String dataGeneration(LocalDate end, String assetType) {
+        List<LocalDate> partitions = repoOf(assetType).partitionDatesDesc();
         long throughCount = partitions.stream().filter(d -> !d.isAfter(end)).count();
         LocalDate throughLatest = partitions.stream()
                 .filter(d -> !d.isAfter(end)).findFirst().orElse(null);
@@ -96,13 +117,19 @@ public class BacktestMarketView {
 
     /** enriched 最新交易日（end 缺省退让链第一环；无落盘 → null）。 */
     public LocalDate latestDate() {
-        return enrichedRepository.latestPartitionDate();
+        return latestDate("stock");
+    }
+
+    /** 同上（asset_type 路由求值资产面）。 */
+    public LocalDate latestDate(String assetType) {
+        return repoOf(assetType).latestPartitionDate();
     }
 
     private StrategyBacktestService.PanelData doLoad(List<String> symbols, LocalDate start,
-                                                     LocalDate end) {
+                                                     LocalDate end, String assetType) {
+        ParquetEnrichedRepository repo = repoOf(assetType);
         // 分区升序（旧→新）；区间内分区 + start 前预热分区
-        List<LocalDate> partitions = new ArrayList<>(enrichedRepository.partitionDatesDesc());
+        List<LocalDate> partitions = new ArrayList<>(repo.partitionDatesDesc());
         partitions.sort(LocalDate::compareTo);
         List<LocalDate> inRange = partitions.stream().filter(d -> !d.isAfter(end)).toList();
         int firstFormal = 0;
@@ -120,7 +147,7 @@ public class BacktestMarketView {
             }
         }
         for (LocalDate date : scan) {
-            for (EnrichedRow row : enrichedRepository.readPartitionAll(date)) {
+            for (EnrichedRow row : repo.readPartitionAll(date)) {
                 Map<LocalDate, EnrichedRow> days = selectSymbols
                         ? grid.get(row.symbol())
                         : grid.computeIfAbsent(row.symbol(), k -> new TreeMap<>());
@@ -151,10 +178,11 @@ public class BacktestMarketView {
      * 陈旧面板不再靠 TTL 过期——新鲜构建即时生效（上游以「世代重试 2 次」达成，
      * 本仓以键含世代结构性规避同问题，登记实现偏差）。
      */
-    private String cacheKey(List<String> symbols, LocalDate start, LocalDate end) {
+    private String cacheKey(List<String> symbols, LocalDate start, LocalDate end,
+                            String assetType) {
         List<String> normalized = symbols == null ? List.of() : symbols;
-        String raw = "bt|" + start + "|" + end + "|" + LOOKBACK_DAYS + "|"
-                + dataGeneration(end) + "|"
+        String raw = "bt|" + assetType + "|" + start + "|" + end + "|" + LOOKBACK_DAYS + "|"
+                + dataGeneration(end, assetType) + "|"
                 + String.join(",", normalized);
         try {
             MessageDigest digest = MessageDigest.getInstance("MD5");

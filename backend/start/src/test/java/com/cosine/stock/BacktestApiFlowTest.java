@@ -117,6 +117,11 @@ class BacktestApiFlowTest {
     @Autowired
     ParquetEnrichedRepository enrichedRepository;
 
+    /** ETF enriched 分表（checkpoint §三十八：回测 asset_type=etf 求值面）。 */
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("parquetEtfEnrichedRepository")
+    ParquetEnrichedRepository etfEnrichedRepository;
+
     @Autowired
     UserConfigValueRepository userConfigValues;
 
@@ -326,6 +331,11 @@ class BacktestApiFlowTest {
 
     void seed(String symbol, int presentDays, DoubleUnaryOperator closeAt,
               IntUnaryOperator streakUps, double amount) {
+        seedInto(enrichedRepository, symbol, presentDays, closeAt, streakUps, amount);
+    }
+
+    void seedInto(ParquetEnrichedRepository repo, String symbol, int presentDays,
+                  DoubleUnaryOperator closeAt, IntUnaryOperator streakUps, double amount) {
         List<EnrichedRow> rows = new ArrayList<>();
         for (int i = 1; i <= presentDays; i++) {
             LocalDate date = DAYS.get(i - 1);
@@ -339,7 +349,7 @@ class BacktestApiFlowTest {
                     .turnoverRate(5.0)
                     .build());
         }
-        enrichedRepository.upsert(rows);
+        repo.upsert(rows);
     }
 
     /** cancel 竞态窗种子：500 个独立分区（装载面秒级），只种一次。 */
@@ -666,6 +676,48 @@ class BacktestApiFlowTest {
                     .isEqualTo(s.get("entry_price").asDouble());
             assertThat(b.get("exit_reason").asText()).isEqualTo(s.get("exit_reason").asText());
         }
+    }
+
+    @Test
+    @Order(101)
+    @Timeout(60)
+    void etfFaceBacktestRoutesToEtfPanelAndIndexRejected() throws Exception {
+        // asset_type 校验（checkpoint §三十八）：index 无回测面 → 400 不静默落个股表
+        JsonNode bad = call(alice, "POST", "/api/backtest/run", """
+                {"symbols":["600001.SH"],"entries":["consecutive_limit_ups"],
+                 "exits":["consecutive_limit_ups"],"matching":"open_t+1",
+                 "start":"%s","end":"%s","asset_type":"index"}""".formatted(FIRST, LAST));
+        assertThat(bad.get("status").asInt()).isEqualTo(400);
+        assertThat(bad.at("/body/detail").asText()).contains("asset_type");
+
+        // etf 面：同构连板序列种 etf 分表 → asset_type=etf 回测命中（面隔离反证：
+        // 该 symbol 在个股面无数据——etf 面命中即路由证据）
+        String etfSymbol = "510300.SH";
+        seedInto(etfEnrichedRepository, etfSymbol, DAYS.size(), i -> {
+            if (i == 33) {
+                return 11.0;
+            }
+            if (i == 34) {
+                return 12.1;
+            }
+            if (i == 35) {
+                return 13.31;
+            }
+            if (i == 36) {
+                return 14.64;
+            }
+            return 10.0;
+        }, i -> i >= 33 ? i - 32 : 0, 8e8);
+
+        JsonNode etf = call(alice, "POST", "/api/backtest/run", """
+                {"symbols":["%s"],"entries":["consecutive_limit_ups"],
+                 "exits":["consecutive_limit_ups"],"matching":"open_t+1",
+                 "start":"%s","end":"%s","asset_type":"etf"}""".formatted(etfSymbol, FIRST, LAST));
+        assertThat(etf.get("status").asInt()).isEqualTo(200);
+        assertThat(etf.at("/body/stats/n_trades").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(etf.at("/body/daily_data_revisions/etf").asText()).isNotBlank();
+        JsonNode trade = etf.at("/body/trades/0");
+        assertThat(trade.get("symbol").asText()).isEqualTo(etfSymbol);
     }
 
     @Test

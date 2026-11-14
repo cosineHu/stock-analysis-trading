@@ -231,6 +231,12 @@ public final class BacktestRequests {
         String mode = raw.get("mode", "position");
         int holdingDays = (int) parseDouble(raw.get("holding_days"), 5, "holding_days");
         String assetType = raw.get("asset_type", "stock");
+        // 求值资产面（checkpoint §三十八）：stock|etf 二选一（index 无回测面——
+        // 上游 pydantic Literal["stock","etf"] 同口径）；其余 400 不静默落个股表
+        if (!"stock".equals(assetType) && !"etf".equals(assetType)) {
+            throw new BizException(ERR_PARAM,
+                    "asset_type must be 'stock' or 'etf': " + assetType);
+        }
         boolean minuteFill = Boolean.parseBoolean(raw.get("minute_fill", "false"));
         String positionPolicy = raw.get("position_policy");
         String positionPolicyParams = raw.get("position_policy_params");

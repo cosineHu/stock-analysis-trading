@@ -226,10 +226,11 @@ public class BacktestJobExe {
     private Map<String, Object> executeStrategy(BacktestRequests.StrategyParams params,
                                                 BacktestEngine.ProgressListener progress,
                                                 BooleanSupplier cancel, long userId) {
-        ResolvedWindow window = resolveWindow(params.start(), params.end());
+        ResolvedWindow window = resolveWindow(params.start(), params.end(), params.assetType());
         checkMinuteFillSupport(params, window);
+        // 资产面路由（checkpoint §三十八）：etf → kline_etf_enriched 分表
         StrategyBacktestService.PanelData panel = marketView.load(
-                params.symbols(), window.start(), window.end());
+                params.symbols(), window.start(), window.end(), params.assetType());
         MatcherConfig matcher = matcherOf(params);
         StrategyBacktestService.StrategyBacktestRequest request =
                 StrategyBacktestService.StrategyBacktestRequest.builder()
@@ -284,9 +285,9 @@ public class BacktestJobExe {
                                              List<String> entries, List<String> exits,
                                              Double stopLossPct, Integer maxHoldDays,
                                              CustomSignalLookup customLookup, long userId) {
-        ResolvedWindow window = resolveWindow(params.start(), params.end());
+        ResolvedWindow window = resolveWindow(params.start(), params.end(), params.assetType());
         StrategyBacktestService.PanelData panel = marketView.load(
-                params.symbols(), window.start(), window.end());
+                params.symbols(), window.start(), window.end(), params.assetType());
         MatcherConfig matcher = MatcherConfig.builder()
                 .matching(fill(params.matching()))
                 .feesPct(params.feesPct())
@@ -326,11 +327,12 @@ public class BacktestJobExe {
     record ResolvedWindow(LocalDate start, LocalDate end) {
     }
 
-    /** end 缺省 = 本地最新交易日 → 今天；start 缺省 = end − DEFAULT_DAYS 自然日。 */
-    private ResolvedWindow resolveWindow(LocalDate start, LocalDate end) {
+    /** end 缺省 = 本地最新交易日 → 今天；start 缺省 = end − DEFAULT_DAYS 自然日。
+     * assetType 路由最新交易日取面（etf 面无分区 → 今天，同个股面冷启动语义）。 */
+    private ResolvedWindow resolveWindow(LocalDate start, LocalDate end, String assetType) {
         LocalDate resolvedEnd = end;
         if (resolvedEnd == null) {
-            resolvedEnd = marketViewLatestOrToday();
+            resolvedEnd = marketViewLatestOrToday(assetType);
         }
         LocalDate resolvedStart = start != null ? start : resolvedEnd.minusDays(DEFAULT_DAYS);
         if (resolvedStart.isAfter(resolvedEnd)) {
@@ -339,8 +341,8 @@ public class BacktestJobExe {
         return new ResolvedWindow(resolvedStart, resolvedEnd);
     }
 
-    private LocalDate marketViewLatestOrToday() {
-        LocalDate latest = marketView.latestDate();
+    private LocalDate marketViewLatestOrToday(String assetType) {
+        LocalDate latest = marketView.latestDate(assetType);
         return latest != null ? latest : LocalDate.now();
     }
 

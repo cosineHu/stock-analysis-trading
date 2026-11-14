@@ -1195,3 +1195,28 @@ AssetTypeResolver 单例 60s TTL memo 在**首个 resolve()** 时冻结目录快
 **§三十六 CI 绿确认（faeb81e8a）**：memo 时序修复生效——本地绿 ≠ CI 绿的
 第三形态（单测每测新建实例无共享 memo，容器面单例跨用例共享）已按 §三十六
 教训规则收口。
+
+## 三十八、同日廿五程（2026-11-14）：回测 asset_type=etf 求值面——ETF 线最后一环
+
+契约允许 asset_type:'stock'|'etf' 但实现无路由——BacktestMarketView 只读个股
+enriched，etf symbol 静默落个股表（= 空 = 假 0），且 asset_type 无校验（任意值
+静默通过）。收口（上游 ScreenerService asset_type 路由 + pydantic Literal 对偶）：
+
+- **BacktestRequests**：asset_type 收敛 stock|etf（index → ERR_PARAM 400，不
+  静默落个股表）；stock 缺省不变。
+- **BacktestMarketView**：面路由（etf → kline_etf_enriched 分表；请求显式
+  asset_type 传参即权威，非目录推断——回测参数面与 screener 求值参数同源）；
+  **缓存键含资产面**（同区间双面不串缓存）；dataGeneration/latestDate 按面
+  取值（etf 面独立日历——end 缺省退让链第一环不再错拿个股面最新日）；
+  load(symbols, start, end) 三参旧签名保留为 stock 委托（既有调用方零改动）。
+- **BacktestJobExe**：executeStrategy/executeBasic 两调用点 + resolveWindow
+  线程 params.assetType()（end 缺省按面日历）。
+- **测试**：BacktestMarketViewFaceRoutingTest ×3（面隔离互证/缓存不串/latestDate
+  按面/etf 冷启动空面板）+ BacktestApiFlowTest Order(101)（index 400 + etf 面
+  连板序列回测命中 n_trades≥1 + daily_data_revisions.etf 世代戳 + 面隔离反证：
+  etf symbol 个股面无数据而 etf 面命中即路由证据）。
+
+**ETF 线全景（§三十三→三十八 六轮）**：instruments_etf → kline_etf_daily →
+adj_factor_etf → kline_etf_enriched → kline_etf_minute 全表 + 管道五步 + screener
+etf 求值 + 查询面三路路由 + 分钟读侧投影 + 回测 etf 求值——数据面到消费面全链
+贯通；剩余仅 vendor 前端 ETF 看板页（前端票）。

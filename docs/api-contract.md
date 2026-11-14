@@ -783,6 +783,12 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
   matching?: 'close_t' | 'open_t+1'; asset_type?: 'stock' | 'etf' | 'index' }
 ```
   → `BacktestResult`（`{ run_id; config: any; stats: Record<string,any>; equity_curve: {date,value}[]; trades: any[]; per_symbol_stats: {symbol,total_return}[] }`；config/trades 源码为 `any`）。**本仓实现**：matrix 引擎重实现（不引 vectorbt），与策略回测共用 per-user 日配额（超限 429 `{detail}`）[M4]。**entries/exits 支持 `csg_{信号id}` 引用**（checkpoint §二十一）：经当前用户信号库白名单校验后逐窗口求值进掩码（kind entry/exit/both 决定列向；未知/损坏定义 → 400 fail-closed）；监控面 csg_ 列仍为 runtime_warning 未接线
+- **asset_type 求值资产面（2026-11-14，checkpoint §三十八）**：回测面收敛为
+  `'stock' | 'etf'`（index → 400 不静默落个股表）；asset_type=etf →
+  kline_etf_enriched 分表面板（上游 ScreenerService asset_type 路由同语义；
+  面板缓存键含资产面；end 缺省最新交易日按面日历取）；策略路径
+  （`/strategy/run`、SSE 流）与基础路径（`/run`）同路由。此前 asset_type 任意值
+  静默落个股表的诚实缺位收口。
 
 #### 策略回测（异步发起 + SSE）
 - `POST /api/backtest/strategy/run` — 体:
