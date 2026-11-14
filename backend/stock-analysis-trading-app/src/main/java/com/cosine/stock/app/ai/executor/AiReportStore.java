@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
@@ -141,7 +142,10 @@ public class AiReportStore {
     }
 
     private static String makeId(Kind kind, Map<String, Object> report) {
-        String base = kind.idPrefix + "_" + System.currentTimeMillis();
+        // 毫秒时间戳 + 短随机后缀：同毫秒内连续 save 的 id 不得碰撞（碰撞会让
+        // 按 id 删除的 removeIf 误删同毫秒全部条目——CI 实测 flake）
+        String base = kind.idPrefix + "_" + System.currentTimeMillis()
+                + "_" + UUID.randomUUID().toString().substring(0, 8);
         if (!kind.idWithSymbol) {
             return base;
         }
