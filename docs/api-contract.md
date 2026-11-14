@@ -516,6 +516,7 @@ interface StrategyLoadError { file: string; error: string }
 - `POST /api/strategies/run` — 体 `{ strategy_id: string; params?: Record<string,any>; as_of: string | null; pool?: string[] }` → `ScreenerResult` [M2]
 - `POST /api/strategies/run-all` — 体 `{ as_of: string | null }` → `{ as_of: string | null; results: Record<string, { total: number; as_of: string }> }` [M2]
 - `POST /api/strategies/config` — 体 `{ strategy_id: string; overrides: Record<string,any> }` → `{ ok: boolean }` [M2]
+  （**持久化真做 2026-11-14，checkpoint §二十七，撤 M2 A5 shim**：per-user 覆盖档落盘（`user_data/strategy_overrides/{userId}/{id}.json`）；POST=全量覆盖写、PATCH=读-改-写增量、DELETE=幂等重置；detail/目录投影 merge name/description/basic_filter/params default；运行链 params merge（schema 校验 fail-closed）；scoring 等族落盘不消费（诚实边界））
 - `PATCH /api/strategies/config` — 体同上 → `{ ok: boolean }` [M2]
 - `DELETE /api/strategies/config/{strategyId}` → `{ ok: boolean }` [M2]
 - `POST /api/strategies/reload` → `{ ok: boolean; count: number }` [M2]

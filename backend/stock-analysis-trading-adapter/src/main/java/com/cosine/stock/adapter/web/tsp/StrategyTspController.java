@@ -7,6 +7,8 @@ import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.screener.StrategyPoolExe;
 import com.cosine.stock.app.strategy.SignalGenerateExe;
 import com.cosine.stock.app.strategy.StrategyAiIterateExe;
+import com.cosine.stock.app.strategy.StrategyConfigExe;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
@@ -61,13 +63,17 @@ public class StrategyTspController {
     private final SignalGenerateExe signalGenerate;
     private final StrategyAiIterateExe iterateExe;
     private final CompositeStrategyStore compositeStore;
+    private final StrategyConfigExe configExe;
+    private final UserContextResolver users;
 
     public StrategyTspController(StrategyRegistry registry, StrategyPoolExe strategyPool,
                                  ScreenerRunExe runExe,
                                  ScreenerRunAllExe runAllExe,
                                  SignalGenerateExe signalGenerate,
                                  StrategyAiIterateExe iterateExe,
-                                 CompositeStrategyStore compositeStore) {
+                                 CompositeStrategyStore compositeStore,
+                                 StrategyConfigExe configExe,
+                                 UserContextResolver users) {
         this.registry = registry;
         this.strategyPool = strategyPool;
         this.runExe = runExe;
@@ -75,12 +81,16 @@ public class StrategyTspController {
         this.signalGenerate = signalGenerate;
         this.iterateExe = iterateExe;
         this.compositeStore = compositeStore;
+        this.configExe = configExe;
+        this.users = users;
     }
 
     /**
      * GET /api/strategies（§2.6）：{strategies: StrategyDetail[], load_errors}。
      * Query: asset_type?（stock/etf/index，不传不过滤）、timeframe?（1d/1m，
-     * 不传不过滤；前端 timeframe='all' 时不传参）。
+     * 不传不过滤；前端 timeframe='all' 时不传参）。条目经当前用户覆盖配置
+     * merge（checkpoint §二十七：name/description 覆盖生效——上游 presets
+     * 目录同源语义）。
      */
     @GetMapping("/api/strategies")
     public Map<String, Object> list(@RequestParam(required = false) String asset_type,
@@ -88,12 +98,15 @@ public class StrategyTspController {
         // 策略库元数据（TSP v0.3.35 回移）：meta 无记录的策略 → null（前端
         // selectableStrategies 按 archived 过滤、added_at 排序消费）
         Map<String, Object> library = strategyPool.libraryMetadata();
+        Map<String, Map<String, Object>> overrides =
+                configExe.loadAll(users.currentUserId());
         List<Map<String, Object>> strategies = new ArrayList<>();
         for (BuiltinStrategy strategy : registry.all()) {
             if (strategy instanceof CrossSectionalStrategy) {
                 continue;   // TSP 同语义：research_only 不入目录
             }
-            Map<String, Object> entry = detail(strategy);
+            Map<String, Object> entry = detail(strategy,
+                    overrides.get(strategy.id()));
             if (!matches(entry, "asset_types", asset_type)
                     || !matches(entry, "timeframes", timeframe)) {
                 continue;
@@ -107,10 +120,16 @@ public class StrategyTspController {
         return body;
     }
 
-    /** GET /api/strategies/{id}：单策略 StrategyDetail（未知/research_only id fail-closed 400）。 */
+    /**
+     * GET /api/strategies/{id}：单策略 StrategyDetail（未知/research_only id
+     * fail-closed 400）。经当前用户覆盖 merge（checkpoint §二十七）——
+     * Settings 对话框的回读路径：params_defaults 已并用户覆盖值、name/
+     * description/basic_filter 为覆盖后有效值（上游 _strategy_detail 同构）。
+     */
     @GetMapping("/api/strategies/{id}")
     public Map<String, Object> detail(@PathVariable String id) {
-        Map<String, Object> entry = detail(findCatalog(id));
+        Map<String, Object> entry = detail(findCatalog(id),
+                configExe.load(users.currentUserId(), id));
         entry.put("library", strategyPool.libraryMetadata().get(id));
         return entry;
     }
@@ -143,24 +162,48 @@ public class StrategyTspController {
         return body;
     }
 
-    /** POST /api/strategies/config：参数覆盖保存——校验后回 {ok:true}（不持久化，见类注释）。 */
+    /**
+     * POST /api/strategies/config：参数覆盖保存（checkpoint §二十七真做，撤
+     * M2 A5 shim）：校验策略/组合存在后<b>全量覆盖写</b>当前用户档（上游
+     * save_config 同语义——vendored Settings 对话框提交全形状载荷）。
+     * 可寻址域 = builtin 策略 + 组合（Settings 对话框 composite 分支的
+     * children 权重同样经此保存）。
+     */
     @PostMapping("/api/strategies/config")
     public Map<String, Object> saveConfig(@RequestBody ConfigCmd cmd) {
-        findCatalog(cmd == null ? null : cmd.strategy_id());
+        findAddressable(cmd == null ? null : cmd.strategy_id());
+        configExe.save(users.currentUserId(), cmd.strategy_id(), cmd.overrides());
         return ok();
     }
 
-    /** PATCH /api/strategies/config：TSP 同形别名（语义同 POST）。 */
+    /**
+     * PATCH /api/strategies/config：增量保存——读旧档 merge 提交键后覆盖写
+     * （上游 patch_config 同语义；POST 是全量写，PATCH 只动提交键）。
+     */
     @PatchMapping("/api/strategies/config")
     public Map<String, Object> patchConfig(@RequestBody ConfigCmd cmd) {
-        return saveConfig(cmd);
+        findAddressable(cmd == null ? null : cmd.strategy_id());
+        configExe.patch(users.currentUserId(), cmd.strategy_id(), cmd.overrides());
+        return ok();
     }
 
-    /** DELETE /api/strategies/config/{strategyId}：覆盖重置——校验后回 {ok:true}（同上）。 */
+    /** DELETE /api/strategies/config/{strategyId}：覆盖重置（幂等——无覆盖档即已默认态）。 */
     @DeleteMapping("/api/strategies/config/{strategyId}")
     public Map<String, Object> resetConfig(@PathVariable String strategyId) {
-        findCatalog(strategyId);
+        findAddressable(strategyId);
+        configExe.delete(users.currentUserId(), strategyId);
         return ok();
+    }
+
+    /** 可寻址域：builtin 目录策略（research_only 除外）或组合档。 */
+    private void findAddressable(String id) {
+        if (id == null || id.isBlank()) {
+            throw new BizException("STRATEGY-001", "strategy id is required");
+        }
+        if (compositeStore.find(id).isPresent()) {
+            return;
+        }
+        findCatalog(id);
     }
 
     /**
@@ -224,7 +267,16 @@ public class StrategyTspController {
      * StrategyDetail 完整形状 = 票07 目录条目 + §2.6 其余键的默认值
      * （scoring_directions/entry/exit/风控/持仓元数据 Java 侧 META 未接线）。
      */
-    private static Map<String, Object> detail(BuiltinStrategy strategy) {
+    /**
+     * StrategyDetail 投影 + 用户覆盖 merge（checkpoint §二十七，上游
+     * _strategy_detail 的本仓接线域同构）：name/description 覆盖生效；
+     * basic_filter 逐键覆盖；params[].default 并入覆盖值（前端 Settings
+     * 对话框据此回显）。其余覆盖键（scoring/entry_signals/风控/overlay_filter
+     * 等）原样落盘但本仓 detail 不投影（运行链也不消费——诚实边界见偏差
+     * 文档 A5 终态行）。
+     */
+    private Map<String, Object> detail(BuiltinStrategy strategy,
+                                       Map<String, Object> overrides) {
         Map<String, Object> entry = ScreenerTspController.presetEntry(strategy);
         entry.put("scoring_directions", new LinkedHashMap<String, Object>());
         entry.put("entry_signals", List.of());
@@ -238,7 +290,63 @@ public class StrategyTspController {
         entry.put("max_hold_days", null);
         entry.put("display_limit", null);
         entry.put("composite_children", null);
+        if (overrides == null || overrides.isEmpty()) {
+            return entry;
+        }
+        // name/description 覆盖（空值不覆盖——上游 `x.get(k) or meta[k]` 同口径）
+        applyTextOverride(entry, "name", overrides.get("name"));
+        applyTextOverride(entry, "description", overrides.get("description"));
+        applyTextOverride(entry, "display_limit", overrides.get("display_limit"));
+        Object maxHold = overrides.get("max_hold_days");
+        if (maxHold != null) {
+            entry.put("max_hold_days", maxHold);
+        }
+        for (String key : new String[]{"stop_loss", "take_profit", "trailing_stop",
+                "trailing_take_profit_activate", "trailing_take_profit_drawdown"}) {
+            if (overrides.get(key) != null) {
+                entry.put(key, overrides.get(key));
+            }
+        }
+        // basic_filter 逐键覆盖（上游 bf.update(overrides["basic_filter"])）
+        if (overrides.get("basic_filter") instanceof Map<?, ?> bfOverride && !bfOverride.isEmpty()) {
+            Map<String, Object> bf = new LinkedHashMap<>();
+            if (entry.get("basic_filter") instanceof Map<?, ?> base) {
+                for (Map.Entry<?, ?> e : base.entrySet()) {
+                    bf.put(String.valueOf(e.getKey()), e.getValue());
+                }
+            }
+            for (Map.Entry<?, ?> e : bfOverride.entrySet()) {
+                bf.put(String.valueOf(e.getKey()), e.getValue());
+            }
+            entry.put("basic_filter", bf);
+        }
+        // params[].default 并入覆盖值（前端回显；schema 本身不动）
+        if (overrides.get("params") instanceof Map<?, ?> paramsOverride
+                && !paramsOverride.isEmpty() && entry.get("params") instanceof List<?> schema) {
+            List<Map<String, Object>> merged = new ArrayList<>();
+            for (Object item : schema) {
+                if (item instanceof Map<?, ?> def) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (Map.Entry<?, ?> e : def.entrySet()) {
+                        row.put(String.valueOf(e.getKey()), e.getValue());
+                    }
+                    String paramId = String.valueOf(row.get("id"));
+                    if (paramsOverride.containsKey(paramId)) {
+                        row.put("default", paramsOverride.get(paramId));
+                    }
+                    merged.add(row);
+                }
+            }
+            entry.put("params", merged);
+        }
         return entry;
+    }
+
+    /** 文本覆盖：非空才覆盖（上游 `overrides.get(k) or meta[k]` 同口径）。 */
+    private static void applyTextOverride(Map<String, Object> entry, String key, Object override) {
+        if (override instanceof String text && !text.isBlank()) {
+            entry.put(key, text);
+        }
     }
 
     /** asset_type/timeframe 过滤：条目声明列表含该值即通过（null = 不过滤）。 */

@@ -1019,4 +1019,51 @@ class ScreenerApiFlowTest {
                 """.formatted(LAST));
         assertThat(restored.at("/body/results").size()).isEqualTo(25);
     }
+
+    @Test
+    @Order(31)
+    void strategyConfigPersistsAndDrivesRun() throws Exception {
+        // 策略参数覆盖全链（checkpoint §二十七，撤 M2 A5 shim）：保存 → detail
+        // 回读（name/params_defaults merge）→ run_preset 覆盖参数生效
+        // （min_boards 2→4：连板第 3 板不再命中 total 1→0）→ PATCH 不丢键 →
+        // DELETE 重置回默认。
+        String sid = "consecutive_limit_ups";
+        var save = callPost("/api/strategies/config", """
+                {"strategy_id":"%s","overrides":{"name":"改名连板","display_limit":7,
+                 "params":{"min_boards":4}}}
+                """.formatted(sid));
+        assertThat(save.get("status").asInt()).isEqualTo(200);
+        assertThat(save.at("/body/ok").asBoolean()).isTrue();
+        // detail 回读：名称覆盖 + params default 并覆盖值 + display_limit
+        JsonNode detail = callGet("/api/strategies/" + sid);
+        assertThat(detail.at("/body/name").asText()).isEqualTo("改名连板");
+        assertThat(detail.at("/body/display_limit").asInt()).isEqualTo(7);
+        assertThat(detail.at("/body/params").toString()).contains(""min_boards":4");
+        // 运行链生效：覆盖 min_boards=4 → 夹具连板第 3 板不再命中
+        JsonNode run = callPost("/api/screener/run_preset", """
+                {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
+                """.formatted(sid, LAST));
+        assertThat(run.get("status").asInt()).isEqualTo(200);
+        assertThat(run.at("/body/total").asInt()).isZero();
+        // PATCH 增量：只动 display_limit 不丢 params/name
+        var patch = Api.call(port, client, "PATCH", "/api/strategies/config", """
+                {"strategy_id":"%s","overrides":{"display_limit":9}}
+                """.formatted(sid));
+        assertThat(patch.get("status").asInt()).isEqualTo(200);
+        JsonNode afterPatch = callGet("/api/strategies/" + sid);
+        assertThat(afterPatch.at("/body/name").asText()).isEqualTo("改名连板");
+        assertThat(afterPatch.at("/body/display_limit").asInt()).isEqualTo(9);
+        assertThat(afterPatch.at("/body/params").toString()).contains(""min_boards":4");
+        // 重置：回默认（name=连板股、min_boards=2 → run_preset 复原 total=1）
+        var reset = Api.call(port, client, "DELETE", "/api/strategies/config/" + sid, null);
+        assertThat(reset.get("status").asInt()).isEqualTo(200);
+        JsonNode afterReset = callGet("/api/strategies/" + sid);
+        assertThat(afterReset.at("/body/name").asText()).isEqualTo("连板股");
+        assertThat(afterReset.at("/body/display_limit").isNull()).isTrue();
+        assertThat(afterReset.at("/body/params").toString()).doesNotContain(""min_boards":4");
+        JsonNode rerun = callPost("/api/screener/run_preset", """
+                {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
+                """.formatted(sid, LAST));
+        assertThat(rerun.at("/body/total").asInt()).isEqualTo(1);
+    }
 }

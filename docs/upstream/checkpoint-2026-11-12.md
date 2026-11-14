@@ -839,3 +839,39 @@ signal_ma_golden_cross 且不含 research_only；custom 恰一枚启用、禁用
 至此信号库价值链第三面（发现面）闭合：options 选项 → 规则保存（无
 runtime_warning）→ 引擎 truth 求值（§二十二）——监控面从「能存不能选」
 到「能选能存能触发」全通。
+
+## 二十七、同日十四程（2026-11-14）：策略参数覆盖持久化+消费接线——撤 M2 A5 shim
+
+M2 A5 是用户可感知的功能缺口：设置对话框保存/重置闭环完整但参数改动对
+后续运行无效应（保存面 [shim] 假 200）。上游 app/strategy/config.py 直移
+适配（per-user 形态）：
+
+- **StrategyConfigExe**：`user_data/strategy_overrides/{userId}/{id}.json`
+  （上游单用户桌面形态无 user 维度——本仓多用户惯例对齐 custom_signals/
+  monitor_rules 目录隔离）；save 全量覆盖写（上游 save_override——vendored
+  Settings 对话框提交的就是全形状载荷）/ patch 读-改-写（patch_config）/
+  delete 幂等 / load fail-open（损坏档空 Map 不放大）/ normalize 直移
+  （basic_filter 清 null 值键，空对象整个移除）。
+- **控制器**（POST/PATCH/DELETE /api/strategies/config）：可寻址域 =
+  builtin 目录策略 + 组合档（Settings 对话框 composite 分支的 children
+  权重同样经此保存）。
+- **投影 merge**（上游 _strategy_detail 本仓接线域同构）：detail 与目录
+  条目 name/description 覆盖生效（空值不覆盖同 `x or meta[x]` 口径）、
+  basic_filter 逐键覆盖、params[].default 并覆盖值（Settings 对话框回读
+  路径——保存后重开对话框不再丢用户输入）、display_limit/max_hold_days/
+  风控五键非空即投影。
+- **运行链 params merge**：run_preset 单跑/批量/组合三路径同一
+  mergedParams（上游 `params = dict(overrides.get("params"))` 同语义）；
+  `StrategyParams.of` schema 校验齐全——未知参数/越界值 fail-closed 400
+  （保存面全形状透传不校验参数域，运行面守门——上游同构）。组合 params
+  （merge_mode/min_confirm）同一路径（key=combo.id）。
+- **诚实边界**：scoring/entry_signals/exit_signals/风控/overlay_filter/
+  children 覆盖键原样落盘不消费（运行链无这些求值面——上游消费依赖
+  Python 引擎语义，如实不接不臆造生效；m2 A5 偏差行翻勘误记收窄域）。
+
+测试：StrategyConfigExeTest ×4（全量覆盖写/fail-open/patch 不丢键/幂等
+删除+per-user 隔离/normalize）；ScreenerApiFlowTest Order(31) 全链（保存
+→ detail 回读 name/params_defaults/display_limit → run_preset 覆盖生效
+（min_boards 2→4 夹具连板第 3 板不再命中 total 1→0）→ PATCH 增量不丢键
+→ DELETE 重置 → run_preset 复原 total=1）。本地 591 绿（6 个既有 Docker
+基线排除项除外）；FlowTest 容器面 CI 验证。

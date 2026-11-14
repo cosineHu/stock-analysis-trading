@@ -4,11 +4,13 @@ import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.valuation.ValuationQueryExe;
 import com.cosine.stock.app.valuation.ValuationRefreshExe;
+import com.cosine.stock.app.strategy.StrategyConfigExe;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeMerge;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.domain.strategy.StrategyParam;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.domain.strategy.StrategySignal;
@@ -117,6 +119,7 @@ public class ScreenerRunExe {
     private final ValuationQueryExe valuationQuery;
     private final ValuationRefreshExe valuationRefresh;
     private final CompositeStrategyStore compositeStore;
+    private final StrategyConfigExe configExe;
 
     public ScreenerRunExe(ScreenerStage1Exe stage1Exe,
                           ScreenerMarketView marketView,
@@ -126,7 +129,8 @@ public class ScreenerRunExe {
                           StrategyRegistry registry,
                           ValuationQueryExe valuationQuery,
                           ValuationRefreshExe valuationRefresh,
-                          CompositeStrategyStore compositeStore) {
+                          CompositeStrategyStore compositeStore,
+                          StrategyConfigExe configExe) {
         this.stage1Exe = stage1Exe;
         this.marketView = marketView;
         this.runRepository = runRepository;
@@ -136,6 +140,7 @@ public class ScreenerRunExe {
         this.compositeStore = compositeStore;
         this.valuationQuery = valuationQuery;
         this.valuationRefresh = valuationRefresh;
+        this.configExe = configExe;
     }
 
     // ---------------------------------------------------------- preset 运行
@@ -151,7 +156,8 @@ public class ScreenerRunExe {
         }
         BuiltinStrategy strategy = registry.find(strategyId)
                 .orElseThrow(() -> new BizException("SCREENER-001", "unknown strategy id: " + strategyId));
-        StrategyParams params = defaultParams(strategy);
+        StrategyParams params = mergedParams(strategy.id(), strategy.paramsSchema(),
+                userContext.currentUserId());
         ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool);
         return runStrategy(strategy, params, stage1, windowsFor(stage1), userContext.currentUserId());
     }
@@ -184,7 +190,7 @@ public class ScreenerRunExe {
             return new ScreenerRunResult(iso(stage1.asOf()), combo.id(), List.of(), 0,
                     elapsedMs(t0));
         }
-        StrategyParams comboParams = StrategyParams.defaults(combo.paramsSchema());
+        StrategyParams comboParams = mergedParams(combo.id(), combo.paramsSchema(), userId);
         List<Map<String, Double>> childScores = new ArrayList<>();
         double[] weights = new double[combo.children().size()];
         Map<String, Map<String, Object>> rowBySymbol = new LinkedHashMap<>();
@@ -233,12 +239,15 @@ public class ScreenerRunExe {
      * 已就绪初筛 + 预装配窗口上的策略运行（run_all 批量路径：候选集对所有策略
      * 相同，窗口在批量层只装配一次后传入）。userId 须由调用方在<b>请求线程</b>
      * 解析后传入——批量工作线程无 SecurityContext，{@link UserContextResolver}
-     * 在其上不可用。
+     * 在其上不可用；参数 = 默认值 + 该用户覆盖（checkpoint §二十七，覆盖档
+     * 读取为纯文件 IO，工作线程安全）。
      */
     public ScreenerRunResult runPreset(BuiltinStrategy strategy, ScreenerStage1Exe.Stage1Result stage1,
                                        Map<String, List<StrategyBar>> windows,
                                        long userId) {
-        return runStrategy(strategy, defaultParams(strategy), stage1, windows, userId);
+        return runStrategy(strategy,
+                mergedParams(strategy.id(), strategy.paramsSchema(), userId),
+                stage1, windows, userId);
     }
 
     private ScreenerRunResult runStrategy(BuiltinStrategy strategy, StrategyParams params,
@@ -510,6 +519,36 @@ public class ScreenerRunExe {
             // fail-closed 报给调用方，不静默降级
             throw new BizException("SCREENER-002",
                     "strategy requires explicit params: " + strategy.id());
+        }
+    }
+
+    /**
+     * 默认参数 + 用户覆盖合并（checkpoint §二十七，上游 run_preset
+     * {@code params = dict(overrides.get("params"))} 同语义）：无覆盖 → 默认；
+     * 有覆盖 → {@code StrategyParams.of(schema, override)}（schema 校验齐全——
+     * 未知参数/越界值 fail-closed 400；缺省键由 of 按 schema 补默认）。组合
+     * params（merge_mode/min_confirm）同一路径（key=combo.id）。
+     */
+    private StrategyParams mergedParams(String strategyId, List<StrategyParam> schema,
+                                        long userId) {
+        Map<String, Object> overrides = configExe.load(userId, strategyId);
+        if (overrides.get("params") instanceof Map<?, ?> raw && !raw.isEmpty()) {
+            Map<String, Object> params = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : raw.entrySet()) {
+                params.put(String.valueOf(e.getKey()), e.getValue());
+            }
+            try {
+                return StrategyParams.of(schema, params);
+            } catch (IllegalArgumentException e) {
+                throw new BizException("SCREENER-002",
+                        "strategy override params invalid: " + strategyId + ": " + e.getMessage());
+            }
+        }
+        try {
+            return StrategyParams.defaults(schema);
+        } catch (IllegalArgumentException e) {
+            throw new BizException("SCREENER-002",
+                    "strategy requires explicit params: " + strategyId);
         }
     }
 
