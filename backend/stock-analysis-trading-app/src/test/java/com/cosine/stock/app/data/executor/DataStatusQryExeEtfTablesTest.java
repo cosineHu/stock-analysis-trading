@@ -17,8 +17,9 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Data 页状态面板 etf 三表位真值（checkpoint §四十）：etf_daily（上游聚合形状
- * rows/earliest/latest/symbols/trading_days，footer 口径）+ etf_enriched（个股
+ * Data 页状态面板 etf 三表位真值（checkpoint §四十）：etf_daily（上游归一化形状
+ * rows/earliest_date/latest_date/symbols_covered/trading_days，footer 口径；
+ * §四十一 勘误对齐 vendor TableStats 读键）+ etf_enriched（个股
  * enrichedTable 同形）+ etf_instruments（rows/symbols/named 三键）；无数据 →
  * null 优雅降级；个股表位不受影响。
  */
@@ -76,15 +77,15 @@ class DataStatusQryExeEtfTablesTest {
                         "510500.SH", null, "510500", "SH", "etf")));   // 无名档 → named=1
 
         var body = rig.exe().status();
-        // etf_daily：上游聚合形状 + footer 行数
+        // etf_daily：上游归一化形状（*_date/symbols_covered，§四十一 勘误）
         @SuppressWarnings("unchecked")
         Map<String, Object> etfDaily = (Map<String, Object>) body.get("etf_daily");
         assertThat(etfDaily).isNotNull();
         assertThat(etfDaily.get("rows")).isEqualTo(2L);
-        assertThat(etfDaily.get("earliest")).isEqualTo(D1.toString());
-        assertThat(etfDaily.get("latest")).isEqualTo(D2.toString());
+        assertThat(etfDaily.get("earliest_date")).isEqualTo(D1.toString());
+        assertThat(etfDaily.get("latest_date")).isEqualTo(D2.toString());
         assertThat(etfDaily.get("trading_days")).isEqualTo(2);
-        assertThat(etfDaily.get("symbols")).isEqualTo(1L);
+        assertThat(etfDaily.get("symbols_covered")).isEqualTo(1L);
         // etf_enriched：个股 enrichedTable 同形（earliest_date/latest_date 键）
         @SuppressWarnings("unchecked")
         Map<String, Object> etfEnriched = (Map<String, Object>) body.get("etf_enriched");

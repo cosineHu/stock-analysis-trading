@@ -1051,11 +1051,22 @@ interface MiningRequestV1 {
 - `GET /api/pipeline/jobs/{id}` → `PipelineJob`（见源 L3516-3537；status: 'pending'|'running'|'succeeded'|'failed'，log/result 等）[M6+]
 - `POST /api/pipeline/jobs/{id}/cancel` → `{ cancelled: string }` [M6+]
 - `GET /api/data/status` → `DataStatus`（大对象，见源 L3557-3607）[M6+]
-  （**etf 三表位真值 2026-11-14 checkpoint §四十**：`etf_daily`（上游聚合形状
-  rows/earliest/latest/symbols/trading_days，footer 口径 O(分区数) 不读数据页）+
-  `etf_enriched`（个股 enriched 同形 rows/earliest_date/latest_date/symbols_covered/
-  trading_days）+ `etf_instruments`（rows/symbols/named 三键）——Data 页 etf 卡片
-  点亮；无数据 → null 优雅降级；daily/index/minute 表位仍 null（面未接线如实缺位）。）
+  （**etf 三表位真值 2026-11-14 checkpoint §四十，§四十一 勘误**：`etf_daily`
+  （上游 `_safe_aggregate_etf_daily` **归一化输出**形状 rows/earliest_date/
+  latest_date/symbols_covered/trading_days——SQL 内别名 earliest/latest 是中间
+  列名非契约键，vendor Data 页按 TableStats 读键；footer 口径 O(分区数) 不读
+  数据页）+ `etf_enriched`（个股 enriched 同形 rows/earliest_date/latest_date/
+  symbols_covered/trading_days）+ `etf_instruments`（rows/symbols/named 三键）
+  ——Data 页 etf 卡片点亮；无数据 → null 优雅降级；daily/index/minute 表位仍
+  null（面未接线如实缺位）。）
+- `GET /api/etf/board` → `{ as_of: string | null; total: number; rows: { symbol:
+  string; name: string | null; close: number | null; change_pct: number | null;
+  volume: number | null; amount: number | null }[] }`（**§四十一 ETF 看板**，
+  vendor custom/etf 扩展页数据底座：instruments_etf 目录 × kline_etf_enriched
+  最新分区 left-join，涨跌幅对次新分区前复权收盘计算；零外呼纯本地投影——
+  目录有而行情缺行情列 null 不补零，行情有而目录缺追加 name=null 行；
+  as_of=null 冷启动优雅降级。实时快照复用 /api/fund/snapshot 场内档，
+  日K 明细走 /api/kline/daily 面路由。）
 - `POST /api/data/clear` → `{ deleted_files: number }` [M6+]
 - `POST /api/data/refresh-cache` → `{ ok: boolean }` [M6+]
 - `GET /api/data/schema/{table}` → `{ name: string; type: string; desc: string }[]` [M6+]

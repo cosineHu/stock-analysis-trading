@@ -84,9 +84,12 @@ public class DataStatusQryExe {
         return table;
     }
 
-    /** etf_daily 表位（上游 _safe_aggregate_etf_daily 聚合形状：rows/earliest/
-     * latest/symbols/trading_days；footer 口径 + 最新分区行数作 symbols——分区
-     * symbol 唯一不变量同个股面）。无数据 → null（优雅降级）。 */
+    /** etf_daily 表位（上游 _safe_aggregate_etf_daily 归一化输出形状：rows/
+     * earliest_date/latest_date/symbols_covered/trading_days——§四十一 勘误：
+     * SQL 内别名 earliest/latest 是中间列名，上游返回 dict 已归一化为
+     * *_date/symbols_covered，vendor Data 页按 TableStats 读键）。footer 口径 +
+     * 最新分区行数作 symbols_covered——分区 symbol 唯一不变量同个股面。
+     * 无数据 → null（优雅降级）。 */
     private Map<String, Object> etfDailyTable() {
         List<LocalDate> dates = etfKlineRepository.partitionDatesDesc();
         if (dates.isEmpty()) {
@@ -95,9 +98,9 @@ public class DataStatusQryExe {
         ParquetKlineRepository.KlineStorageStats stats = etfKlineRepository.storageStats();
         Map<String, Object> table = new LinkedHashMap<>();
         table.put("rows", stats.rows());
-        table.put("earliest", dates.get(dates.size() - 1).toString());
-        table.put("latest", dates.get(0).toString());
-        table.put("symbols", etfKlineRepository.latestPartitionRowCount());
+        table.put("earliest_date", dates.get(dates.size() - 1).toString());
+        table.put("latest_date", dates.get(0).toString());
+        table.put("symbols_covered", etfKlineRepository.latestPartitionRowCount());
         table.put("trading_days", dates.size());
         return table;
     }

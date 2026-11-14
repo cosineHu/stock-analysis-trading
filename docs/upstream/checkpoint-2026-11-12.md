@@ -1263,3 +1263,34 @@ str(body.get("asset_type"))。10 参旧签名 stock 委托保留（既有调用�
 **教训**：「校验加在 parse ≠ 校验加在域」——同一请求键在多入口（策略/基础
 两条编排）时，逐入口核对读键，漏一条即静默错数据面；FlowTest 只编译的约束
 下，controller 层改动必须以「哪个入口读了这个键」清单自检。
+
+## 四十一、ETF 看板页落地 + §四十 etf_daily 键形勘误（2026-11-15）
+
+§三十五~四十 ETF 数据面全链贯通后，「vendor 前端 ETF 看板页」收口。survey
+定位（Explore 三路）：vendor core **无** ETF 看板页——ETF 在 vendor 里只是
+Watchlist/Screener/Factors 内的 asset_type 开关；看板 = 本仓扩展页（fund
+同构 custom/ 目录，自动发现挂载，vendor 核心文件 0 diff）。
+
+**后端**（ADR-0009 workbench 查询面，FundController 同构）：
+- `app/etf/EtfBoardQryExe`：instruments_etf 目录 × kline_etf_enriched 最新
+  分区 left-join（前复权收盘/量额）；涨跌幅对**次新分区**前复权收盘计算
+  （复权口径下百分比经济意义正确）；目录有而行情缺 → 行情列 null；行情有
+  而目录缺 → name=null 追加；冷启动 as_of=null + rows 空优雅降级。零外呼
+  纯本地投影（单标的实时快照走既有 /api/fund/snapshot 场内档，日K 走既有
+  /api/kline/daily 面路由——§三十六 已备，不重复造端点）。
+- `adapter/web/workbench/EtfBoardController`：GET /api/etf/board。
+- 测试 EtfBoardQryExeTest ×3（join+涨跌幅 / 冷启动 / 仅目录）。
+
+**前端** `custom/etf/` 三件套（extension.tsx 路由 /etf + 导航「ETF」；
+api.ts COLA 信封解包薄封装；EtfPage.tsx 覆盖率条 + 可排序可过滤看板表 +
+行详情快照/日K，null 恒显「—」不补零）。tsc 探针干净。
+
+**§四十 勘误（本轮 survey 副产物）**：etf_daily 表位错发 SQL 中间别名键
+（earliest/latest/symbols）——上游 `_safe_aggregate_etf_daily` 返回 dict 已
+归一化为 `earliest_date/latest_date/symbols_covered`（TableStats 形），vendor
+Data 页按后者读键。已对齐 + 单测同步勘误。教训：**契约键以「返回值构造
+处」为准，SQL 别名只是中间量**——survey 时读到了 SQL 却没追到 return dict。
+
+**教训（扩展机制）**：custom/ 目录即启停开关（无 flag 文件）；survey 结论
+「vendor core 无 ETF 页」本身是有价值的信息——排除了「藏着没点亮的页面」
+这个假设，看板从零按 fund 先例建。
