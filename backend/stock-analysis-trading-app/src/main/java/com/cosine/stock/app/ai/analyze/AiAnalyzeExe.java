@@ -1,15 +1,20 @@
 package com.cosine.stock.app.ai.analyze;
 
 import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
+import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
+import com.cosine.stock.app.market.executor.RpsRotationExe;
 import com.cosine.stock.app.paper.PaperAccountStore;
 import com.cosine.stock.app.paper.PaperLedger;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.indicator.EnrichedRow;
-import com.cosine.stock.domain.rps.RpsSignals;
-import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.indicator.PriceLevels;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
+import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.rps.RpsSignals;
 import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.SystemMessage;
@@ -17,6 +22,7 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -59,14 +65,14 @@ public class AiAnalyzeExe {
     private final FinancialTableStore financials;
     private final PaperAccountStore paperAccounts;
     private final PaperLedger paperLedger;
-    private final com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes;
-    private final com.cosine.stock.app.market.executor.RpsRotationExe rpsRotation;
+    private final IndexQuoteQryExe indexQuotes;
+    private final RpsRotationExe rpsRotation;
 
     public AiAnalyzeExe(Model model, KlineDailyQryExe klineQry,
                         ParquetEnrichedRepository enriched, FinancialTableStore financials,
                         PaperAccountStore paperAccounts, PaperLedger paperLedger,
-                        com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes,
-                        com.cosine.stock.app.market.executor.RpsRotationExe rpsRotation) {
+                        IndexQuoteQryExe indexQuotes,
+                        RpsRotationExe rpsRotation) {
         this.model = model;
         this.klineQry = klineQry;
         this.enriched = enriched;
@@ -272,7 +278,7 @@ public class AiAnalyzeExe {
             }
         } catch (Exception e) {
             emit(out, AiAnalyzeEvents.error("AI 分析失败: "
-                    + com.cosine.stock.client.util.SafeEcho.sanitize(e.getMessage() == null
+                    + SafeEcho.sanitize(e.getMessage() == null
                     ? e.toString() : e.getMessage())));
             return;
         }
@@ -331,7 +337,7 @@ public class AiAnalyzeExe {
             return PriceLevels.compute(rows);
         } catch (Exception e) {
             log.warn("levels compute failed {}: {}",
-                    symbol, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    symbol, SafeEcho.sanitize(e.toString()));
             return null;
         }
     }
@@ -411,7 +417,7 @@ public class AiAnalyzeExe {
             return count > 0 ? sb.toString() : "";
         } catch (Exception e) {
             log.warn("recap indices failed: {}",
-                    com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    SafeEcho.sanitize(e.toString()));
             return "";
         }
     }
@@ -432,7 +438,7 @@ public class AiAnalyzeExe {
 
     private static String toJson(Object value) {
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
+            return new ObjectMapper().writeValueAsString(value);
         } catch (Exception e) {
             throw new IllegalStateException("json serialize failed", e);
         }

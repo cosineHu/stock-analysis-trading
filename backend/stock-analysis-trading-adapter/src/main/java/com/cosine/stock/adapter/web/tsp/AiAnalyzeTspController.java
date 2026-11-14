@@ -4,6 +4,8 @@ import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.ai.analyze.AiAnalyzeEvents;
 import com.cosine.stock.app.ai.analyze.AiAnalyzeExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,7 +15,9 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * AI 按需分析三连（.scratch/ai-analyze/；撤 AI-ANALYZE-501 ×3）：
@@ -101,15 +105,15 @@ public class AiAnalyzeTspController {
 
 
     private ResponseBodyEmitter stream(
-            java.util.function.Consumer<java.util.function.Consumer<String>> handler) {
+            Consumer<Consumer<String>> handler) {
         ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
         users.currentUserIdOrNull();   // 请求线程固化用户上下文（虚拟线程无 SecurityContext）
         AtomicLong lastEmit = new AtomicLong(System.currentTimeMillis());
-        java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicBoolean finished = new AtomicBoolean();
         emitter.onCompletion(() -> finished.set(true));
         emitter.onError(e -> finished.set(true));
         Thread.ofVirtual().name("ai-analyze-").start(() -> {
-            java.util.function.Consumer<String> out = line -> {
+            Consumer<String> out = line -> {
                 synchronized (emitter) {
                     try {
                         emitter.send(line, MediaType.APPLICATION_NDJSON);
@@ -154,9 +158,11 @@ public class AiAnalyzeTspController {
         return emitter;
     }
 
+    /** NDJSON 行：必须带 \n 终止符（同 AssistantEvents 事件行口径）——缺换行会让
+     * 多事件拼成一行，前端按 \n 切行即解析失败（CI 实测于 strategies/build/stream）。 */
     private static String line(Map<String, Object> event) {
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(event);
+            return new ObjectMapper().writeValueAsString(event) + "\n";
         } catch (Exception e) {
             throw new IllegalStateException("json serialize failed", e);
         }

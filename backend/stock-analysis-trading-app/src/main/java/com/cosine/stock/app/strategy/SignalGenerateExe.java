@@ -2,14 +2,19 @@ package com.cosine.stock.app.strategy;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.ModelFactory;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.signal.SignalAiDefinition;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.SystemMessage;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.model.ChatResponse;
+import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -77,7 +82,7 @@ public class SignalGenerateExe {
             out.put("response", text.length() > 80 ? text.substring(0, 80) : text);
         } catch (Exception e) {
             out.put("ok", false);
-            out.put("error", com.cosine.stock.client.util.SafeEcho.sanitize(
+            out.put("error", SafeEcho.sanitize(
                     e.getMessage() == null ? e.toString() : e.getMessage()));
             out.put("error_type", e.getClass().getSimpleName());
         }
@@ -194,8 +199,8 @@ public class SignalGenerateExe {
     private String streamLlm(List<Msg> messages, double temperature, Integer maxTokens,
                              java.util.function.Consumer<String> deltaSink) {
         StringBuilder text = new StringBuilder();
-        io.agentscope.core.model.GenerateOptions.Builder options =
-                io.agentscope.core.model.GenerateOptions.builder().temperature(temperature);
+        GenerateOptions.Builder options =
+                GenerateOptions.builder().temperature(temperature);
         if (maxTokens != null) {
             options.maxTokens(maxTokens);
         }
@@ -217,7 +222,7 @@ public class SignalGenerateExe {
             }
         } catch (RuntimeException e) {
             throw new BizException("AI-001", "AI 生成失败: "
-                    + com.cosine.stock.client.util.SafeEcho.sanitize(
+                    + SafeEcho.sanitize(
                     e.getMessage() == null ? e.toString() : e.getMessage()));
         }
         return text.toString();
@@ -267,8 +272,8 @@ public class SignalGenerateExe {
     private static final java.util.regex.Pattern FENCED_JSON_RE =
             java.util.regex.Pattern.compile("```(?:json)?\\s*\\n?(.*?)```",
                     java.util.regex.Pattern.DOTALL);
-    private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper JSON =
+            new ObjectMapper();
 
     /** 整段 → markdown 围栏内 → 首个 {...} 平衡块；逐级配尾随垃圾/尾逗号修复。 */
     static Object extractJsonObject(String text) {

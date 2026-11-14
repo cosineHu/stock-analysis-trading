@@ -1,6 +1,8 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.market.executor.RpsRotationExe;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -28,9 +30,9 @@ public class RpsTspController {
             @RequestParam(required = false, defaultValue = "concept") String kind,
             @RequestParam(required = false) Integer level) {
         // 上游 Query ge=7 le=30 语义：越界 400（服务层另有防御性 clamp）
-        if (days != null && (days < com.cosine.stock.app.market.executor.RpsRotationExe.DAYS_MIN
-                || days > com.cosine.stock.app.market.executor.RpsRotationExe.DAYS_MAX)) {
-            throw new com.alibaba.cola.exception.BizException("RPS-002",
+        if (days != null && (days < RpsRotationExe.DAYS_MIN
+                || days > RpsRotationExe.DAYS_MAX)) {
+            throw new BizException("RPS-002",
                     "days 须在 7-30 之间，收到: " + days);
         }
         return rpsRotation.rotation(days, kind, level);

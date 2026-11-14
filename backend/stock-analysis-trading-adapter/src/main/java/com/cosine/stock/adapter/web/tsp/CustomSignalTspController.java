@@ -1,9 +1,11 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
-import com.cosine.stock.client.exception.SignalErrors;
+import com.cosine.stock.app.strategy.SignalGenerateExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
+import com.cosine.stock.client.exception.SignalErrors;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -43,11 +45,11 @@ public class CustomSignalTspController {
 
     private final Path baseDir;
     private final UserContextResolver userContext;
-    private final com.cosine.stock.app.strategy.SignalGenerateExe signalGenerate;
+    private final SignalGenerateExe signalGenerate;
 
     public CustomSignalTspController(@Value("${app.data.dir}") String dataDir,
                                      UserContextResolver userContext,
-                                     com.cosine.stock.app.strategy.SignalGenerateExe signalGenerate) {
+                                     SignalGenerateExe signalGenerate) {
         this.baseDir = Paths.get(dataDir, "user_data", "custom_signals");
         this.userContext = userContext;
         this.signalGenerate = signalGenerate;

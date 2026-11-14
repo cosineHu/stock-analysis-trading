@@ -2,6 +2,9 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.market.executor.SectorRotationExe;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -46,9 +49,9 @@ public class SectorRotationTspController {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        com.fasterxml.jackson.databind.JsonNode parsed;
+        JsonNode parsed;
         try {
-            parsed = new com.fasterxml.jackson.databind.ObjectMapper().readTree(raw);
+            parsed = new ObjectMapper().readTree(raw);
         } catch (Exception e) {
             throw new BizException("BAD_SHAPE", paramName + " 需为 JSON 字符串数组");
         }

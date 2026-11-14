@@ -1,10 +1,18 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.screener.ScreenerRunAllExe;
+import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.screener.StrategyPoolExe;
+import com.cosine.stock.app.strategy.SignalGenerateExe;
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -13,7 +21,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,14 +53,14 @@ public class StrategyTspController {
 
     private final StrategyRegistry registry;
     private final StrategyPoolExe strategyPool;
-    private final com.cosine.stock.app.screener.ScreenerRunExe runExe;
-    private final com.cosine.stock.app.screener.ScreenerRunAllExe runAllExe;
-    private final com.cosine.stock.app.strategy.SignalGenerateExe signalGenerate;
+    private final ScreenerRunExe runExe;
+    private final ScreenerRunAllExe runAllExe;
+    private final SignalGenerateExe signalGenerate;
 
     public StrategyTspController(StrategyRegistry registry, StrategyPoolExe strategyPool,
-                                 com.cosine.stock.app.screener.ScreenerRunExe runExe,
-                                 com.cosine.stock.app.screener.ScreenerRunAllExe runAllExe,
-                                 com.cosine.stock.app.strategy.SignalGenerateExe signalGenerate) {
+                                 ScreenerRunExe runExe,
+                                 ScreenerRunAllExe runAllExe,
+                                 SignalGenerateExe signalGenerate) {
         this.registry = registry;
         this.strategyPool = strategyPool;
         this.runExe = runExe;
@@ -218,26 +228,26 @@ public class StrategyTspController {
 
     /** 策略代码构建面（上游 Python 运行时 DSL→策略代码），本部署未接入——点击时如实 400。 */
     private Map<String, Object> buildUnavailable() {
-        throw new com.alibaba.cola.exception.BizException("STRATEGY-BUILD-001",
+        throw new BizException("STRATEGY-BUILD-001",
                 "策略代码构建面未接入本部署（依赖上游 Python 运行时）");
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/strategies/code/validate")
+    @PostMapping("/api/strategies/code/validate")
     public Map<String, Object> validateCode() {
         return buildUnavailable();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/strategies/code/save")
+    @PostMapping("/api/strategies/code/save")
     public Map<String, Object> saveCode() {
         return buildUnavailable();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/strategies/ai/save")
+    @PostMapping("/api/strategies/ai/save")
     public Map<String, Object> aiSave() {
         return buildUnavailable();
     }
 
-    @org.springframework.web.bind.annotation.PostMapping("/api/strategies/composite/save")
+    @PostMapping("/api/strategies/composite/save")
     public Map<String, Object> compositeSave() {
         return buildUnavailable();
     }
@@ -255,10 +265,10 @@ public class StrategyTspController {
     public Map<String, Object> run(@RequestBody Map<String, Object> body) {
         String strategyId = str(body, "strategy_id");
         if (strategyId.isBlank()) {
-            throw new com.alibaba.cola.exception.BizException("STRATEGY-002", "strategy_id 必填");
+            throw new BizException("STRATEGY-002", "strategy_id 必填");
         }
         var result = runExe.runPreset(strategyId, strList(body, "pool"), date(body.get("as_of")));
-        return com.cosine.stock.app.screener.ScreenerRunExe.shape(result);
+        return ScreenerRunExe.shape(result);
     }
 
     /**
@@ -294,9 +304,9 @@ public class StrategyTspController {
     @PostMapping("/api/strategies/{id}/publish")
     public Map<String, Object> publish(@PathVariable String id) {
         var found = registry.find(id).orElseThrow(() ->
-                new com.alibaba.cola.exception.BizException("SCREENER-001", "unknown strategy id: " + id));
-        if (found instanceof com.cosine.stock.domain.strategy.CrossSectionalStrategy) {
-            throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
+                new BizException("SCREENER-001", "unknown strategy id: " + id));
+        if (found instanceof CrossSectionalStrategy) {
+            throw new BizException("STRATEGY-501",
                     "research_only 策略发布需要草稿→公开状态机与签名门，本部署未建（策略为编译期内置）");
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -329,7 +339,7 @@ public class StrategyTspController {
      */
     @PostMapping("/api/strategies/build")
     public Map<String, Object> build(
-            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+            @RequestBody(required = false) Map<String, Object> body) {
         return signalGenerate.buildDefinition(
                 intOf(body, "step", 1),
                 strOf(body, "name"), strOf(body, "description"),
@@ -340,18 +350,18 @@ public class StrategyTspController {
 
     /** POST /api/strategies/build/stream：同 build 的 NDJSON 流（meta → delta* → result|error）。 */
     @PostMapping(value = "/api/strategies/build/stream", produces = "application/x-ndjson")
-    public org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter>
-            buildStream(@org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+    public ResponseEntity<ResponseBodyEmitter>
+            buildStream(@RequestBody(required = false) Map<String, Object> body) {
         int step = intOf(body, "step", 1);
         String strategyId = strOf(body, "strategy_id");
-        org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter emitter =
-                new org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter(0L);
+        ResponseBodyEmitter emitter =
+                new ResponseBodyEmitter(0L);
         Thread.ofVirtual().name("strategy-build-").start(() -> {
             synchronized (emitter) {
                 try {
-                    emitter.send(ndjson(java.util.Map.of("type", "meta",
+                    emitter.send(ndjson(Map.of("type", "meta",
                                     "strategy_id", strategyId, "step", step)),
-                            org.springframework.http.MediaType.APPLICATION_NDJSON);
+                            MediaType.APPLICATION_NDJSON);
                 } catch (Exception e) {
                     emitter.complete();
                     return;
@@ -365,9 +375,9 @@ public class StrategyTspController {
                         chunk -> {
                             synchronized (emitter) {
                                 try {
-                                    emitter.send(ndjson(java.util.Map.of(
+                                    emitter.send(ndjson(Map.of(
                                                     "type", "delta", "content", chunk)),
-                                            org.springframework.http.MediaType.APPLICATION_NDJSON);
+                                            MediaType.APPLICATION_NDJSON);
                                 } catch (Exception ignored) {
                                     // 客户端断开：继续生成但不再推送
                                 }
@@ -375,7 +385,7 @@ public class StrategyTspController {
                         });
                 synchronized (emitter) {
                     try {
-                        emitter.send(ndjson(result), org.springframework.http.MediaType.APPLICATION_NDJSON);
+                        emitter.send(ndjson(result), MediaType.APPLICATION_NDJSON);
                     } catch (Exception ignored) {
                         // 断连
                     }
@@ -383,10 +393,10 @@ public class StrategyTspController {
             } catch (RuntimeException e) {
                 synchronized (emitter) {
                     try {
-                        emitter.send(ndjson(java.util.Map.of("type", "error",
-                                        "message", com.cosine.stock.client.util.SafeEcho.sanitize(
+                        emitter.send(ndjson(Map.of("type", "error",
+                                        "message", SafeEcho.sanitize(
                                                 e.getMessage() == null ? e.toString() : e.getMessage()))),
-                                org.springframework.http.MediaType.APPLICATION_NDJSON);
+                                MediaType.APPLICATION_NDJSON);
                     } catch (Exception ignored) {
                         // 断连
                     }
@@ -394,7 +404,7 @@ public class StrategyTspController {
             }
             emitter.complete();
         });
-        return org.springframework.http.ResponseEntity.ok(emitter);
+        return ResponseEntity.ok(emitter);
     }
 
     /**
@@ -405,15 +415,17 @@ public class StrategyTspController {
      */
     @PostMapping("/api/strategies/ai/iterate")
     public Map<String, Object> aiIterate() {
-        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
+        throw new BizException("STRATEGY-501",
                 "策略 AI 迭代需要「生成→选股验证→诊断回读」有界闭环"
                         + "（依赖工具调用模型与逐轮管线重建），本部署未建；"
                         + "定义构建走 /api/strategies/build，信号生成走 /api/custom-signals/ai/generate");
     }
 
+    /** NDJSON 行：必须带 \n 终止符——ResponseBodyEmitter.send 对 String 原样写出，
+     * 缺换行会让多事件拼成一行（CI 实测：readTree 只取首对象，前端按 \n 切行解析失败）。 */
     private static String ndjson(Object value) {
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
+            return new ObjectMapper().writeValueAsString(value) + "\n";
         } catch (Exception e) {
             throw new IllegalStateException("json serialize failed", e);
         }
@@ -456,14 +468,14 @@ public class StrategyTspController {
         return out;
     }
 
-    private static java.time.LocalDate date(Object raw) {
+    private static LocalDate date(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank() || "null".equals(String.valueOf(raw))) {
             return null;
         }
         try {
-            return java.time.LocalDate.parse(String.valueOf(raw));
+            return LocalDate.parse(String.valueOf(raw));
         } catch (RuntimeException e) {
-            throw new com.alibaba.cola.exception.BizException("STRATEGY-002",
+            throw new BizException("STRATEGY-002",
                     "as_of 不是合法日期: " + raw);
         }
     }

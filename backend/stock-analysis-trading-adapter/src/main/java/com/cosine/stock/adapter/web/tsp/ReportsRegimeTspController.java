@@ -1,9 +1,23 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.ai.executor.AiReportStore;
+import com.cosine.stock.app.financial.FinancialSyncExe;
+import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.io.LocalInputFile;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
@@ -34,14 +48,14 @@ public class ReportsRegimeTspController {
     private final Path userDataDir;
     private final Path financialsDir;
     private final ParquetMarketIndicatorsRepository marketIndicators;
-    private final com.cosine.stock.app.ai.executor.AiReportStore reportStore;
-    private final com.cosine.stock.app.financial.FinancialSyncExe financialSync;
+    private final AiReportStore reportStore;
+    private final FinancialSyncExe financialSync;
 
     public ReportsRegimeTspController(
             @Value("${app.data.dir}") String dataDir,
             ParquetMarketIndicatorsRepository marketIndicators,
-            com.cosine.stock.app.ai.executor.AiReportStore reportStore,
-            com.cosine.stock.app.financial.FinancialSyncExe financialSync) {
+            AiReportStore reportStore,
+            FinancialSyncExe financialSync) {
         this.userDataDir = Paths.get(dataDir, "user_data");
         this.financialsDir = Paths.get(dataDir, "financials");
         this.marketIndicators = marketIndicators;
@@ -80,9 +94,9 @@ public class ReportsRegimeTspController {
                         for (Path f : stream.filter(p -> p.getFileName().toString().endsWith(".parquet")).toList()) {
                             files++;
                             try {
-                                try (var reader = org.apache.parquet.avro.AvroParquetReader
-                                        .<org.apache.avro.generic.GenericRecord>builder(
-                                                new org.apache.parquet.io.LocalInputFile(f))
+                                try (var reader = AvroParquetReader
+                                        .<GenericRecord>builder(
+                                                new LocalInputFile(f))
                                         .build()) {
                                     while (reader.read() != null) {
                                         rows++;
@@ -134,7 +148,7 @@ public class ReportsRegimeTspController {
     /** POST /api/regime/mainline/recompute：主线轮动面未建（诚实 400，前端 catch 显示文案）。 */
     @PostMapping("/api/regime/mainline/recompute")
     public Map<String, Object> mainlineRecompute() {
-        throw new com.alibaba.cola.exception.BizException("REGIME-ML-001",
+        throw new BizException("REGIME-ML-001",
                 "主线轮动重算依赖 concept/industry rank 面，本部署未接入");
     }
 
@@ -147,16 +161,16 @@ public class ReportsRegimeTspController {
         }
         try {
             String json = Files.readString(file);
-            com.fasterxml.jackson.databind.JsonNode node =
-                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
-            com.fasterxml.jackson.databind.JsonNode arr =
+            JsonNode node =
+                    new ObjectMapper().readTree(json);
+            JsonNode arr =
                     node.isArray() ? node : node.path("reports");
             if (!arr.isArray()) {
                 return List.of();
             }
             List<Map<String, Object>> out = new ArrayList<>();
-            for (com.fasterxml.jackson.databind.JsonNode item : arr) {
-                out.add(new com.fasterxml.jackson.databind.ObjectMapper().convertValue(
+            for (JsonNode item : arr) {
+                out.add(new ObjectMapper().convertValue(
                         item, Map.class));
             }
             out.sort((a, b) -> String.valueOf(b.getOrDefault("created_at", ""))
@@ -180,27 +194,27 @@ public class ReportsRegimeTspController {
      * （{@code balance_sheet}）——上游同一套映射。
      */
     @GetMapping("/api/financials/metrics")
-    public Map<String, Object> financialMetrics(@org.springframework.web.bind.annotation.RequestParam(required = false) String symbol) {
+    public Map<String, Object> financialMetrics(@RequestParam(required = false) String symbol) {
         return financialTable("metrics", symbol);
     }
 
     @GetMapping("/api/financials/income")
-    public Map<String, Object> financialIncome(@org.springframework.web.bind.annotation.RequestParam(required = false) String symbol) {
+    public Map<String, Object> financialIncome(@RequestParam(required = false) String symbol) {
         return financialTable("income", symbol);
     }
 
     @GetMapping("/api/financials/balance-sheet")
-    public Map<String, Object> financialBalanceSheet(@org.springframework.web.bind.annotation.RequestParam(required = false) String symbol) {
+    public Map<String, Object> financialBalanceSheet(@RequestParam(required = false) String symbol) {
         return financialTable("balance_sheet", symbol);
     }
 
     @GetMapping("/api/financials/cash-flow")
-    public Map<String, Object> financialCashFlow(@org.springframework.web.bind.annotation.RequestParam(required = false) String symbol) {
+    public Map<String, Object> financialCashFlow(@RequestParam(required = false) String symbol) {
         return financialTable("cash_flow", symbol);
     }
 
     @GetMapping("/api/financials/shares")
-    public Map<String, Object> financialShares(@org.springframework.web.bind.annotation.RequestParam(required = false) String symbol) {
+    public Map<String, Object> financialShares(@RequestParam(required = false) String symbol) {
         return financialTable("shares", symbol);
     }
 
@@ -209,10 +223,10 @@ public class ReportsRegimeTspController {
         Path part = financialsDir.resolve(table).resolve("part.parquet");
         List<Map<String, Object>> rows = new ArrayList<>();
         if (Files.isRegularFile(part)) {
-            try (var reader = org.apache.parquet.avro.AvroParquetReader
-                    .<org.apache.avro.generic.GenericRecord>builder(
-                            new org.apache.parquet.io.LocalInputFile(part)).build()) {
-                org.apache.avro.generic.GenericRecord rec;
+            try (var reader = AvroParquetReader
+                    .<GenericRecord>builder(
+                            new LocalInputFile(part)).build()) {
+                GenericRecord rec;
                 while ((rec = reader.read()) != null) {
                     if (symbol != null && !symbol.isBlank()
                             && !symbol.equals(String.valueOf(rec.get("symbol")))) {
@@ -261,12 +275,12 @@ public class ReportsRegimeTspController {
      */
     @PostMapping("/api/financials/sync/{table}")
     public Map<String, Object> financialSync(
-            @org.springframework.web.bind.annotation.PathVariable String table) {
+            @PathVariable String table) {
         java.util.Set<String> valid = new java.util.HashSet<>(
-                com.cosine.stock.infrastructure.storage.financial.FinancialTableStore.TABLES);
+                FinancialTableStore.TABLES);
         valid.add("all");
         if (!valid.contains(table)) {
-            throw new com.alibaba.cola.exception.BizException("BAD_SHAPE",
+            throw new BizException("BAD_SHAPE",
                     "invalid table: " + table + ", expected one of " + valid);
         }
         var result = financialSync.trigger("all".equals(table) ? null : table);
@@ -286,46 +300,46 @@ public class ReportsRegimeTspController {
     /** POST /api/financials/reports：保存一条财务分析报告。 */
     @PostMapping("/api/financials/reports")
     public Map<String, Object> saveFinancialReport(
-            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
-        return saved(com.cosine.stock.app.ai.executor.AiReportStore.Kind.FINANCIAL, body);
+            @RequestBody Map<String, Object> body) {
+        return saved(AiReportStore.Kind.FINANCIAL, body);
     }
 
     /** DELETE /api/financials/reports/{id}：删除；不存在 → 404（前端静默处理）。 */
-    @org.springframework.web.bind.annotation.DeleteMapping("/api/financials/reports/{id}")
+    @DeleteMapping("/api/financials/reports/{id}")
     public Map<String, Object> deleteFinancialReport(
-            @org.springframework.web.bind.annotation.PathVariable String id) {
-        return deleted(com.cosine.stock.app.ai.executor.AiReportStore.Kind.FINANCIAL, id);
+            @PathVariable String id) {
+        return deleted(AiReportStore.Kind.FINANCIAL, id);
     }
 
     /** POST /api/stock-analysis/reports：保存一条个股分析报告。 */
     @PostMapping("/api/stock-analysis/reports")
     public Map<String, Object> saveStockReport(
-            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
-        return saved(com.cosine.stock.app.ai.executor.AiReportStore.Kind.STOCK, body);
+            @RequestBody Map<String, Object> body) {
+        return saved(AiReportStore.Kind.STOCK, body);
     }
 
     /** DELETE /api/stock-analysis/reports/{id}。 */
-    @org.springframework.web.bind.annotation.DeleteMapping("/api/stock-analysis/reports/{id}")
+    @DeleteMapping("/api/stock-analysis/reports/{id}")
     public Map<String, Object> deleteStockReport(
-            @org.springframework.web.bind.annotation.PathVariable String id) {
-        return deleted(com.cosine.stock.app.ai.executor.AiReportStore.Kind.STOCK, id);
+            @PathVariable String id) {
+        return deleted(AiReportStore.Kind.STOCK, id);
     }
 
     /** POST /api/market-recap/reports：保存一条复盘报告。 */
     @PostMapping("/api/market-recap/reports")
     public Map<String, Object> saveRecapReport(
-            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
-        return saved(com.cosine.stock.app.ai.executor.AiReportStore.Kind.MARKET_RECAP, body);
+            @RequestBody Map<String, Object> body) {
+        return saved(AiReportStore.Kind.MARKET_RECAP, body);
     }
 
     /** DELETE /api/market-recap/reports/{id}。 */
-    @org.springframework.web.bind.annotation.DeleteMapping("/api/market-recap/reports/{id}")
+    @DeleteMapping("/api/market-recap/reports/{id}")
     public Map<String, Object> deleteRecapReport(
-            @org.springframework.web.bind.annotation.PathVariable String id) {
-        return deleted(com.cosine.stock.app.ai.executor.AiReportStore.Kind.MARKET_RECAP, id);
+            @PathVariable String id) {
+        return deleted(AiReportStore.Kind.MARKET_RECAP, id);
     }
 
-    private Map<String, Object> saved(com.cosine.stock.app.ai.executor.AiReportStore.Kind kind,
+    private Map<String, Object> saved(AiReportStore.Kind kind,
                                       Map<String, Object> body) {
         Map<String, Object> report = reportStore.save(kind, body == null ? Map.of() : body);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -334,10 +348,10 @@ public class ReportsRegimeTspController {
         return out;
     }
 
-    private Map<String, Object> deleted(com.cosine.stock.app.ai.executor.AiReportStore.Kind kind,
+    private Map<String, Object> deleted(AiReportStore.Kind kind,
                                         String id) {
         if (!reportStore.delete(kind, id)) {
-            throw new com.alibaba.cola.exception.BizException("REPORT-404", "报告不存在: " + id);
+            throw new BizException("REPORT-404", "报告不存在: " + id);
         }
         return Map.of("ok", true);
     }

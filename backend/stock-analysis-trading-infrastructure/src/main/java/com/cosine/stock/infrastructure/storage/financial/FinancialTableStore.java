@@ -1,9 +1,12 @@
 package com.cosine.stock.infrastructure.storage.financial;
 
+import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.config.DataProperties;
+
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
+import org.apache.avro.util.Utf8;
 import org.apache.parquet.avro.AvroParquetReader;
 import org.apache.parquet.avro.AvroParquetWriter;
 import org.apache.parquet.io.LocalInputFile;
@@ -226,7 +229,7 @@ public class FinancialTableStore {
             }
         } catch (IOException e) {
             log.warn("financial table {} read failed: {}",
-                    table, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    table, SafeEcho.sanitize(e.toString()));
             return List.of();
         }
         rows.sort(Comparator.comparing(
@@ -245,7 +248,7 @@ public class FinancialTableStore {
                 Map<String, Object> mapped = new LinkedHashMap<>();
                 row.getSchema().getFields().forEach(field -> {
                     Object value = row.get(field.name());
-                    mapped.put(field.name(), value instanceof org.apache.avro.util.Utf8 utf8
+                    mapped.put(field.name(), value instanceof Utf8 utf8
                             ? utf8.toString() : value);
                 });
                 if (symbol == null) {
@@ -257,7 +260,7 @@ public class FinancialTableStore {
             }
         } catch (IOException e) {
             log.warn("financial parquet {} read failed: {}",
-                    file, com.cosine.stock.client.util.SafeEcho.sanitize(e.toString()));
+                    file, SafeEcho.sanitize(e.toString()));
         }
         return out;
     }
