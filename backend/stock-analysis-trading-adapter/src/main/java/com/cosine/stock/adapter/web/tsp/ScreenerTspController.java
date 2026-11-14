@@ -13,6 +13,7 @@ import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyParam;
+import com.cosine.stock.domain.strategy.StrategyMetaCatalog;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 
 import java.time.LocalDate;
@@ -148,11 +149,22 @@ public class ScreenerTspController {
         }
         entry.put("params", params);
         entry.put("params_defaults", defaults);
-        entry.put("scoring", Map.of());                     // META scoring 未接线
         entry.put("research_only", strategy instanceof CrossSectionalStrategy);
-        entry.put("order_by", "score");                     // META order_by 缺省
+        entry.put("order_by", "score");
         entry.put("descending", true);
         entry.put("limit", ScreenerRunExe.PRESET_ROW_LIMIT);
+        // META 展示面接线（checkpoint §二十八，上游 seeds 逐文件对偶）：
+        // tags/scoring/limit + entry/exit 信号 + 风控——缺档保持契约默认
+        StrategyMetaCatalog.Meta meta = StrategyMetaCatalog.metaFor(strategy.id());
+        if (meta != null) {
+            entry.put("tags", meta.tags());
+            entry.put("scoring", meta.scoring());
+            entry.put("limit", meta.displayLimit());
+            entry.put("stop_loss", meta.stopLoss());
+            entry.put("max_hold_days", meta.maxHoldDays());
+        } else {
+            entry.put("scoring", Map.of());
+        }
         return entry;
     }
 

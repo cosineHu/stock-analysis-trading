@@ -875,3 +875,31 @@ M2 A5 是用户可感知的功能缺口：设置对话框保存/重置闭环完�
 （min_boards 2→4 夹具连板第 3 板不再命中 total 1→0）→ PATCH 增量不丢键
 → DELETE 重置 → run_preset 复原 total=1）。本地 591 绿（6 个既有 Docker
 基线排除项除外）；FlowTest 容器面 CI 验证。
+
+## 二十八、同日十五程（2026-11-14）：META 元数据目录接线——M2 A1 收口
+
+M2 A1 遗留的「META 未接线」（tags/scoring/entry_signals/exit_signals/风控
+恒契约默认值）收口。上游 strategy/seeds/*.py 25 策略 META 逐文件对偶：
+
+- **StrategyMetaCatalog**（domain，生成器直读 seeds 产出——零手工转写）：
+  record Meta(id/tags/entrySignals/exitSignals/stopLoss/maxHoldDays/
+  displayLimit/scoring)；List.of 静态目录（Map.ofEntries 需 Map.Entry 契约
+  ——自较 entry() 直返 Meta 类型不符；List + 流查找 25 项无性能顾虑）。
+- **投影接线**：presetEntry（screener 目录 + StrategyDetail 共享构造）投
+  tags/scoring/limit/stop_loss/max_hold_days 真值；detail() 增投 entry_
+  signals/exit_signals/display_limit 真值（§二十七 override 覆盖仍最后生效
+  ——display_limit 先投目录默认再被覆盖值覆写）。缺档回契约默认。
+- **诚实边界不变**：只投影展示面（Settings 对话框 SignalPicker/Scoring
+  Editor/风控卡显示真值），运行链 score 计算仍为预留位（StrategySignal
+  .score=null——scoring 求值面为独立票，改运行排序语义需专门对拍）。
+
+测试翻面：StrategyCatalogApiFlowTest Order(2)（连板股 tags/entry_signals/
+stop_loss/max_hold_days/display_limit/scoring 逐键真值断言）；Screener
+ApiFlowTest Order(31) reset 断言同步（display_limit 回目录默认 100 非 null
+——与 §二十七覆盖链正交：覆盖值仍最后生效）。本地 591 绿（6 个既有
+Docker 基线排除项除外）；FlowTest 容器面 CI 验证。
+
+生成器工程教训（本程两次编译排障）：① bash heredoc 写含转义的补丁必吞
+反斜杠——改用文件落盘（.scratch/ 下生成器脚本）python -I 运行；② 生成器
+open() 写文件必须显式 encoding='utf-8'（Windows 默认 GBK 产出乱码 Java）；
+③ Java 方法调用参数列表不允许尾随逗号（数组初始化器允许——两者混淆）。

@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * GET /api/strategies（§2.6 StrategyDetail 目录，页面策略卡真实消费源：
  * research_only 不入目录 25 条 + asset_type/timeframe 过滤 + StrategyDetail
  * 补齐键）、GET /api/strategies/{id}（未知 id 400）、/source（合成说明）、
- * reload（no-op 计数 26）、config 保存/重置 shim（{ok:true}）、builtin 删除
+ * reload（no-op 计数 26）、config 保存/重置（§二十七真持久化）、builtin 删除
  * fail-closed 400、GET /api/data/status（enriched 真实统计 + 其余表位 null +
  * 冷启动降级）。未登录 401。
  */
@@ -194,14 +194,16 @@ class StrategyCatalogApiFlowTest {
         assertThat(limitUp.get("source").asText()).isEqualTo("builtin");
         assertThat(limitUp.get("timeframes").get(0).asText()).isEqualTo("1d");
         assertThat(limitUp.get("asset_types").get(0).asText()).isEqualTo("stock");
-        // StrategyDetail 补齐键（§2.6 契约默认值）
         assertThat(limitUp.get("execution_backend").asText()).isEqualTo("matrix_native");
-        assertThat(limitUp.get("scoring_directions").size()).isZero();
-        assertThat(limitUp.get("entry_signals").size()).isZero();
+        // META 展示面接线（checkpoint §二十八）：连板股真值（上游 seeds 对偶）
+        assertThat(limitUp.get("tags").toString()).isEqualTo("[\"涨停\",\"连板\"]");
+        assertThat(limitUp.get("entry_signals").toString()).isEqualTo("[\"signal_limit_up\"]");
         assertThat(limitUp.get("exit_signals").size()).isZero();
-        assertThat(limitUp.get("stop_loss").isNull()).isTrue();
-        assertThat(limitUp.get("max_hold_days").isNull()).isTrue();
-        assertThat(limitUp.get("display_limit").isNull()).isTrue();
+        assertThat(limitUp.get("stop_loss").asDouble()).isEqualTo(-0.05);
+        assertThat(limitUp.get("max_hold_days").asInt()).isEqualTo(5);
+        assertThat(limitUp.get("display_limit").asInt()).isEqualTo(100);
+        assertThat(limitUp.at("/scoring/consecutive_limit_ups").asDouble()).isEqualTo(0.5);
+        assertThat(limitUp.get("scoring_directions").size()).isZero();
         assertThat(limitUp.get("composite_children").isNull()).isTrue();
         assertThat(limitUp.at("/params_defaults/min_boards").asInt()).isEqualTo(2);
         assertThat(limitUp.at("/basic_filter/price_min").asDouble()).isEqualTo(3.0);
@@ -245,7 +247,7 @@ class StrategyCatalogApiFlowTest {
     @Test
     @Order(4)
     void configShimsReloadAndBuiltinDelete() throws Exception {
-        // config 保存/重置：校验策略存在 → {ok:true}（M2 不持久化，偏差文档 A5）
+        // config 保存/重置：真持久化（§二十七撤 A5 shim）→ {ok:true}（形状不变）
         JsonNode save = callPost(client, "/api/strategies/config",
                 "{\"strategy_id\":\"consecutive_limit_ups\",\"overrides\":{\"min_boards\":3}}");
         assertThat(save.get("status").asInt()).isEqualTo(200);

@@ -13,6 +13,7 @@ import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
+import com.cosine.stock.domain.strategy.StrategyMetaCatalog;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -279,17 +280,17 @@ public class StrategyTspController {
     private Map<String, Object> detail(BuiltinStrategy strategy,
                                        Map<String, Object> overrides) {
         Map<String, Object> entry = ScreenerTspController.presetEntry(strategy);
-        entry.put("scoring_directions", new LinkedHashMap<String, Object>());
-        entry.put("entry_signals", List.of());
-        entry.put("exit_signals", List.of());
+        // META 展示面接线（checkpoint §二十八）：entry/exit 信号 + 风控真值
+        // （tags/scoring/limit/max_hold_days/stop_loss 已由 presetEntry 投影）
+        StrategyMetaCatalog.Meta meta = StrategyMetaCatalog.metaFor(strategy.id());
+        entry.put("entry_signals", meta == null ? List.of() : meta.entrySignals());
+        entry.put("exit_signals", meta == null ? List.of() : meta.exitSignals());
         entry.put("minute_exit_trigger_supported_signals", List.of());
-        entry.put("stop_loss", null);
         entry.put("take_profit", null);
         entry.put("trailing_stop", null);
         entry.put("trailing_take_profit_activate", null);
         entry.put("trailing_take_profit_drawdown", null);
-        entry.put("max_hold_days", null);
-        entry.put("display_limit", null);
+        entry.put("display_limit", meta == null ? null : meta.displayLimit());
         entry.put("composite_children", null);
         if (overrides == null || overrides.isEmpty()) {
             return entry;

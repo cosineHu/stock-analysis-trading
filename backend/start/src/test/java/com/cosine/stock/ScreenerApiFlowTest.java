@@ -1069,7 +1069,8 @@ class ScreenerApiFlowTest {
         assertThat(reset.get("status").asInt()).isEqualTo(200);
         JsonNode afterReset = callGet("/api/strategies/" + sid);
         assertThat(afterReset.at("/body/name").asText()).isEqualTo("连板股");
-        assertThat(afterReset.at("/body/display_limit").isNull()).isTrue();
+        // 重置回目录默认（checkpoint §二十八 META 接线：display_limit 目录真值 100）
+        assertThat(afterReset.at("/body/display_limit").asInt()).isEqualTo(100);
         assertThat(paramDefault(afterReset, "min_boards")).isEqualTo(2);
         JsonNode rerun = callPost("/api/screener/run_preset", """
                 {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
