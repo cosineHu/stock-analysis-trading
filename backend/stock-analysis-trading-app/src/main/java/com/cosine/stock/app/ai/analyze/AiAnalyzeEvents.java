@@ -44,6 +44,15 @@ public final class AiAnalyzeEvents {
         return meta;
     }
 
+    /** 轮动分析 meta（上游 analyze_rotation_stream 的 {type,days,summary} 面）。 */
+    public static Map<String, Object> metaRotation(int days, String summary) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("type", "meta");
+        meta.put("days", days);
+        meta.put("summary", summary);
+        return meta;
+    }
+
     public static Map<String, Object> delta(String content) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("type", "delta");

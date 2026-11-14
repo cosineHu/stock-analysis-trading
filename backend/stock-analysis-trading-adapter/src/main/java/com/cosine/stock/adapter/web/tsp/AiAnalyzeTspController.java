@@ -85,7 +85,20 @@ public class AiAnalyzeTspController {
         return ResponseEntity.ok(stream(out -> analyzeExe.streamRecapAnalysis(asOf, focus, out)));
     }
 
-    // ── 流骨架（虚拟线程 + ping 心跳） ──
+    /** POST /api/rps/rotation-analyze：AI 维度轮动分析（RPS-501 撤面）。 */
+    @PostMapping(value = "/api/rps/rotation-analyze", produces = "application/x-ndjson")
+    public ResponseEntity<ResponseBodyEmitter> rpsRotationAnalyze(
+            @RequestBody(required = false) Map<String, Object> body) {
+        Integer days = body != null && body.get("days") instanceof Number n ? n.intValue() : null;
+        Integer level = body != null && body.get("level") instanceof Number n ? n.intValue() : null;
+        String kind = body != null && body.get("kind") != null
+                ? String.valueOf(body.get("kind")) : "concept";
+        String focus = body == null || body.get("focus") == null ? "" : String.valueOf(body.get("focus"));
+        return ResponseEntity.ok(stream(out ->
+                analyzeExe.streamRotationAnalysis(days, kind, level, focus, out)));
+    }
+
+
 
     private ResponseBodyEmitter stream(
             java.util.function.Consumer<java.util.function.Consumer<String>> handler) {

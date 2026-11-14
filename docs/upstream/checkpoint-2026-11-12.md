@@ -499,3 +499,38 @@ FIN-501 的两个所谓「阻塞」其实都已有解：数据源——权威面
 （大工程）——等明确需求信号。C 档永久拒。**
 
 另：EXTDATA 轮 CI 二验通过（d0451b193 Build & Test 全绿），该轮闭合。
+
+---
+
+## 十六、同日三程（2026-11-14）：RPS-501 涨幅轮动真做——B 档再清一项
+
+踏勘纠偏：RPS-501 的「行业/概念成分映射数据维度缺失」判据过时——上游
+rps_rotation 的成分映射就是 **ext-data 配置行里的维度字段**
+（`ExtConfigStore` + `_dimension_field` 识别 + `_read_ext_rows` 读行），与本仓
+A 档已做的 ext-data 板块等权分时同一条维度链。数据面一直在，缺的只是聚合面。
+
+- **domain**：`RpsSignals`（上游 `_compute_rotation_signals` 直移）：五族信号
+  （主线/新晋/退潮/机构/游资）阈值逐字（recent≤10+latest≤10 /
+  earliest>30+latest≤20+jump≥20 / earliest≤10+latest>30+drop≥20 /
+  σ≤5+avg≤20 / σ≥20），ranks 左老右新、**缺失日按日期归位补 999**（#186：
+  追加到末尾会把新晋读成退潮）、TOP_N=8、各族排序口径逐条。
+- **app**：`RpsRotationExe`（上游 rps_rotation.py 直移）：维度映射装载
+  （`_dimension_field` 候选词逐字 + `_DIMENSION_SEP` 分隔拆分——**无连字符**，
+  行业路径靠 "-" 分层，CI 前本地测试实测纠错）；个股涨跌幅由 enriched 逐分区
+  前复权 close 相邻相除（本仓面板无 change_pct 列，自算同口径；窗口起点前
+  一个分区做前收盘种子）；每列各自降序、dates 最新最前、行业 level 取段
+  （min(level-1, 段数-1)）；无维度配置/enriched → **诚实空形**（不是 400，
+  上游 ext dimension not fetched yet 属正常态）。`AiAnalyzeExe`
+  +streamRotationAnalysis（矩阵空 → error 事件上游同文案；大盘背景段降级；
+  rotation_system.md 资源直移，industry 运行时替换 概念→行业）。
+- **adapter**：GET /api/rps/rotation（days 越界 400=上游 Query ge/le 语义）+
+  POST /api/rps/rotation-analyze（NDJSON 流挂 AiAnalyzeTspController 同骨架，
+  AI 未配置门免费继承）；CapabilityGaps 撤 RPS 两拒面。
+- **测试**：domain `RpsSignalsTest` ×8（五族阈值/缺失日归位/TOP_N/排序）；
+  app `RpsRotationExeTest` ×9（诚实空形×2/参数校验/字段识别（中英候选词）/
+  矩阵降序与成员拆分/行业 level 三态/种子分区/窗口截断）；FlowTest
+  `RpsRotationApiFlowTest`（诚实空形 200 + kind/days 400 + analyze NDJSON
+  error 事件）。本地 Docker 死 → FlowTest 编译验证、CI 容器验证。
+
+**B 档再清一项。剩余 B 档：SECTOR-501（盘中分钟桶轮动，上游 sector_rotation.py
+662 行）、STRATEGY AI 环（大工程）——等明确需求信号。C 档永久拒。**

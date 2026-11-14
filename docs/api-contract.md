@@ -449,7 +449,13 @@ interface LimitLadderStock {
   sealed_vol?: number | null; is_one_word?: boolean | null   // is_one_word 无本地 bar → null（不冒充 false）
 }
 ```
-- `GET /api/rps/rotation` — Query: `days: number; kind?: 'concept'|'industry'; level?: number` → `RpsRotationData { dates: string[]; columns: Record<string, [string, number][]>; concept_count: number }` [M6+]
+- `GET /api/rps/rotation` — Query: `days?: number(7-30, 越界 400); kind?: 'concept'|'industry'(其余 400); level?: 1-3(仅 industry)` →
+  `RpsRotationData { dates: string[]; columns: Record<string, [string, number][]>; concept_count: number }`。
+  **真做（2026-11-14，RPS-501）**：`RpsRotationExe`（上游 rps_rotation.py 直移）——成分映射来自 ext-data 配置行
+  （`_dimension_field` 口径：字段 name/label 含 概念/concept/theme=概念、行业/industry/sector=行业；成员标签按
+  `_DIMENSION_SEP` 分隔拆分，无连字符——行业路径靠 "-" 分层）；个股涨跌幅由 enriched 逐分区前复权 close 相邻相除
+  （起点前一分区做前收盘种子）；每列各自降序、dates 最新最前、行业 level 拆分取段（段数不足取末段）。
+  无维度配置/enriched → **诚实空形**（dates/columns 空 + concept_count=0），不报错——上游同语义
 
 ---
 
@@ -824,7 +830,11 @@ interface MiningRequestV1 {
 - `GET /api/market-recap/auction-benchmark` — Query: `date?: string` → `AuctionBenchmarkPayload`（见源 L686-693）[M6+]
 
 #### AI 概念轮动分析 [M5]
-- `POST /api/rps/rotation-analyze` — NDJSON 流；体 `{ days: number; focus: string; kind: 'concept'|'industry'; level: number | null }`；行事件 meta 带 `days?: number; summary?: string` [M5]
+- `POST /api/rps/rotation-analyze` — NDJSON 流；体 `{ days: number; focus: string; kind: 'concept'|'industry'; level: number | null }`；行事件 meta 带 `days?: number; summary?: string` [M5]。
+  **真做（2026-11-14）**：矩阵空 → error 事件（「暂无{维度}轮动数据…」，上游同文案）；矩阵在位 → 五族信号预计算
+  （`RpsSignals` 上游 `_compute_rotation_signals` 直移：主线 recent≤10+latest≤10 / 新晋 earliest>30+latest≤20+jump≥20 /
+  退潮 earliest≤10+latest>30+drop≥20 / 机构 σ≤5+avg≤20 / 游资 σ≥20，缺失日按日期归位补 999，TOP_N=8）→
+  大盘背景段（指数报价面，情绪/涨停无数据段如实注明）→ prompt 块 → LLM 流（AI 未配置 → error 事件，永不 4xx）
 
 ---
 

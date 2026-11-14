@@ -4,6 +4,7 @@ import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
 import com.cosine.stock.app.paper.PaperAccountStore;
 import com.cosine.stock.app.paper.PaperLedger;
 import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.rps.RpsSignals;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.indicator.PriceLevels;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
@@ -59,11 +60,13 @@ public class AiAnalyzeExe {
     private final PaperAccountStore paperAccounts;
     private final PaperLedger paperLedger;
     private final com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes;
+    private final com.cosine.stock.app.market.executor.RpsRotationExe rpsRotation;
 
     public AiAnalyzeExe(Model model, KlineDailyQryExe klineQry,
                         ParquetEnrichedRepository enriched, FinancialTableStore financials,
                         PaperAccountStore paperAccounts, PaperLedger paperLedger,
-                        com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes) {
+                        com.cosine.stock.app.market.executor.IndexQuoteQryExe indexQuotes,
+                        com.cosine.stock.app.market.executor.RpsRotationExe rpsRotation) {
         this.model = model;
         this.klineQry = klineQry;
         this.enriched = enriched;
@@ -71,6 +74,7 @@ public class AiAnalyzeExe {
         this.paperAccounts = paperAccounts;
         this.paperLedger = paperLedger;
         this.indexQuotes = indexQuotes;
+        this.rpsRotation = rpsRotation;
     }
 
     // ── 财务分析 ──
@@ -158,7 +162,91 @@ public class AiAnalyzeExe {
         runStream(systemPrompt("recap"), prompt.toString(), 0.5, out);
     }
 
-    // ── LLM 流（协议逐字） ──
+    // ── 维度轮动分析（RPS-501；上游 concept_rotation_analyzer 直移）──
+
+    /**
+     * AI 维度轮动分析：轮动矩阵（{@link RpsRotationExe}）→ 五族信号预计算
+     * （{@link RpsSignals}）→ prompt 块 → LLM 流。矩阵空 → error 事件
+     * （上游同文案：数据未获取属正常态）；大盘背景段失败降级为省略。
+     */
+    @SuppressWarnings("unchecked")
+    public void streamRotationAnalysis(Integer days, String kind, Integer level,
+                                       String focus, java.util.function.Consumer<String> out) {
+        String dim = "industry".equals(kind) ? "行业" : "概念";
+        String page = "industry".equals(kind) ? "行业分析" : "概念分析";
+        Map<String, Object> rotation = rpsRotation.rotation(days, kind, level);
+        List<String> dates = (List<String>) rotation.get("dates");
+        Map<String, List<RpsSignals.Cell>> columns =
+                (Map<String, List<RpsSignals.Cell>>) rotation.get("columns");
+        if (dates == null || dates.isEmpty() || columns == null || columns.isEmpty()) {
+            emit(out, AiAnalyzeEvents.error("暂无" + dim + "轮动数据,请先在「" + page
+                    + "」页获取" + dim + "数据源"));
+            return;
+        }
+        int window = dates.size();
+        RpsSignals.Families signals = RpsSignals.compute(dates, columns);
+
+        List<String> leaders = signals.persistentLeaders().stream()
+                .map(RpsSignals.SignalItem::name).limit(3).toList();
+        String summary = "主线: " + (leaders.isEmpty() ? "暂无明确主线" : String.join("、", leaders))
+                + " | 新晋 " + signals.rising().size()
+                + " | 退潮 " + signals.fading().size();
+        emit(out, AiAnalyzeEvents.metaRotation(window, summary));
+
+        String userPrompt = rotationUserPrompt(signals, window, dates, focus, dim);
+        runStream(systemPrompt("rotation")
+                .replace("概念", dim), userPrompt, 0.5, out);
+    }
+
+    /** 上游 _build_user_prompt 直移：大盘背景 + 五族信号块 + focus。 */
+    private String rotationUserPrompt(RpsSignals.Families signals, int days,
+                                      List<String> dates, String focus, String dim) {
+        List<String> datesAsc = new ArrayList<>(dates);
+        java.util.Collections.reverse(datesAsc);
+        String dateRange = datesAsc.isEmpty() ? "—"
+                : datesAsc.get(0) + " ~ " + datesAsc.get(datesAsc.size() - 1);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("# ").append(dim).append("涨幅轮动数据 (最近 ").append(days)
+                .append(" 个交易日: ").append(dateRange).append(")\n\n");
+        sb.append("## 大盘背景\n").append(indicesSection(
+                java.time.LocalDate.now().toString())).append("\n");
+        sb.append("(涨跌家数、情绪、涨停数等维度本部署无数据段;数据不支持时直言无法判断,不要编造数字。)\n\n");
+        sb.append("## 轮动信号 (排名时间方向: 左→右 = 旧→新, 排名越小越强)\n\n");
+        sb.append(signalBlock("🎯 主线 (连续霸榜)", signals.persistentLeaders())).append("\n\n");
+        sb.append(signalBlock("🆕 新晋强势 (排名跃升)", signals.rising())).append("\n\n");
+        sb.append(signalBlock("📉 退潮预警 (高位滑落)", signals.fading())).append("\n\n");
+        sb.append(signalBlock("🏛️ 机构特征 (排名稳定)", signals.institutional())).append("\n\n");
+        sb.append(signalBlock("🎰 游资特征 (排名波动大)", signals.hotMoney()));
+        String focusInstruction = AiFocusBuilder.build(focus, dim + "轮动分析报告");
+        if (!focusInstruction.isEmpty()) {
+            sb.append("\n\n").append(focusInstruction);
+        }
+        return sb.toString();
+    }
+
+    /** 上游 _build_signal_block 直移：紧凑信号行（缺失日排名转 "—"）。 */
+    private String signalBlock(String title, List<RpsSignals.SignalItem> items) {
+        if (items.isEmpty()) {
+            return "### " + title + "\n(本类无明显信号)";
+        }
+        StringBuilder sb = new StringBuilder("### " + title + "\n");
+        for (RpsSignals.SignalItem item : items) {
+            List<String> rankStrs = new ArrayList<>();
+            for (int r : item.ranks()) {
+                rankStrs.add(r >= RpsSignals.MISSING_RANK ? "—" : String.valueOf(r));
+            }
+            double avgPct = item.pcts().isEmpty() ? 0
+                    : item.pcts().stream().mapToDouble(Double::doubleValue).average().orElse(0);
+            sb.append("- ").append(item.name()).append(": 排名 ")
+                    .append(String.join("→", rankStrs))
+                    .append(" | 均排名 ").append(item.avgRank())
+                    .append(" | 排名波动σ ").append(item.rankStd())
+                    .append(" | 区间均涨 ").append(String.format("%.2f%%", avgPct * 100))
+                    .append("\n");
+        }
+        return sb.toString();
+    }
 
     void runStream(String systemPrompt, String userPrompt, double temperature, Consumer<String> out) {
         List<Msg> messages = List.of(

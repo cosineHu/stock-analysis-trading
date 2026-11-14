@@ -40,26 +40,8 @@ public class CapabilityGapsTspController {
                 "主线轮动依赖 concept/industry rank 面，本部署未接入");
     }
 
-    // ── RPS 轮动 / 板块轮动：依赖行业/概念维度表与板块成分映射，
-    //    本仓 instruments 目录只有 symbol/name/code/exchange/type/listing_date ──
-
-    /** GET /api/rps/rotation：行业维度表未建 → 具名拒绝。 */
-    @GetMapping("/api/rps/rotation")
-    public Map<String, Object> rpsRotation() {
-        throw rpsMissing();
-    }
-
-    /** POST /api/rps/rotation-analyze：同上。 */
-    @PostMapping("/api/rps/rotation-analyze")
-    public Map<String, Object> rpsRotationAnalyze(@RequestBody(required = false) Map<String, Object> body) {
-        throw rpsMissing();
-    }
-
-    private static BizException rpsMissing() {
-        return new BizException("RPS-501",
-                "RPS 轮动需要行业/概念维度表与成分映射，本仓标的目录无该数据维度；"
-                        + "个股相对强度可用因子页 RPS 因子替代");
-    }
+    // ── RPS 轮动（rotation / rotation-analyze）已于 RPS-501 轮迁出真做
+    //    （RpsTspController + RpsRotationExe + AiAnalyzeExe 流）──
 
     /** GET /api/sector-rotation：板块成分映射未建 → 具名拒绝。 */
     @GetMapping("/api/sector-rotation")
