@@ -208,9 +208,10 @@ class StrategyCatalogApiFlowTest {
         assertThat(limitUp.at("/params_defaults/min_boards").asInt()).isEqualTo(2);
         assertThat(limitUp.at("/basic_filter/price_min").asDouble()).isEqualTo(3.0);
 
-        // 过滤语义：asset_type/timeframe 不匹配 → 空目录
+        // 过滤语义：asset_type/timeframe 不匹配 → 空目录；
+        // asset_type=etf → 13 只 META 声明 etf-capable（checkpoint §三十五翻面）
         assertThat(callGet(client, "/api/strategies?asset_type=etf")
-                .at("/body/strategies").size()).isZero();
+                .at("/body/strategies").size()).isEqualTo(13);
         assertThat(callGet(client, "/api/strategies?asset_type=index")
                 .at("/body/strategies").size()).isZero();
         assertThat(callGet(client, "/api/strategies?timeframe=1d")
