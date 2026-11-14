@@ -140,4 +140,13 @@ public class ParquetAdjFactorRepository {
     private static String key(AdjustmentFactor f) {
         return f.symbol() + "|" + f.tradeDate();
     }
+
+    /** all.parquet 字节数（§四十二 Data 页 storage 块；缺席/不可读 = 0）。 */
+    public long fileBytes() {
+        try {
+            return java.nio.file.Files.exists(allFile) ? java.nio.file.Files.size(allFile) : 0L;
+        } catch (java.io.IOException e) {
+            return 0L;
+        }
+    }
 }

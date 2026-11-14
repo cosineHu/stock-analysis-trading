@@ -128,6 +128,37 @@ public class ParquetMinuteKlineRepository {
         return dates.isEmpty() ? null : dates.get(dates.size() - 1);
     }
 
+    /** 存储统计记录（Data 页 storage 块消费；partitions = date= 分区目录数）。 */
+    public record MinuteStorageStats(int partitions, int files, long bytes) {
+    }
+
+    /** 存储统计（§四十二 Data 页真值）：目录遍历 + 文件大小，不解 footer——
+     * 分钟表量级大，上游 storage 块同口径只要文件数/字节数。 */
+    public MinuteStorageStats storageStats() {
+        if (!Files.isDirectory(klineDir)) {
+            return new MinuteStorageStats(0, 0, 0L);
+        }
+        int partitions = 0;
+        int files = 0;
+        long bytes = 0L;
+        try (Stream<Path> stream = Files.list(klineDir)) {
+            for (Path partition : stream
+                    .filter(Files::isDirectory)
+                    .filter(p -> p.getFileName().toString().startsWith("date="))
+                    .toList()) {
+                partitions++;
+                Path part = partition.resolve("part.parquet");
+                if (Files.exists(part)) {
+                    files++;
+                    bytes += Files.size(part);
+                }
+            }
+        } catch (IOException e) {
+            return new MinuteStorageStats(partitions, files, bytes);
+        }
+        return new MinuteStorageStats(partitions, files, bytes);
+    }
+
     /**
      * minute_fill 装载缝（BacktestJobExe 用）：按日期惰性索引分区 → (symbol → 行)。
      * 同一回测对同日多标的只读一次分区文件；日期无分区返回空表（诚实退日K口径）。

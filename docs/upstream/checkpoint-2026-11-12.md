@@ -1294,3 +1294,40 @@ Data 页按后者读键。已对齐 + 单测同步勘误。教训：**契约键�
 **教训（扩展机制）**：custom/ 目录即启停开关（无 flag 文件）；survey 结论
 「vendor core 无 ETF 页」本身是有价值的信息——排除了「藏着没点亮的页面」
 这个假设，看板从零按 fund 先例建。
+
+## 四十二、Data 页剩余槽位真值收口——hasData 解锁（2026-11-15）
+
+§四十一 收口后路线重排（拒面 A/B 清零、补缺型枯竭），本轮 T1。survey 决定性
+发现：vendor Data 页 `hasData = statsPending || !!(instruments?.rows ||
+daily?.rows)`——本仓两键恒 null，**Data 页即使 enriched 百万行也显示首装
+引导空态**。本槽位真值从「补真值」升级为「解锁整页」。
+
+**槽位与口径**（键形全按上游 `_safe_aggregate_*` **返回 dict 构造处**——
+§四十一 教训直接兑现）：
+- `daily`：kline_daily footer 口径 TableStats（storageStats 行数 + 分区边界 +
+  latestPartitionRowCount 作 symbols_covered）。
+- `index_daily`：kline_index_daily 同构复用（dailyTable 提参）。
+- `index_instruments` / etf_instruments：rows/symbols_covered/named（latest_as_of
+  恒 null——本仓 InstrumentRow 无 as_of 列，上游指数目录同返 None）。
+- `adj_factor`：单文件 all.parquet 全读（事件表量小，上游同款直查）；**日期
+  边界对齐 kline_daily 覆盖区间**（上游语义——因子只有事件日，边界取日K面
+  才是页面要的覆盖区间）；无日K → null。
+- `minute`：分区目录轻量口径 rows/symbols_covered 恒 0（上游
+  `_safe_aggregate_minute` 不做全表扫描同形）。
+- `financials`：五表 rows/symbols + 总行数（FinancialTableStore.readTable）。
+- **instruments / index_enriched 恒 null**：个股目录本仓无写入方（标的目录从
+  kline 分区推导，TspInstrumentCatalog 分区源）、指数无复权/停牌面——诚实
+  缺位（m2 B1 记录）。
+- storage 块：daily/minute/adj_factor 真实聚合（分钟仓新增 storageStats()
+  目录遍历口径 + 复权仓 fileBytes()——仓储自知布局，不越层摸文件系统）。
+
+**工程**：DataStatusQryExe ctor 4→10 依赖（@Qualifier 三分表面 + @Primary
+stock 面 + FinancialTableStore）；ParquetMinuteKlineRepository.storageStats /
+ParquetAdjFactorRepository.fileBytes 两个仓储公共面；测试 7 例（etf ×2 保留 +
+daily hasData 解锁 + index/adj/minute 复合 + adj 无日K降级 + financials 分表 +
+instruments 诚实 null）。
+
+**教训**：初版 storage 块试图在 exe 层用 `System.getProperty("app.data.dir")`
+摸仓储文件——Spring @ConfigurationProperties 不是系统属性，且 exe 越层摸
+布局破坏封装；正解是仓储补统计公共面（ParquetKlineRepository.storageStats
+先例）。写完即自查出，未带病提交。

@@ -1057,8 +1057,16 @@ interface MiningRequestV1 {
   列名非契约键，vendor Data 页按 TableStats 读键；footer 口径 O(分区数) 不读
   数据页）+ `etf_enriched`（个股 enriched 同形 rows/earliest_date/latest_date/
   symbols_covered/trading_days）+ `etf_instruments`（rows/symbols/named 三键）
-  ——Data 页 etf 卡片点亮；无数据 → null 优雅降级；daily/index/minute 表位仍
-  null（面未接线如实缺位）。）
+  ——Data 页 etf 卡片点亮；无数据 → null 优雅降级。）**§四十二 剩余槽位真值
+  收口**：`daily`（kline_daily footer 口径；vendor Data 页 hasData 门只认
+  instruments/daily 两键——本槽位非 null 即解锁整页首装空态）+ `index_daily`
+  （kline_index_daily 同构）+ `index_instruments`（rows/symbols_covered/named，
+  latest_as_of 恒 null）+ `adj_factor`（日期边界对齐 kline_daily 覆盖区间，
+  上游 `_safe_aggregate_adj_factor` 语义）+ `minute`（分区目录轻量口径
+  rows/symbols_covered 恒 0，上游 `_safe_aggregate_minute` 同形）+ `financials`
+  （五表 rows/symbols）+ storage 块 daily/minute/adj_factor 真实聚合；
+  `instruments`（个股目录——本仓无写入方，标的目录从 kline 分区推导）与
+  `index_enriched`（指数无复权/停牌面）恒 null 诚实缺位。）
 - `GET /api/etf/board` → `{ as_of: string | null; total: number; rows: { symbol:
   string; name: string | null; close: number | null; change_pct: number | null;
   volume: number | null; amount: number | null }[] }`（**§四十一 ETF 看板**，
