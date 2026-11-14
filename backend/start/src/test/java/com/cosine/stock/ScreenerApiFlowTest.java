@@ -225,6 +225,16 @@ class ScreenerApiFlowTest {
         return callGet(bob, path);
     }
 
+    /** detail params schema 里某参数的 default 值（覆盖 merge 后的有效默认）。 */
+    private static int paramDefault(JsonNode detail, String paramId) {
+        for (JsonNode p : detail.at("/body/params")) {
+            if (paramId.equals(p.path("id").asText())) {
+                return p.path("default").asInt();
+            }
+        }
+        throw new AssertionError("param not in schema: " + paramId);
+    }
+
     /** 在策略目录中取条目。 */
     JsonNode preset(JsonNode strategiesBody, String id) {
         for (JsonNode p : strategiesBody.at("/body/presets")) {
@@ -1038,7 +1048,7 @@ class ScreenerApiFlowTest {
         JsonNode detail = callGet("/api/strategies/" + sid);
         assertThat(detail.at("/body/name").asText()).isEqualTo("改名连板");
         assertThat(detail.at("/body/display_limit").asInt()).isEqualTo(7);
-        assertThat(detail.at("/body/params").toString()).contains("\"min_boards\":4");
+        assertThat(paramDefault(detail, "min_boards")).isEqualTo(4);
         // 运行链生效：覆盖 min_boards=4 → 夹具连板第 3 板不再命中
         JsonNode run = callPost("/api/screener/run_preset", """
                 {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
@@ -1053,14 +1063,14 @@ class ScreenerApiFlowTest {
         JsonNode afterPatch = callGet("/api/strategies/" + sid);
         assertThat(afterPatch.at("/body/name").asText()).isEqualTo("改名连板");
         assertThat(afterPatch.at("/body/display_limit").asInt()).isEqualTo(9);
-        assertThat(afterPatch.at("/body/params").toString()).contains("\"min_boards\":4");
+        assertThat(paramDefault(afterPatch, "min_boards")).isEqualTo(4);
         // 重置：回默认（name=连板股、min_boards=2 → run_preset 复原 total=1）
         var reset = Api.call(port, bob, "DELETE", "/api/strategies/config/" + sid, null);
         assertThat(reset.get("status").asInt()).isEqualTo(200);
         JsonNode afterReset = callGet("/api/strategies/" + sid);
         assertThat(afterReset.at("/body/name").asText()).isEqualTo("连板股");
         assertThat(afterReset.at("/body/display_limit").isNull()).isTrue();
-        assertThat(afterReset.at("/body/params").toString()).doesNotContain("\"min_boards\":4");
+        assertThat(paramDefault(afterReset, "min_boards")).isEqualTo(2);
         JsonNode rerun = callPost("/api/screener/run_preset", """
                 {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
                 """.formatted(sid, LAST));
