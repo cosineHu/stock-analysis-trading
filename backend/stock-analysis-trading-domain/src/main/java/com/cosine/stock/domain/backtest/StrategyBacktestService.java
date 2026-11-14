@@ -402,7 +402,18 @@ public final class StrategyBacktestService {
         for (Map.Entry<String, boolean[]> e : columns.exit().entrySet()) {
             exit.put(e.getKey(), subset(e.getValue(), keep, newSize));
         }
-        return new SignalColumns(entry, exit, subset(columns.score(), keep, newSize));
+        if (columns.attribution().isEmpty()) {
+            return SignalColumns.of(entry, exit, subset(columns.score(), keep, newSize));
+        }
+        Map<String, Map<String, boolean[]>> attribution = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, boolean[]>> e : columns.attribution().entrySet()) {
+            Map<String, boolean[]> overlays = new LinkedHashMap<>();
+            for (Map.Entry<String, boolean[]> overlay : e.getValue().entrySet()) {
+                overlays.put(overlay.getKey(), subset(overlay.getValue(), keep, newSize));
+            }
+            attribution.put(e.getKey(), overlays);
+        }
+        return new SignalColumns(entry, exit, subset(columns.score(), keep, newSize), attribution);
     }
 
     private static boolean[] subset(boolean[] source, IntList keep, int newSize) {
@@ -461,9 +472,20 @@ public final class StrategyBacktestService {
         return rows;
     }
 
-    /** 全部涉及策略的信号加载产物：entry/exit 命名列 + score 物化列。 */
+    /**
+     * 全部涉及策略的信号加载产物：entry/exit 命名列 + score 物化列。
+     * {@code attribution}：组合 id → （{@code composite:{child}} → 覆盖列）——
+     * 组合 entry 的逐子归因列（checkpoint §三十一，上游 composite.py
+     * entry_signal_code 首命中子编码同语义）；矩阵编码期组合命名列由此替换。
+     */
     private record SignalColumns(Map<String, boolean[]> entry, Map<String, boolean[]> exit,
-                                 double[] score) {
+                                 double[] score,
+                                 Map<String, Map<String, boolean[]>> attribution) {
+
+        static SignalColumns of(Map<String, boolean[]> entry, Map<String, boolean[]> exit,
+                                double[] score) {
+            return new SignalColumns(entry, exit, score, Map.of());
+        }
     }
 
     /**
@@ -533,6 +555,8 @@ public final class StrategyBacktestService {
         int rowCount = rows.size();
         Map<String, boolean[]> entryColumns = new LinkedHashMap<>();
         Map<String, boolean[]> exitColumns = new LinkedHashMap<>();
+        // 组合逐子归因覆盖列（combo id → composite:{child} → overlay），§三十一
+        Map<String, Map<String, boolean[]>> attribution = new LinkedHashMap<>();
         for (String id : expanded) {
             entryColumns.put(SignalMaskBuilder.resolveColumnName(id), new boolean[rowCount]);
             exitColumns.put(SignalMaskBuilder.resolveColumnName(id), new boolean[rowCount]);
@@ -711,6 +735,20 @@ public final class StrategyBacktestService {
             exitColumns.put(SignalMaskBuilder.resolveColumnName(id), merged.exit());
             scoreById.put(id, merged.score());
             scoreWrittenById.put(id, merged.entry());   // 组合有分格 = merged entry 格
+            // 逐子归因覆盖列（checkpoint §三十一；上游 composite.py entry_signal_code
+            // 「首命中子编码」同语义）：overlay = merged entry 且该子命中——矩阵编码
+            // 期组合命名列由此替换（child 序 first-true-wins = 首命中子胜）
+            Map<String, boolean[]> overlays = new LinkedHashMap<>();
+            for (int i = 0; i < combo.children().size(); i++) {
+                String cid = combo.children().get(i).strategyId();
+                boolean[] childEntry = childEntries.get(i);
+                boolean[] overlay = new boolean[rowCount];
+                for (int row = 0; row < rowCount; row++) {
+                    overlay[row] = merged.entry()[row] && childEntry[row];
+                }
+                overlays.put("composite:" + cid, overlay);
+            }
+            attribution.put(SignalMaskBuilder.resolveColumnName(id), overlays);
         }
 
         // 面板 score 物化：expanded 序（= entry 清单序在前）首个「有分」策略胜——
@@ -728,7 +766,9 @@ public final class StrategyBacktestService {
                 }
             }
         }
-        return new SignalColumns(entryColumns, exitColumns, score);
+        return attribution.isEmpty()
+                ? SignalColumns.of(entryColumns, exitColumns, score)
+                : new SignalColumns(entryColumns, exitColumns, score, attribution);
     }
 
     private static void recordSignal(int row, StrategySignal signal, boolean[] entryColumn,
@@ -767,9 +807,19 @@ public final class StrategyBacktestService {
                     upFlags[i], downFlags[i],
                     mergedEntry[i], mergedExit[i]);
         }
-        // 信号命名列（矩阵 signal code 编码按注入顺序 first-true-wins）
+        // 信号命名列（矩阵 signal code 编码按注入顺序 first-true-wins）。
+        // 组合列替换为逐子归因覆盖列（checkpoint §三十一；上游 composite.py
+        // entry_signal_code=「首命中子索引」+ ids 表 composite:{child} 同语义——
+        // child 序 first-true-wins = 每个合并命中格归因到首个命中子）
         for (Map.Entry<String, boolean[]> entry : columns.entry().entrySet()) {
-            builder.entrySignalColumn(entry.getKey(), entry.getValue());
+            Map<String, boolean[]> overlays = columns.attribution().get(entry.getKey());
+            if (overlays == null) {
+                builder.entrySignalColumn(entry.getKey(), entry.getValue());
+                continue;
+            }
+            for (Map.Entry<String, boolean[]> overlay : overlays.entrySet()) {
+                builder.entrySignalColumn(overlay.getKey(), overlay.getValue());
+            }
         }
         for (Map.Entry<String, boolean[]> entry : columns.exit().entrySet()) {
             builder.exitSignalColumn(entry.getKey(), entry.getValue());

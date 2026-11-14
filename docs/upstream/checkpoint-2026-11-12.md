@@ -968,3 +968,24 @@ strategy.py L1803；组合子「scoring 用子策略自己的默认+override」L
   Directions：双标的金叉截面 X=100/Y=0（全同向截面对种子权重不敏感的
   稳健向量）+ directions=low 覆盖档 0/100 互换；StrategyScorerTest 补
   scoringValue 取值映射（趋势族直读/衍生族缺产出 null/虚拟域路由/未知域）。
+
+## 三十一、同日十八程（2026-11-14）：组合 entry 逐子归因——§十二诚实边界次项收口
+
+§十二四项诚实边界余量第二项：组合内信号归因此前到组合命名列即止
+（TradeRecord 只见 combo id），上游 composite.py merge_signal_matrices 逐格
+编码「首命中子索引」+ ids 表 `composite:{child_id}`（composite.py L245-262）。
+本程对齐：
+
+- **机制**：域复用既有「信号命名列注入序 first-true-wins」编码器，零新编码
+  面——loadSignals 组合分支为每子算覆盖列
+  `overlay = merged entry ∧ 该子命中`（child 序），assemblePanel 注入期把
+  组合命名列**替换**为覆盖列组（掩码合并不受影响：归因列只在编码器消费）。
+  child 序 first-true-wins ≡ 上游「只给尚未标记的命中点打 code」逐位同构；
+  TradeRecord.entrySignalId 由此解码到 `composite:{child}`。
+- **subsetColumns 同步**（range 过滤路径归因列随裁）。
+- **测试翻面**：CompositeBacktestServiceTest 归因断言从组合单列翻为逐子
+  （D2 A/B 各由首中子归因 composite:child_a / composite:child_b——判别格；
+  D3 双格仅 child_a 命中 → 首中子胜）；testfix golden/E2E/涨跌停等价 14 绿
+  （golden 走固定面板不经组合路径，零回归实证）。
+
+§十二余量仅剩「paper 不识别组合 id」（1212 行资金记账域，等专项票）。

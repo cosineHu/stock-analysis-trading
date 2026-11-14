@@ -193,10 +193,19 @@ class CompositeBacktestServiceTest {
         // A = 1.0×0.5/0.5×100 = 100.0；B = 0.0×0.5/0.5×100 = 0.0
         assertThat(matrix.score(2, 0)).isEqualTo((double) (float) 100.0);
         assertThat(matrix.score(2, 1)).isEqualTo(0.0);
-        // 信号归因：组合单列（上游 entry_signal_ids=composite:{child} 的本仓形态
-        // = 组合命名列，列名即归因）
+        // 信号归因（checkpoint §三十一，上游 composite.py entry_signal_code「首命中
+        // 子编码」+ ids 表 composite:{child} 同语义）：D2 A=child_a 命中、B=child_b
+        // 命中（并集准入）→ 逐子归因；D3 双格均仅 child_a 命中 → 首命中子胜
+        assertThat(matrix.entry(1, 0)).isTrue();
+        assertThat(matrix.entry(1, 1)).isTrue();
+        assertThat(matrix.entrySignalId(matrix.entrySignalCode(1, 0)))
+                .isEqualTo("composite:child_a");
+        assertThat(matrix.entrySignalId(matrix.entrySignalCode(1, 1)))
+                .isEqualTo("composite:child_b");
         assertThat(matrix.entrySignalId(matrix.entrySignalCode(2, 0)))
-                .isEqualTo("signal_" + combo.id());
+                .isEqualTo("composite:child_a");
+        assertThat(matrix.entrySignalId(matrix.entrySignalCode(2, 1)))
+                .isEqualTo("composite:child_a");
         // 组合 exit：child_b D3 越权出场 A 被投影掉；B 在自身窗口内存活
         assertThat(matrix.exit(2, 0)).isFalse();
         assertThat(matrix.exit(2, 1)).isTrue();
