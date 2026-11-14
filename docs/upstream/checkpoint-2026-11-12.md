@@ -1244,3 +1244,22 @@ etf 求值 + 查询面三路路由 + 分钟读侧投影 + 回测 etf 求值—�
 - **补遗**：MiningDataPlane.fingerprint 的 latestEnrichedDate 按面取值（etf 挖掘
   指纹此前错拿个股面日历——信息性字段非阻塞，顺手收口；guardian 族 stock 域调用
   方经旧签名保留不受影响）。
+
+## §四十补记：CI 红修——基础回测 asset_type 穿透（2026-11-15）
+
+CI 累积验证 e43203e20 红：BacktestApiFlowTest.etfFaceBacktestRoutesToEtfPanelAndIndexRejected
+期望 asset_type=index 被 400 拒绝，实际 200。
+
+**根因**：§三十八 的 stock|etf 校验只落在策略路径（BacktestRequests.parse），
+基础回测 POST /run 路径（BacktestTspController.run → BacktestJobExe.runBasic）
+从未读 asset_type——runBasic 硬编码 "stock"，index 请求静默落个股面返回 200。
+本地 Docker 不可用 → start 模块 FlowTest 只编译不跑（standing 约束），单测覆盖
+不到 controller 装配层，CI 首次真实运行即暴露。
+
+**修**：runBasic 增 11 参重载（assetType，null 缺省 stock，非 stock|etf 400
+BizException PARAM_INVALID 同策略路径 detail）；controller /run 透传
+str(body.get("asset_type"))。10 参旧签名 stock 委托保留（既有调用方零改动）。
+
+**教训**：「校验加在 parse ≠ 校验加在域」——同一请求键在多入口（策略/基础
+两条编排）时，逐入口核对读键，漏一条即静默错数据面；FlowTest 只编译的约束
+下，controller 层改动必须以「哪个入口读了这个键」清单自检。

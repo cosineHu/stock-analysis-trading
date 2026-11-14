@@ -145,7 +145,7 @@ public class BacktestTspController {
         Map<String, Object> payload = jobExe.runBasic(symbols, entries, exits, start, end,
                 optDouble(body.get("stop_loss_pct")), optInt(body.get("max_hold_days")),
                 optDouble(body.get("fees_pct")), optDouble(body.get("slippage_bps")),
-                str(body.get("matching")));
+                str(body.get("matching")), str(body.get("asset_type")));
         return stampDailyDataRevisions(payload, null);
     }
 

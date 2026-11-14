@@ -2,6 +2,7 @@ package com.cosine.stock.app.backtest;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.screener.CompositeStrategyStore;
+import com.cosine.stock.client.exception.BacktestErrors;
 import com.cosine.stock.app.strategy.CustomSignalLibrary;
 import com.cosine.stock.app.strategy.StrategyConfigExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
@@ -154,6 +155,21 @@ public class BacktestJobExe {
                                         List<String> exits, LocalDate start, LocalDate end,
                                         Double stopLossPct, Integer maxHoldDays, Double feesPct,
                                         Double slippageBps, String matching) {
+        return runBasic(symbols, entries, exits, start, end, stopLossPct, maxHoldDays,
+                feesPct, slippageBps, matching, "stock");
+    }
+
+    /** 同上（checkpoint §四十 CI 补修）：asset_type 穿透基础回测——null 缺省 stock；
+     * 非 stock|etf 400（与策略路径 BacktestRequests.parse 同校验同 detail）。 */
+    public Map<String, Object> runBasic(List<String> symbols, List<String> entries,
+                                        List<String> exits, LocalDate start, LocalDate end,
+                                        Double stopLossPct, Integer maxHoldDays, Double feesPct,
+                                        Double slippageBps, String matching, String assetType) {
+        String face = assetType == null ? "stock" : assetType;
+        if (!"stock".equals(face) && !"etf".equals(face)) {
+            throw new BizException(BacktestErrors.PARAM_INVALID,
+                    "asset_type must be 'stock' or 'etf': " + face);
+        }
         long userId = quota.currentUserId();   // 请求线程固化（库文件按 userId 隔离）
         BacktestQuotaService.ReleaseHandle handle = quota.acquire(userId);
         try {
@@ -163,7 +179,7 @@ public class BacktestJobExe {
                     matching == null ? "close_t" : matching, null, null,
                     feesPct == null ? 0.0002 : feesPct, null, null,
                     slippageBps == null ? 5.0 : slippageBps,
-                    10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null,
+                    10, 1.0, 1_000_000.0, "equal", "position", 5, face, false, null,
                     null, null, false);
             return executeBasic(normalized, entries == null ? List.of() : entries,
                     exits == null ? List.of() : exits,
