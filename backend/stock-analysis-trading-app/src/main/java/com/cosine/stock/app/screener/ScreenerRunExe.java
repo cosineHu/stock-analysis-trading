@@ -163,14 +163,27 @@ public class ScreenerRunExe {
      */
     private ScreenerRunResult runComposite(CompositeStrategy combo,
                                            Collection<String> pool, LocalDate asOf) {
-        long t0 = System.nanoTime();
         ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.select(asOf, pool);
+        return runCompositeForBatch(combo, stage1, windowsFor(stage1),
+                userContext.currentUserId());
+    }
+
+    /**
+     * composite 批量运行（run_all 组合环，checkpoint §二十五）：共享批量层
+     * 已装配的候选集与窗口（单跑 windowsFor / 批量 windowsForBatch 同一构造
+     * 路径——候选集对所有策略相同，窗口批量层只装配一次）。userId 须由调用方
+     * 在<b>请求线程</b>解析后传入（批量工作线程无 SecurityContext）。
+     */
+    public ScreenerRunResult runCompositeForBatch(CompositeStrategy combo,
+                                                  ScreenerStage1Exe.Stage1Result stage1,
+                                                  Map<String, List<StrategyBar>> windows,
+                                                  long userId) {
+        long t0 = System.nanoTime();
         if (!stage1.ready()) {
             // 优雅降级同 builtin 路径：enriched 未就绪 → 0 行，不落快照
             return new ScreenerRunResult(iso(stage1.asOf()), combo.id(), List.of(), 0,
                     elapsedMs(t0));
         }
-        var windows = windowsFor(stage1);
         StrategyParams comboParams = StrategyParams.defaults(combo.paramsSchema());
         List<Map<String, Double>> childScores = new ArrayList<>();
         double[] weights = new double[combo.children().size()];
@@ -212,7 +225,7 @@ public class ScreenerRunExe {
                 ? new ArrayList<>(mergedRows.subList(0, PRESET_ROW_LIMIT)) : mergedRows;
         ScreenerRunResult result = new ScreenerRunResult(
                 iso(stage1.asOf()), combo.id(), rows, rows.size(), elapsedMs(t0));
-        persist(combo.id(), comboParams.asMap(), result, userContext.currentUserId());
+        persist(combo.id(), comboParams.asMap(), result, userId);
         return result;
     }
 

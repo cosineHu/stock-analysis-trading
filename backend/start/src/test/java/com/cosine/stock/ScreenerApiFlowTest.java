@@ -13,6 +13,7 @@ import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
 import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Date;
@@ -972,5 +973,50 @@ class ScreenerApiFlowTest {
         assertThat(poolRequests).isNotEmpty();
         assertThat(poolRequests.get(poolRequests.size() - 1).getHeader("X-api-key")).isNotBlank();
         assertThat(resp.toString()).doesNotContain("fk-s1-pool-key");
+    }
+
+    @Test
+    @Order(30)
+    void runAllIncludesCompositeBatch() throws Exception {
+        // run_all 批量含组合（checkpoint §二十五，撤 §十二「run_all 批量不含
+        // 组合」边界）：直写组合档 → 显式子集含组合 id（组合库先行解析）→
+        // 全量 run_all 含组合 → 清档还原（不影响快照计数类用例重跑）。
+        Path comboRoot = dataDir.resolve("user_data").resolve("strategies")
+                .resolve("composite");
+        Files.createDirectories(comboRoot);
+        String comboId = "combo_batch_all";
+        String doc = "{\"schema_version\":1,\"id\":\"" + comboId + "\","
+                + "\"name\":\"批量组合\",\"description\":\"\","
+                + "\"children\":[{\"strategy_id\":\"consecutive_limit_ups\",\"weight\":1.0},"
+                + "{\"strategy_id\":\"strong_open\",\"weight\":1.0}],"
+                + "\"source\":\"composite\"}";
+        Files.writeString(comboRoot.resolve(comboId + ".json"), doc, StandardCharsets.UTF_8);
+        try {
+            // 显式子集：组合 id 组合库先行解析（不落 builtin unknown 400）
+            JsonNode subset = callPost("/api/screener/run_all", """
+                    {"as_of":"%s","strategy_ids":["%s"],"asset_type":"stock",
+                     "timeframe":"1d","summary_only":false}
+                    """.formatted(LAST, comboId));
+            assertThat(subset.get("status").asInt()).isEqualTo(200);
+            JsonNode comboResult = subset.at("/body/results/" + comboId);
+            assertThat(comboResult.isMissingNode()).isFalse();
+            assertThat(comboResult.at("/total").asInt()).isGreaterThanOrEqualTo(1);
+            assertThat(comboResult.at("/as_of").asText()).isEqualTo(LAST.toString());
+            // 全量：builtin 25 + 组合 1 = 26（上游 engine.list_strategies 全量含 composite）
+            JsonNode full = callPost("/api/screener/run_all", """
+                    {"as_of":"%s","strategy_ids":null,"asset_type":"stock",
+                     "timeframe":"1d","summary_only":true}
+                    """.formatted(LAST));
+            assertThat(full.at("/body/results").size()).isEqualTo(26);
+            assertThat(full.at("/body/results/" + comboId).isMissingNode()).isFalse();
+        } finally {
+            Files.deleteIfExists(comboRoot.resolve(comboId + ".json"));
+        }
+        // 清档后还原 25（组合按文件即时生效，无缓存层）
+        JsonNode restored = callPost("/api/screener/run_all", """
+                {"as_of":"%s","strategy_ids":null,"asset_type":"stock",
+                 "timeframe":"1d","summary_only":true}
+                """.formatted(LAST));
+        assertThat(restored.at("/body/results").size()).isEqualTo(25);
     }
 }

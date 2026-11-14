@@ -788,3 +788,27 @@ GuardianFlowTest Order(12) 全生命周期（内置/未知 400 → 幂等 id 重
 
 §十二余量三项（run_all 批量含组合 / paper 识别组合 / entry_signal_ids
 归因单列）保持后续票——无死锁性质，按需求信号排程。
+
+## 二十五、同日十二程（2026-11-14）：run_all 批量含组合——§十二余量第一项收口
+
+§十二余量三项按需求信号排程，「继续」即需求信号。第一项「run_all 批量不含
+组合」（上游 run_all 引擎 all 含 composite 同语义）收口：
+
+- **ScreenerRunExe.runCompositeForBatch**：组合批量入口共享批量层已装配的
+  候选集与窗口（单跑 runComposite 自选 stage1 + windowsFor；批量入口
+  windowsForBatch 只装配一次传入——builtin 批量路径同构）；userId 请求线程
+  固化传入（批量工作线程无 SecurityContext）。
+- **ScreenerRunAllExe 组合环**：resolve 拆 Resolved 双清单（null = 全部适用
+  builtin + 组合库全量；显式 ids 组合库先行、注册表兜底、未知 fail-closed）；
+  not-ready 路径组合同样 0 行诚实形；组合与 builtin 同一单策略超时纪律
+  （30s 限时 + 僵 worker 弃置新建——组合评估是多子策略串行叠加，语义一致）。
+- 快照 persist 面天然复用（组合结果照常落 screener_runs，today_ever 并集
+  语义包含组合 id）。
+
+测试：ScreenerApiFlowTest Order(30)（直写组合档 → 显式子集组合先行解析
+total≥1 → 全量 26 含组合 → 清档还原 25——组合按文件即时生效无缓存层）。
+本地 591 绿（6 个既有 Docker 基线排除项除外）；FlowTest 容器面 CI 验证。
+
+§十二余量剩两项（paper 识别组合 id / entry_signal_ids 归因单列）保持
+后续票——paper 执行通道是 1212 行资金记账域（规模大），归因是 TradeRecord
+粒度差异（契约面演进），均等明确需求信号。

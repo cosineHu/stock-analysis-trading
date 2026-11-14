@@ -389,6 +389,10 @@ interface ScreenerResultSummary { total: number; as_of: string }
 ```
   → `ScreenerResult` [M2]
 - `POST /api/screener/run_all` — 体 `{ as_of: string | null; strategy_ids: string[] | null; asset_type: 'stock'|'etf'; timeframe: '1d'; summary_only: true }` → `{ as_of: string | null; results: Record<string, ScreenerResultSummary> }` [M2]
+  （**批量含组合真做 2026-11-14，checkpoint §二十五**：strategy_ids null = 全部
+  适用 builtin + 组合库全量（上游 engine.list_strategies 全量含 composite 同语义）；
+  显式 ids 组合库先行解析、注册表兜底、未知 id fail-closed 400；组合与 builtin
+  同一单策略超时纪律）
 - `GET /api/screener/cached-summary` → `ScreenerCachedSummary` [M2]
 ```ts
 interface ScreenerCachedSummary {
