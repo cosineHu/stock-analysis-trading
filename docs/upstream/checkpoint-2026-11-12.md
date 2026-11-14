@@ -534,3 +534,41 @@ A 档已做的 ext-data 板块等权分时同一条维度链。数据面一直�
 
 **B 档再清一项。剩余 B 档：SECTOR-501（盘中分钟桶轮动，上游 sector_rotation.py
 662 行）、STRATEGY AI 环（大工程）——等明确需求信号。C 档永久拒。**
+
+---
+
+## 十七、同日四程（2026-11-14）：SECTOR-501 盘中板块切换真做——B 档可做项全清
+
+RPS-501 同数据链延伸：`SectorRotationExe`（上游 services/sector_rotation.py
+662 行直移）——全市场分钟K按分钟桶（1/5/15）聚合到板块（每股桶内均值/成交
+额桶合计 → 板块等权均值，停牌缺分钟不放大权重）；ref 前一日K收盘优先 →
+当日首根分钟 close 兜底（basis 三态）；|pct|>0.30（+1e-9 容差）脏点剔除
+不钳制（GH #473：钳制把假 -100% 写成真 -30%）；rotation=领涨前 10 梯队与
+60 交易分钟前（午休不计，trading_minutes_elapsed 直移）top_set 交叠率互补；
+cross=板块涨幅 0 轴翻转计数（≥0 计多方，末 120 条倒序）；资金流扩展列
+（表id.列名，最新分区每标的最后一行）→ 综合分=涨幅归一 ×0.5+资金流归一
+×0.5（不可用退化纯涨幅；归一少于 2 有效值全给 50）；六维自动榜
+（activity/score/pct/rank_change/momentum/flow，momentum TopN 对半取样）+
+自定义展示矩阵（series_names ≤20）+ 排除名单（属性类标签桶上游逐字）+
+成员数上限 300 + exclude_sectors 整体替换（空数组=关闭名称过滤）；
+无分钟分区/维度映射/成分行情 → 明确 no_data/empty 状态与原因，不静默；
+进程缓存 30s TTL 有界。
+
+- **共享组件**：`DimensionMapExe`（RPS/SECTOR 共用维度映射装载，600s 缓存；
+  上游 _symbol_keys 口径——全代码与裸代码两键都登记，分钟K按裸 6 位对齐）。
+  RpsRotationExe 重构注入（测试同步改构造）。
+- **adapter**：GET /api/sector-rotation（SectorRotationTspController；
+  series_names/exclude_sectors JSON 字符串数组参数非法 400=上游
+  _parse_str_array 同语义）；CapabilityGaps 撤 SECTOR-501 拒面。
+- **测试**：app `SectorRotationExeTest` ×8（no_data 族/桶聚合等权/脏点剔除/
+  basis 两态/资金流综合分/excluded 翻转/cross 翻转计数/参数 400）；
+  FlowTest `ScatteredCloseoutFlowTest` 翻面（rps/sector 三路由迁出拒面清单 +
+  rpsSectorRotationServeHonestEmptyShapes 真做后诚实空形与参数 400）；
+  `RpsRotationApiFlowTest` Content-Type 断言放宽（ResponseBodyEmitter 流首
+  字节前响应头可能未定，家族先例只断言事件本身——CI 实测）。
+- **CI 一修（c09f0a15a → 本轮）**：ScatteredCloseoutFlowTest 拒面清单未同步
+  翻面（rps/sector 已真做仍断言 400）+ analyze FlowTest Content-Type——
+  REGIME 轮同款疏漏重演，拒面清单翻面须与撤面同提交。
+
+**B 档可做项全清。剩余 B 档：STRATEGY-501 AI 环（LLM 策略代码生成，大工程
+且 correctness-sensitive）——等明确需求信号。C 档永久拒。**

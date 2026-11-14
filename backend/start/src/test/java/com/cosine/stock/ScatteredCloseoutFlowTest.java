@@ -129,11 +129,9 @@ class ScatteredCloseoutFlowTest {
         }
         for (Expect e : new Expect[]{
                 // regime 四面已真做（RegimeTspController，REGIME 族真做轮迁出）；
-                // mainline 的 rank 面仍拒
+                // mainline 的 rank 面仍拒；rps rotation/rotation-analyze 与
+                // sector-rotation 已于 RPS-501/SECTOR-501 轮迁出真做（诚实空形 200）
                 new Expect("GET", "/api/regime/mainline", "REGIME-ML-001"),
-                new Expect("GET", "/api/rps/rotation", "RPS-501"),
-                new Expect("POST", "/api/rps/rotation-analyze", "RPS-501"),
-                new Expect("GET", "/api/sector-rotation", "SECTOR-501"),
                 new Expect("GET", "/api/ext-pages/any/bundle.js", "EXT-PAGE-501"),
                 new Expect("POST", "/api/extension-packages", "EXT-PKG-501")}) {
             var res = Api.call(port, client, e.method(), e.path(), "{}");
@@ -170,6 +168,28 @@ class ScatteredCloseoutFlowTest {
         // 越界参数 400
         assertThat(Api.call(port, client, "GET",
                 "/api/regime/history?limit=0").get("status").asInt()).isEqualTo(400);
+    }
+
+    /** RPS/板块轮动面真做后的诚实空形状（200：无维度映射/分钟数据不造数）。 */
+    @Test
+    void rpsSectorRotationServeHonestEmptyShapes() throws Exception {
+        var rotation = Api.call(port, client, "GET", "/api/rps/rotation");
+        assertThat(rotation.get("status").asInt()).isEqualTo(200);
+        assertThat(rotation.at("/body/dates").isArray()).isTrue();
+        assertThat(rotation.at("/body/dates").size()).isZero();
+        assertThat(rotation.at("/body/concept_count").asInt()).isZero();
+        var sector = Api.call(port, client, "GET", "/api/sector-rotation");
+        assertThat(sector.get("status").asInt()).isEqualTo(200);
+        assertThat(sector.at("/body/status").asText()).isEqualTo("no_data");
+        // 越界/非法参数 400（上游 Query 校验与 ValueError 同语义）
+        assertThat(Api.call(port, client, "GET",
+                "/api/rps/rotation?days=5").get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, client, "GET",
+                "/api/rps/rotation?kind=bogus").get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, client, "GET",
+                "/api/sector-rotation?bucket=3").get("status").asInt()).isEqualTo(400);
+        assertThat(Api.call(port, client, "GET",
+                "/api/sector-rotation?sort_by=bogus").get("status").asInt()).isEqualTo(400);
     }
 
     /** 空集定位：SOURCE-PKG-404 显式登记 404（未登记码缺省 400 会偏离语义）。 */

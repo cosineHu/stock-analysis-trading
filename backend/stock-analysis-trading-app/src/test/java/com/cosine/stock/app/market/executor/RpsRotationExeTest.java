@@ -39,7 +39,7 @@ class RpsRotationExeTest {
     }
 
     private RpsRotationExe exe() {
-        return new RpsRotationExe(store(), enriched());
+        return new RpsRotationExe(enriched(), new DimensionMapExe(store()));
     }
 
     private static EnrichedRow row(String symbol, LocalDate date, double close) {

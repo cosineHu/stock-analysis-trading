@@ -41,14 +41,9 @@ public class CapabilityGapsTspController {
     }
 
     // ── RPS 轮动（rotation / rotation-analyze）已于 RPS-501 轮迁出真做
-    //    （RpsTspController + RpsRotationExe + AiAnalyzeExe 流）──
-
-    /** GET /api/sector-rotation：板块成分映射未建 → 具名拒绝。 */
-    @GetMapping("/api/sector-rotation")
-    public Map<String, Object> sectorRotation() {
-        throw new BizException("SECTOR-501",
-                "板块轮动需要板块成分映射（行业/概念成分表），本部署未接入该数据维度");
-    }
+    //    （RpsTspController + RpsRotationExe + AiAnalyzeExe 流）；
+    //    板块切换（sector-rotation）已于 SECTOR-501 轮迁出真做
+    //    （SectorRotationTspController + SectorRotationExe）──
 
     // ── 盘中订阅租约：本仓 IntradayQuotePoller 按配置固定标的轮询，
     //    无「浏览器可见需求 → 服务端租约」通道；前端对失败静默容错 ──

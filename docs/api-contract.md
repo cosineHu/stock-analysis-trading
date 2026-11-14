@@ -457,6 +457,23 @@ interface LimitLadderStock {
   （起点前一分区做前收盘种子）；每列各自降序、dates 最新最前、行业 level 拆分取段（段数不足取末段）。
   无维度配置/enriched → **诚实空形**（dates/columns 空 + concept_count=0），不报错——上游同语义
 
+#### 盘中板块切换 [M6+]（SECTOR-501 真做 2026-11-14）
+- `GET /api/sector-rotation` — Query: `kind?: 'concept'|'industry'; flow?: string(资金流扩展列 表id.列名);
+  top?: number(5-100, 缺省 30); bucket?: 1|5|15(缺省 5, 其余 400); series_names?: JSON 字符串数组(自定义展示板块 ≤20,
+  非法 400); exclude_sectors?: JSON 字符串数组(空数组=关闭名称过滤, 缺省=内置属性板块名单); auto_rows?: 1-20(缺省 10);
+  sort_by?: activity|score|pct|rank_change|momentum|flow(其余 400)` →
+  `{ status:'ok'|'no_data'|'empty', date, kind, basis, flow_field, flow_available, bucket_minutes, member_count,
+  default_exclude_sectors, max_auto_members, as_of, timeline[{time,rotation,leader,leader_pct,market_pct,cross_up,cross_down}],
+  cross_events[{time,name,dir,pct}](末 120 条倒序), sectors[{name,pct_now,pct_prev,rank_now,rank_prev,rank_change,flow,
+  score,n_members,n_members_with_bars}](按 score 降序截 top), series{buckets,sectors,matrix}, universe[{name,pct_now,
+  activity,n_members,n_members_with_bars,excluded}] }`。
+  `SectorRotationExe`（上游 sector_rotation.py 直移）：全市场分钟K按分钟桶聚合到板块（每股桶内均值/成交额桶合计 →
+  板块等权均值）；ref 前一日K收盘优先 → 当日首根分钟 close 兜底；|pct|>0.30（+1e-9 容差）脏点剔除不钳制（GH #473）；
+  rotation=领涨前 10 梯队与 60 交易分钟前（午休不计）交叠率互补；cross=板块涨幅 0 轴翻转计数；综合分=涨幅 min-max
+  归一 ×0.5 + 资金流归一 ×0.5（扩展列不可用退化纯涨幅）；momentum 排序 TopN 对半取样（走强组+走弱组）；
+  自动榜排除名单（融资融券/指数成分/持仓/事件类标签桶，上游逐字）+ 成员数上限 300。无分钟分区/维度映射/成分行情 →
+  明确 no_data/empty 状态与原因，不静默。进程缓存 30s TTL。
+
 ---
 
 ### 2.6 策略引擎 / 自定义信号 [M2]

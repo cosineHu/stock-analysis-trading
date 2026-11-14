@@ -3,7 +3,6 @@ package com.cosine.stock.app.market.executor;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.rps.RpsSignals;
-import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import org.springframework.stereotype.Component;
 
@@ -51,12 +50,12 @@ public class RpsRotationExe {
     /** 成员标签分隔符（上游 _DIMENSION_SEP 逐字：无连字符——行业路径靠 "-" 分层）。 */
     static final String DIM_SEPARATORS = "、,，;；|/\\s";
 
-    private final ExtDataStore store;
     private final ParquetEnrichedRepository enriched;
+    private final DimensionMapExe dimensionMap;
 
-    public RpsRotationExe(ExtDataStore store, ParquetEnrichedRepository enriched) {
-        this.store = store;
+    public RpsRotationExe(ParquetEnrichedRepository enriched, DimensionMapExe dimensionMap) {
         this.enriched = enriched;
+        this.dimensionMap = dimensionMap;
     }
 
     /**
@@ -81,11 +80,10 @@ public class RpsRotationExe {
             return empty();
         }
 
-        // 1. 维度映射（symbol 大写 → 成员集合）
-        Map<String, Set<String>> memberBySymbol = new LinkedHashMap<>();
-        Set<String> members = new LinkedHashSet<>();
-        loadDimensionMap(kind, memberBySymbol, members);
-        if (memberBySymbol.isEmpty()) {
+        // 1. 维度映射（symbol 大写 → 成员集合；共享 DimensionMapExe，600s 缓存）
+        Map<String, Set<String>> memberBySymbol = dimensionMap.load(kind);
+        int memberCount = dimensionMap.memberCount(kind);
+        if (memberBySymbol == null) {
             return empty();
         }
 
@@ -157,55 +155,8 @@ public class RpsRotationExe {
             keptColumns.put(d, columns.get(d));
         }
         out.put("columns", keptColumns);
-        out.put("concept_count", members.size());
+        out.put("concept_count", memberCount);
         return out;
-    }
-
-    /** 维度映射装载（上游 _load_concept_map_df 简化对偶；无进程缓存）。 */
-    private void loadDimensionMap(String kind, Map<String, Set<String>> memberBySymbol,
-                                  Set<String> members) {
-        List<String> needles = DIM_NEEDLES.get(kind);
-        for (ExtDataStore.ExtConfigData config : store.list()) {
-            String field = dimensionField(config, needles);
-            if (field == null) {
-                continue;
-            }
-            for (Map<String, Object> row : store.readRows(config.id(), config.mode(), null)) {
-                Object dim = row.get(field);
-                if (dim == null) {
-                    continue;
-                }
-                Object symbol = row.get("symbol");
-                if (symbol == null) {
-                    continue;
-                }
-                for (String m : splitMembers(String.valueOf(dim))) {
-                    memberBySymbol.computeIfAbsent(
-                            String.valueOf(symbol).trim().toUpperCase(),
-                            k -> new LinkedHashSet<>()).add(m);
-                    members.add(m);
-                }
-            }
-        }
-    }
-
-    /** 上游 _dimension_field 口径：fields[].name/label 含候选词（大小写不敏感）。 */
-    private String dimensionField(ExtDataStore.ExtConfigData config, List<String> needles) {
-        var fields = config.raw().path("fields");
-        if (!fields.isArray()) {
-            return null;
-        }
-        for (var field : fields) {
-            String name = field.path("name").asText("");
-            String label = field.path("label").asText("");
-            String haystack = (name + " " + label).toLowerCase();
-            for (String needle : needles) {
-                if (haystack.contains(needle.toLowerCase())) {
-                    return name;
-                }
-            }
-        }
-        return null;
     }
 
     /** 成员标签按分隔符边界拆分（去空去重，保序）。 */
