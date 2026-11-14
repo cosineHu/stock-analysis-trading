@@ -374,6 +374,12 @@ interface WatchlistImportResult {
 ```ts
 interface ScreenerResult { as_of: string; strategy: string | null; rows: any[]; total: number; elapsed_ms: number }
 interface ScreenerResultSummary { total: number; as_of: string }
+// run_preset 行（checkpoint §二十九 起）：builtin 策略行恒带 score:number ——
+// META scoring 截面分 = 100 × Σ[(v−截面min)/截面range × w/Σw]（不变化截面 0.5、
+// directions=low 翻转、任一评分字段缺档/非有限 → 该行 0 fail-closed）；行序按
+// score 降序（稳定排序并列保持 symbol 升序）；单候选 → score=50。用户覆盖档
+// scoring（scoring_replace=true 整体替换/否则合并）与 scoring_directions 生效。
+// 评分未配置的策略（research_only 自带分除外）行不带 score 键、symbol 升序。
 ```
 
 - `POST /api/screener/run_preset` — 体:

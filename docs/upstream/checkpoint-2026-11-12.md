@@ -903,3 +903,38 @@ Docker 基线排除项除外）；FlowTest 容器面 CI 验证。
 反斜杠——改用文件落盘（.scratch/ 下生成器脚本）python -I 运行；② 生成器
 open() 写文件必须显式 encoding='utf-8'（Windows 默认 GBK 产出乱码 Java）；
 ③ Java 方法调用参数列表不允许尾随逗号（数组初始化器允许——两者混淆）。
+
+## 二十九、同日十六程（2026-11-14）：scoring 求值面——META 截面评分驱动运行行序
+
+§二十八「只投影展示面」的最后一块补齐：上游 build_matrix_score（backtest/
+matrix.py L3798-3884）运行面语义 Java 对偶，preset 行序从「symbol 升序」
+升级为上游同款「score 降序」。
+
+- **StrategyScorer**（domain 新建）：scoreRows 候选集截面评分——
+  `score = 100 × Σ[归一 × w/Σw]`；0 权重条目剔除、Σw≤0 全零守护；行 min/max
+  只统计有限值；不变化截面（range≤0 或非有限）→ 0.5；directions=low 翻转
+  1−norm（仅有限值位）；任一评分字段非有限 → 该行零分 fail-closed
+  （score[~all_finite]=0）。同一类内 effectiveScoring/effectiveScoringDirections
+  （上游 app/strategy/scoring.py 1:1：scoring_replace 整体替换/否则默认合并、
+  方向仅收 high/low）与 virtualValue 三受控虚拟因子（up_days_20d/
+  limit_up_count_60d/turnover_ratio_5d——上游 registry 窗口滚动式，min_samples
+  fail-closed null；prev_close=0 走 _ratio 守卫整窗 null 同语义）。
+- **接线**：ScreenerRunExe.evaluate 增 userId 透传（单跑/组合子策略两路），
+  命中集上先装饰虚拟因子（行只带当日 bar 列）再截面打分覆写 score 键
+  （含零分行——上游矩阵分语义），排序沿用「全带评分按分降序」稳定排序块
+  （并列保持 symbol 升序 = 上游 Python 稳定排序同构）；截断仍在排序后
+  （universe = 全命中集，非截断后）。可算性踏勘：25 策略 scoring 域 22 个
+  全部现列可算，3 个各缺 1 虚拟因子（active_limit_gene×2、rsi_midline_
+  pullback×1）——virtualValue 补齐后 25/25 全可算。research_only
+  （factor_rank_research）不在目录 → 不接线、自带分兜底保留（上游
+  fallback=signals.score 分支 3 同语义）；组合融合自动升级（CompositeMerge
+  本就消费子行 score，null→中性 0.5，真分到桶即用）。
+- **诚实偏差一处**：覆盖档非数值权重键跳过（上游 float(weight) 抛错炸整策略
+  → 500；本侧降级为该键不参与，配置垃圾不毒化运行面）——记录于
+  effectiveScoring javadoc。
+- **对拍向量**：StrategyScorerTest 12 例（加权归一复算 25/75、low 翻转、
+  不变化 0.5 混权 1/6-5/6、缺档零分+单候选 50+缺列零分、0 权重剔除、
+  合并/替换/垃圾键、方向过滤、三虚拟因子滚动+min_samples、虚拟域端到端
+  100/0）；FlowTest Order(4) 行内 score=50.0 断言（单候选不变化截面）。
+  本地向量两处初版算错即改（实现零改动）——amount 单有限值 → 不变化截面
+  0.5 贡献、合并路径默认权重保留，均实现对、向量错。

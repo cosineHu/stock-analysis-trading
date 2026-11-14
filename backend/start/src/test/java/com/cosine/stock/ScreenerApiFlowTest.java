@@ -340,6 +340,10 @@ class ScreenerApiFlowTest {
         assertThat(row.get("close").asDouble()).isEqualTo(13.31);
         assertThat(row.get("consecutive_limit_ups").asInt()).isEqualTo(3);
         assertThat(row.get("date").asText()).isEqualTo(LAST.toString());
+        // META 评分接线（checkpoint §二十九）：单候选截面不变化 → 每字段 0.5 →
+        // score = 100 × 0.5（scoring {连板:0.5, 涨幅:0.3, 成交额:0.2} 权重归一无关）
+        assertThat(row.has("score")).isTrue();
+        assertThat(row.get("score").asDouble()).isCloseTo(50.0, within(1e-6));
 
         // timeframe fail-closed（引擎仅日线）
         JsonNode minute = callPost("/api/screener/run_preset", """

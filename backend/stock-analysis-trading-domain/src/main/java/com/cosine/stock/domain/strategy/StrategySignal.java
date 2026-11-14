@@ -5,8 +5,10 @@ package com.cosine.stock.domain.strategy;
  *
  * <p>对齐 TSP SignalMatrix 的 entry/exit 两通道（matrix_native 策略逐格布尔）：
  * {@code hit} = 入场/命中（screener 消费），{@code exit} = 出场信号（回测执行通道）。
- * score 为评分接口预留（TSP META.scoring 截面评分随后续票接线；factor_rank_research
- * 直接产出截面分）。
+ * score 语义（checkpoint §二十九）：运行面 preset 行由
+ * {@link StrategyScorer#scoreRows} 按 META scoring 截面打分并覆写本字段产出的行分
+ * （上游矩阵分替换 signals.score 同语义）；本字段保留给策略自带截面分的兜底路径
+ * （factor_rank_research；上游 scoring 缺档 fallback=signals.score 分支 3）。
  *
  * @param hit   入场/命中布尔
  * @param exit  出场信号布尔

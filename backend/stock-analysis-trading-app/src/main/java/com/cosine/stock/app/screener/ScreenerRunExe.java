@@ -10,9 +10,11 @@ import com.cosine.stock.domain.strategy.CompositeMerge;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.domain.strategy.StrategyMetaCatalog;
 import com.cosine.stock.domain.strategy.StrategyParam;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.domain.strategy.StrategyScorer;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.screener.ScreenerRunRepository;
@@ -201,7 +203,7 @@ public class ScreenerRunExe {
                     .orElseThrow(() -> new BizException("SCREENER-001",
                             "组合子策略不可用: " + child.strategyId()));
             List<Map<String, Object>> rows = evaluate(strategy,
-                    StrategyParams.defaults(strategy.paramsSchema()), stage1, windows);
+                    StrategyParams.defaults(strategy.paramsSchema()), stage1, windows, userId);
             Map<String, Double> scores = new LinkedHashMap<>();
             for (Map<String, Object> row : rows) {
                 String symbol = String.valueOf(row.get("symbol"));
@@ -259,7 +261,7 @@ public class ScreenerRunExe {
             // 优雅降级：enriched 未就绪 → 0 行结果，不落快照（javadoc「写语义」）
             return new ScreenerRunResult(iso(stage1.asOf()), strategy.id(), List.of(), 0, elapsedMs(t0));
         }
-        List<Map<String, Object>> rows = evaluate(strategy, params, stage1, windows);
+        List<Map<String, Object>> rows = evaluate(strategy, params, stage1, windows, userId);
         ScreenerRunResult result = new ScreenerRunResult(
                 iso(stage1.asOf()), strategy.id(), rows, rows.size(), elapsedMs(t0));
         persist(strategy.id(), params.asMap(), result, userId);
@@ -407,13 +409,20 @@ public class ScreenerRunExe {
 
     /**
      * 精筛评估：候选窗口（symbol 升序、末日对齐 as_of）→ 策略信号 → 命中行
-     * （全列透出 + score（策略评分非空时））。preset 行序：全带评分按分降序
-     * （TSP order_by=score 默认），否则 symbol 升序；行数截 PRESET_ROW_LIMIT。
-     * windows 由调用方装配（批量路径只装配一次）。
+     * （全列透出 + score）。preset 行序：<b>全带评分按分降序</b>（TSP
+     * order_by=score 默认；稳定排序并列保持 symbol 升序），否则 symbol 升序；
+     * 行数截 PRESET_ROW_LIMIT（评分在截断前于全命中集上算截面——上游 universe
+     * 同口径）。windows 由调用方装配（批量路径只装配一次）。
+     *
+     * <p><b>评分接线（checkpoint §二十九）</b>：META 种子 scoring + 用户覆盖档
+     * （{@link StrategyScorer#effectiveScoring}）非空时，命中行按截面归一加权
+     * 打分并覆写策略自带分（上游矩阵分同语义）；评分字段缺档/非有限 → 该行
+     * 零分 fail-closed（零臆造）。
      */
     private List<Map<String, Object>> evaluate(BuiltinStrategy strategy, StrategyParams params,
                                                ScreenerStage1Exe.Stage1Result stage1,
-                                               Map<String, List<StrategyBar>> windows) {
+                                               Map<String, List<StrategyBar>> windows,
+                                               long userId) {
         List<ScreenerStage1Exe.Candidate> candidates = stage1.candidates();
         List<StrategyWindow> aligned = new ArrayList<>(candidates.size());
         for (ScreenerStage1Exe.Candidate candidate : candidates) {
@@ -438,6 +447,7 @@ public class ScreenerRunExe {
                 appendHit(rows, window, strategy.evaluate(window, params));
             }
         }
+        applyMetaScoring(strategy, rows, aligned, userId);
         boolean allScored = rows.stream().allMatch(r -> r.get("score") != null);
         if (!rows.isEmpty() && allScored) {
             rows.sort(Comparator.comparingDouble(
@@ -447,6 +457,49 @@ public class ScreenerRunExe {
             rows = new ArrayList<>(rows.subList(0, PRESET_ROW_LIMIT));
         }
         return rows;
+    }
+
+    /**
+     * META 评分接线（checkpoint §二十九；上游 build_matrix_score 运行面）：
+     * 有效评分（{@link StrategyMetaCatalog} 种子 + 用户覆盖档合并/替换）非空时，
+     * 先为受控虚拟评分域补窗口计算值（行只带当日 bar 列），再截面打分逐行覆写
+     * {@code "score"} 键（含 fail-closed 零分行——上游 score[~all_finite]=0），
+     * 排序沿用调用方「全带评分按分降序」块。评分未配置（缺档/Σw≤0）→ 不动行，
+     * 保留策略自带分（上游 fallback 分支 3 同语义）。
+     */
+    private void applyMetaScoring(BuiltinStrategy strategy, List<Map<String, Object>> rows,
+                                  List<StrategyWindow> aligned, long userId) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        var meta = StrategyMetaCatalog.metaFor(strategy.id());
+        Map<String, Double> defaults = meta == null ? Map.of() : meta.scoring();
+        Map<String, Object> overrides = configExe.load(userId, strategy.id());
+        Map<String, Double> scoring = StrategyScorer.effectiveScoring(defaults, overrides);
+        if (scoring.isEmpty()) {
+            return;
+        }
+        Map<String, String> directions = StrategyScorer.scoringDirections(overrides);
+        Map<String, StrategyWindow> windowBySymbol = new LinkedHashMap<>();
+        for (StrategyWindow window : aligned) {
+            windowBySymbol.put(window.symbol(), window);
+        }
+        for (Map<String, Object> row : rows) {
+            StrategyWindow window = windowBySymbol.get(String.valueOf(row.get("symbol")));
+            for (String field : scoring.keySet()) {
+                if (row.containsKey(field) || window == null) {
+                    continue;
+                }
+                Double virtual = StrategyScorer.virtualValue(field, window);
+                if (virtual != null) {
+                    row.put(field, virtual);
+                }
+            }
+        }
+        double[] scores = StrategyScorer.scoreRows(rows, scoring, directions);
+        for (int i = 0; i < rows.size(); i++) {
+            rows.get(i).put("score", scores[i]);
+        }
     }
 
     private static void appendHit(List<Map<String, Object>> rows, StrategyWindow window,
