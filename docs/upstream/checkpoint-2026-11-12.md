@@ -671,3 +671,35 @@ upstream-lock 的 rest+sse://127.0.0.1:8899 集成口径；本地 sidecar 无鉴
 全 reactor test-compile BUILD SUCCESS。真实 sidecar 注册留证待部署环境
 （fuyao §F 同款先例）。文档：m6 偏差 §J + INTEGRATION-PLAN M6 行进度注记。
 **M6 验收线至此全补：HITL 回传（§十九）+ VT 挂载（本程）。**
+
+## 二十一、同日八程（2026-11-14）：csg_ 信号求值面物化——信号库定义进回测消费
+
+ai/iterate 拒面精确化踏勘（§八二前提交）暴露的真缺口：信号库声明式定义
+保存后是「合法但惰性」的产物——csg_ 布尔列零物化（MonitorEvaluate
+runtime_warning 实证）、选股条件 DSL 纯数值阈值形态（不支持字段引用/
+偏移/cross），三面（选股/回测/监控）都进不去。本程物化回测面：
+
+- **domain `SignalConditionEvaluator`**（domain/signal）：
+  SignalAiDefinition 白名单定义 → StrategyWindow 逐窗口布尔。口径与
+  回测面板逐位一致——F32.cast（TSP matrix 面板列 float32，数值右值同
+  cast 后比较）、fail-closed 缺值（volume/amount/turnover_rate 未披露
+  → NaN；连板越界哨兵 -1 → NaN；窗口不足 → false，null 不补零）、
+  cross_up/down 前值语义（leftDays/rightDays 在其上再退一根，双窗
+  在位才求值）。
+- **domain 回测集成**：`CustomSignalLookup` 解析缝（CompositeLookup
+  同款扩展模式，domain 不持信号库存储面）——loadSignals 对 csg_ 前缀
+  id 经缝取定义（未知 → IllegalArgumentException fail-closed，registry
+  同语义），逐窗口求值，kind entry/exit/both 决定列向，score 恒缺省 0。
+  builtin/组合/自定义三源同一掩码管线。
+- **app `CustomSignalLibrary`**：信号库读面（写面留控制器）——csg_ 两步
+  id 解析（csg_X → X，兜底原样存量）、白名单校验 fail-closed（损坏/
+  越界定义 → IllegalArgumentException 不静默跳过）。
+  `BacktestJobExe.runBasic` 接线：请求线程固化 userId（库文件按用户
+  隔离），entries/exits 支持 csg_ 引用（POST /api/backtest/run 契约面
+  同步 api-contract）。监控面 csg_ 仍为 runtime_warning 未接线（后续票）。
+
+测试：SignalConditionEvaluatorTest ×5（数值/field 引用/偏移/cross 前
+值/fail-closed/多条件且）；StrategyBacktestServiceTest +2（lookup 求
+值端到端一笔交易 + 未知 id fail-closed）；CustomSignalLibraryTest ×3
+（两步解析/存量兜底/损坏 fail-closed）。domain+app+adapter 全量
+602 绿（ValuationRefreshExeTest 既有 Docker 排除项除外）。

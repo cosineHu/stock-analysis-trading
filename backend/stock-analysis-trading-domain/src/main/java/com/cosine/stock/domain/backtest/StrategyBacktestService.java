@@ -1,5 +1,6 @@
 package com.cosine.stock.domain.backtest;
 
+import com.cosine.stock.domain.signal.SignalConditionEvaluator;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeMerge;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
@@ -107,7 +108,8 @@ public final class StrategyBacktestService {
             MatcherConfig matcher,
             SimulationOptions options,
             BacktestEngine.MinuteFillLoader minuteFillLoader,
-            CompositeLookup compositeLookup) {
+            CompositeLookup compositeLookup,
+            CustomSignalLookup customSignalLookup) {
 
         /**
          * composite 组合解析缝（P2d：app 层注入 {@code store::find}；返回 null =
@@ -143,6 +145,7 @@ public final class StrategyBacktestService {
             private SimulationOptions options;
             private BacktestEngine.MinuteFillLoader minuteFillLoader;
             private CompositeLookup compositeLookup;
+            private CustomSignalLookup customSignalLookup;
 
             public Builder data(PanelData data) {
                 this.data = data;
@@ -207,6 +210,12 @@ public final class StrategyBacktestService {
                 return this;
             }
 
+            /** csg_ 自定义信号解析缝（缺省 null = 请求不带 csg_ 引用时照常）。 */
+            public Builder customSignalLookup(CustomSignalLookup lookup) {
+                this.customSignalLookup = lookup;
+                return this;
+            }
+
             public StrategyBacktestRequest build() {
                 if (data == null) {
                     throw new IllegalArgumentException("PanelData is required");
@@ -216,7 +225,7 @@ public final class StrategyBacktestService {
                 }
                 return new StrategyBacktestRequest(data, registry, entryStrategies, exitStrategies,
                         params, range, path == null ? Path.PORTFOLIO : path, rawCandidates,
-                        matcher, options, minuteFillLoader, compositeLookup);
+                        matcher, options, minuteFillLoader, compositeLookup, customSignalLookup);
             }
         }
     }
@@ -480,12 +489,21 @@ public final class StrategyBacktestService {
         }
         Map<String, BuiltinStrategy> strategies = new LinkedHashMap<>();
         Map<String, StrategyParams> params = new HashMap<>();
+        Map<String, CustomSignalLookup.CustomSignal> customSignals = new LinkedHashMap<>();
         for (String id : expanded) {
             CompositeStrategy combo = composites.get(id);
             StrategyParams resolved = request.params().get(id);
             if (combo != null) {
                 params.put(id, resolved != null
                         ? resolved : StrategyParams.defaults(combo.paramsSchema()));
+            } else if (id.startsWith("csg_")) {
+                // csg_ 自定义信号（checkpoint §二十一）：解析缝取声明式定义，逐窗口求值
+                CustomSignalLookup.CustomSignal custom = request.customSignalLookup() == null
+                        ? null : request.customSignalLookup().lookup(id);
+                if (custom == null) {
+                    throw new IllegalArgumentException("unknown custom signal id: " + id);
+                }
+                customSignals.put(id, custom);
             } else {
                 BuiltinStrategy strategy = request.registry().get(id); // fail-closed
                 strategies.put(id, strategy);
@@ -565,6 +583,25 @@ public final class StrategyBacktestService {
                         recordSignal(dayRows.get(i), signal, entryColumn, exitColumn,
                                 idScore, idWritten);
                     }
+                }
+            }
+            // csg_ 自定义信号求值（checkpoint §二十一）：声明式条件逐窗口布尔，
+            // kind 决定 entry/exit 列向；score 恒缺省 0（信号定义不带评分面）
+            for (Map.Entry<String, CustomSignalLookup.CustomSignal> entry : customSignals.entrySet()) {
+                String id = entry.getKey();
+                CustomSignalLookup.CustomSignal custom = entry.getValue();
+                boolean[] entryColumn = entryColumns.get(SignalMaskBuilder.resolveColumnName(id));
+                boolean[] exitColumn = exitColumns.get(SignalMaskBuilder.resolveColumnName(id));
+                double[] idScore = scoreById.get(id);
+                boolean[] idWritten = scoreWrittenById.get(id);
+                for (int i = 0; i < windows.size(); i++) {
+                    boolean hit = SignalConditionEvaluator.matches(custom.definition(), windows.get(i));
+                    if (!hit) {
+                        continue;
+                    }
+                    recordSignal(dayRows.get(i),
+                            StrategySignal.of(custom.entryEnabled(), custom.exitEnabled()),
+                            entryColumn, exitColumn, idScore, idWritten);
                 }
             }
         }

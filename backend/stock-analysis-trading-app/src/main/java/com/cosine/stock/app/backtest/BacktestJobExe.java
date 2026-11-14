@@ -4,6 +4,7 @@ import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.backtest.BacktestEngine;
+import com.cosine.stock.domain.backtest.CustomSignalLookup;
 import com.cosine.stock.domain.backtest.MatcherConfig;
 import com.cosine.stock.domain.backtest.SimResult;
 import com.cosine.stock.domain.backtest.SimStats;
@@ -67,6 +68,7 @@ public class BacktestJobExe {
     private final ParquetMinuteKlineRepository minuteRepo;
     private final TickFlowClient tickFlow;
     private final CompositeStrategyStore compositeStore;
+    private final com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary;
     private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
     /** 虚拟线程执行器（任务自身 CPU 密集但以 IO 等待/长循环为主；上限由配额闸约束）。 */
     private final ExecutorService executor;
@@ -74,7 +76,8 @@ public class BacktestJobExe {
     public BacktestJobExe(BacktestJobRegistry registry, BacktestMarketView marketView,
                           BacktestQuotaService quota, UserContextResolver users,
                           ParquetMinuteKlineRepository minuteRepo, TickFlowClient tickFlow,
-                          CompositeStrategyStore compositeStore) {
+                          CompositeStrategyStore compositeStore,
+                          com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary) {
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
@@ -82,6 +85,7 @@ public class BacktestJobExe {
         this.minuteRepo = minuteRepo;
         this.tickFlow = tickFlow;
         this.compositeStore = compositeStore;
+        this.signalLibrary = signalLibrary;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-run-", 0).factory();
         this.executor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -139,12 +143,14 @@ public class BacktestJobExe {
 
     /** 基础回测（POST /run）：entries/exits 策略 id 列表 → 同一 matrix 引擎
      * （信号掩码构造与策略路径完全同一条编排，不引 vectorbt）；与策略回测共用
-     * per-user 配额闸（V17 注册口径「策略回测/基础回测共用」）。 */
+     * per-user 配额闸（V17 注册口径「策略回测/基础回测共用」）。
+     * csg_ 前缀 entry/exit id 经当前用户信号库解析求值（checkpoint §二十一）。 */
     public Map<String, Object> runBasic(List<String> symbols, List<String> entries,
                                         List<String> exits, LocalDate start, LocalDate end,
                                         Double stopLossPct, Integer maxHoldDays, Double feesPct,
                                         Double slippageBps, String matching) {
-        BacktestQuotaService.ReleaseHandle handle = quota.acquire(quota.currentUserId());
+        long userId = quota.currentUserId();   // 请求线程固化（库文件按 userId 隔离）
+        BacktestQuotaService.ReleaseHandle handle = quota.acquire(userId);
         try {
             BacktestRequests.StrategyParams normalized = new BacktestRequests.StrategyParams(
                     "basic", symbols == null ? List.of() : symbols, start, end,
@@ -156,7 +162,8 @@ public class BacktestJobExe {
                     null, null, false);
             return executeBasic(normalized, entries == null ? List.of() : entries,
                     exits == null ? List.of() : exits,
-                    stopLossPct, maxHoldDays);
+                    stopLossPct, maxHoldDays,
+                    entryId -> signalLibrary.find(userId, entryId));
         } finally {
             handle.release();
         }
@@ -228,7 +235,8 @@ public class BacktestJobExe {
     /** 基础回测：entries/exits 直入编排（同一 matrix 引擎、同一结果装配）。 */
     private Map<String, Object> executeBasic(BacktestRequests.StrategyParams params,
                                              List<String> entries, List<String> exits,
-                                             Double stopLossPct, Integer maxHoldDays) {
+                                             Double stopLossPct, Integer maxHoldDays,
+                                             CustomSignalLookup customLookup) {
         ResolvedWindow window = resolveWindow(params.start(), params.end());
         StrategyBacktestService.PanelData panel = marketView.load(
                 params.symbols(), window.start(), window.end());
@@ -248,6 +256,9 @@ public class BacktestJobExe {
                         .range(new StrategyBacktestService.Range(window.start(), window.end()))
                         .matcher(matcher)
                         .compositeLookup(id -> compositeStore.find(id).orElse(null))
+                        // csg_ 自定义信号解析缝（checkpoint §二十一）：信号库声明式
+                        // 定义逐窗口求值（builtin/组合/自定义三源同一掩码管线）
+                        .customSignalLookup(customLookup)
                         .build();
         long t0 = System.nanoTime();
         SimResult sim = StrategyBacktestService.run(request);

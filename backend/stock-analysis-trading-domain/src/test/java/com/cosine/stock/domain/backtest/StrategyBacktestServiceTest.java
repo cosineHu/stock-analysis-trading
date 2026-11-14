@@ -1,7 +1,9 @@
 package com.cosine.stock.domain.backtest;
 
+import com.cosine.stock.domain.backtest.CustomSignalLookup;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
+import com.cosine.stock.domain.signal.SignalAiDefinition;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParam;
@@ -314,5 +316,65 @@ class StrategyBacktestServiceTest {
                         : StrategySignal.none();
             }
         };
+    }
+
+    @Test
+    void customSignalEntryResolvesViaLookupAndEvaluates() {
+        // csg_ 信号（checkpoint §二十一）：声明式定义逐窗口求值进 entry 掩码——
+        // 专用面板价域分离（A 双位价 vs B 个位价），close > 10.9 仅 A.SZ D3/D4
+        // 命中（B 全程个位价）；D3 入场（末根命中无持仓时间不入）
+        Map<String, List<StrategyBar>> bars = new TreeMap<>();
+        bars.put("A.SZ", List.of(
+                bar("A.SZ", D1, 10.0, 10.2, 9.9, 10.0, 9.5, 10.0, 9.0, 1.0),
+                bar("A.SZ", D2, 10.0, 10.7, 10.3, 10.5, 9.8, 10.0, 9.0, 1.0),
+                bar("A.SZ", D3, 10.5, 11.2, 10.8, 11.0, 11.5, 10.0, 9.0, 2.0),
+                bar("A.SZ", D4, 11.0, 11.7, 11.3, 11.55, 11.6, 10.2, 9.0, 1.0)));
+        bars.put("B.SZ", List.of(
+                bar("B.SZ", D1, 2.0, 2.1, 1.9, 2.0, 2.0, 2.0, 2.0, 1.0),
+                bar("B.SZ", D2, 2.0, 2.1, 1.9, 2.1, 2.0, 2.0, 2.0, 1.0),
+                bar("B.SZ", D3, 2.1, 2.2, 2.0, 2.0, 2.1, 2.0, 2.0, 1.0),
+                bar("B.SZ", D4, 2.0, 2.2, 1.9, 2.2, 2.1, 2.0, 2.0, 1.0)));
+        StrategyBacktestService.PanelData panel =
+                new StrategyBacktestService.PanelData(bars,
+                        Map.of("A.SZ", "模拟A", "B.SZ", "低价乙"));
+        SignalAiDefinition.Definition definition = new SignalAiDefinition.Definition("高价",
+                List.of(new SignalAiDefinition.Condition("close", ">", "10.9", 0, 0)));
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panel)
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .entryStrategies("csg_high")
+                        .exitStrategies()
+                        .path(StrategyBacktestService.Path.PORTFOLIO)
+                        .customSignalLookup(id -> id.equals("csg_high")
+                                ? new CustomSignalLookup.CustomSignal("high", "entry", definition)
+                                : null)
+                        .build();
+        SimResult result = StrategyBacktestService.run(request);
+        assertThat(result.stats().error()).isNull();
+        // D3 入场（close_t 当根），D4 窗口末日 end 收——单笔交易
+        assertThat(result.trades()).hasSize(1);
+        TradeRecord trade = result.trades().getFirst();
+        assertThat(trade.symbol()).isEqualTo("A.SZ");
+        assertThat(trade.entryDate()).isEqualTo(D3);
+        assertThat(trade.exitReason()).isEqualTo("end");
+        assertThat(trade.entrySignalId()).isEqualTo("csg_high");
+    }
+
+    @Test
+    void customSignalUnknownIdFailsClosed() {
+        StrategyBacktestService.StrategyBacktestRequest request =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(panelData())
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .entryStrategies("csg_missing")
+                        .exitStrategies()
+                        .path(StrategyBacktestService.Path.PORTFOLIO)
+                        .customSignalLookup(id -> null)
+                        .build();
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(
+                () -> StrategyBacktestService.run(request)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("csg_missing");
     }
 }

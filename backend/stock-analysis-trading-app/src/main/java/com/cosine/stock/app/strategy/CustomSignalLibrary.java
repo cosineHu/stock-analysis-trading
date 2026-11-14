@@ -1,0 +1,68 @@
+package com.cosine.stock.app.strategy;
+
+import com.cosine.stock.domain.backtest.CustomSignalLookup;
+import com.cosine.stock.domain.signal.SignalAiDefinition;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Map;
+
+/**
+ * 自定义信号库读面（checkpoint §二十一：csg_ 求值面物化的 app 侧解析缝实现）：
+ * 信号库 JSON（{data.dir}/user_data/custom_signals/{userId}/{id}.json，
+ * CustomSignalTspController 同布局）→ 白名单校验后的领域定义。
+ * 写面留在控制器（落盘即生效语义）；本类只读，供回测 entry 引用消费。
+ *
+ * <p>引用 id 规则（SignalMaskBuilder 列名规则同源）：回测 entry 写
+ * {@code csg_{信号id}} → 信号库 id = {信号id}；库内 id 自带 {@code csg_}
+ * 前缀的存量定义按原样二次解析（两步容错）。定义损坏/校验不过 →
+ * IllegalArgumentException fail-closed（registry.get 未知 id 同语义——
+ * 不静默跳过，宁报错不出空信号）。
+ */
+@Component
+public class CustomSignalLibrary {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String ENTRY_PREFIX = "csg_";
+
+    private final Path baseDir;
+
+    public CustomSignalLibrary(@Value("${app.data.dir}") String dataDir) {
+        this.baseDir = Paths.get(dataDir, "user_data", "custom_signals");
+    }
+
+    /** 回测 entry 引用解析：两步 id 解析 + 白名单校验；未登记 → null（调用方报错）。 */
+    public CustomSignalLookup.CustomSignal find(long userId, String entryId) {
+        String id = entryId.startsWith(ENTRY_PREFIX)
+                ? entryId.substring(ENTRY_PREFIX.length()) : entryId;
+        CustomSignalLookup.CustomSignal signal = read(userId, id);
+        if (signal == null && !id.equals(entryId)) {
+            signal = read(userId, entryId);   // 库内 id 自带 csg_ 前缀的存量
+        }
+        return signal;
+    }
+
+    private CustomSignalLookup.CustomSignal read(long userId, String id) {
+        Path file = baseDir.resolve(String.valueOf(userId)).resolve(id + ".json");
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            Map<String, Object> raw = JSON.readValue(file.toFile(), Map.class);
+            // name/conditions 白名单校验（kind/enabled 等库内治理字段不参与定义）
+            SignalAiDefinition.Definition definition = SignalAiDefinition.parseAndValidate(raw);
+            String kind = String.valueOf(raw.getOrDefault("kind", "entry"));
+            return new CustomSignalLookup.CustomSignal(id, kind, definition);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(
+                    "custom signal definition invalid: " + id + ": " + e.getMessage(), e);
+        } catch (Exception e) {
+            throw new IllegalArgumentException(
+                    "custom signal definition unreadable: " + id + ": " + e.getMessage(), e);
+        }
+    }
+}

@@ -707,7 +707,7 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
   start?: string; end?: string; stop_loss_pct?: number; max_hold_days?: number
   matching?: 'close_t' | 'open_t+1'; asset_type?: 'stock' | 'etf' | 'index' }
 ```
-  → `BacktestResult`（`{ run_id; config: any; stats: Record<string,any>; equity_curve: {date,value}[]; trades: any[]; per_symbol_stats: {symbol,total_return}[] }`；config/trades 源码为 `any`）。**本仓实现**：matrix 引擎重实现（不引 vectorbt），与策略回测共用 per-user 日配额（超限 429 `{detail}`）[M4]
+  → `BacktestResult`（`{ run_id; config: any; stats: Record<string,any>; equity_curve: {date,value}[]; trades: any[]; per_symbol_stats: {symbol,total_return}[] }`；config/trades 源码为 `any`）。**本仓实现**：matrix 引擎重实现（不引 vectorbt），与策略回测共用 per-user 日配额（超限 429 `{detail}`）[M4]。**entries/exits 支持 `csg_{信号id}` 引用**（checkpoint §二十一）：经当前用户信号库白名单校验后逐窗口求值进掩码（kind entry/exit/both 决定列向；未知/损坏定义 → 400 fail-closed）；监控面 csg_ 列仍为 runtime_warning 未接线
 
 #### 策略回测（异步发起 + SSE）
 - `POST /api/backtest/strategy/run` — 体:
