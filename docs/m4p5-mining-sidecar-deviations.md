@@ -11,7 +11,7 @@ runner，Testcontainers 全量）+ 本机真实数据面 API/E2E 留证（PG/Red
   签名去重 400+配额 429）、GET /runs（PG 分页）、GET /runs/{id}（双面投影）、
   GET /runs/{id}/events（SSE+Last-Event-ID+15s 心跳）、POST cancel（协作链）、
   GET result（409/422/200 三门）、POST /auto、GET /availability、GET /config、
-  promote/publish。PATCH /config 与 DELETE /runs/{id} 仍 501（归后续票）。
+  promote/publish。PATCH /config 与 DELETE /runs/{id} 初版 501——已分别于 G 节收口（PATCH 真实现 V23 mining_schedule 单行表；DELETE 占位移除：TSP 无此端点、vendored 前端不调用）。
 - **Jackson3 序列化陷阱**：SB4.1 默认 Jackson3 把 Jackson2 JsonNode 序列化为
   空对象——控制器投影的 request/summary 一律经 `objectValue()` 转 Map（票04
   CI run#60 `factor_names=null` 根因）。
