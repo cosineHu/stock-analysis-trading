@@ -44,8 +44,8 @@ import java.util.Map;
  * StrategyDetail 形状补齐该缺口。路径/参数保持 TSP 蛇形。
  *
  * <p>条目构造复用 {@link ScreenerTspController#presetEntry}（票07 目录条目），
- * 在其上增量补齐 StrategyDetail 契约键（scoring_directions / entry_signals /
- * exit_signals / stop_loss 等 Java 侧 META 未接线的元数据给契约允许的默认值）。
+ * 在其上增量补齐 StrategyDetail 契约键（META 展示面真值经 StrategyMetaCatalog
+ * 投影——checkpoint §二十八；scoring_directions 契约默认空）。
  * research_only 不入目录（TSP 同语义，票07 已定）。
  *
  * <p><b>写路径终态（偏差文档 A5，checkpoint §二十七撤 shim）</b>：config
@@ -267,7 +267,7 @@ public class StrategyTspController {
 
     /**
      * StrategyDetail 完整形状 = 票07 目录条目 + §2.6 其余键的默认值
-     * （scoring_directions/entry/exit/风控/持仓元数据 Java 侧 META 未接线）。
+     * （META 元数据经 §二十八目录投影真值；scoring_directions 契约默认空）。
      */
     /**
      * StrategyDetail 投影 + 用户覆盖 merge（checkpoint §二十七，上游
@@ -286,6 +286,7 @@ public class StrategyTspController {
         entry.put("entry_signals", meta == null ? List.of() : meta.entrySignals());
         entry.put("exit_signals", meta == null ? List.of() : meta.exitSignals());
         entry.put("minute_exit_trigger_supported_signals", List.of());
+        entry.put("scoring_directions", new LinkedHashMap<String, Object>());
         entry.put("take_profit", null);
         entry.put("trailing_stop", null);
         entry.put("trailing_take_profit_activate", null);
