@@ -45,14 +45,17 @@ public class StrategyTspController {
     private final StrategyPoolExe strategyPool;
     private final com.cosine.stock.app.screener.ScreenerRunExe runExe;
     private final com.cosine.stock.app.screener.ScreenerRunAllExe runAllExe;
+    private final com.cosine.stock.app.strategy.SignalGenerateExe signalGenerate;
 
     public StrategyTspController(StrategyRegistry registry, StrategyPoolExe strategyPool,
                                  com.cosine.stock.app.screener.ScreenerRunExe runExe,
-                                 com.cosine.stock.app.screener.ScreenerRunAllExe runAllExe) {
+                                 com.cosine.stock.app.screener.ScreenerRunAllExe runAllExe,
+                                 com.cosine.stock.app.strategy.SignalGenerateExe signalGenerate) {
         this.registry = registry;
         this.strategyPool = strategyPool;
         this.runExe = runExe;
         this.runAllExe = runAllExe;
+        this.signalGenerate = signalGenerate;
     }
 
     /**
@@ -303,37 +306,121 @@ public class StrategyTspController {
     }
 
     /**
-     * POST /api/strategies/build 与 /build/stream：自然语言 → 策略构建。
-     * POST /api/strategies/ai/test：AI 策略迭代连通性探测。
-     * POST /api/strategies/ai/iterate：策略 AI 迭代。
-     *
-     * <p>这一族需要「LLM 生成策略源码 + 沙箱编译 + 冒烟验证」的完整链路
-     * （上游走 sidecar 子进程编译）。本仓策略为编译期内置，且 {@code code/validate}
-     * 与 {@code code/save} 已明确拒绝（无 Python 执行面）——AI 生成后再无验证手段，
-     * 存在即是一批跑不起来的策略。如实拒绝并指向 AI 助手可做的部分（选股问答）。
+     * POST /api/strategies/ai/test：AI 连通性探测（撤 STRATEGY-501；
+     * 上游 api/strategy.py {@code ai_test} 直移——小提示词实探，
+     * {@code {ok,model,response[:80]}} | {@code {ok:false,error,error_type}}，
+     * ok:false 是正常返回不是异常）。
      */
-    @PostMapping("/api/strategies/build")
-    public Map<String, Object> build() {
-        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
-                "AI 策略构建需要源码生成 + 沙箱编译链，本部署未建；策略为编译期内置");
-    }
-
-    @PostMapping("/api/strategies/build/stream")
-    public Map<String, Object> buildStream() {
-        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
-                "AI 策略构建流需要源码生成 + 沙箱编译链，本部署未建");
-    }
-
     @PostMapping("/api/strategies/ai/test")
     public Map<String, Object> aiTest() {
-        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
-                "策略 AI 迭代面本部署未建；AI 连通性请用 /api/settings/ai/test");
+        return signalGenerate.probe();
     }
 
-    @PostMapping("/api/strategies/ai/iterate")
-    public Map<String, Object> aiIterate() {
-        throw new com.alibaba.cola.exception.BizException("STRATEGY-501",
-                "策略 AI 迭代需要源码生成 + 沙箱编译链，本部署未建");
+    /**
+     * POST /api/strategies/build 与 /build/stream：两步策略构建（撤 STRATEGY-501
+     * 的构建半边）。上游产 Python 策略源码走 sidecar 沙箱编译；本仓无 Python
+     * 执行面（code/validate、code/save 为部署形态差异永久拒）——产物是<b>声明式
+     * 信号定义</b>（{name, conditions}，白名单校验），保存走信号库
+     * /api/custom-signals（落盘即编译生效，通过校验的定义必有验证手段）。
+     * step1: name/description/direction/rules → 完整定义；
+     * step2: current_code + instruction → 修改后的定义。
+     * POST /api/strategies/ai/iterate 仍拒：有界「生成→选股验证→诊断回读」
+     * 闭环依赖工具调用模型与逐轮管线重建，本部署未建。
+     */
+    @PostMapping("/api/strategies/build")
+    public Map<String, Object> build(
+            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+        return signalGenerate.buildDefinition(
+                intOf(body, "step", 1),
+                strOf(body, "name"), strOf(body, "description"),
+                strOf(body, "direction"), strOf(body, "rules"),
+                strOf(body, "current_code"), strOf(body, "instruction"),
+                null);
+    }
+
+    /** POST /api/strategies/build/stream：同 build 的 NDJSON 流（meta → delta* → result|error）。 */
+    @PostMapping(value = "/api/strategies/build/stream", produces = "application/x-ndjson")
+    public org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter>
+            buildStream(@org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+        int step = intOf(body, "step", 1);
+        String strategyId = strOf(body, "strategy_id");
+        org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter emitter =
+                new org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter(0L);
+        Thread.ofVirtual().name("strategy-build-").start(() -> {
+            synchronized (emitter) {
+                try {
+                    emitter.send(ndjson(java.util.Map.of("type", "meta",
+                                    "strategy_id", strategyId, "step", step)),
+                            org.springframework.http.MediaType.APPLICATION_NDJSON);
+                } catch (Exception e) {
+                    emitter.complete();
+                    return;
+                }
+            }
+            try {
+                Map<String, Object> result = signalGenerate.buildDefinition(step,
+                        strOf(body, "name"), strOf(body, "description"),
+                        strOf(body, "direction"), strOf(body, "rules"),
+                        strOf(body, "current_code"), strOf(body, "instruction"),
+                        chunk -> {
+                            synchronized (emitter) {
+                                try {
+                                    emitter.send(ndjson(java.util.Map.of(
+                                                    "type", "delta", "content", chunk)),
+                                            org.springframework.http.MediaType.APPLICATION_NDJSON);
+                                } catch (Exception ignored) {
+                                    // 客户端断开：继续生成但不再推送
+                                }
+                            }
+                        });
+                synchronized (emitter) {
+                    try {
+                        emitter.send(ndjson(result), org.springframework.http.MediaType.APPLICATION_NDJSON);
+                    } catch (Exception ignored) {
+                        // 断连
+                    }
+                }
+            } catch (RuntimeException e) {
+                synchronized (emitter) {
+                    try {
+                        emitter.send(ndjson(java.util.Map.of("type", "error",
+                                        "message", com.cosine.stock.client.util.SafeEcho.sanitize(
+                                                e.getMessage() == null ? e.toString() : e.getMessage()))),
+                                org.springframework.http.MediaType.APPLICATION_NDJSON);
+                    } catch (Exception ignored) {
+                        // 断连
+                    }
+                }
+            }
+            emitter.complete();
+        });
+        return org.springframework.http.ResponseEntity.ok(emitter);
+    }
+
+    private static String ndjson(Object value) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException("json serialize failed", e);
+        }
+    }
+
+    private static int intOf(Map<String, Object> body, String key, int fallback) {
+        Object v = body == null ? null : body.get(key);
+        if (v instanceof Number n) {
+            return n.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(v).strip());
+        } catch (RuntimeException e) {
+            return fallback;
+        }
+    }
+
+    private static String strOf(Map<String, Object> body, String key) {
+        Object v = body == null ? null : body.get(key);
+        return v == null || "null".equals(String.valueOf(v)) ? ""
+                : String.valueOf(v).strip();
     }
 
     private static String str(Map<String, Object> body, String key) {

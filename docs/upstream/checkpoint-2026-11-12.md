@@ -572,3 +572,46 @@ cross=板块涨幅 0 轴翻转计数（≥0 计多方，末 120 条倒序）；�
 
 **B 档可做项全清。剩余 B 档：STRATEGY-501 AI 环（LLM 策略代码生成，大工程
 且 correctness-sensitive）——等明确需求信号。C 档永久拒。**
+
+---
+
+## 十八、同日五程（2026-11-14）：STRATEGY-501 信号级真做——B 档实质清零
+
+STRATEGY-501 的「AI 策略构建需要源码生成 + 沙箱编译」判据在架构适配后放松：
+上游产 **Python 策略源码**（sidecar 沙箱编译 + 冒烟）；本仓无 Python 执行面
+（code/validate、code/save 为 C 档部署形态差异永久拒），但拥有**声明式信号
+链**（CustomSignal conditions → 白名单校验 → 落盘编译成 csg_ 列 → 策略/回测/
+选股消费）。生成对象从「源码」换为「声明式定义」后，原拒面核心理由——
+「AI 生成后再无验证手段，存在即是一批跑不起来的策略」——不再成立：
+通过白名单校验的定义落盘**必然**编译生效。
+
+- **domain**：`SignalAiDefinition`（上游 custom_signals_ai.py
+  parse_and_validate 直移）：白名单常量（options 面逐字：行情 6 字段 ×
+  7 操作符含 cross_up/cross_down，MAX_DAYS=60，≤8 条）+ 条件归一化（数值
+  右值字符串化、裸字段名补 field: 前缀、偏移缺省 0）+ 校验闸门（字段/
+  操作符/偏移界/条数界/布尔右值拒）。**domain 生产面零序列化依赖**——
+  LLM 文本 → JSON 的三级容错提取在 app 层。
+- **app**：`SignalGenerateExe`（上游 api/signals.py ai_generate_signal +
+  api/strategy.py ai_test/build 两步面直移）：`probe()`（小提示词实探，
+  ok:false 是正常返回不是异常）；`generateSignal(description)`（白名单
+  提示词 → LLM → 三级 JSON 容错提取（整段/围栏/花括号平衡块 + 尾垃圾/
+  尾逗号修复）→ 校验，**不落盘**回填表单）；`buildDefinition(step,…)`
+  （step1 NL → 定义 / step2 定义+instruction → 修改后定义，参数校验先于
+  AI 配置闸）；ModelFactory.isConfigured fail-closed 前置（AGENTS.md AI
+  域纪律）；Flux.toIterable 阻塞迭代（虚拟线程面安全）逐 chunk 回调。
+- **adapter**：POST /api/custom-signals/ai/generate 撤 SIGNAL-AI-001；
+  POST /api/strategies/ai/test 撂实探面；POST /api/strategies/build +
+  /build/stream 撤 STRATEGY-501 构建半边（NDJSON meta/delta/result|error，
+  meta 先于 AI 配置闸发——上游同序）；ai/iterate 仍拒（精确化：有界
+  「生成→选股验证→诊断回读」闭环依赖工具调用模型与逐轮管线重建）；
+  code/validate + code/save 维持 C 档永久拒。
+- **测试**：domain `SignalAiDefinitionTest` ×6（归一化三态/白名单四向/
+  名称与条数界/布尔右值拒/cross 操作符）；app `SignalAiExtractionTest` ×6
+  （三级提取/尾垃圾/尾逗号/全败 BizException）；FlowTest
+  `StrategyAiApiFlowTest`（未配置形态全谱：ai/test ok:false +
+  signal 空/非空描述 400 + build 400 AI-001（原 STRATEGY-501 撤除证据）+
+  build/stream meta 先发 + error 终态无 result）。本地 Docker 死 →
+  FlowTest 编译验证、CI 容器验证。
+
+**B 档实质清零：可做的面全部真做，剩余拒绝皆为部署形态差异（C 档语义）
+或依赖未接入的外部条件（ai/iterate 工具调用闭环）。**

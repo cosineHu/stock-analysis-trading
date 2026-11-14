@@ -511,7 +511,12 @@ interface StrategyLoadError { file: string; error: string }
 - `PATCH /api/strategies/config` — 体同上 → `{ ok: boolean }` [M2]
 - `DELETE /api/strategies/config/{strategyId}` → `{ ok: boolean }` [M2]
 - `POST /api/strategies/reload` → `{ ok: boolean; count: number }` [M2]
-- `POST /api/strategies/build` — 体 `{ step: number; ...payload: Record<string,any> }` → `StrategyBuildResult { code: string; meta: Record<string,any>; valid: boolean; error: string | null }` [M2]
+- `POST /api/strategies/build` — 体 `{ step: 1|2; name?; description?; direction?; rules?; strategy_id?; current_code?; instruction? }` →
+  `{ name, conditions, note }`（声明式信号定义）。**真做（2026-11-14，STRATEGY-501 信号级）**：上游产 Python 策略源码走
+  sidecar 沙箱编译；本仓无 Python 执行面——产物是声明式信号定义（白名单校验：行情 6 字段 × 7 操作符含 cross_up/cross_down，
+  偏移 0-60，≤8 条），保存走信号库 POST /api/custom-signals（落盘即编译生效——通过校验的定义必有验证手段）。
+  step1: name/description/direction/rules → 完整定义；step2: current_code + instruction → 修改后定义。无效 step 400
+  （STRATEGY-002）；AI 未配置 400（AI-001）；LLM 返回非 JSON/白名单越界 400（SIGNAL-AI-002）
 - `POST /api/strategies/build/stream` — 体同上；**NDJSON 流**，行事件:
 ```ts
 type StrategyBuildStreamEvent =
@@ -520,7 +525,7 @@ type StrategyBuildStreamEvent =
   | ({ type: 'result' } & StrategyBuildResult)
   | { type: 'error'; message: string }
 ```
-  [M2]
+  [M2]（真做 2026-11-14：result = {name, conditions, note}；meta 先于 AI 配置闸发——上游同序；error 终态无 result）
 - `POST /api/strategies/code/validate` — 体 `{ code: string; strategy_id?: string; name?: string; description?: string }` → `StrategyBuildResult` [M2]
 - `POST /api/strategies/code/save` — 体:
 ```ts
@@ -559,7 +564,11 @@ interface CustomSignal { id: string; name: string; kind: 'entry'|'exit'|'both'; 
 - `POST /api/custom-signals/{id}/archive` / `/unarchive` → `{ ok: boolean; signal: CustomSignal }`
   （可逆标记位，不影响编译注入；未知 id → 404） [M2]
 - `DELETE /api/custom-signals/{id}` → `{ ok: boolean }` [M2]
-- `POST /api/custom-signals/ai/generate` — 体 `{ description: string }` → `{ name: string; conditions: CustomSignalCondition[] }` [M5]
+- `POST /api/custom-signals/ai/generate` — 体 `{ description: string }` → `{ name: string; conditions: CustomSignalCondition[] }` [M5]。
+  **真做（2026-11-14，STRATEGY-501 信号级）**：`SignalGenerateExe`（上游 custom_signals_ai.py 直移）——白名单提示词
+  （options 面同源）→ LLM → 三级 JSON 容错提取（整段/围栏/花括号平衡块 + 尾垃圾/尾逗号修复）→ 归一化（数值右值
+  字符串化、裸字段补 field: 前缀、偏移缺省 0）→ 白名单校验闸门；**不落盘**（回填表单，用户确认走常规 save）。
+  空描述/超 500 字 400；AI 未配置 400（AI-001）
 
 #### AI 状态 [M5]
 - `GET /api/strategies/ai/status` → `{ configured: boolean; has_key: boolean; has_model: boolean; provider?: string }` [M5]

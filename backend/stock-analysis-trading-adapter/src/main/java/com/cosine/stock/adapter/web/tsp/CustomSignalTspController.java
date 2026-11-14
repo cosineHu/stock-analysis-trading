@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  * 每信号一文件，契约体透传存取——形状演进由前端自治，但 {@code created_at} 与
  * {@code archived} 两类字段<b>由服务端裁决</b>（见 {@link #save}）：前者不允许漂移，
  * 后者不允许被缺省载荷静默翻转。options 为 enriched 列静态枚举；
- * AI 生成依赖上游 DSL 提示词面，本部署未接入（点击时如实 400）。
+ * AI 生成（/ai/generate）为声明式定义生成——LLM 产 {name,conditions} 过白名单校验回填表单，不落盘。
  */
 @RestController
 @RequestMapping("/api/custom-signals")
@@ -43,11 +43,14 @@ public class CustomSignalTspController {
 
     private final Path baseDir;
     private final UserContextResolver userContext;
+    private final com.cosine.stock.app.strategy.SignalGenerateExe signalGenerate;
 
     public CustomSignalTspController(@Value("${app.data.dir}") String dataDir,
-                                     UserContextResolver userContext) {
+                                     UserContextResolver userContext,
+                                     com.cosine.stock.app.strategy.SignalGenerateExe signalGenerate) {
         this.baseDir = Paths.get(dataDir, "user_data", "custom_signals");
         this.userContext = userContext;
+        this.signalGenerate = signalGenerate;
     }
 
     /** 当前用户的信号目录（按 userId 隔离；目录按需创建）。 */
@@ -161,10 +164,12 @@ public class CustomSignalTspController {
         return Map.of("ok", true);
     }
 
-    /** POST /ai/generate：依赖上游信号 DSL 提示词面，本部署未接入（点击时如实 400）。 */
+    /** POST /ai/generate：AI 信号生成（撤 SIGNAL-AI-001，STRATEGY-501 信号级真做）。 */
     @PostMapping("/ai/generate")
-    public Map<String, Object> aiGenerate() {
-        throw new BizException("SIGNAL-AI-001", "AI 信号生成本部署未接入");
+    public Map<String, Object> aiGenerate(@RequestBody(required = false) Map<String, Object> body) {
+        String description = body == null || body.get("description") == null
+                ? "" : String.valueOf(body.get("description"));
+        return signalGenerate.generateSignal(description, null, null);
     }
 
     /**
