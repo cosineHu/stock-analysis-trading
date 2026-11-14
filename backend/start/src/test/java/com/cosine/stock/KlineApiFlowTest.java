@@ -122,6 +122,10 @@ class KlineApiFlowTest {
                 new KlineRow("600519.SH", LocalDate.of(2026, 1, 6), 1490.0, 1515.0, 1485.0, 1505.0, null, null),
                 new KlineRow("600519.SH", LocalDate.of(2026, 1, 7), 1500.0, 1520.0, 1498.0, 1512.0, 60000.0, 9.1e9),
                 new KlineRow("000001.SZ", LocalDate.of(2026, 1, 5), 10.1, 10.5, 10.0, 10.4, 900000.0, 9.3e8)));
+        // ETF 目录须先于任何查询（§三十六 memo 陷阱：首个 resolve() 在 BeforeAll
+        // 之后的 Order(1) 才发生——种子放测试方法内会撞 60s memo 陈旧窗口）
+        etfInstrumentsRepository.upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
+                "510300.SH", "沪深300ETF", "510300", "SH", "etf")));
 
         // 真实 TSP 分区拷贝（存在时）：date=2025-09-08/09
         if (Files.isDirectory(REAL_TSP_KLINE)) {
@@ -337,8 +341,8 @@ class KlineApiFlowTest {
     @Test
     @Order(9)
     void etfRoutingAndSearchAssetTypes() throws Exception {
-        etfInstrumentsRepository.upsert(List.of(new ParquetInstrumentsRepository.InstrumentRow(
-                "510300.SH", "沪深300ETF", "510300", "SH", "etf")));
+        // ETF 目录已在 @BeforeAll seed()（memo 陷阱见彼处注释）；行情/因子此处种
+        // （K 线/因子读取走 mtime 刷新，无 memo——任意时刻种皆生效）
         etfKlineRepository.upsert(List.of(
                 new KlineRow("510300.SH", LocalDate.of(2026, 1, 6), 4.0, 4.2, 3.9, 4.1, 900_000.0, 3.7e8),
                 new KlineRow("510300.SH", LocalDate.of(2026, 1, 7), 4.1, 4.3, 4.0, 4.2, 950_000.0, 3.9e8)));

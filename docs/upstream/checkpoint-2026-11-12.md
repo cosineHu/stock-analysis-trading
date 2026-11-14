@@ -1158,3 +1158,12 @@ get_minute_batch asset_type 拆分 + search asset_types 对偶）：
   resolver 注入保持全 stock 判定语义不变。
 - **教训复用**：本地 `-pl` 不带 `-am` 二次踩中 stale ~/.m2 jar（§三十三 已记录
   在案）——两参 subdir ctor 测试编译假红。纪律重申：app/adapter 层验证一律带 -am。
+
+**§三十六 CI 红修复（10b2e52fa → fix）教训**：memo 权威的**测试种子时序**——
+AssetTypeResolver 单例 60s TTL memo 在**首个 resolve()** 时冻结目录快照；FlowTest
+把 instruments 种子放在后位测试方法内，前位用例已把 memo 填成「目录空」→ 后位
+路由落错面（本地单测全绿：每测新建实例无共享 memo）。**规则固化：目录/memo 类
+权威的单测种子必须先于一切触发读的用例（@BeforeAll 内）**，或权威暴露测试期
+失效口。另：CI 日志 API 轮询脚本在 Windows GBK 控制台必须显式
+`encoding="utf-8"` + 落盘文件解析（runs JSON 含中文 commit message——§三十三
+同款坑二次实锤，管道直读 python stdin 同样中招）。
