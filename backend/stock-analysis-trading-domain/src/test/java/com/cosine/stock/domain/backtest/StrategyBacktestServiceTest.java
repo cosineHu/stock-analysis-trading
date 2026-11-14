@@ -1,6 +1,7 @@
 package com.cosine.stock.domain.backtest;
 
 import com.cosine.stock.domain.backtest.CustomSignalLookup;
+import com.cosine.stock.domain.indicator.DerivedIndicators;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.signal.SignalAiDefinition;
@@ -25,7 +26,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 策略回测编排核心单元证据：信号加载（逐日前缀窗口）→ 掩码合并 → 锁标志现算
- * （ST 5% 历史口径）→ score 缺省 0 / ma 参考列物化 → 矩阵 → 引擎双路径。
+ * （ST 5% 历史口径）→ META 截面评分回灌（checkpoint §三十；缺档 fail-closed 0）/
+ * ma 参考列物化 → 矩阵 → 引擎双路径。
  * 策略注入面用 ma_golden_cross（指标值直接注入 bar，金叉/死叉日确定可控）。
  */
 class StrategyBacktestServiceTest {
@@ -92,7 +94,8 @@ class StrategyBacktestServiceTest {
         assertThat(matrix.limitUpLocked(3, 1)).isFalse();
         assertThat(matrix.limitUpLocked(2, 0)).isFalse();
         assertThat(matrix.limitDownLocked(2, 0)).isFalse();
-        // score 缺省 0；ma 参考列 = ma5 剔除当根收盘（#388 口径，float32 收敛）
+        // META 评分 fail-closed 0（momentum_20d 缺档 → 该行零分，checkpoint §三十）；
+        // ma 参考列 = ma5 剔除当根收盘（#388 口径，float32 收敛）
         assertThat(matrix.score(2, 0)).isEqualTo(0.0);
         // D3: (5×11.5 − 11.0)/4 = 11.625
         assertThat(matrix.referencePrice(2, 0)).isEqualTo((double) (float) 11.625);
@@ -179,6 +182,65 @@ class StrategyBacktestServiceTest {
                         .entryStrategies("test_second", "test_first")
                         .build();
         assertThat(StrategyBacktestService.prepareMatrix(reversed).score(2, 0)).isEqualTo(9.0);
+    }
+
+    @Test
+    void metaScoringFeedsPanelScoreWithOverrideDirections() {
+        // META 截面评分回灌（checkpoint §三十；上游回测链 scoring=effective_scoring
+        // (meta.scoring, overrides) 同语义）：X.SZ / Y.SZ D3 双双金叉（ma5 上穿
+        // ma20 + 量比 ≥1.2 + close > ma60），截面三字段 X 全最大 → 100、Y 全最小
+        // → 0（种子权重 {0.5,0.3,0.2} 对全同向截面不敏感——向量稳健）
+        Map<String, List<StrategyBar>> bars = new TreeMap<>();
+        bars.put("X.SZ", List.of(
+                scoredBar("X.SZ", D1, 9.5, 10.0, 10.0, 11.0, 1.0, 1.0, 0.01),
+                scoredBar("X.SZ", D2, 9.8, 10.0, 10.0, 11.0, 2.0, 1.0, 0.02),
+                scoredBar("X.SZ", D3, 11.5, 10.0, 10.0, 11.0, 2.0, 5.0, 0.10)));
+        bars.put("Y.SZ", List.of(
+                scoredBar("Y.SZ", D1, 19.5, 20.0, 19.0, 21.0, 1.0, 1.0, 0.005),
+                scoredBar("Y.SZ", D2, 19.8, 20.0, 19.0, 21.0, 1.5, 1.0, 0.008),
+                scoredBar("Y.SZ", D3, 21.5, 20.0, 19.0, 21.0, 1.5, 2.0, 0.02)));
+        StrategyBacktestService.StrategyBacktestRequest base =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(new StrategyBacktestService.PanelData(bars, Map.of()))
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .entryStrategies("ma_golden_cross")
+                        .exitStrategies("ma_golden_cross")
+                        .build();
+        MarketMatrix matrix = StrategyBacktestService.prepareMatrix(base);
+        assertThat(matrix.entry(2, 0)).isTrue();
+        assertThat(matrix.entry(2, 1)).isTrue();
+        assertThat(matrix.score(2, 0)).isEqualTo((double) (float) 100.0);
+        assertThat(matrix.score(2, 1)).isEqualTo(0.0);
+
+        // directions=low 覆盖档（scoringOverrides → effective_scoring_directions）
+        // 全字段翻转 → 0/100 互换
+        StrategyBacktestService.StrategyBacktestRequest flipped =
+                StrategyBacktestService.StrategyBacktestRequest.builder()
+                        .data(new StrategyBacktestService.PanelData(bars, Map.of()))
+                        .registry(StrategyRegistry.withBuiltinDefaults())
+                        .entryStrategies("ma_golden_cross")
+                        .exitStrategies("ma_golden_cross")
+                        .scoringOverrides(Map.of("ma_golden_cross", Map.of(
+                                "scoring_directions", Map.of("momentum_20d", "low",
+                                        "vol_ratio_5d", "low", "change_pct", "low"))))
+                        .build();
+        MarketMatrix flippedMatrix = StrategyBacktestService.prepareMatrix(flipped);
+        assertThat(flippedMatrix.score(2, 0)).isEqualTo(0.0);
+        assertThat(flippedMatrix.score(2, 1)).isEqualTo((double) (float) 100.0);
+    }
+
+    /** 评分向量 bar：ma5/ma20/ma60 + close + 量比/涨幅（趋势族）+ momentum_20d（衍生族）。 */
+    private static StrategyBar scoredBar(String symbol, LocalDate date, double ma5, double ma20,
+                                         double ma60, double close, double volRatio,
+                                         double changePct, double momentum20d) {
+        EnrichedRow row = new EnrichedRow(symbol, date, close - 0.1, close + 0.2, close - 0.3,
+                close, 1_000_000.0, null, close, close + 0.2, close - 0.3, null, 0, 0, null);
+        TrendBasicIndicators trend = new TrendBasicIndicators(
+                ma5, null, ma20, null, ma60, null, volRatio, changePct);
+        DerivedIndicators derived = new DerivedIndicators(null, null, momentum20d,
+                null, null, null, null, null, null, null, null, null, null, null, null,
+                null);
+        return new StrategyBar(row, trend, null, derived);
     }
 
     @Test

@@ -236,4 +236,25 @@ class StrategyScorerTest {
         assertThat(StrategyScorer.virtualValue("signal_limit_up",
                 TestBars.window("A", List.of()))).isNull();
     }
+
+    // ------------------------------------------------------------ scoringValue（回测面板取值面）
+
+    @Test
+    void scoringValueResolvesBarDerivedAndVirtualDomains() {
+        // 趋势族经 TrendBasicIndicators：trend(ma5, ma10, ma20, ma60, volRatio5d, changePct)
+        // → volRatio=2.0、changePct=5.0；衍生族经 DerivedIndicators（本 fixture 未产出）
+        StrategyBar bar = TestBars.bar("A", LocalDate.of(2026, 1, 1))
+                .trend(10.5, null, 10.0, null, 2.0, 5.0)
+                .build();
+        StrategyWindow window = TestBars.window("A", List.of(bar));
+        assertThat(StrategyScorer.scoringValue("change_pct", window)).isEqualTo(5.0);
+        assertThat(StrategyScorer.scoringValue("vol_ratio_5d", window)).isEqualTo(2.0);
+        assertThat(StrategyScorer.scoringValue("ma20", window)).isEqualTo(10.0);
+        // derived 未产出 → null（fail-closed，不臆造）
+        assertThat(StrategyScorer.scoringValue("momentum_20d", window)).isNull();
+        assertThat(StrategyScorer.scoringValue("amplitude", window)).isNull();
+        // 受控虚拟域路由 + 未知域
+        assertThat(StrategyScorer.scoringValue("turnover_ratio_5d", window)).isNull();
+        assertThat(StrategyScorer.scoringValue("not_a_field", window)).isNull();
+    }
 }

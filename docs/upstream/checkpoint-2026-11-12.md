@@ -938,3 +938,33 @@ matrix.py L3798-3884）运行面语义 Java 对偶，preset 行序从「symbol �
   100/0）；FlowTest Order(4) 行内 score=50.0 断言（单候选不变化截面）。
   本地向量两处初版算错即改（实现零改动）——amount 单有限值 → 不变化截面
   0.5 贡献、合并路径默认权重保留，均实现对、向量错。
+
+## 三十、同日十七程（2026-11-14）：回测面板 score 回灌 META 截面分
+
+§二十九 选股面闭合后的同链补齐：上游回测矩阵 pipeline 与选股共用
+build_matrix_score（scoring=effective_scoring(meta.scoring, overrides)，
+strategy.py L1803；组合子「scoring 用子策略自己的默认+override」L955），
+本仓回测面板此前只吃信号级 recordSignal（仅 factor_rank_research 自带分）
+→ builtin 策略面板 score 恒 0，score_min/score_max/score_weight/entry_score
+全是死配置——本程收口：
+
+- **StrategyBacktestService.loadSignals**：逐策略预解析有效评分（META 种子
+  + request.scoringOverrides 覆盖档——record 新增字段，上游 override 位同
+  语义），逐日在该策略当日命中集（universe = 上游 entry & basic_mask 同口径）
+  上经 StrategyScorer.scoreRows 截面打分回灌 idScore/idWritten（命中行恒写
+  含 fail-closed 零分，覆写信号自带分）；面板物化仍「entry 清单序首胜」
+  （Java 侧多策略编排自有语义，单策略回测 = 全真分）。组合融合分子由此
+  吃真分排名（上游「子策略内部排序影响合并器排名融合」同语义）。
+- **StrategyScorer.scoringValue**：回测取值面统一入口——bar 列域（趋势/
+  衍生/振荡族，derived 缺产出 → null）+ 受控虚拟域路由 + 未知域 null
+  （fail-closed 零分；选股路径行自带列值不走此入口）。
+- **BacktestJobExe**：StrategyConfigExe 依赖注入；userId 从请求线程透传
+  （launchStrategy λ 捕获 / executeSync 现取 / executeBasic 两调用点回填）
+  → scoringOverrides 逐策略装载。**TrackRunExe 跟踪重跑不传覆盖档**
+  （注册驱动无用户上下文，META 种子评分兜底）——诚实边界记录。
+- **测试零回归实证**：既有 15 服务/7 组合/testfix E2E 全绿不需改（合成
+  fixture 目录策略缺 momentum 派生值 → fail-closed 0 数值不变；其余用
+  未编目策略自带分路径）。新增 metaScoringFeedsPanelScoreWithOverride
+  Directions：双标的金叉截面 X=100/Y=0（全同向截面对种子权重不敏感的
+  稳健向量）+ directions=low 覆盖档 0/100 互换；StrategyScorerTest 补
+  scoringValue 取值映射（趋势族直读/衍生族缺产出 null/虚拟域路由/未知域）。

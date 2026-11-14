@@ -6,8 +6,10 @@ import com.cosine.stock.domain.strategy.CompositeMerge;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.domain.strategy.StrategyMetaCatalog;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.domain.strategy.StrategyScorer;
 import com.cosine.stock.domain.strategy.StrategySignal;
 import com.cosine.stock.domain.strategy.StrategyWindow;
 
@@ -109,7 +111,8 @@ public final class StrategyBacktestService {
             SimulationOptions options,
             BacktestEngine.MinuteFillLoader minuteFillLoader,
             CompositeLookup compositeLookup,
-            CustomSignalLookup customSignalLookup) {
+            CustomSignalLookup customSignalLookup,
+            Map<String, Map<String, Object>> scoringOverrides) {
 
         /**
          * composite 组合解析缝（P2d：app 层注入 {@code store::find}；返回 null =
@@ -125,6 +128,10 @@ public final class StrategyBacktestService {
             entryStrategies = entryStrategies == null ? List.of() : List.copyOf(entryStrategies);
             exitStrategies = exitStrategies == null ? List.of() : List.copyOf(exitStrategies);
             params = params == null ? Map.of() : Map.copyOf(params);
+            // 逐策略用户覆盖档（scoring / scoring_replace / scoring_directions 键，
+            // checkpoint §三十——上游回测链 effective_scoring(默认, override) 同语义；
+            // 缺省空 = 仅 META 种子评分）
+            scoringOverrides = scoringOverrides == null ? Map.of() : Map.copyOf(scoringOverrides);
         }
 
         public static Builder builder() {
@@ -146,6 +153,7 @@ public final class StrategyBacktestService {
             private BacktestEngine.MinuteFillLoader minuteFillLoader;
             private CompositeLookup compositeLookup;
             private CustomSignalLookup customSignalLookup;
+            private Map<String, Map<String, Object>> scoringOverrides = Map.of();
 
             public Builder data(PanelData data) {
                 this.data = data;
@@ -216,6 +224,16 @@ public final class StrategyBacktestService {
                 return this;
             }
 
+            /**
+             * 逐策略评分覆盖档（策略 id → 覆盖 Map；scoring / scoring_replace /
+             * scoring_directions 键，checkpoint §三十）。缺省空 = 仅 META 种子评分
+             * （上游 effective_scoring(meta.scoring, overrides) 的 override 位）。
+             */
+            public Builder scoringOverrides(Map<String, Map<String, Object>> overrides) {
+                this.scoringOverrides = overrides == null ? Map.of() : overrides;
+                return this;
+            }
+
             public StrategyBacktestRequest build() {
                 if (data == null) {
                     throw new IllegalArgumentException("PanelData is required");
@@ -225,7 +243,8 @@ public final class StrategyBacktestService {
                 }
                 return new StrategyBacktestRequest(data, registry, entryStrategies, exitStrategies,
                         params, range, path == null ? Path.PORTFOLIO : path, rawCandidates,
-                        matcher, options, minuteFillLoader, compositeLookup, customSignalLookup);
+                        matcher, options, minuteFillLoader, compositeLookup, customSignalLookup,
+                        scoringOverrides);
             }
         }
     }
@@ -529,6 +548,25 @@ public final class StrategyBacktestService {
         double[] score = new double[rowCount];
         boolean[] scoreWritten = new boolean[rowCount];
 
+        // META 截面评分预解析（checkpoint §三十；上游回测链 scoring = effective_
+        // scoring(meta.scoring, overrides) + effective_scoring_directions 同语义）：
+        // 仅编目 builtin 接线——未编目（research/测试自定义）与 csg_ 沿用信号自带分
+        // 缺省（上游 fallback=signals.score 分支），组合子经真分子喂排名融合
+        Map<String, Map<String, Double>> metaScoringById = new LinkedHashMap<>();
+        Map<String, Map<String, String>> metaDirectionsById = new LinkedHashMap<>();
+        for (Map.Entry<String, BuiltinStrategy> e : strategies.entrySet()) {
+            String id = e.getKey();
+            var meta = StrategyMetaCatalog.metaFor(id);
+            Map<String, Double> effective = StrategyScorer.effectiveScoring(
+                    meta == null ? Map.of() : meta.scoring(),
+                    request.scoringOverrides().get(id));
+            if (!effective.isEmpty()) {
+                metaScoringById.put(id, effective);
+                metaDirectionsById.put(id, StrategyScorer.scoringDirections(
+                        request.scoringOverrides().get(id)));
+            }
+        }
+
         // 预备：per-symbol bar 列表（行序已按 date 升序）+ date → 位置（窗口前缀切片）
         Map<String, List<StrategyBar>> barsBySymbol = groupBars(rows);
         Map<String, Map<LocalDate, Integer>> positionBySymbol = new HashMap<>();
@@ -582,6 +620,40 @@ public final class StrategyBacktestService {
                         StrategySignal signal = strategy.evaluate(windows.get(i), params.get(id));
                         recordSignal(dayRows.get(i), signal, entryColumn, exitColumn,
                                 idScore, idWritten);
+                    }
+                }
+                // META 截面评分回灌（checkpoint §三十；上游矩阵 pipeline 同链语义）：
+                // universe = 当日命中集（上游 entry & basic_mask 同口径），
+                // scoringValue 统一取值（bar 列 + 受控虚拟域，缺档键省略 = 非有限），
+                // scoreRows 截面打分覆写信号分——含 fail-closed 零分行
+                // （上游 score[~universe | ~all_finite] = 0；命中行恒写，覆写自带分）
+                Map<String, Double> dayScoring = metaScoringById.get(id);
+                if (dayScoring != null) {
+                    List<Integer> hitRows = new ArrayList<>();
+                    List<Map<String, Object>> hitValues = new ArrayList<>();
+                    for (int i = 0; i < dayRows.size(); i++) {
+                        int row = dayRows.get(i);
+                        if (!entryColumn[row]) {
+                            continue;
+                        }
+                        StrategyWindow window = windows.get(i);
+                        Map<String, Object> values = new LinkedHashMap<>();
+                        for (String field : dayScoring.keySet()) {
+                            Double v = StrategyScorer.scoringValue(field, window);
+                            if (v != null) {
+                                values.put(field, v);
+                            }
+                        }
+                        hitRows.add(row);
+                        hitValues.add(values);
+                    }
+                    if (!hitRows.isEmpty()) {
+                        double[] scores = StrategyScorer.scoreRows(hitValues, dayScoring,
+                                metaDirectionsById.get(id));
+                        for (int j = 0; j < hitRows.size(); j++) {
+                            idScore[hitRows.get(j)] = scores[j];
+                            idWritten[hitRows.get(j)] = true;
+                        }
                     }
                 }
             }

@@ -167,6 +167,68 @@ public final class StrategyScorer {
     }
 
     /**
+     * 评分域统一取值（回测面板截面评分用；选股路径行自带列值不走此入口）：
+     * 受控虚拟域 → {@link #virtualValue}；bar 列域 → 当日 bar getter
+     * （衍生族 momentum/amplitude 在 derived 组件，未产出 → null）。未知域 →
+     * null（fail-closed 零分，与上游缺列全零同语义；不臆造）。
+     */
+    public static Double scoringValue(String field, StrategyWindow window) {
+        Double virtual = virtualValue(field, window);
+        if (virtual != null) {
+            return virtual;
+        }
+        return switch (field) {
+            case "open" -> box(window.open(0));
+            case "high" -> box(window.high(0));
+            case "low" -> box(window.low(0));
+            case "close" -> box(window.close(0));
+            case "volume" -> box(window.volume(0));
+            case "amount" -> box(window.amount(0));
+            case "turnover_rate" -> box(window.turnoverRate(0));
+            case "consecutive_limit_ups" ->
+                    window.consecutiveLimitUps(0) < 0 ? null : (double) window.consecutiveLimitUps(0);
+            case "consecutive_limit_downs" -> box(window.bar(0) == null ? null
+                    : (double) window.bar(0).consecutiveLimitDowns());
+            case "change_pct" -> box(window.changePct(0));
+            case "vol_ratio_5d" -> box(window.volRatio5d(0));
+            case "prev_close" -> box(window.bar(0) == null ? null : window.bar(0).prevClose());
+            case "ma5" -> box(window.ma5(0));
+            case "ma10" -> box(window.ma10(0));
+            case "ma20" -> box(window.ma20(0));
+            case "ma30" -> box(window.ma30(0));
+            case "ma60" -> box(window.ma60(0));
+            case "macd_dif" -> box(window.macdDif(0));
+            case "macd_dea" -> box(window.macdDea(0));
+            case "rsi_6" -> box(window.rsi(6, 0));
+            case "rsi_14" -> box(window.rsi(14, 0));
+            case "rsi_24" -> box(window.rsi(24, 0));
+            case "boll_upper" -> box(window.bollUpper(0));
+            case "boll_lower" -> box(window.bollLower(0));
+            case "kdj_k" -> box(window.kdjK(0));
+            case "kdj_d" -> box(window.kdjD(0));
+            case "momentum_5d", "momentum_10d", "momentum_20d", "momentum_30d",
+                 "momentum_60d", "amplitude", "annual_vol_20d" -> {
+                StrategyBar bar = window.bar(0);
+                yield bar == null || bar.derived() == null ? null
+                        : box(switch (field) {
+                            case "momentum_5d" -> bar.derived().momentum5d();
+                            case "momentum_10d" -> bar.derived().momentum10d();
+                            case "momentum_20d" -> bar.derived().momentum20d();
+                            case "momentum_30d" -> bar.derived().momentum30d();
+                            case "momentum_60d" -> bar.derived().momentum60d();
+                            case "amplitude" -> bar.derived().amplitude();
+                            default -> bar.derived().annualVol20d();
+                        });
+            }
+            default -> null;
+        };
+    }
+
+    private static Double box(Double v) {
+        return v == null || Double.isNaN(v) ? null : v;
+    }
+
+    /**
      * 近 N 有效日上涨天数（上游 {@code (change>0).rolling_sum(N, min_samples=N)}）：
      * 需 N+1 根 bar（N 个日间变动），任一 close 非有限 → null。
      */
