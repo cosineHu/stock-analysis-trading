@@ -1,5 +1,6 @@
 package com.cosine.stock.app.paper;
 
+import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.infrastructure.config.DataProperties;
 
 import java.nio.file.Path;
@@ -74,7 +75,8 @@ class PaperExecutionTickTest {
         PaperAccountStore accounts = new PaperAccountStore(props);
         PaperExecutionStore store = new PaperExecutionStore(props);
         PaperExecutionSnapshotExe snapshots =
-                new PaperExecutionSnapshotExe(PaperExecutionBindTest.StrategyRegistryHolder.registry());
+                new PaperExecutionSnapshotExe(PaperExecutionBindTest.StrategyRegistryHolder.registry(),
+                new CompositeStrategyStore(props));
         PaperLedger ledger = new PaperLedger(accounts, null);
         PaperOrderExe orders = new PaperOrderExe(accounts, ledger, null);
         PaperAutoRuleExe autoRules = new PaperAutoRuleExe(accounts, orders, ledger);
@@ -82,7 +84,7 @@ class PaperExecutionTickTest {
                 new PaperExecutionServiceExe(store, snapshots, accounts, autoRules);
         PaperExecutionTickExe tick = new PaperExecutionTickExe(store, snapshots, service, accounts,
                 orders, ledger, PaperExecutionBindTest.StrategyRegistryHolder.registry(),
-                null, null, null, null);
+                new CompositeStrategyStore(props), null, null, null, null);
         String strategyId = PaperExecutionBindTest.StrategyRegistryHolder.registry().all().get(0).id();
         return new Rig(accounts, store, snapshots, service, tick, ledger, strategyId);
     }

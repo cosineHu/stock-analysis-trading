@@ -1,6 +1,7 @@
 package com.cosine.stock.app.paper;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.config.DataProperties;
 
@@ -35,7 +36,8 @@ class PaperExecutionBindTest {
         PaperAccountStore accounts = new PaperAccountStore(props);
         PaperExecutionStore store = new PaperExecutionStore(props);
         PaperExecutionSnapshotExe snapshots =
-                new PaperExecutionSnapshotExe(StrategyRegistryHolder.registry());
+                new PaperExecutionSnapshotExe(StrategyRegistryHolder.registry(),
+                new CompositeStrategyStore(props));
         PaperLedger ledger = new PaperLedger(accounts, null);
         PaperOrderExe orders = new PaperOrderExe(accounts, ledger, null);
         PaperAutoRuleExe autoRules = new PaperAutoRuleExe(accounts, orders, ledger);

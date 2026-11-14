@@ -8,6 +8,8 @@ import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CompositeMerge;
+import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
@@ -49,7 +51,9 @@ import org.springframework.stereotype.Component;
  *   <li><b>信号 glue</b>：复用黄金路径 {@code ScreenerStage1Exe.select} →
  *       {@code ScreenerMarketView.loadWindows} → {@code prefixWindow} →
  *       {@code strategy.evaluate}（保留 exit 通道与 score——ScreenerRunExe
- *       同形状；本仓策略即信号，entry/exit_signals 列表仅冻结记录）；</li>
+ *       同形状；本仓策略即信号，entry/exit_signals 列表仅冻结记录）；
+ *       组合 id 逐子评估后 mergeResults 融合（checkpoint §三十二，exit 通道
+ *       上游 runtime 面恒空——组合退出走 max_hold/风控）；</li>
  *   <li><b>扇出数学逐字</b>（:378-505）：blocked 集 / score 门降序 /
  *       slots / budget=min(现金-预留, 敞口-市值-预留, 目标×n) / 佣金裕量
  *       qty / 逐单扣减；exit 意图先存后提交；幂等 token
@@ -78,6 +82,7 @@ public class PaperExecutionTickExe {
     private final PaperOrderExe orders;
     private final PaperLedger ledger;
     private final StrategyRegistry registry;
+    private final com.cosine.stock.app.screener.CompositeStrategyStore compositeStore;
     private final ScreenerStage1Exe stage1;
     private final ScreenerMarketView marketView;
     private final ParquetEnrichedRepository enriched;
@@ -86,6 +91,7 @@ public class PaperExecutionTickExe {
     public PaperExecutionTickExe(PaperExecutionStore store, PaperExecutionSnapshotExe snapshots,
                                  PaperExecutionServiceExe service, PaperAccountStore accounts,
                                  PaperOrderExe orders, PaperLedger ledger, StrategyRegistry registry,
+                                 com.cosine.stock.app.screener.CompositeStrategyStore compositeStore,
                                  ScreenerStage1Exe stage1, ScreenerMarketView marketView,
                                  ParquetEnrichedRepository enriched, SnapshotCache snapshotCache) {
         this.store = store;
@@ -95,6 +101,7 @@ public class PaperExecutionTickExe {
         this.orders = orders;
         this.ledger = ledger;
         this.registry = registry;
+        this.compositeStore = compositeStore;
         this.stage1 = stage1;
         this.marketView = marketView;
         this.enriched = enriched;
@@ -213,8 +220,12 @@ public class PaperExecutionTickExe {
 
     SignalResult computeSignals(Map<String, Object> snapshot, String day) {
         String strategyId = String.valueOf(snapshot.get("strategy_id"));
-        BuiltinStrategy strategy = registry.find(strategyId)
-                .orElseThrow(() -> PaperExecutionStore.domainError("策略不存在: " + strategyId));
+        BuiltinStrategy strategy = registry.find(strategyId).orElse(null);
+        CompositeStrategy combo = strategy == null
+                ? compositeStore.find(strategyId).orElse(null) : null;
+        if (strategy == null && combo == null) {
+            throw PaperExecutionStore.domainError("策略不存在: " + strategyId);
+        }
         List<String> pool = snapshot.get("symbols") instanceof List<?> s
                 ? s.stream().map(String::valueOf).toList() : null;
         var stage1Result = stage1.select(LocalDate.parse(day), pool);
@@ -222,7 +233,6 @@ public class PaperExecutionTickExe {
             throw PaperExecutionStore.domainError("日线数据未更新到当日，不回放历史信号");
         }
         Map<String, Object> paramsMap = cast(snapshot.get("params"));
-        var params = StrategyParams.of(strategy.paramsSchema(), paramsMap);
 
         Map<String, List<StrategyBar>> windows = marketView.loadWindows(
                 stage1Result.candidates().stream().map(ScreenerStage1Exe.Candidate::symbol).toList(),
@@ -239,17 +249,67 @@ public class PaperExecutionTickExe {
                 aligned.add(window);
             }
         }
-        Map<String, Double> entryScores = new LinkedHashMap<>();
-        Set<String> exitSymbols = new LinkedHashSet<>();
         Map<String, Double> prices = new TreeMap<>();
-        recordAligned(strategy, params, aligned, entryScores, exitSymbols);
         for (StrategyWindow window : aligned) {
             StrategyBar bar = window.latest();
             if (bar.rawClose() > 0) {
                 prices.put(window.symbol(), bar.rawClose());
             }
         }
+        if (combo != null) {
+            return compositeSignals(combo, paramsMap, aligned, prices);
+        }
+        var params = StrategyParams.of(strategy.paramsSchema(), paramsMap);
+        Map<String, Double> entryScores = new LinkedHashMap<>();
+        Set<String> exitSymbols = new LinkedHashSet<>();
+        recordAligned(strategy, params, aligned, entryScores, exitSymbols);
         return new SignalResult(entryScores, exitSymbols, prices);
+    }
+
+    /**
+     * 组合信号（checkpoint §三十二，§十二诚实边界末项收口；上游 runtime 面同语义）：
+     * 子策略逐个评估（paper 快照无逐子配置面 → META 缺省参数，诚实边界——上游
+     * runtime 组合走子策略各自保存配置），entry 经 {@link CompositeMerge#mergeResults}
+     * 融合（union/intersect + min_confirm + 排名归一加权，子分已含 §二十九 真截面分），
+     * 按 fused 分降序输出（上游引擎组合行序同构——买入扇出遍历序一致）。
+     *
+     * <p><b>exit 通道诚实边界</b>：上游 runtime 合并（composite.py merge_results）
+     * 仅产出 entry 分数面、exit_signal_hits 恒空——组合 paper 持仓退出走 max_hold/
+     * 风控规则（本仓 tick 门同款），不臆造逐子 exit 归因面。
+     */
+    private SignalResult compositeSignals(CompositeStrategy combo, Map<String, Object> paramsMap,
+                                          List<StrategyWindow> aligned,
+                                          Map<String, Double> prices) {
+        StrategyParams comboParams = StrategyParams.of(combo.paramsSchema(), paramsMap);
+        List<Map<String, Double>> childScores = new ArrayList<>();
+        double[] weights = new double[combo.children().size()];
+        for (int i = 0; i < combo.children().size(); i++) {
+            CompositeStrategy.Child child = combo.children().get(i);
+            weights[i] = child.weight();
+            if (compositeStore.find(child.strategyId()).isPresent()) {
+                // 上游两阶段引用校验同款：composite 子策略必须是叶子
+                throw PaperExecutionStore.domainError(
+                        "组合子策略不可嵌套: " + child.strategyId());
+            }
+            BuiltinStrategy childStrategy = registry.find(child.strategyId())
+                    .orElseThrow(() -> PaperExecutionStore.domainError(
+                            "组合子策略不存在: " + child.strategyId()));
+            Map<String, Double> scores = new LinkedHashMap<>();
+            Set<String> ignoredExits = new LinkedHashSet<>();
+            recordAligned(childStrategy,
+                    StrategyParams.defaults(childStrategy.paramsSchema()), aligned,
+                    scores, ignoredExits);
+            childScores.add(scores);
+        }
+        Map<String, Double> fused = CompositeMerge.mergeResults(childScores, weights,
+                comboParams.string("merge_mode"), comboParams.integer("min_confirm"));
+        List<Map.Entry<String, Double>> ranked = new ArrayList<>(fused.entrySet());
+        ranked.sort(Map.Entry.<String, Double>comparingByValue().reversed());
+        Map<String, Double> entryScores = new LinkedHashMap<>();
+        for (Map.Entry<String, Double> e : ranked) {
+            entryScores.put(e.getKey(), e.getValue());
+        }
+        return new SignalResult(entryScores, Set.of(), prices);
     }
 
     private static void recordAligned(BuiltinStrategy strategy, StrategyParams params,

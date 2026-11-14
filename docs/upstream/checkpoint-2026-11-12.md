@@ -989,3 +989,30 @@ strategy.py L1803；组合子「scoring 用子策略自己的默认+override」L
   （golden 走固定面板不经组合路径，零回归实证）。
 
 §十二余量仅剩「paper 不识别组合 id」（1212 行资金记账域，等专项票）。
+
+## 三十二、同日十九程（2026-11-14）：模拟盘组合 id 识别——§十二诚实边界末项收口
+
+§十二四项余量全部清零的最后一项。上游 paper 经策略引擎按 id 运行 → 引擎
+原生解析组合（runtime 面无特判）；本仓 paper 三处隐式拒（registry.find
+fail-closed）。本程对齐：
+
+- **PaperExecutionSnapshotExe**：组合感知冻结——PaperDef 统一视图
+  （builtin 优先/组合库兜底/双缺失「策略不存在」fail-closed，组合库 id
+  形态校验错不泄漏）；组合 schema（merge_mode/min_confirm）走参数冻结
+  拒绝不钳制；revision = 组合定义面 hash（id|name|schema|children 按
+  序|effectiveMaxHold 的 sha256——换子/权重/顺序/退出投影窗口任一变更
+  即变）；checkRevision 定义面消失同「已变更」语义。
+- **PaperExecutionTickExe.computeSignals**：组合分支——子策略逐个评估
+  （叶子校验 fail-closed；paper 快照无逐子配置面 → 子策略 META 缺省参数，
+  诚实边界），entry 经 CompositeMerge.mergeResults 融合（union/intersect
+  + min_confirm + 排名归一加权——子分已含 §二十九/§三十 真截面分），按
+  fused 分降序输出（上游引擎组合行序同构，买入扇出遍历序一致）。
+  **exit 通道诚实边界**：上游 runtime 合并（composite.py merge_results）
+  仅产 entry 分数面、exit_signal_hits 恒空——组合 paper 持仓退出走
+  max_hold/风控规则（tick 门同款），不臆造逐子 exit 归因面。
+- **测试**：PaperExecutionSnapshotExeTest 翻面（组合冻结 + revision 稳定/
+  往返/换子必变 + schema 外参数仍拒）；paper 全套 48 绿。既有 tick/bind
+  零回归（ctor 注入新依赖）。
+
+**§十二诚实边界四项（run_all 批量含组合 §二十五 / paper 组合识别本程 /
+entry_signal_ids 逐子归因 §三十一 / 组合删除面 §二十四）全部收口。**

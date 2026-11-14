@@ -1,6 +1,8 @@
 package com.cosine.stock.app.paper;
 
+import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.StrategyParam;
 import com.cosine.stock.domain.strategy.StrategyParamType;
 import com.cosine.stock.domain.strategy.StrategyParams;
@@ -24,7 +26,7 @@ import org.springframework.stereotype.Component;
  * 信号计算只读快照，策略定义/参数变化通过 revision 复检暴露。
  *
  * <p><b>拒绝不钳制</b>（上游 :134-243 逐条；README:22「回测会自动钳制参数，
- * 快照必须拒绝」）：未知键 / 参数越界 / ETF·minute·composite·position_policy /
+ * 快照必须拒绝」）：未知键 / 参数越界 / ETF·minute·position_policy /
  * close fills / mode≠position / position_sizing 白名单外 / 风控字段越界 /
  * take-profit 配对残缺 / score 门倒挂 / max_positions·exposure 越界 /
  * 费率越界 → 域 409（中文文案逐字族）。
@@ -34,6 +36,11 @@ import org.springframework.stereotype.Component;
  * 稳定 + 变更可检，不做 Python 字节码兼容；dependencies 恒空 map（本仓无
  * 自定义因子文件依赖面）。mined Python 候选与 csg_ 自定义信号 fail-closed
  * 拒绝（无 Java 评估面）。
+ *
+ * <p><b>组合感知（checkpoint §三十二，§十二诚实边界末项收口）</b>：组合 id
+ * 经 CompositeStrategyStore 解析——schema/参数冻结走组合 META
+ * （merge_mode/min_confirm），revision = 组合定义面 hash（children 换子/
+ * 权重/顺序变更即变）；tick 侧逐子评估融合（见 PaperExecutionTickExe）。
  */
 @Component
 public class PaperExecutionSnapshotExe {
@@ -59,13 +66,55 @@ public class PaperExecutionSnapshotExe {
             "trailing_take_profit_activate", "trailing_take_profit_drawdown", "max_hold_days");
 
     private final StrategyRegistry registry;
+    private final CompositeStrategyStore compositeStore;
 
-    public PaperExecutionSnapshotExe(StrategyRegistry registry) {
+    public PaperExecutionSnapshotExe(StrategyRegistry registry,
+                                     CompositeStrategyStore compositeStore) {
         this.registry = registry;
+        this.compositeStore = compositeStore;
     }
 
     /** 冻结结果：snapshot + revision（64hex）+ differences。 */
     public record Frozen(Map<String, Object> snapshot, String revision) { }
+
+    /** 策略定义视图（builtin/组合统一面：schema + revision，checkpoint §三十二）。 */
+    private record PaperDef(String name, List<StrategyParam> schema, String revision) { }
+
+    /** builtin 优先、组合库兜底的统一解析；双缺失 → 策略不存在（fail-closed）。 */
+    private PaperDef resolveDef(String strategyId) {
+        BuiltinStrategy builtin = registry.find(strategyId).orElse(null);
+        if (builtin != null) {
+            return new PaperDef(builtin.name(), builtin.paramsSchema(), definitionRevision(builtin));
+        }
+        CompositeStrategy combo;
+        try {
+            combo = compositeStore.find(strategyId).orElse(null);
+        } catch (RuntimeException e) {
+            // 组合库 id 形态校验（requireValidId）对非组合 id 抛格式错——builtin
+            // 双缺失语义保持「策略不存在」（不泄漏内部校验文案）
+            throw PaperExecutionStore.domainError("策略不存在: " + strategyId);
+        }
+        if (combo == null) {
+            throw PaperExecutionStore.domainError("策略不存在: " + strategyId);
+        }
+        return new PaperDef(combo.name(), combo.paramsSchema(), compositeRevision(combo));
+    }
+
+    /**
+     * 组合定义 revision：id + name + schema + children（id|weight 按序）+
+     * effectiveMaxHold 的 sha256——换子/权重/顺序/退出投影窗口任一变更即变
+     * （上游组合 revision 走策略文件面，本仓定义即 record，对偶同不变量）。
+     */
+    private static String compositeRevision(CompositeStrategy combo) {
+        StringBuilder payload = new StringBuilder("composite|").append(combo.id()).append('|')
+                .append(combo.name()).append('|').append(combo.paramsSchema().toString())
+                .append('|');
+        for (CompositeStrategy.Child child : combo.children()) {
+            payload.append(child.strategyId()).append('=').append(child.weight()).append(';');
+        }
+        payload.append('|').append(combo.effectiveMaxHold());
+        return sha256Hex(payload.toString());
+    }
 
     /**
      * 冻结快照（make_snapshot 对偶）。account 非 null（current-strategy 模式）
@@ -98,8 +147,7 @@ public class PaperExecutionSnapshotExe {
         if (strategyId == null) {
             throw PaperExecutionStore.domainError("请选择策略或有效的策略回测配置");
         }
-        BuiltinStrategy strategy = registry.find(strategyId)
-                .orElseThrow(() -> PaperExecutionStore.domainError("策略不存在: " + strategyId));
+        PaperDef def = resolveDef(strategyId);
 
         if (currentStrategy) {
             raw.putIfAbsent("initial_capital", PaperLedger.num(account.get("initial_cash")));
@@ -142,15 +190,15 @@ public class PaperExecutionSnapshotExe {
         // ── 参数冻结（resolve：META 缺省 ← config.params；拒绝不钳制） ──
         Map<String, Object> rawParams = raw.get("params") instanceof Map<?, ?> p ? cast(p) : Map.of();
         for (String key : rawParams.keySet()) {
-            boolean known = strategy.paramsSchema().stream().anyMatch(sp -> sp.id().equals(key));
+            boolean known = def.schema().stream().anyMatch(sp -> sp.id().equals(key));
             if (!known) {
                 throw PaperExecutionStore.domainError("未知策略参数: " + key);
             }
         }
         var domainParams = StrategyParams.of(
-                strategy.paramsSchema(), rawParams);
+                def.schema(), rawParams);
         Map<String, Object> params = new LinkedHashMap<>(domainParams.asMap());
-        validateRanges(strategy, params);
+        validateRanges(def.schema(), params);
 
         // ── 风控字段 + overrides 组装（:184-211） ──
         Map<String, Object> overridesIn = raw.get("overrides") instanceof Map<?, ?> o ? cast(o) : Map.of();
@@ -225,7 +273,7 @@ public class PaperExecutionSnapshotExe {
 
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("strategy_id", strategyId);
-        snapshot.put("name", strategy.name());
+        snapshot.put("name", def.name());
         snapshot.put("params", params);
         snapshot.put("overrides", overrides);
         snapshot.put("symbols", symbols);
@@ -239,7 +287,7 @@ public class PaperExecutionSnapshotExe {
         snapshot.put("max_exposure_pct", maxExposure);
         snapshot.put("position_sizing", positionSizing);
         snapshot.put("dependencies", new LinkedHashMap<>());   // 本仓无自定义因子文件依赖面（spec 偏差）
-        snapshot.put("definition_revision", definitionRevision(strategy));
+        snapshot.put("definition_revision", def.revision());
         snapshot.put("source", strOr(raw.get("label"), currentStrategy ? "当前策略配置" : "回测配置"));
 
         return new Frozen(snapshot, digest(snapshot));
@@ -247,9 +295,14 @@ public class PaperExecutionSnapshotExe {
 
     /** revision 复检（check_revision 对偶）：定义面 hash 不一致 → 409。 */
     public void checkRevision(Map<String, Object> snapshot) {
-        BuiltinStrategy strategy = registry.find(String.valueOf(snapshot.get("strategy_id")))
-                .orElseThrow(() -> PaperExecutionStore.domainError("策略定义已变更，请重新预览并绑定"));
-        String expected = definitionRevision(strategy);
+        String strategyId = String.valueOf(snapshot.get("strategy_id"));
+        String expected;
+        try {
+            expected = resolveDef(strategyId).revision();
+        } catch (RuntimeException e) {
+            // 定义面消失（组合删除/策略下架）同「已变更」语义：重新预览并绑定
+            throw PaperExecutionStore.domainError("策略定义已变更，请重新预览并绑定");
+        }
         if (!expected.equals(String.valueOf(snapshot.get("definition_revision")))) {
             throw PaperExecutionStore.domainError("策略定义已变更，请重新预览并绑定");
         }
@@ -313,8 +366,8 @@ public class PaperExecutionSnapshotExe {
 
     // ── 校验 helpers ──
 
-    private static void validateRanges(BuiltinStrategy strategy, Map<String, Object> params) {
-        for (StrategyParam p : strategy.paramsSchema()) {
+    private static void validateRanges(List<StrategyParam> schema, Map<String, Object> params) {
+        for (StrategyParam p : schema) {
             Object value = params.get(p.id());
             if (value == null) {
                 continue;

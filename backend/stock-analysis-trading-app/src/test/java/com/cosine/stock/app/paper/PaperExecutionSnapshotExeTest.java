@@ -1,10 +1,15 @@
 package com.cosine.stock.app.paper;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.screener.CompositeStrategyStore;
+import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.StrategyParam;
 import com.cosine.stock.domain.strategy.StrategyParamType;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
+import com.cosine.stock.infrastructure.config.DataProperties;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -15,12 +20,26 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 快照冻结锚（票01；上游 test_paper_execution_extension 的拒绝面 + revision
- * 稳定性对偶）：拒绝不钳制 / 负值归一 / revision 稳定 / Source 形态。
+ * 稳定性对偶）：拒绝不钳制 / 负值归一 / revision 稳定 / Source 形态 /
+ * 组合感知（checkpoint §三十二：组合冻结 + revision 往返 + 定义变更检出）。
  */
 class PaperExecutionSnapshotExeTest {
 
+    private final CompositeStrategyStore compositeStore = compositeStore();
+
     private final PaperExecutionSnapshotExe exe =
-            new PaperExecutionSnapshotExe(StrategyRegistry.withBuiltinDefaults());
+            new PaperExecutionSnapshotExe(StrategyRegistry.withBuiltinDefaults(), compositeStore);
+
+    private static CompositeStrategyStore compositeStore() {
+        try {
+            DataProperties props = new DataProperties();
+            props.setDir(Files.createTempDirectory("paper-snap-test")
+                    .toAbsolutePath().toString());
+            return new CompositeStrategyStore(props);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /** 任取一个内建策略 id（26 内建首个）。 */
     private String anyStrategyId() {
@@ -156,5 +175,36 @@ class PaperExecutionSnapshotExeTest {
         tampered.put("definition_revision", "0".repeat(64));
         assertThatThrownBy(() -> exe.checkRevision(tampered))
                 .hasMessageContaining("策略定义已变更");
+    }
+
+    @Test
+    void compositeSnapshotFreezesWithStableRevisionAndChildrenHash() {
+        // 组合感知（checkpoint §三十二）：冻结走组合 META（schema = merge_mode/
+        // min_confirm），revision = 组合定义面 hash——稳定、可复检、变更可检
+        var registry = StrategyRegistry.withBuiltinDefaults();
+        var combo = CompositeStrategy.guardianCombo(
+                registry.all().get(0).id(), registry.all().get(1).id(), "甲", "乙");
+        compositeStore.save(combo);
+        var frozen = exe.freeze(source(combo.id(), null), null);
+        assertThat(frozen.snapshot().get("name")).isEqualTo(combo.name());
+        assertThat(frozen.revision()).hasSize(64);
+        assertThat(exe.freeze(source(combo.id(), null), null).revision())
+                .isEqualTo(frozen.revision());
+        // 组合 schema 内参数接受、schema 外仍拒（拒绝不钳制）
+        exe.freeze(source(combo.id(), Map.of("params", Map.of("merge_mode", "union"))), null);
+        assertThatThrownBy(() -> exe.freeze(source(combo.id(),
+                Map.of("params", Map.of("no_such", 1))), null))
+                .isInstanceOf(BizException.class).hasMessageContaining("未知策略参数");
+        // revision 往返 + 篡改检出；组合换子（不同 id 派生）revision 必变
+        exe.checkRevision(frozen.snapshot());
+        Map<String, Object> tampered = new LinkedHashMap<>(frozen.snapshot());
+        tampered.put("definition_revision", "0".repeat(64));
+        assertThatThrownBy(() -> exe.checkRevision(tampered))
+                .hasMessageContaining("策略定义已变更");
+        var other = CompositeStrategy.guardianCombo(
+                registry.all().get(1).id(), registry.all().get(2).id(), "丙", "丁");
+        compositeStore.save(other);
+        assertThat(exe.freeze(source(other.id(), null), null).revision())
+                .isNotEqualTo(frozen.revision());
     }
 }
