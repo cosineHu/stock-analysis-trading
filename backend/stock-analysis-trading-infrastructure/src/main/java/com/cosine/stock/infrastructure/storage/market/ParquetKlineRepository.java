@@ -23,10 +23,14 @@ import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.parquet.avro.AvroParquetReader;
 import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetReader;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.io.LocalOutputFile;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * TSP 兼容 Parquet 日K存储（票10）。
@@ -263,8 +267,7 @@ public class ParquetKlineRepository {
             return stream
                     .filter(p -> p.getFileName().toString().startsWith("date="))
                     .sorted(Comparator.comparing(this::partitionDate).reversed())
-                    .toList();
-        } catch (IOException e) {
+                    .toList();        } catch (IOException e) {
             throw new IllegalStateException("failed to list " + klineDir, e);
         }
     }
@@ -272,5 +275,61 @@ public class ParquetKlineRepository {
     private LocalDate partitionDate(Path partition) {
         String name = partition.getFileName().toString();
         return LocalDate.parse(name.substring("date=".length()));
+    }
+
+    /** 存储统计记录（数据页状态面板消费；partitions = date= 分区目录数）。 */
+    public record KlineStorageStats(int partitions, int files, long rows, long bytes,
+                                    int corrupted) {
+    }
+
+    /** 最新分区行数（footer 元数据，不读数据页；损坏/缺席 → null——调用方透 null
+     * 前端容错，ParquetEnrichedRepository.latestPartitionRowCount 同款）。 */
+    public Long latestPartitionRowCount() {
+        List<Path> partitions = listPartitionsDesc();
+        if (partitions.isEmpty()) {
+            return null;
+        }
+        Path file = partitions.get(0).resolve("part.parquet");
+        try (ParquetFileReader reader =
+                     ParquetFileReader.open(new LocalInputFile(file))) {
+            return reader.getRecordCount();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 存储统计（footer 元数据口径，O(分区数) 次 footer IO，不读数据页；损坏分区
+     * 跳过计入 corrupted——ParquetEnrichedRepository.storageStats 同款实现，
+     * checkpoint §四十：Data 页 etf_daily/index_daily 表位真值的数据源）。
+     */
+    public KlineStorageStats storageStats() {
+        Logger log = LoggerFactory.getLogger(ParquetKlineRepository.class);
+        long rows = 0L;
+        long bytes = 0L;
+        int files = 0;
+        int corrupted = 0;
+        List<Path> partitions = listPartitionsDesc();
+        for (Path partition : partitions) {
+            Path file = partition.resolve("part.parquet");
+            if (!Files.exists(file)) {
+                continue;
+            }
+            files++;
+            try {
+                bytes += Files.size(file);
+                try (ParquetFileReader reader =
+                             ParquetFileReader.open(new LocalInputFile(file))) {
+                    rows += reader.getRecordCount();
+                }
+            } catch (IOException e) {
+                corrupted++;   // 半写/损坏分区跳过，不拖垮状态面板
+            }
+        }
+        if (corrupted > 0) {
+            log.warn("kline storage stats skipped {} corrupt partition(s): rows={}, bytes={}",
+                    corrupted, rows, bytes);
+        }
+        return new KlineStorageStats(partitions.size(), files, rows, bytes, corrupted);
     }
 }

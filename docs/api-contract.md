@@ -1051,6 +1051,11 @@ interface MiningRequestV1 {
 - `GET /api/pipeline/jobs/{id}` → `PipelineJob`（见源 L3516-3537；status: 'pending'|'running'|'succeeded'|'failed'，log/result 等）[M6+]
 - `POST /api/pipeline/jobs/{id}/cancel` → `{ cancelled: string }` [M6+]
 - `GET /api/data/status` → `DataStatus`（大对象，见源 L3557-3607）[M6+]
+  （**etf 三表位真值 2026-11-14 checkpoint §四十**：`etf_daily`（上游聚合形状
+  rows/earliest/latest/symbols/trading_days，footer 口径 O(分区数) 不读数据页）+
+  `etf_enriched`（个股 enriched 同形 rows/earliest_date/latest_date/symbols_covered/
+  trading_days）+ `etf_instruments`（rows/symbols/named 三键）——Data 页 etf 卡片
+  点亮；无数据 → null 优雅降级；daily/index/minute 表位仍 null（面未接线如实缺位）。）
 - `POST /api/data/clear` → `{ deleted_files: number }` [M6+]
 - `POST /api/data/refresh-cache` → `{ ok: boolean }` [M6+]
 - `GET /api/data/schema/{table}` → `{ name: string; type: string; desc: string }[]` [M6+]

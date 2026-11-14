@@ -1,6 +1,8 @@
 package com.cosine.stock.app.data.executor;
 
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -24,12 +26,25 @@ import java.util.Map;
 public class DataStatusQryExe {
 
     private final ParquetEnrichedRepository enrichedRepository;
+    private final ParquetEnrichedRepository etfEnrichedRepository;
+    private final ParquetKlineRepository etfKlineRepository;
+    private final ParquetInstrumentsRepository etfInstrumentsRepository;
 
-    public DataStatusQryExe(ParquetEnrichedRepository enrichedRepository) {
+    public DataStatusQryExe(ParquetEnrichedRepository enrichedRepository,
+                            @org.springframework.beans.factory.annotation.Qualifier("parquetEtfEnrichedRepository")
+                            ParquetEnrichedRepository etfEnrichedRepository,
+                            @org.springframework.beans.factory.annotation.Qualifier("parquetEtfKlineRepository")
+                            ParquetKlineRepository etfKlineRepository,
+                            @org.springframework.beans.factory.annotation.Qualifier("parquetEtfInstrumentsRepository")
+                            ParquetInstrumentsRepository etfInstrumentsRepository) {
         this.enrichedRepository = enrichedRepository;
+        this.etfEnrichedRepository = etfEnrichedRepository;
+        this.etfKlineRepository = etfKlineRepository;
+        this.etfInstrumentsRepository = etfInstrumentsRepository;
     }
 
-    /** GET /api/data/status：TSP DataStatus 形状（enriched 真实统计，其余 null）。 */
+    /** GET /api/data/status：TSP DataStatus 形状（enriched + etf 三表位真实统计，
+     * checkpoint §四十；其余表位 null/0——daily/index/minute 面未接线如实缺位）。 */
     public Map<String, Object> status() {
         ParquetEnrichedRepository.EnrichedStorageStats stats = enrichedRepository.storageStats();
         List<LocalDate> dates = enrichedRepository.partitionDatesDesc();
@@ -40,9 +55,12 @@ public class DataStatusQryExe {
         body.put("index_daily", null);
         body.put("index_enriched", null);
         body.put("index_instruments", null);
-        body.put("etf_daily", null);
-        body.put("etf_enriched", null);
-        body.put("etf_instruments", null);
+        // ETF 三表位真值（checkpoint §三十四/三十五：kline_etf_daily + etf enriched
+        // + instruments_etf 数据链已通——Data 页 etf 卡片点亮，vendor 前端消费上游
+        // TableStats 同形）
+        body.put("etf_daily", etfDailyTable());
+        body.put("etf_enriched", etfEnrichedTable());
+        body.put("etf_instruments", etfInstrumentsTable());
         body.put("minute", null);
         body.put("adj_factor", null);
         body.put("instruments", null);
@@ -63,6 +81,51 @@ public class DataStatusQryExe {
         table.put("latest_date", latest.toString());
         table.put("symbols_covered", enrichedRepository.latestPartitionRowCount());
         table.put("trading_days", dates.size());
+        return table;
+    }
+
+    /** etf_daily 表位（上游 _safe_aggregate_etf_daily 聚合形状：rows/earliest/
+     * latest/symbols/trading_days；footer 口径 + 最新分区行数作 symbols——分区
+     * symbol 唯一不变量同个股面）。无数据 → null（优雅降级）。 */
+    private Map<String, Object> etfDailyTable() {
+        List<LocalDate> dates = etfKlineRepository.partitionDatesDesc();
+        if (dates.isEmpty()) {
+            return null;
+        }
+        ParquetKlineRepository.KlineStorageStats stats = etfKlineRepository.storageStats();
+        Map<String, Object> table = new LinkedHashMap<>();
+        table.put("rows", stats.rows());
+        table.put("earliest", dates.get(dates.size() - 1).toString());
+        table.put("latest", dates.get(0).toString());
+        table.put("symbols", etfKlineRepository.latestPartitionRowCount());
+        table.put("trading_days", dates.size());
+        return table;
+    }
+
+    /** etf_enriched 表位（与个股 enrichedTable 同形——日期键 earliest_date/
+     * latest_date 既有本仓契约）。无数据 → null。 */
+    private Map<String, Object> etfEnrichedTable() {
+        List<LocalDate> dates = etfEnrichedRepository.partitionDatesDesc();
+        if (dates.isEmpty()) {
+            return null;
+        }
+        return enrichedTable(dates, etfEnrichedRepository.storageStats());
+    }
+
+    /** etf_instruments 表位（上游 _safe_aggregate_etf_instruments 形状：
+     * rows/symbols/named 三键——单文件无分区面，无日期边界）。 */
+    private Map<String, Object> etfInstrumentsTable() {
+        var all = etfInstrumentsRepository.all();
+        if (all.isEmpty()) {
+            return null;
+        }
+        long named = all.values().stream()
+                .filter(r -> r.name() != null && !r.name().isBlank())
+                .count();
+        Map<String, Object> table = new LinkedHashMap<>();
+        table.put("rows", (long) all.size());
+        table.put("symbols", (long) all.size());
+        table.put("named", named);
         return table;
     }
 
