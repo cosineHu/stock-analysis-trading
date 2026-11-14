@@ -19,6 +19,7 @@ class MonitorEngineDisabledTest {
     void disabledEngineSkipsBothDrivePointsAndReportsState() {
         MonitorEngineExe engine = new MonitorEngineExe(
                 null, null, null, null, null, null, null, null, null, null, null, null,
+                null,
                 Clock.systemUTC(),
                 false,   // app.pipeline.enabled=false（离线演练 flags）
                 20, 50);

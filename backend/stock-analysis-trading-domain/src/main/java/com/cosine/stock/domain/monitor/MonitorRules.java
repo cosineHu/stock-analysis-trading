@@ -457,7 +457,7 @@ public final class MonitorRules {
             // market_* 市场级列与个股行字段分面（审查收口）：跨类型引用会「保存成功
             // 但条件恒 false 且无任何 warning」——保存面直接 400，不存废规则。
             // market 类型放行组合：market_* 阈值列（市场行求值）+ 信号列 truth
-            // （信号列未物化已有 TRUTH_WARNING 声明面，seed 演示规则同款）
+            // （市场行无信号列求值面，runtimeWarning 已声明，seed 演示规则同款）
             boolean marketColumn = field.startsWith("market_");
             boolean signalTruth = op.equals("truth") && MonitorRuleFields.isSignalField(field);
             if ("market".equals(String.valueOf(rule.get("type")))) {
@@ -563,13 +563,18 @@ public final class MonitorRules {
      * <ol>
      *   <li>{@code type=sector} 或 {@code scope=sector}——THS 板块目录/成分数据面未接入
      *       （spec Out of Scope，规则可存、评估降级）；</li>
-     *   <li>conditions 含 {@code op=truth}（含分时穿越信号）——本仓未物化 signal_*
-     *       布尔列（options.builtin_signals 为空集如实反映），truth 条件当前不会满足。</li>
+     *   <li>conditions 含分时穿越信号列（{@code op=truth} 且 field ∈
+     *       {@code INTRADAY_SIGNAL_FIELDS}）——分时频率布尔列仍未物化；</li>
+     *   <li>{@code type=market} 含 truth 信号列——市场行无 per-symbol 求值窗口，
+     *       信号列 truth 在市场规则上不可求值（checkpoint §二十一接线仅覆盖
+     *       price/signal 类型的个股行规则）。</li>
      * </ol>
      * fuyao 官方池面（ladder）、enriched 日频面（price/market 阈值条件）、策略面
      * （type=strategy）、日历（type=date）、盘快照差分面（volume_delta，票 M3-06
      * 引擎接入评估——票03 时代的「不会评估触发」warning 随之撤销）、异动面
-     * （abnormal，票 M3-06）均已接线 → 不声明。
+     * （abnormal，票 M3-06）、日频信号列（signal_/csg_ truth 于 price/signal
+     * 规则，checkpoint §二十一：builtin registry / 用户信号库声明式求值）
+     * 均已接线 → 不声明。未知信号 id 求值期 fail-closed 判 false（不属保存面声明）。
      * 动态告警（scope=watchlist_group 绑定分组被删、market 产物未落盘）由 app 层
      * 读取时附加，优先于本函数。
      */
@@ -579,9 +584,18 @@ public final class MonitorRules {
             return Optional.of("板块数据面未接入 (THS 板块目录/成分未同步), 规则已保存但当前不会评估触发");
         }
         if (rule.get("conditions") instanceof List<?> conds) {
+            boolean market = "market".equals(type);
             for (Object item : conds) {
-                if (item instanceof Map<?, ?> cond && "truth".equals(strictText(cond.get("op")))) {
-                    return Optional.of("信号列数据面未接入 (内置/自定义), op=truth 条件当前不会满足");
+                if (!(item instanceof Map<?, ?> cond)
+                        || !"truth".equals(strictText(cond.get("op")))) {
+                    continue;
+                }
+                String field = strictText(cond.get("field"));
+                if (MonitorRuleFields.INTRADAY_SIGNAL_FIELDS.contains(field)) {
+                    return Optional.of("分时信号列数据面未接入, op=truth 条件当前不会满足");
+                }
+                if (market && MonitorRuleFields.isSignalField(field)) {
+                    return Optional.of("市场行无信号列求值面 (market 类型 truth 条件当前不会满足)");
                 }
             }
         }

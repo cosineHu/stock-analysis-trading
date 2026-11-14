@@ -227,4 +227,27 @@ class MonitorEvaluateTest {
                                     MonitorEvaluate.NumberLookup row) {
         return MonitorEvaluate.conditionsMet(conditions, logic, row);
     }
+
+    @Test
+    void truthConditionsEvaluateViaInjectedLookup() {
+        // checkpoint §二十一：truth 经 TruthLookup 注入求值——已知信号真/未知信号
+        // false；null lookup 退回恒 false 旧口径（conditionsMet 3 参重载已由
+        // truthConditionsAlwaysFalse 覆盖）
+        MonitorEvaluate.TruthLookup lookup = field ->
+                field.equals("csg_high") || field.equals("signal_limit_up");
+        assertThat(MonitorEvaluate.conditionsMet(
+                conditionsOf("csg_high", "truth", null), "and", row(), lookup)).isTrue();
+        assertThat(MonitorEvaluate.conditionsMet(
+                conditionsOf("signal_limit_up", "truth", null), "or", row(), lookup)).isTrue();
+        assertThat(MonitorEvaluate.conditionsMet(
+                conditionsOf("csg_absent", "truth", null), "and", row(), lookup)).isFalse();
+        // and 混合：truth 真值 + 阈值不满足 → 整体 false
+        assertThat(MonitorEvaluate.conditionsMet(
+                List.of(cond("csg_high", "truth", null), cond("close", ">", 999)),
+                "and", row("close", 100.0), lookup)).isFalse();
+        // or 混合：阈值满足即命中（truth 不拖累其余条件）
+        assertThat(MonitorEvaluate.conditionsMet(
+                List.of(cond("csg_absent", "truth", null), cond("close", ">", 50)),
+                "or", row("close", 100.0), lookup)).isTrue();
+    }
 }

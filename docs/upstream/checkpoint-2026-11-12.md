@@ -703,3 +703,25 @@ runtime_warning 实证）、选股条件 DSL 纯数值阈值形态（不支持�
 值端到端一笔交易 + 未知 id fail-closed）；CustomSignalLibraryTest ×3
 （两步解析/存量兜底/损坏 fail-closed）。domain+app+adapter 全量
 602 绿（ValuationRefreshExeTest 既有 Docker 排除项除外）。
+
+## 二十二、同日九程（2026-11-14）：监控面 truth 信号列接线——builtin/csg_ 双源求值
+
+§二十一物化回测面后，监控规则的 truth 条件（signal_/csg_ 前缀，保存面
+runtime_warning 一直声明「不会满足」）成为同一缺口的监控侧余量。本程接线：
+
+- **domain `MonitorEvaluate.TruthLookup`**：条件树 truth 分支注入求值闭包
+  （null lookup → 恒 false 旧口径兼容）；`hitTruthSignals` 同步走 lookup
+  （原 NumberLookup 数值口径对 truth 列恒 NaN，事件 hit_sigs 恒空）。
+- **引擎接线**（MonitorEngineExe）：StrategyBarLike 附当日止前缀窗口
+  （dayBars 本就构建，只是未保留——快照覆盖价不进窗口，信号条件为日频
+  字段）；truth 闭包双源：csg_ → CustomSignalLibrary（§二十一读面）+
+  SignalConditionEvaluator（entry 命中语义，未知/损坏 fail-closed false）；
+  signal_ → builtin registry 逐窗口评估（裸 id 去前缀 + StrategyParams
+  defaults）。market 类型规则照旧 null lookup（市场行无 per-symbol 窗口）。
+- **保存面 warning 精度拆分**（MonitorRules.runtimeWarning）：日频个股
+  truth（price/signal 规则）撤警；分时穿越列（INTRADAY_SIGNAL_FIELDS）
+  保警；market 类型 truth 保警（新文案「市场行无信号列求值面」）——
+  demo seed 规则（market × truth）文案随之。
+
+测试：MonitorEvaluateTest +1（lookup 注入真/未知/混合 and/or）；FlowTest
+警告断言同步（日频撤警 + 分时/market 保警三例）；domain+app 全量绿。

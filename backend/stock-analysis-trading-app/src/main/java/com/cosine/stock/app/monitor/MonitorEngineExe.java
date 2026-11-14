@@ -16,7 +16,9 @@ import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.domain.market.Thscode;
+import com.cosine.stock.domain.backtest.CustomSignalLookup;
 import com.cosine.stock.domain.monitor.AbnormalMoves;
+import com.cosine.stock.domain.signal.SignalConditionEvaluator;
 import com.cosine.stock.domain.monitor.Lots;
 import com.cosine.stock.domain.monitor.MonitorEvaluate;
 import com.cosine.stock.domain.monitor.MonitorRuleFields;
@@ -241,6 +243,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private final AlertEventPublisher publisher;
     private final ParquetEnrichedRepository enrichedRepository;
     private final ParquetMarketIndicatorsRepository marketIndicatorRepository;
+    private final com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary;
     private final Clock clock;
     private final boolean pipelineEnabled;
     private final int maxEventsPerUserPerTick;
@@ -278,9 +281,9 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
 
     public MonitorEngineExe(MonitorRuleRepository ruleRepository,
                             LotRepository lotRepository,
-                            UserRepository userRepository,
+                            com.cosine.stock.infrastructure.storage.user.UserRepository userRepository,
                             WatchlistRepository watchlistRepository,
-                            ScreenerStage1Exe stage1Exe,
+                            com.cosine.stock.app.screener.ScreenerStage1Exe stage1Exe,
                             ScreenerMarketView marketView,
                             StrategyRegistry registry,
                             SnapshotCache snapshotCache,
@@ -288,6 +291,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                             AlertEventPublisher publisher,
                             ParquetEnrichedRepository enrichedRepository,
                             ParquetMarketIndicatorsRepository marketIndicatorRepository,
+                            com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary,
                             Clock clock,
                             @Value("${app.pipeline.enabled:true}") boolean pipelineEnabled,
                             @Value("${app.monitor.max-events-per-user-per-tick:"
@@ -306,6 +310,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         this.publisher = publisher;
         this.enrichedRepository = enrichedRepository;
         this.marketIndicatorRepository = marketIndicatorRepository;
+        this.signalLibrary = signalLibrary;
         this.clock = clock;
         this.pipelineEnabled = pipelineEnabled;
         this.maxEventsPerUserPerTick = Math.max(1, maxEventsPerUserPerTick);
@@ -627,10 +632,13 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             if (!MonitorEvaluate.directionGate(rule.get("direction"), row.get("change_pct"))) {
                 continue;
             }
-            if (!MonitorEvaluate.conditionsMet(conditions, logic, row)) {
+            // truth 信号列求值闭包（checkpoint §二十一）：csg_ → 用户信号库声明式
+            // 求值；signal_ → builtin registry（per-symbol 前缀窗口为求值输入）
+            MonitorEvaluate.TruthLookup truth = field -> signalTruth(budget.userId, field, bar.window());
+            if (!MonitorEvaluate.conditionsMet(conditions, logic, row, truth)) {
                 continue;
             }
-            List<String> hitSignals = hitTruthSignals(conditions, row);
+            List<String> hitSignals = hitTruthSignals(conditions, truth);
             String cooldownKey = cooldownKey(budget.userId, rule, symbol, type);
             long now = clock.millis();
             if (MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
@@ -683,24 +691,57 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     }
 
     /**
-     * 命中 truth 信号集（上游 hit_sigs 对偶）：op=truth 且行上为真的条件字段。
+     * 命中 truth 信号集（上游 hit_sigs 对偶）：op=truth 且 lookup 判真的条件字段。
      */
     private static List<String> hitTruthSignals(List<Map<String, Object>> conditions,
-                                                MonitorEvaluate.NumberLookup row) {
+                                                MonitorEvaluate.TruthLookup truth) {
         List<String> hits = new ArrayList<>();
-        if (conditions == null) {
+        if (conditions == null || truth == null) {
             return hits;
         }
         for (Map<String, Object> condition : conditions) {
             if (!"truth".equals(text(condition.get("op"), ""))) {
                 continue;
             }
-            double value = toDouble(row.get(text(condition.get("field"), "")));
-            if (Double.isFinite(value) && value != 0.0) {
-                hits.add(text(condition.get("field"), ""));
+            String field = text(condition.get("field"), "");
+            if (!field.isEmpty() && truth.isTrue(field)) {
+                hits.add(field);
             }
         }
         return hits;
+    }
+
+    /**
+     * truth 信号列求值（checkpoint §二十一）：csg_ → 用户信号库声明式定义经
+     * {@code SignalConditionEvaluator} 逐窗口求值（entry 命中语义；未知/损坏
+     * 定义 fail-closed false——保存面 runtime_warning 已声明）；signal_ →
+     * builtin registry 逐窗口评估（裸 id 去前缀，entry hit 语义）；未知 id →
+     * false。窗口为 enriched 日频前缀（快照覆盖价不进窗口）。
+     */
+    private boolean signalTruth(long userId, String field, StrategyWindow window) {
+        if (window == null || window.isEmpty()) {
+            return false;
+        }
+        if (field.startsWith("csg_")) {
+            CustomSignalLookup.CustomSignal signal;
+            try {
+                signal = signalLibrary.find(userId, field);
+            } catch (RuntimeException e) {
+                return false;   // 定义损坏/越界：fail-closed（保存面已警告）
+            }
+            return signal != null && signal.entryEnabled()
+                    && SignalConditionEvaluator.matches(signal.definition(), window);
+        }
+        if (field.startsWith("signal_")) {
+            try {
+                BuiltinStrategy strategy = registry.get(field.substring("signal_".length()));
+                return strategy.evaluate(window,
+                        StrategyParams.defaults(strategy.paramsSchema())).hit();
+            } catch (RuntimeException e) {
+                return false;   // 未知 builtin id：fail-closed
+            }
+        }
+        return false;
     }
 
     private static double toDouble(Object value) {
@@ -2063,7 +2104,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             StrategyWindow window = ScreenerMarketView.prefixWindow(entry.getKey(),
                     entry.getValue(), asOf);
             if (!window.isEmpty() && window.latest().date().equals(asOf)) {
-                bars.put(entry.getKey(), new StrategyBarLike(window.latest(), tailCloses(window)));
+                bars.put(entry.getKey(), new StrategyBarLike(window.latest(), tailCloses(window),
+                        window));
             }
         }
         return bars;
@@ -2119,8 +2161,10 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         return new Overlay(price, change);
     }
 
-    /** 行快照（enriched bar 的白名单列取数；NaN≡null 语义在 NumberLookup 契约内）。 */
-    record StrategyBarLike(StrategyBar bar, double[] closesAsc) {
+    /** 行快照（enriched bar 的白名单列取数；NaN≡null 语义在 NumberLookup 契约内）。
+     * window = 当日止前缀窗口（truth 信号列求值输入，checkpoint §二十一；
+     * 快照覆盖价不进窗口——信号条件为日频字段，覆盖价只进阈值行 lookup）。 */
+    record StrategyBarLike(StrategyBar bar, double[] closesAsc, StrategyWindow window) {
 
         double value(String field) {
             try {

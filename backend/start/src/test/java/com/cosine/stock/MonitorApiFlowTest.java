@@ -53,8 +53,13 @@ class MonitorApiFlowTest {
             "板块数据面未接入 (THS 板块目录/成分未同步), 规则已保存但当前不会评估触发";
     // 票06 起 volume_delta 已接入引擎评估（盘快照差分窗口面），票03 时代的
     // VD_WARNING 静态声明撤销——volume_delta 规则不再携带 runtime_warning。
-    static final String TRUTH_WARNING =
-            "信号列数据面未接入 (内置/自定义), op=truth 条件当前不会满足";
+    // checkpoint §二十一后日频 signal_/csg_ truth 已接线（builtin registry /
+    // 用户信号库声明式求值）→ 日频个股 truth 不再警；分时穿越列与 market 型
+    // truth 仍未求值面保警。
+    static final String INTRADAY_WARNING =
+            "分时信号列数据面未接入, op=truth 条件当前不会满足";
+    static final String MARKET_TRUTH_WARNING =
+            "市场行无信号列求值面 (market 类型 truth 条件当前不会满足)";
     static final String GROUP_DELETED_WARNING =
             "绑定的自选分组已删除, 规则已暂停监控, 编辑可重新选择";
 
@@ -536,7 +541,8 @@ class MonitorApiFlowTest {
         assertThat(vd.at("/body/rule").has("runtime_warning")).isFalse();
         assertThat(vd.at("/body/rule/cooldown_seconds").asInt()).isEqualTo(300);   // normalize 镜像
 
-        // truth 条件（signal 型）→ 内置信号列声明
+        // truth 条件（日频 signal_/csg_）→ checkpoint §二十一已接线：不再携带
+        // runtime_warning（未知 id 求值期 fail-closed false，非保存面声明）
         JsonNode truth = post("""
                 {"id":"rule_warn_truth","name":"信号监控","type":"signal","scope":"symbols",
                  "symbols":["600519.SH"],
@@ -544,7 +550,17 @@ class MonitorApiFlowTest {
                  "logic":"or"}
                 """);
         assertThat(truth.get("status").asInt()).isEqualTo(200);
-        assertThat(truth.at("/body/rule/runtime_warning").asText()).isEqualTo(TRUTH_WARNING);
+        assertThat(truth.at("/body/rule").has("runtime_warning")).isFalse();
+
+        // 分时穿越信号列仍未物化 → 保警（INTRADAY_SIGNAL_FIELDS 白名单）
+        JsonNode intradayTruth = post("""
+                {"id":"rule_warn_intraday","name":"分时信号监控","type":"signal","scope":"symbols",
+                 "symbols":["600519.SH"],
+                 "conditions":[{"field":"signal_intraday_avg_cross_up","op":"truth"}],
+                 "logic":"and"}
+                """);
+        assertThat(intradayTruth.get("status").asInt()).isEqualTo(200);
+        assertThat(intradayTruth.at("/body/rule/runtime_warning").asText()).isEqualTo(INTRADAY_WARNING);
 
         // 无缺口规则不携带 runtime_warning 键
         JsonNode clean = post("""
@@ -584,7 +600,8 @@ class MonitorApiFlowTest {
         JsonNode list = Api.call(port, alice, "GET", "/api/monitor-rules", null);
         assertThat(ruleOf(list, "rule_warn_sector_scope").at("/runtime_warning").asText()).isEqualTo(SECTOR_WARNING);
         assertThat(ruleOf(list, "rule_warn_vd").has("runtime_warning")).isFalse();
-        assertThat(ruleOf(list, "rule_warn_truth").at("/runtime_warning").asText()).isEqualTo(TRUTH_WARNING);
+        // 日频 signal_/csg_ truth 已接线（checkpoint §二十一）→ rule_warn_truth 无警
+        assertThat(ruleOf(list, "rule_warn_truth").has("runtime_warning")).isFalse();
         assertThat(ruleOf(list, "rule_warn_market").at("/runtime_warning").asText())
                 .isEqualTo("市场级指标产物未落盘 (盘后管道未产出), 市场规则当前不会评估触发");
         assertThat(ruleOf(list, "rule_no_warn").has("runtime_warning")).isFalse();
@@ -656,10 +673,12 @@ class MonitorApiFlowTest {
         assertThat(strategyRule.get("strategy_id").asText()).isEqualTo("trend_breakout");
         assertThat(strategyRule.get("direction").asText()).isEqualTo("entry");
         assertThat(strategyRule.has("runtime_warning")).isFalse();
-        // 演示规则的缺口声明（sector/truth 与保存面同文案；vd 票06 已接线无告警）
+        // 演示规则的缺口声明（sector 与保存面同文案；vd 票06 已接线无告警；
+        // market 型 truth 市场行无求值面保警——checkpoint §二十一后日频个股 truth 已接线）
         assertThat(ruleOf(list, "demo_monitor_sector_bank").at("/runtime_warning").asText()).isEqualTo(SECTOR_WARNING);
         assertThat(ruleOf(list, "demo_monitor_vd_surge_all").has("runtime_warning")).isFalse();
-        assertThat(ruleOf(list, "demo_monitor_market_limit_up").at("/runtime_warning").asText()).isEqualTo(TRUTH_WARNING);
+        assertThat(ruleOf(list, "demo_monitor_market_limit_up").at("/runtime_warning").asText())
+                .isEqualTo(MARKET_TRUTH_WARNING);
 
         // 幂等：重复 seed 不产生重复行（固定 demo id upsert），generated 恒为模板数
         JsonNode again = Api.call(port, alice, "POST", "/api/monitor-rules/seed", null);

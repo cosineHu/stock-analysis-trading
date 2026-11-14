@@ -11,8 +11,10 @@ import java.util.Map;
  * 语义逐条镜像 TSP app/strategy/monitor.py MonitorRuleEngine（port-trace 同票登记）：
  *
  * <ul>
- *   <li><b>条件树</b>（{@link #conditionsMet}）：op=truth 的布尔信号列本仓未物化
- *       → 恒 false（票03 保存面 runtime_warning 已声明，此处不告警不重复声明）；
+ *   <li><b>条件树</b>（{@link #conditionsMet}）：op=truth 的布尔信号列经
+ *       {@link TruthLookup} 注入求值（checkpoint §二十一：builtin registry /
+ *       用户信号库声明式求值；null lookup → 恒 false 旧口径，票03 保存面
+ *       runtime_warning 仍声明未知 id）；
  *       字段缺失/NaN≡null → 该条件 false（NaN 参与任何比较恒 false，fail-closed
  *       不补零——TSP polars null 语义同构）；logic=and 全部成立 / or 任一成立；
  *       conditions 为空 → false（保存面已 fail-closed 拒空，防御性兜底）；</li>
@@ -42,6 +44,17 @@ public final class MonitorEvaluate {
         double get(String field);
     }
 
+    /**
+     * truth 信号列求值口径（checkpoint §二十一，撤「布尔列未物化」恒 false）：
+     * field（signal_/csg_ 前缀）→ 当日布尔。engine 闭包注入（builtin registry /
+     * 用户信号库声明式求值）；null lookup = 全部 false（旧口径兼容）。
+     */
+    @FunctionalInterface
+    public interface TruthLookup {
+
+        boolean isTrue(String field);
+    }
+
     private MonitorEvaluate() {
     }
 
@@ -55,12 +68,18 @@ public final class MonitorEvaluate {
      */
     public static boolean conditionsMet(List<Map<String, Object>> conditions, String logic,
                                         NumberLookup row) {
+        return conditionsMet(conditions, logic, row, null);
+    }
+
+    /** 条件树求值（truth 信号列经 {@link TruthLookup} 注入；null = truth 恒 false 旧口径）。 */
+    public static boolean conditionsMet(List<Map<String, Object>> conditions, String logic,
+                                        NumberLookup row, TruthLookup truth) {
         if (conditions == null || conditions.isEmpty()) {
             return false;
         }
         boolean or = "or".equalsIgnoreCase(logic == null ? "and" : logic);
         for (Map<String, Object> condition : conditions) {
-            boolean hit = conditionMet(condition, row);
+            boolean hit = conditionMet(condition, row, truth);
             if (or && hit) {
                 return true;
             }
@@ -71,14 +90,16 @@ public final class MonitorEvaluate {
         return !or;
     }
 
-    /** 单条件求值：truth 恒 false（信号列未物化）；NaN 缺失 → false；阈值六 op 比较。 */
-    static boolean conditionMet(Map<String, Object> condition, NumberLookup row) {
+    /** 单条件求值：truth 经 lookup（null → false）；NaN 缺失 → false；阈值六 op 比较。 */
+    static boolean conditionMet(Map<String, Object> condition, NumberLookup row, TruthLookup truth) {
         if (condition == null || row == null) {
             return false;
         }
         String op = text(condition.get("op"));
         if ("truth".equals(op)) {
-            return false;   // signal_/csg_ 布尔列未物化（票03 runtime_warning 已声明）
+            // signal_/csg_ 信号列经引擎闭包求值（checkpoint §二十一）；lookup 缺席
+            // → false（旧口径兼容；未知信号 id 由 lookup 内 fail-closed 判 false）
+            return truth != null && truth.isTrue(text(condition.get("field")));
         }
         double left = row.get(text(condition.get("field")));
         if (Double.isNaN(left)) {
