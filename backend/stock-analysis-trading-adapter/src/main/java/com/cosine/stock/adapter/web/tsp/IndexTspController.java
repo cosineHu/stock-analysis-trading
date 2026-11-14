@@ -103,6 +103,9 @@ public class IndexTspController {
     public Map<String, Object> syncInstruments() {
         int count = indexDailySync.syncInstruments();
         Map<String, Object> body = new LinkedHashMap<>();
+        // ok 键 = parity sweep 维护路由形状兼容（true 语义 = 端点应答成功；
+        // count=0 = 目录为空/网络不可达的诚实空面，单所失败吞掉不抛）
+        body.put("ok", true);
         body.put("status", "ok");
         body.put("count", count);
         return body;

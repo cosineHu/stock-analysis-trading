@@ -1066,3 +1066,11 @@ entry_signal_ids 逐子归因 §三十一 / 组合删除面 §二十四）全部
   daily_pipeline Step 2.3「指数/ETF 同步」本仓拆双步同序）。
 - **测试**：EtfDailySyncExeTest ×4（规范化入库 / 空目录零回退 / 能力闸 /
   upsert 幂等行数守恒）。
+
+**§三十三/三十四 CI 红修复（4305d3800）工程教训**：本地全 reactor 绿 ≠ CI 绿
+——容器面（start FlowTest）的 Spring 上下文装配本地从未验证过（无 Docker）。
+本次红线根因：Exe 构造器裸 `Map<String,String>` 参数（无 bean 可满足 →
+112 个 FlowTest context load 全灭）。**规则固化：@Component 构造器参数只收
+bean 类型**——常量表走静态权威引用（如 IndexQuoteQryExe.CORE_INDEX_NAMES），
+不进构造器；多 bean 同类型注入点必须带 @Qualifier（本次顺修静默错 bean：
+指数目录注入曾会落到 @Primary 个股目录——上下文能起、语义全错，比炸更险）。

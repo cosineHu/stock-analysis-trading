@@ -73,7 +73,15 @@ public class IndexDailySyncExe {
         String apiKey = resolveApiKey();
         List<ParquetInstrumentsRepository.InstrumentRow> rows = new ArrayList<>();
         for (String exchange : EXCHANGES) {
-            var data = client.instrumentsByExchange(apiKey, exchange, "index");
+            com.fasterxml.jackson.databind.JsonNode data;
+            try {
+                data = client.instrumentsByExchange(apiKey, exchange, "index");
+            } catch (RuntimeException e) {
+                // 单所失败吞掉继续（上游 per-exchange try/except 1:1——总失败
+                // = count 0 不抛，parity sweep / 管道面均不 500）
+                log.warn("instruments {}/index failed: {}", exchange, e.getMessage());
+                continue;
+            }
             if (data == null || !data.isArray()) {
                 continue;
             }

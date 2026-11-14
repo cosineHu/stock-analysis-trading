@@ -366,11 +366,9 @@ public class SystemTspController {
         return maintenanceDisabled();
     }
 
-    /** POST /api/index/sync_instruments：指数目录随 parquet 懒加载，无独立同步面 → 幂等 ok。 */
-    @PostMapping("/api/index/sync_instruments")
-    public Map<String, Object> indexSyncInstruments() {
-        return Map.of("ok", true, "msg", "指数目录由本地 parquet 懒加载，无需同步");
-    }
+    // POST /api/index/sync_instruments 幂等 ok 假面已撤（checkpoint §三十三：
+    // IndexTspController 承接真同步面——CI 实测 Ambiguous mapping 教训：
+    // 加路由前先全仓 grep 端点路径，stub 撤除与新路由同一提交）
 
     /** 上游 secrets_store.mask 语义：4+6•+4；长度不足 8 全掩码；空串原样。 */
     private static String mask(String key) {

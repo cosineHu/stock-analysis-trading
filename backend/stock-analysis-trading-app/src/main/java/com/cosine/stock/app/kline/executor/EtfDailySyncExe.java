@@ -59,7 +59,13 @@ public class EtfDailySyncExe {
         String apiKey = resolveApiKey();
         List<ParquetInstrumentsRepository.InstrumentRow> rows = new ArrayList<>();
         for (String exchange : EXCHANGES) {
-            var data = client.instrumentsByExchange(apiKey, exchange, "etf");
+            com.fasterxml.jackson.databind.JsonNode data;
+            try {
+                data = client.instrumentsByExchange(apiKey, exchange, "etf");
+            } catch (RuntimeException e) {
+                log.warn("instruments {}/etf failed: {}", exchange, e.getMessage());
+                continue;
+            }
             if (data == null || !data.isArray()) {
                 continue;
             }
