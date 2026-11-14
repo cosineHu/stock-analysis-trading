@@ -17,7 +17,7 @@
 | A6 | 上限判定 | per-user 规则上限（app.monitor.max-rules-per-user=50，仅新建计数）check-then-act 非原子（单用户自并发低危，票03 审查记录） | [勘误] | 引擎票/事务票收拢 |
 | A7 | 托管保护 | lot_id 命名空间 409（MONITOR-014）票03 未做、票08 显式承接（见 E 节 E3） | 后端对齐（票08） | — |
 | A8 | safe/esc 净化助手 | WatchlistErrors/MonitorErrors/MonitorRules 三份拷贝（票03 遗留 nit，观感面） | [勘误] | 风格收口票上提共享 |
-| A9 | `GET /api/monitor-rules/options` | 11 键形状完整（vendored api.ts L961-978）：builtin_signals/custom_signals 空集（signal_* 布尔列未物化、csg_ 属 M5/M6，键保留形状）；sector_targets 三类空集（THS 板块面未接入）；intraday_signal_support = 不可用声明（available=false/source=null/max_symbols=0/reason 固定文案）；**types 8 项不含 ladder**（TSP 同表——封单规则由天梯页托管，本仓经 dev 端点/引擎可达） | [shim] + [前端降级]（编辑面对空集枚举渲染为空选项，不报错） | 分时信号面/板块面随对应数据票 |
+| A9 | `GET /api/monitor-rules/options` | 11 键形状完整（vendored api.ts L961-978）：builtin_signals/custom_signals **已接线（2026-11-14，checkpoint §二十六）**——§二十一/二十二物化后空集口径过时：builtin = registry 可求值策略（key=`signal_<id>`）、custom = 当前用户信号库 enabled!=false（key=`csg_<id>`，禁用/草稿不出选项）；key 即 truth 求值字段名（options 能选出 → 保存必可达）。上游 builtin=分时信号列 INTRADAY_SIGNAL_LABELS——本仓无分时面，registry 信号列是同位置的 builtin 求值面（架构适配）；sector_targets 三类空集（THS 板块面未接入）；intraday_signal_support = 不可用声明（available=false/source=null/max_symbols=0/reason 固定文案）；**types 8 项不含 ladder**（TSP 同表——封单规则由天梯页托管，本仓经 dev 端点/引擎可达） | [勘误] 已收口（信号族）/ [shim] 保留（sector/分时族） | 板块面/分时面随对应数据票 |
 
 ## B. alerts 存储 + SSE/外推发布链（票04）
 

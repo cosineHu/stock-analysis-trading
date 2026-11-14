@@ -138,6 +138,16 @@ class MonitorApiFlowTest {
     @Test
     @Order(2)
     void optionsShapeMinimalRealSet() throws Exception {
+        // 信号选项夹具（checkpoint §二十六）：走真实 save 面——alice 信号库
+        // 一枚启用一枚禁用（禁用不出选项，含 ai/iterate 草稿语义）
+        assertThat(Api.call(port, alice, "POST", "/api/custom-signals", """
+                {"id":"test_on","name":"测试启用信号","kind":"entry","enabled":true,
+                 "conditions":[{"left":"change_pct","op":">","right":"3"}]}
+                """).get("status").asInt()).isEqualTo(200);
+        assertThat(Api.call(port, alice, "POST", "/api/custom-signals", """
+                {"id":"test_off","name":"测试禁用信号","kind":"entry","enabled":false,
+                 "conditions":[{"left":"close","op":">","right":"10"}]}
+                """).get("status").asInt()).isEqualTo(200);
         JsonNode resp = Api.call(port, alice, "GET", "/api/monitor-rules/options", null);
         assertThat(resp.get("status").asInt()).isEqualTo(200);
         JsonNode body = resp.get("body");
@@ -164,9 +174,22 @@ class MonitorApiFlowTest {
         assertThat(fieldKeys).doesNotContain("deviate_3d", "ema5", "momentum_20d", "high_60d");
         body.at("/threshold_fields").forEach(f -> assertThat(f.get("label").isTextual()).isTrue());
 
-        // 未接线项空集/null 不臆造
-        assertThat(body.at("/builtin_signals").size()).isZero();
-        assertThat(body.at("/custom_signals").size()).isZero();
+        // 信号选项（checkpoint §二十六）：builtin = registry 可求值策略
+        // （key = truth 求值字段名 signal_<id>）；custom = 当前用户信号库
+        // enabled!=false（key = csg_<id>；禁用/草稿不出选项）
+        List<String> builtinKeys = new ArrayList<>();
+        body.at("/builtin_signals").forEach(s -> {
+            builtinKeys.add(s.get("key").asText());
+            assertThat(s.get("label").isTextual()).isTrue();
+        });
+        assertThat(builtinKeys).contains("signal_consecutive_limit_ups", "signal_ma_golden_cross");
+        assertThat(builtinKeys).doesNotContain("signal_factor_rank_research");
+        List<String> customKeys = new ArrayList<>();
+        body.at("/custom_signals").forEach(s -> {
+            customKeys.add(s.get("key").asText());
+            assertThat(s.get("label").isTextual()).isTrue();
+        });
+        assertThat(customKeys).containsExactly("csg_csg_test_on");
         assertThat(body.at("/intraday_signal_support/available").asBoolean()).isFalse();
         assertThat(body.at("/intraday_signal_support/source").isNull()).isTrue();
         assertThat(body.at("/intraday_signal_support/max_symbols").asInt()).isZero();

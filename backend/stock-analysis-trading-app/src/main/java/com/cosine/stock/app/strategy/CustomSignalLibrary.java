@@ -12,7 +12,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -93,6 +96,44 @@ public class CustomSignalLibrary {
             }
         }
         return LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+    }
+
+    /** 信号库清单头（监控 options 选项面消费；损坏档跳过不放大）。 */
+    public record SignalHead(String id, String name, boolean enabled) {
+    }
+
+    /**
+     * 当前用户信号库清单头（checkpoint §二十六，上游 load_csg 选项面同源）：
+     * {@code enabled != false} 过滤由调用方做（本方法返回全量含禁用——上游
+     * 选项面 {@code cs.get("enabled") is not False} 同口径的单点在消费侧）。
+     * id 升序；损坏/缺 id 档跳过。
+     */
+    public List<SignalHead> listHeads(long userId) {
+        Path dir = baseDir.resolve(String.valueOf(userId));
+        if (!Files.isDirectory(dir)) {
+            return List.of();
+        }
+        List<SignalHead> out = new ArrayList<>();
+        try (var files = Files.newDirectoryStream(dir, "*.json")) {
+            for (Path file : files) {
+                try {
+                    Map<String, Object> raw = JSON.readValue(file.toFile(), Map.class);
+                    Object id = raw.get("id");
+                    if (id == null) {
+                        continue;
+                    }
+                    out.add(new SignalHead(String.valueOf(id),
+                            String.valueOf(raw.getOrDefault("name", id)),
+                            !Boolean.FALSE.equals(raw.get("enabled"))));
+                } catch (IOException | RuntimeException ignored) {
+                    // 单档损坏跳过（list 同语义，不阻断选项面）
+                }
+            }
+        } catch (IOException e) {
+            return List.of();
+        }
+        out.sort(Comparator.comparing(SignalHead::id));
+        return List.copyOf(out);
     }
 
     /** 回测 entry 引用解析：两步 id 解析 + 白名单校验；未登记 → null（调用方报错）。 */

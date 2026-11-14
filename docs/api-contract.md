@@ -678,6 +678,7 @@ interface MonitorRule {
 
 - `GET /api/monitor-rules` → `{ rules: MonitorRule[] }` [M3]
 - `GET /api/monitor-rules/options` → `MonitorRuleOptions`（形状见源 api.ts L961-978；含 `threshold_fields/builtin_signals/custom_signals/operators/types/scopes/logics/severities/directions/intraday_signal_support/sector_targets`）[M3]
+  （**信号选项接线真做 2026-11-14，checkpoint §二十六**：builtin_signals = registry 可求值策略（research_only 除外，key=`signal_<id>`、label=策略名）；custom_signals = 当前用户信号库 `enabled != false`（key=`csg_<id>`、label=信号名，禁用/ai/iterate 草稿不出选项）。key 即引擎 truth 求值字段名——options 能选出的字段保存后必可达（同源不变量））
 - `POST /api/monitor-rules` — 体 `MonitorRule` → `{ ok: boolean; rule: MonitorRule }` [M3]
 - `DELETE /api/monitor-rules/{id}` → `{ ok: boolean }` [M3]
 - `POST /api/monitor-rules/test-ladder`（Dev 调试，不落盘不推送）— <b>体: 完整 MonitorRule</b>（本站口径：对请求体中的单条 ladder 规则演练求值，TSP 无体遍历存量规则为单人自托管语义；非 ladder 类型/scope 非 symbols/all → 400）→ `{ ok: boolean; as_of: string; sealed_count: number; triggered: {...}[]; not_triggered: {...}[] }`（完整元素形状见源 api.ts L3366-3381）[M3]

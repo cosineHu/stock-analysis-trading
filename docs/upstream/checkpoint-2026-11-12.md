@@ -812,3 +812,30 @@ total≥1 → 全量 26 含组合 → 清档还原 25——组合按文件即时
 §十二余量剩两项（paper 识别组合 id / entry_signal_ids 归因单列）保持
 后续票——paper 执行通道是 1212 行资金记账域（规模大），归因是 TradeRecord
 粒度差异（契约面演进），均等明确需求信号。
+
+## 二十六、同日十三程（2026-11-14）：监控 options 信号选项接线——§二十一/二十二物化的发现面补齐
+
+§二十一/§二十二把 csg_/signal_ truth 求值面全部接通后，监控规则编辑面的
+选项集仍是空集口径（M3 A9 shim 残留）——用户能存 truth 条件却无从发现可选
+什么信号。本程接线（上游 api/monitor_rules.py options 分支适配）：
+
+- **CustomSignalLibrary.listHeads**：当前用户信号库清单头（id/name/enabled，
+  id 升序、损坏档跳过不放大——list 同语义）；enabled!=false 过滤在消费侧
+  （上游 load_csg 选项面同口径单点）。
+- **MonitorOptionsExe**：custom_signals = 信号库启用信号（key=`csg_<id>`、
+  label=信号名；禁用/ai/iterate 草稿不出选项——「启用由人拍板」纪律在
+  发现面同构）；builtin_signals = registry 全部可求值策略（research_only
+  截面研究除外，key=`signal_<id>`、label=策略名）。**key 即引擎 truth 分支
+  的求值字段名**——options 能选出的字段保存后必可达（threshold_fields
+  同源不变量的信号族推广）。上游 builtin=分时信号列（INTRADAY_SIGNAL_
+  LABELS）：本仓无分时面，registry 信号列是同位置的 builtin 求值面
+  （架构适配，M3 A9 偏差行已改勘误）。
+
+测试：MonitorApiFlowTest optionsShapeMinimalRealSet 翻面（走真实 save 面
+夹具：启用+禁用两枚——builtin 含 signal_consecutive_limit_ups/
+signal_ma_golden_cross 且不含 research_only；custom 恰一枚启用、禁用排除）。
+本地 591 绿（6 个既有 Docker 基线排除项除外）；FlowTest 容器面 CI 验证。
+
+至此信号库价值链第三面（发现面）闭合：options 选项 → 规则保存（无
+runtime_warning）→ 引擎 truth 求值（§二十二）——监控面从「能存不能选」
+到「能选能存能触发」全通。
