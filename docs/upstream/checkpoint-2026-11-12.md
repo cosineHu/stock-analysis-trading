@@ -652,3 +652,22 @@ agentscope 2.0.2 无 stateStore 语义下续轮回放：reply-id 元数据
 M6 工具仍全只读无触发场景——回传面就绪，未来下单类工具标
 require-approval 即触发。测试：registry pending 语义单测 +
 ResearchSessionFlowTest 无 LLM 依赖面（参数 400 / 未知 404）。
+
+## 二十、同日七程（2026-11-14）：vibe-trading MCP 挂载——M6 验收线全补
+
+M6 spec 时刻砍掉的 VT 半边（「不挂 vibe-trading-mcp……独立小票归 M8 前后」）
+从未补票，验收线「fuyao/VT 工具经 MCP 可调」长期只交付 fuyao 半边。
+本程补全：`VibeMcpGateway`（app/ai/research）——SSE 传输对应
+upstream-lock 的 rest+sse://127.0.0.1:8899 集成口径；本地 sidecar 无鉴权
+（无 X-api-key/密钥解析链，与 fuyao 网关的两点差异之二）；**工具清单零本地
+枚举**（零编造纪律：连上后 MCP listTools 动态发现，schema 以服务端为准）；
+不可达降级空注册（Agent 仅持自研 + fuyao 工具照常构建，spec Q8 语义）。
+工厂第二注册源：wrappers 合并进会话终态 close 名单、ALLOW 名单覆盖 VT
+工具（与 HITL 确认回传衔接——不进 ALLOW 即 require-approval，确认卡链路
+现成）。配置 app.ai.research.vibe-mcp.{url,connect-timeout-seconds}（默认
+5s 本地快速失败）；FlowTest hermetic 指不可路由地址同 fuyao。
+
+测试：VibeMcpGatewayTest ×2（不可达降级 + Toolkit 不污染 + 空注册语义）；
+全 reactor test-compile BUILD SUCCESS。真实 sidecar 注册留证待部署环境
+（fuyao §F 同款先例）。文档：m6 偏差 §J + INTEGRATION-PLAN M6 行进度注记。
+**M6 验收线至此全补：HITL 回传（§十九）+ VT 挂载（本程）。**

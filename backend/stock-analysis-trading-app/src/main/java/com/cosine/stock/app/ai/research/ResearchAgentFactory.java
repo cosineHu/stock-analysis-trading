@@ -18,6 +18,7 @@ import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -70,6 +71,7 @@ public class ResearchAgentFactory {
     private final FactorBacktestExe factorBacktest;
     private final StrategyLibrary strategyLibrary;
     private final FuyaoMcpGateway fuyaoGateway;
+    private final VibeMcpGateway vibeGateway;
     private final Duration toolTimeout;
     private final int maxIters;
 
@@ -83,6 +85,7 @@ public class ResearchAgentFactory {
                                 FactorBacktestExe factorBacktest,
                                 StrategyLibrary strategyLibrary,
                                 FuyaoMcpGateway fuyaoGateway,
+                                VibeMcpGateway vibeGateway,
                                 @Value("${app.ai.research.tool-timeout-seconds:120}") long toolTimeoutSeconds,
                                 @Value("${app.ai.research.max-iters:20}") int maxIters) {
         this.env = env;
@@ -93,6 +96,7 @@ public class ResearchAgentFactory {
         this.factorBacktest = factorBacktest;
         this.strategyLibrary = strategyLibrary;
         this.fuyaoGateway = fuyaoGateway;
+        this.vibeGateway = vibeGateway;
         this.toolTimeout = Duration.ofSeconds(toolTimeoutSeconds);
         this.maxIters = maxIters;
     }
@@ -133,10 +137,10 @@ public class ResearchAgentFactory {
     }
 
     /**
-     * 构建会话运行时：Toolkit（自研 ×4 + fuyao ×4）→ ReActAgent（maxIters 护栏），
-     * 系统提示词按投研角色选取（票 M8-04：{@link ResearchRoles#sysPromptOf}，
-     * 未知 roleId 抛 IllegalArgumentException——编排层先用 {@link ResearchRoles#exists}
-     * 校验转 AGENT-001）。
+     * 构建会话运行时：Toolkit（自研 ×4 + fuyao ×4 + vibe-trading SSE）→
+     * ReActAgent（maxIters 护栏），系统提示词按投研角色选取（票 M8-04：
+     * {@link ResearchRoles#sysPromptOf}，未知 roleId 抛 IllegalArgumentException
+     * ——编排层先用 {@link ResearchRoles#exists} 校验转 AGENT-001）。
      */
     public Built build(String ownerUsername, String roleId) {
         String sysPrompt = ResearchRoles.sysPromptOf(roleId);
@@ -148,9 +152,16 @@ public class ResearchAgentFactory {
             log.info("research agent for {}: fuyao MCP not attached (key_source={})",
                     ownerUsername, reg.keySource());
         }
+        // M6 验收线补全（checkpoint §二十）：vibe-trading MCP 第二工具源（SSE，
+        // 本地 sidecar 无鉴权）；不可达降级为空注册，Agent 照常构建
+        VibeMcpGateway.Registration vibeReg = vibeGateway.registerInto(toolkit);
+        if (!vibeReg.registered()) {
+            log.info("research agent for {}: vibe-trading MCP not attached (failed={})",
+                    ownerUsername, vibeReg.failed());
+        }
         // spec Q4：MCP 只读工具显式 ALLOW——不挂 permissionContext 时 MCP 工具默认
         // require-approval（会话内挂起无最终文本，实测 2026-09-10）。逐工具 ALLOW 规则
-        // 名单来自各 wrapper listTools（55 工具全量）。
+        // 名单来自各 wrapper listTools（fuyao 55 工具全量 + VT 动态发现）。
         PermissionContextState.Builder permBuilder = PermissionContextState.builder();
         for (var wrapper : reg.wrappers()) {
             for (var tool : wrapper.listTools().block(Duration.ofSeconds(30))) {
@@ -158,6 +169,14 @@ public class ResearchAgentFactory {
                         new PermissionRule(tool.name(), null, PermissionBehavior.ALLOW, "policy"));
             }
         }
+        for (var wrapper : vibeReg.wrappers()) {
+            for (var tool : wrapper.listTools().block(Duration.ofSeconds(30))) {
+                permBuilder.addAllowRule(tool.name(),
+                        new PermissionRule(tool.name(), null, PermissionBehavior.ALLOW, "policy"));
+            }
+        }
+        List<McpClientWrapper> wrappers = new ArrayList<>(reg.wrappers());
+        wrappers.addAll(vibeReg.wrappers());
         ReActAgent agent = ReActAgent.builder()
                 .name("research-agent")
                 .sysPrompt(sysPrompt)
@@ -166,7 +185,7 @@ public class ResearchAgentFactory {
                 .permissionContext(permBuilder.build())
                 .maxIters(maxIters)
                 .build();
-        return new Built(agent, reg.wrappers(), reg.keySource());
+        return new Built(agent, List.copyOf(wrappers), reg.keySource());
     }
 
     private static String blankToEmpty(String s) {

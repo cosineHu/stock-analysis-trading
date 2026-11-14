@@ -61,6 +61,9 @@ class ResearchSessionFlowTest {
         // fuyao MCP 指不可路由地址：即便误配 key 也只走快速拒连降级路径（hermetic）
         registry.add("app.ai.research.fuyao-mcp.base-url", () -> "http://127.0.0.1:1");
         registry.add("app.ai.research.fuyao-mcp.connect-timeout-seconds", () -> "1");
+        // vibe-trading MCP 同款（checkpoint §二十）：本地 sidecar 缺席 → 降级空注册
+        registry.add("app.ai.research.vibe-mcp.url", () -> "http://127.0.0.1:1");
+        registry.add("app.ai.research.vibe-mcp.connect-timeout-seconds", () -> "1");
     }
 
     @Container

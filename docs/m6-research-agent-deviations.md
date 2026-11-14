@@ -41,3 +41,7 @@ SSE 除透传 `tool_call/tool_result` 外增发 `tool_result_delta`（工具结�
 - 全 reactor 8 模块 SUCCESS（14.5 min，含 Testcontainers 套件）；
 - app：ResearchToolsTest 9 + FuyaoMcpGatewayTest 7（1 守卫跳过）+ ResearchSessionRegistryTest 4；start：ResearchSessionFlowTest 5（无 LLM 面：401/AGENT-001/AGENT-LLM/404/列表形状）；
 - `node scripts/dev/e2e-research.mjs` 真实 LLM 分支 **PASS 12/12 ×2**（DeepSeek deepseek-flash；SSE 事件链 585/511 帧、工具真实调用取回 600519.SH 真实 enriched 行情、历史回放、usage 计量一致）；无 key 环境自动降级 SKIP-LLM 分支（非 LLM 断言 7 项）。
+
+## J. vibe-trading MCP 挂载（2026-11-14 补票，checkpoint §二十）
+
+spec 时刻砍掉（§spec「不挂 vibe-trading-mcp……独立小票归 M8 前后」）但从未补票的 M6 验收半边现已补全：`VibeMcpGateway`（`VibeMcpGatewayTest` 降级单测）+ 工厂第二注册源。**与 fuyao 网关的两点差异**：① 本地 sidecar 无鉴权（无 X-api-key/密钥解析链）；② SSE 传输（`McpClientBuilder.sseTransport`）对应 upstream-lock 的 `rest+sse://127.0.0.1:8899` 集成口径。**工具清单零本地枚举**（零编造纪律）：连上后经 MCP listTools 动态发现，schema 以服务端为准；挂载的工具照常进 permissionContext ALLOW 名单。端点不可达（sidecar 未启动/重启中）→ 降级空注册（`registered=false`），Agent 仅持自研 + fuyao 工具继续可用。配置 `app.ai.research.vibe-mcp.url` / `connect-timeout-seconds`（默认 5s，本地 sidecar 快速失败）；FlowTest hermetic 指不可路由地址同 fuyao。真实 sidecar 注册留证待部署环境（fuyao §F 同款先例）。

@@ -339,7 +339,7 @@ git subtree pull --prefix=external/tick-stock-panel tsp main --squash   # 每个
 | **M4 回测+因子** | domain/backtest T+1 引擎；因子一期（含热度因子 §10.1）；SSE 进度；策略持续观察·注册跟踪模式（§10.3） | Backtest/Factors 页点亮；口径对拍 |
 | **M4.5（2026-09-09 完成注记）** | 挖掘（mining）面按 ADR-0007 以受管 Python sidecar 直跑 TSP 原码**全量交付**（门房/端点/SSE/result/auto/availability/promote/publish/自定义因子导出，7 票全 done）；optimizer/walk-forward **顺延为独立小票（M5 后评估，ADR-0007 sidecar 判据适用）** | mining 面前端零改动点亮（e2e-mining 12/12×2 + 浏览器截图）；CI 全绿 |
 | **M5 AI 多专家分析（2026-09-10 完成注记）** | 四专家 fan-out（technical/intel/risk/specialist=策略信号，prompt 移植自 DSA 资产，ADR-0008）+ 结构化输出 + 三时段日报（盘后挂 enriched 钩子非 cron）+ 报告页（extensions 插槽 `/ai/daily`）+ 推送订阅（V26）+ 披露五元组横切；DSA sidecar 退役评估已完成=ADR-0008（资产移植替代）；RedisAgentStateStore 未建（会话记忆归 reports/ai_usage_logs 域） | 每日报告可用（六票代码全落地 CI 绿；真实 LLM e2e 待 SiliconFlow 充值后 `node scripts/dev/e2e-report.mjs` 收口） |
-| **M6 ReAct 研究 Agent** | ResearchAgentFactory + 自研聚合域 @Tool + streamEvents SSE + HITL；MCP 挂载 fuyao 官方×4 + vibe-trading-mcp（§4.3-B） | 工作台内自然语言研究→回测 run card；fuyao/VT 工具经 MCP 可调 |
+| **M6 ReAct 研究 Agent** | ResearchAgentFactory + 自研聚合域 @Tool + streamEvents SSE + HITL；MCP 挂载 fuyao 官方×4 + vibe-trading-mcp（§4.3-B） | 工作台内自然语言研究→回测 run card；fuyao/VT 工具经 MCP 可调 **进度：六票已收口（2026-09-10，docs/m6-research-agent-deviations.md）；HITL 确认回传已补全（2026-11-14，checkpoint §十九）；vibe-trading MCP 挂载已补票（2026-11-14，checkpoint §二十，VibeMcpGateway SSE + 不可达降级，真实 sidecar 留证待部署环境）** |
 | **M7 上游同步中心** | upstream 域 REST 化 + 前端页面 | 6 上游 checkpoint 可视化 |
 | **M8 增强能力包** | 事件驱动模块（§10.4）、板块热力图（§10.5）、投研角色库（§10.6）、知识库雏形（§10.9） | 财报/议息事件日历 + AI 影响分析可用 |
 | **M9 移动端 PWA 工作台** | 自研 mobile-first 前端完整交付（骨架 M2 后即可启动，页面随里程碑增量交付，见 §十一） | 手机端完整工作台体验：看盘/自选/监控提醒/AI 日报/Agent 对话/策略观察/设置 |
