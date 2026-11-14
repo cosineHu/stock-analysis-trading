@@ -179,4 +179,20 @@ class GuardianCombinationExeTest {
         assertThatThrownBy(() -> store.find("../escape"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void deleteRemovesComboIdempotent() throws Exception {
+        // checkpoint §二十四：删除面——原子移除 + 幂等（缺席 false 不抛，上游
+        // unlink missing_ok 同语义）；非法 id fail-closed 沿用 requireValidId。
+        var store = new CompositeStrategyStore(dataProps());
+        CompositeStrategy combo = store.save(CompositeStrategy.guardianCombo(
+                "ma_golden_cross", "strong_open", "甲", "乙"));
+        assertThat(store.delete(combo.id())).isTrue();
+        assertThat(store.find(combo.id())).isEmpty();
+        assertThat(store.count()).isZero();
+        assertThat(store.delete(combo.id())).isFalse();
+        assertThat(store.delete("absent")).isFalse();
+        assertThatThrownBy(() -> store.delete("../escape"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

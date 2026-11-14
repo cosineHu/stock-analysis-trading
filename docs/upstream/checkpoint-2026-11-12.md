@@ -764,3 +764,27 @@ FlowTest +2（容器面：无效轮次先于 AI 闸 + 撤拒后走 AI 闸非策�
 价值链完整闭环：AI 迭代草稿（真回测证据四列表）→ 人工启用 → 回测/监控
 双消费面。拒面清单仅剩 C 档部署形态差异（code/validate、code/save、ai/save
 的 Python 执行面）。
+
+## 二十四、同日十一程（2026-11-14）：组合删除面——§十二诚实边界第一项收口
+
+§十二诚实边界四项（run_all 批量不含组合 / paper 不识别组合 / 归因粒度差异 /
+组合无删除端点）中「删除端点」是唯一功能性死锁：守护 50 上限 fail-closed
+提示「清理」，用户却无清理手段。本程补齐（上游 strategy.py `delete_strategy`
+适配）：
+
+- **store**（CompositeStrategyStore.delete）：原子移除 + 幂等（文件缺席
+  false 不抛，上游 unlink missing_ok 同语义）；requireValidId fail-closed
+  沿用；依赖引用检查留给调用方（本类只管档面）。
+- **路由**（DELETE /api/strategies/{id} 组合分支）：组合 id → dependents
+  检查（被其他组合引用 409 fail-closed，STRATEGY-409 新登记 CONFLICT——
+  上游 find_dependents HTTPException(409) 同语义；本仓嵌套建组在建面已拒，
+  此项为存量/手改档防御）→ 删除；内置策略不可删 400、未知 id 400 口径不变。
+- **50 满死锁解除**：create fail-closed 提示清理 ↔ delete 面闭环。
+
+测试：GuardianCombinationExeTest +1（原子移除/幂等 false/非法 id）；
+GuardianFlowTest Order(12) 全生命周期（内置/未知 400 → 幂等 id 重创建 →
+直写引用档 409 → 删引用者 → 删目标 ok + 目录移除 → 再删 400）。
+本地 592 绿（6 个既有 Docker 基线排除项除外）；FlowTest 容器面 CI 验证。
+
+§十二余量三项（run_all 批量含组合 / paper 识别组合 / entry_signal_ids
+归因单列）保持后续票——无死锁性质，按需求信号排程。

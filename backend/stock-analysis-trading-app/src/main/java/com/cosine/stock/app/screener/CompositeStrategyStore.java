@@ -126,6 +126,30 @@ public class CompositeStrategyStore {
         }
     }
 
+    /**
+     * 删除组合档（checkpoint §二十四，撤 §十二「组合无删除端点」诚实边界）：
+     * 原子移除；文件缺席 → false（幂等删除不抛——上游 unlink missing_ok 同语义）。
+     * 依赖引用检查由调用方做（本类只管档面）。
+     */
+    public boolean delete(String id) {
+        requireValidId(id);
+        lock.lock();
+        try {
+            Path target = root.resolve(id + ".json");
+            if (!Files.isRegularFile(target)) {
+                return false;
+            }
+            try {
+                Files.deleteIfExists(target);
+                return true;
+            } catch (IOException e) {
+                throw new IllegalStateException("composite strategy delete failed: " + id, e);
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     // ── 内部 ──
 
     private Optional<CompositeStrategy> readCombo(String id) {

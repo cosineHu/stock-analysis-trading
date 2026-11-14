@@ -459,6 +459,49 @@ class GuardianFlowTest {
                 .count()).isEqualTo(1);
     }
 
+    @Test
+    @Order(12)
+    void combinationDeleteLifecycle() throws Exception {
+        // 组合删除面（checkpoint §二十四，撤 §十二「组合无删除端点」边界——
+        // 守护 50 上限 fail-closed 提示清理自此有清理手段）：内置/未知 fail-closed
+        // 400；依赖引用 409；删除后目录移除、幂等删除退 400。
+        seedEnrichedDirs(40);
+        seedCombinationSuggestion("ma_golden_cross", "strong_open");
+        var builtin = Api.call(port, client, "DELETE", "/api/strategies/ma_golden_cross");
+        assertThat(builtin.get("status").asInt()).isEqualTo(400);
+        assertThat(builtin.at("/body/errMessage").asText()).contains("cannot be deleted");
+        var unknown = Api.call(port, client, "DELETE", "/api/strategies/absent_combo");
+        assertThat(unknown.get("status").asInt()).isEqualTo(400);
+        // 幂等 id 派生：Order(8) 建过的同对组合重创建命中既有 id
+        var create = Api.call(port, client, "POST",
+                "/api/backtest/guardian/combinations/create",
+                "{\"a\":\"ma_golden_cross\",\"b\":\"strong_open\"}");
+        assertThat(create.get("status").asInt()).isEqualTo(200);
+        String comboId = create.at("/body/strategy_id").asText();
+        // 依赖引用 fail-closed 409（直写引用档——嵌套建组在建面已拒，此项为存量档防御）
+        Path comboRoot = dataDir.resolve("user_data").resolve("strategies").resolve("composite");
+        Files.createDirectories(comboRoot);
+        String refDoc = "{\"schema_version\":1,\"id\":\"combo_ref\",\"name\":\"引用档\","
+                + "\"description\":\"\",\"children\":[{\"strategy_id\":\"" + comboId
+                + "\",\"weight\":1.0}],\"source\":\"composite\"}";
+        Files.writeString(comboRoot.resolve("combo_ref.json"), refDoc, StandardCharsets.UTF_8);
+        var conflict = Api.call(port, client, "DELETE", "/api/strategies/" + comboId);
+        assertThat(conflict.get("status").asInt()).isEqualTo(409);
+        assertThat(conflict.at("/body/errMessage").asText()).contains("被其他组合引用");
+        // 先删引用者 → 删除目标 ok → 目录移除 → 再删退 400（组合与 builtin 均无此 id）
+        var delRef = Api.call(port, client, "DELETE", "/api/strategies/combo_ref");
+        assertThat(delRef.get("status").asInt()).isEqualTo(200);
+        var del = Api.call(port, client, "DELETE", "/api/strategies/" + comboId);
+        assertThat(del.get("status").asInt()).isEqualTo(200);
+        assertThat(del.at("/body/ok").asBoolean()).isTrue();
+        var strategies = Api.call(port, client, "GET", "/api/screener/strategies");
+        for (JsonNode preset : strategies.at("/body/presets")) {
+            assertThat(preset.path("id").asText()).isNotEqualTo(comboId);
+        }
+        var delAgain = Api.call(port, client, "DELETE", "/api/strategies/" + comboId);
+        assertThat(delAgain.get("status").asInt()).isEqualTo(400);
+    }
+
     // ── 夹具 ──
 
     /** 空 parquet 分区目录（enriched 日历存在、数据面为空——诚实 skipped 路径）。 */

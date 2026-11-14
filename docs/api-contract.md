@@ -504,6 +504,10 @@ interface StrategyLoadError { file: string; error: string }
 - `GET /api/strategies` — Query: `asset_type?: 'stock'|'etf'|'index'; timeframe?: '1d'|'1m'`（不传=不过滤周期）→ `{ strategies: StrategyDetail[]; load_errors?: StrategyLoadError[] }` [M2]
 - `GET /api/strategies/{id}` → `StrategyDetail`（路径参数源码未 encode）[M2]
 - `DELETE /api/strategies/{strategyId}` → `{ ok: boolean }` [M2]
+  （**组合删除真做 2026-11-14，checkpoint §二十四**：组合 id → 组合库删除，
+  被其他组合引用 409 fail-closed（上游 find_dependents 同语义）；内置策略不可删
+  400；未知 id 400；幂等删除缺席 false 不抛——守护 50 上限 fail-closed 提示
+  清理自此有清理手段）
 - `GET /api/strategies/{id}/source` → `{ code: string; source: string }` [M2]
 - `POST /api/strategies/run` — 体 `{ strategy_id: string; params?: Record<string,any>; as_of: string | null; pool?: string[] }` → `ScreenerResult` [M2]
 - `POST /api/strategies/run-all` — 体 `{ as_of: string | null }` → `{ as_of: string | null; results: Record<string, { total: number; as_of: string }> }` [M2]

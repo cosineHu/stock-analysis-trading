@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.app.screener.ScreenerRunAllExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.screener.StrategyPoolExe;
@@ -8,6 +9,7 @@ import com.cosine.stock.app.strategy.SignalGenerateExe;
 import com.cosine.stock.app.strategy.StrategyAiIterateExe;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
+import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -58,18 +60,21 @@ public class StrategyTspController {
     private final ScreenerRunAllExe runAllExe;
     private final SignalGenerateExe signalGenerate;
     private final StrategyAiIterateExe iterateExe;
+    private final CompositeStrategyStore compositeStore;
 
     public StrategyTspController(StrategyRegistry registry, StrategyPoolExe strategyPool,
                                  ScreenerRunExe runExe,
                                  ScreenerRunAllExe runAllExe,
                                  SignalGenerateExe signalGenerate,
-                                 StrategyAiIterateExe iterateExe) {
+                                 StrategyAiIterateExe iterateExe,
+                                 CompositeStrategyStore compositeStore) {
         this.registry = registry;
         this.strategyPool = strategyPool;
         this.runExe = runExe;
         this.runAllExe = runAllExe;
         this.signalGenerate = signalGenerate;
         this.iterateExe = iterateExe;
+        this.compositeStore = compositeStore;
     }
 
     /**
@@ -158,9 +163,29 @@ public class StrategyTspController {
         return ok();
     }
 
-    /** DELETE /api/strategies/{id}：内置策略不可删除（fail-closed 400，TSP 同语义）。 */
+    /**
+     * DELETE /api/strategies/{id}：组合档删除（checkpoint §二十四，撤 §十二
+     * 「组合无删除端点」诚实边界——守护 50 上限 fail-closed 提示清理自此有
+     * 清理手段）。组合 id → 组合库删除：被其他组合引用 fail-closed 409
+     * （上游 find_dependents 同语义；本仓嵌套建组在建面已拒，此项为存量档
+     * 防御）；内置策略不可删（fail-closed 400，TSP 同语义）；未知 id 400
+     * （STRATEGY-001 既有口径）。
+     */
     @DeleteMapping("/api/strategies/{id}")
     public Map<String, Object> delete(@PathVariable String id) {
+        if (compositeStore.find(id).isPresent()) {
+            List<String> dependents = compositeStore.list().stream()
+                    .filter(combo -> combo.children().stream()
+                            .anyMatch(child -> child.strategyId().equals(id)))
+                    .map(CompositeStrategy::id)
+                    .toList();
+            if (!dependents.isEmpty()) {
+                throw new BizException("STRATEGY-409",
+                        "该组合被其他组合引用 " + dependents + "，请先解除引用后再删除");
+            }
+            compositeStore.delete(id);
+            return ok();
+        }
         find(id);
         throw new BizException("STRATEGY-002",
                 "builtin strategy cannot be deleted: " + id);

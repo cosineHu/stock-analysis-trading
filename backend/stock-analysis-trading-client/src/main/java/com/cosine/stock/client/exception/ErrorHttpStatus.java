@@ -94,6 +94,9 @@ public final class ErrorHttpStatus {
         //    （上游「已有数据任务正在运行」同语义）──
         register("KLINE-403", Status.FORBIDDEN);
         register("KLINE-409", Status.CONFLICT);
+        // ── 策略域组合删除依赖引用（StrategyTspController delete）：被其他组合
+        //    引用 → 409（上游 find_dependents HTTPException(409) 同语义）──
+        register("STRATEGY-409", Status.CONFLICT);
         // ── 数据完整性修补（DataIntegrityTspController repair）：报告已变化 → 409
         //    （上游「自检报告已变化, 请重新自检后再修补」同语义）；日K能力缺失 → 403
         //    （上游「当前日K数据源不可用」同语义）──
