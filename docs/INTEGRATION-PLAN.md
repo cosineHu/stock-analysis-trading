@@ -8,6 +8,7 @@
 >
 > | 版本 | 日期 | 变更 |
 > |---|---|---|
+> | v2.12 | 2026-11-15 | §十二 12.8 CI/CD 策略翻新：日常跳过测试类（编译门 ~1.4min）+ Actions 手动全量入口（docker 类测试唯一执行面）；§六 路线图表行补 M1–M4/M7–M9 完成注记（收敛终态对齐） |
 > | v2.10 | 2026-09-09 | M4 完成 + M4.5 拆分：挖掘（mining）面按 ADR-0007 改受管 Python sidecar 直跑 TSP 原码（放弃移植、上游自动跟随），optimizer/walk-forward 随之顺延，M4 交付其未启用态（§六） |
 > | v2.9 | 2026-09-06 | M2 首票勘误（vendored TSP 实测口径）：指标流水线「68 列」→ enriched 落盘 15 列 + 计算态指标列约 20（§三/§六/§12.6）；builtin 策略「28」→ 26；`backend/testfix/` 对拍模块落地（§12.6） |
 > | v2.8 | 2026-09-06 | M0 主体实施：COLA 6.x-SNAPSHOT（spring-boot-4 分支）接入完成；cola-archetype-web 六模块骨架落地并编译/上下文测试通过；工程按 TSP 惯例重组为 frontend/ + backend/ 双目录 |
@@ -671,7 +672,9 @@ TickFlow/fuyao 等个人订阅 key 供全局管道服务多用户，用户量增
 
 ### 12.8 CI/CD
 
-GitHub Actions：build+test（JDK25）+ docker 镜像构建；upstream-check 周报（§五）；PR 上 vendored 前端 tsc 检查（§七-8 自动化）。
+GitHub Actions：build（JDK25）+ upstream-check 周报（§五）；PR/push 上 vendored 前端与 mobile tsc 探测（路径过滤）+ endpoint-guard 双守线（未移植端点基线 + e2e 断言防腐审计）。
+
+**测试执行策略（2026-11-15 用户决策，checkpoint 补记·十三/十五）**：日常 push/PR **跳过测试类**（`-DskipTests` 编译门，~1.4min）；全量测试经 Actions 手动触发（勾 `run_tests`）——testcontainers 持久化测试与 start 全部 FlowTest 的唯一执行面是 CI，手动入口是它们的生命线。收益换风险的显式记录：只落在 docker 类测试上的回归会静默存活至下一次手动全量；本地可跑单元面（app/domain/adapter）照常本地验证。历史实验：`-T 1C` 保留（-14%）；`forkCount=2` 回退（补记·十一）；依赖漏洞告警已开启（补记·十六）。
 
 ### 12.9 备份与恢复
 
