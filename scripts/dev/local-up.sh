@@ -60,9 +60,15 @@ start_backend() {
     return 0
   fi
   nohup env JAVA_HOME=C:/Applications/Java/jdk-25 \
+    APP_MOBILE_DIST_DIR="$(cygpath -w "$ROOT/frontend/mobile/dist")" \
     ./mvnw -q -pl start spring-boot:run \
-    -Dspring-boot.run.arguments="--app.data.dir=$APP_DATA_DIR" \
     > /tmp/backend-local.log 2>&1 &
+  # app.mobile.dist-dir 走环境变量（relaxed binding APP_MOBILE_DIST_DIR），
+  # app.data.dir 来自 ../.env 导出。不用 -Dspring-boot.run.arguments——它
+  # 不按空格/逗号拆分，两参数会并成一个值污染 app.data.dir（2026-11-16
+  # 实测两次：MiningStrategySeeder 把合并串当数据目录，还在上游 data 目录
+  # 里建出带逗号的垃圾子目录）。cygpath -w：Git Bash 路径 /d/... 转 Windows
+  # 盘符路径，Java file: 才认。
   say "后端拉起中（日志 /tmp/backend-local.log）——curl /actuator/health 返回 401/200 即就绪（约 10-40s）"
 }
 start_vite() {

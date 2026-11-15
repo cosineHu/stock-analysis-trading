@@ -1987,3 +1987,29 @@ profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态�
   属 dev 环境状态，拉数即可新。
 - **清理**：自选条目 UI 移除（验证了二次确认弹窗）+ sweep1116（users
   id=21）DB 删除无 FK 残留，users 余 15；环境 local-down。
+
+### 补记（2026-11-16·二十八）：桌面 vendor 前端 30 页真环境扫场——一修一清两实证
+
+移动端扫场（补记·二十七）后换桌面主战场（dev 3011 + 真数据，1440×900）：
+
+- **真 bug 一：`/monitor` 直达 Whitelabel 404**。根因 = M8 期 sanctioned
+  vendor 小改（d2b578e483）加的 vite 代理键 `'/m'` 是**前缀匹配**，把 SPA
+  路由 `/monitor` 一并转给后端（Spring "No static resource monitor"）。
+  修 = `'/m'` → `'/m/'`（保留手机经 3011 取移动版语义；探测脚本与
+  start_url 全带斜杠），直达与 /m/ 双向验证通过。
+- **数据污染一清**：为验 /m/ 代理给 local-up 加 dist-dir 参数时踩
+  `-Dspring-boot.run.arguments` **不按空格/逗号拆分**（两次实测均并成一个
+  值）→ app.data.dir 被污染成 `data,--app.mobile.dist-dir=...`，
+  MiningStrategySeeder 把 25 策略种子误植进上游 data 旁的带逗号垃圾目录
+  （26 文件）。修 = 废弃 run.arguments、改环境变量 `APP_MOBILE_DIST_DIR`
+  （relaxed binding；cygpath -w 转 Windows 路径），app.data.dir 回 .env
+  导出；垃圾树已删、种子已回正确目录（25 .py 实数核对）。
+- **30 页全绿**：看板（真梯队/涨跌榜/成交额榜）+ screener/backtest/data/
+  indices/regime/watchlist/factors/settings + 20 扩展域页——零 Whitelabel、
+  零堆栈；`/m/` 经 3011 出真移动版热力图（托管链 env-var 修复后）。
+- **两实证**：①SSE 断线重连自愈——快速换页时「与服务连接已断开·正在重连」
+  停留 10s 内消失（自愈语义在岗，非缺陷）；②应用内无删账号端点（settings/
+  user/{configKey} 是用户设置值删除），「删号清 session」无实施面——本会话
+  扫场期出现的 vendor「authenticated user missing in store」toast 源自
+  我直删 DB 的测试号 + localhost 跨端口 cookie 共享，应用正常路径不触发。
+- **清理**：sweep1117（users id=22）DB 删除。
