@@ -1780,3 +1780,23 @@ agentscope 升级、CI 策略）在 docker 类测试面的最终确认。
 - **方法论**：`maven-metadata.xml` > solrsearch（索引滞后）；`pnpm list` 只
   反映根解析副本，锁内嵌套旧副本需 grep 锁文件本身；Dependabot 开启后
   首扫 0 是生成延迟，隔分钟再看才是真数。
+
+### 补记（2026-11-15·十八）：告警修复终态 31 → 1（唯一残留无修补版）
+
+补记·十七后继续推进至终态：
+
+- **bcprov 最终 1.87**（首版升 1.80 仍落 `<=1.80.1` 区间——maven-metadata
+  实测最新 1.87，solrsearch 索引滞后的坑在十七已记）；webpush 8/8 复绿。
+- **mobile 26 条 → 1 条**：`pnpm update` + `--depth 100` + `dedupe` 清直系
+  与传递（vite 8.3.8 / brace-expansion 5.0.13 / fast-uri 3.1.9 / minimatch
+  11.0.8 / glob 14.0.6 / serialize-javascript 7.1.4 / source-map-js 1.2.2）；
+  **echarts 5.6.0 → 6.1.0**（major，修补线要求）；嵌套旧副本 glob@11.1.0 /
+  minimatch@10.2.6（workbox-build 链钉住）经 **pnpm overrides 强制**清零。
+- **pnpm 12 大坑固化**：`package.json` 的 `pnpm.overrides` **不再被读取**
+  （WARN 明示迁移 pnpm.io/settings）——新家 = `pnpm-workspace.yaml` 的
+  `overrides:`（单项目项目也用它）；且 override 键是「依赖方声明区间」语义
+  （`glob@11` major-pin 形态生效，精确版本键与区间键均未命中）。
+- **残留 1 条接受**：deepmerge（medium，≤4.3.1）——npm latest 即 4.3.1，
+  **修补版未发布**，无版本可升；非运行时面工具链依赖，待上游发版自然清除。
+- 终态复扫：**1 open**（= deepmerge）；CI 含 mobile tsc 探测绿
+  （echarts 6 类型面兼容实证）。
