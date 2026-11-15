@@ -2032,3 +2032,30 @@ profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态�
 - **清理**：sweep1118 最后一个测试号已删（users 全净）；环境 local-down。
 - **遗留**：vendor 401-on-stream UX（零改动域，上游观察项）；6:10 定时
   续推任务已立（automation-58f78742）。
+
+### 补记（2026-11-16·三十）：深功能四场景——选股/跨端观察/优化器 + 契约勘误一处
+
+继续逐功能验证（用户「不用停」）：
+
+- **A 选股 PASS**：策略库勾选→入池→「布林突破 命中 97 只 · 37.0ms」完整
+  结果表（评分/现价/量比/RSI14/60D动量/连板/信号列）。UI 勾选一次未生效
+  定性为**加载窗口瞬态**（ready=false 时 disabled 吞点击；ready 态复验
+  toggle 正常 1/25↔0/25），非持久 bug——直探 API 佐证：POST
+  `/strategy-pool/entries/{id}` 后端写接口完全正常（revision 递增）。
+- **C 跨端闭环 PASS**：API 注册跟踪（POST /track/registrations
+  {strategy_ref}）→ 桌面观察页（注册策略(1)·暂停/注销操作）→ 移动端
+  track 页同步（运行中·入出场·注册于）三面一致。两处观察：①桌面观察页
+  **无注册表单**（list-only，注册走 API/盘后管道）而移动端空态文案却指向
+  「在桌面端注册」——文案与能力错位（custom/ 域，可后补最小注册表单）；
+  ②观察页首次装载曾渲染空态、重载即正常（首装竞态，非持久）。
+- **D 优化器实战 PASS**：optimize-robust/stream 真跑 2 组合×2 K 段
+  （boll_breakout vol_ratio_min 网格，全市场），wall 13.6s（次跑矩阵缓存
+  生效）；RobustResult 全契约面（rank/params/score/median/worst/trades/
+  **disqualified=True 诚实标记**（10 笔<30 门槛仍如实排名）/oos_values）。
+  **P1 并发扫描（补记·八）生产路径实战通过**。
+- **契约勘误一处（本会话自查抓出）**：补记·二十一写入的「未移植」注记
+  误记「POST /api/backtest/optimize 同步制直接回全量结果」——该端点并不
+  存在；实际移植面 = optimize-**robust** 族（preview/stream/cancel 全在，
+  stream 即 SSE 进度面），未移植的只是 TSP 普通优化器 stream/cancel。
+  api-contract.md 三处注记已改写，contract/gen 双审计复核绿。
+- **清理**：sweep1119（id=24）DB 删除；环境 local-down。

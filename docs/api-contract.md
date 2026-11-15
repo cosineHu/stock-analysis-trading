@@ -59,7 +59,7 @@ async function request<T>(path: string, init?: RequestOptions): Promise<T>
 2. **SSE (EventSource, GET)**：
    - `GET /api/intraday/stream` — 全局实时行情/告警推送（见 2.1）
    - `GET /api/backtest/strategy/stream` — 策略回测进度
-   - `GET /api/backtest/optimize/stream` — 参数优化进度（未移植：同步制无 SSE 面见 §optimizer）
+   - `GET /api/backtest/optimize/stream` — 参数优化进度（未移植：TSP 普通优化器 stream/cancel 面未移植；本仓只移植 robust 族——`/api/backtest/optimize-robust/stream` SSE 在案。2026-11-16 定性勘误：此前误记「POST /api/backtest/optimize 同步制」，该同步端点并不存在）
    - `GET /api/backtest/walkforward/stream` — walk-forward 进度
    - `GET /api/backtest/mining/runs/{runId}/events` — 挖掘任务进度
 
@@ -873,14 +873,14 @@ interface MiningRequestV1 {
 - `DELETE /api/backtest/candidates/{id}` → `{ ok: boolean }` [M4]
 
 #### 参数优化 optimizer / robust / walk-forward（§四十三-2 翻真 2026-11-15）
-- `GET /api/backtest/optimize/stream` — **SSE**（**未移植**：本仓优化器为同步制——`POST /api/backtest/optimize` 直接回全量结果，SSE 进度面未建。2026-11-16 契约对账定性）；Query（param_grid/params/overrides 为 JSON 字符串）:
+- `GET /api/backtest/optimize/stream` — **SSE**（**未移植**：TSP 普通优化器未移植——本仓只移植 robust 族，`/api/backtest/optimize-robust/stream` SSE 在案。2026-11-16 定性勘误：此前误记「POST /api/backtest/optimize 同步制直接回全量结果」，该端点并不存在）；Query（param_grid/params/overrides 为 JSON 字符串）:
   `strategy_id, param_grid, objective, direction?, max_workers?, matrix_cache_max_mb?, params?, overrides?, symbols(逗号), start, end, matching, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, mode('position'|'full'), holding_days` [M4]
   SSE 事件:
   - `job` → data `{ key: string }`（job_key 回吐，供 cancel）
   - `progress` → data `OptimizeProgress { type: string; done: number; total: number; best_score: number | null; shared_matrix_bytes?: number; elapsed_ms?: number }`
   - `done` → data `OptimizeResult`（形状见源 optimizerTask.ts L24-43）
   - `error` → data `{ message?: string }`；无 data = 断线（上限 5 次重连）
-- `POST /api/backtest/optimize/cancel` — 体 `{ job_key: string }` [M4]（**未移植**：同上，同步制无任务可取消，2026-11-16 契约对账定性）
+- `POST /api/backtest/optimize/cancel` — 体 `{ job_key: string }` [M4]（**未移植**：同上，普通优化器族未移植，2026-11-16 定性勘误）
 
 #### Walk-forward
 - `GET /api/backtest/walkforward/stream` — **SSE**；Query:
