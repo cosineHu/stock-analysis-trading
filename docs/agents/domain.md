@@ -37,5 +37,7 @@ If your output contradicts an existing ADR, surface it explicitly rather than si
 
 ## 本仓库的领域文档起点
 
-- 设计基线：`docs/INTEGRATION-PLAN.md`（v2.8，含路线图 M0–M10 与 §十二 工程保障）——在 `CONTEXT.md` 尚未建立时，以此为准。
-- 上游 checkpoint：`docs/upstream/upstream-lock.yaml`、`docs/upstream/port-trace.yaml`（M0 后续步骤创建）。
+- **`CONTEXT.md` 已建立**（项目特有概念词汇表：注册跟踪/监控规则/T+1 成交口径/降级点亮/受管 Sidecar 等）——词汇以此为准。
+- **`docs/adr/` 0001–0009**：COLA 六模块 / checkpoint 分层 / 双主源 thscode / 三层数据归属 / agentscope 运行时 / 双前端双契约 / Java 主干-Python sidecar / DSA 资产移植替代 / 工作台风格与 adapter-infra 边界。
+- 设计基线：`docs/INTEGRATION-PLAN.md`（路线图 M0–M10 与 §十二 工程保障；路线图表行带完成注记）。
+- 上游 checkpoint：`docs/upstream/upstream-lock.yaml`（五仓钉子与巡检注记）、`docs/upstream/port-trace.yaml`。
