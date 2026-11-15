@@ -1912,3 +1912,22 @@ profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态�
 - **裁决（用户采纳推荐）= 暂留**：单副本风险不可接受、保留零成本。归一
   方案（命名空间分支并入 platform-core-java 后删）仅在用户推翻两库并存
   决策时重开。upstream-lock.yaml cola 注记已同步。
+
+### 补记（2026-11-16·二十五）：备份归一执行——推翻两库并存，改造线并入 platform-core-java
+
+补记·二十四裁决暂留后，用户明确推翻「两库并存」决策，按既定归一方案执行：
+
+- **迁移（非破坏先行）**：本地 COLA 克隆 → platform-core-java 私库推
+  `cola/spring-boot-3`（06de6a24）/ `cola/spring-boot-4`（6e05f96）命名
+  空间分支 + 本地独有的 10 个 tags（COLA4.0.0-v5.0.0）；ls-remote 逐哈希
+  核对通过（6e05f96 尖端在案）。master 线核为 == upstream 尖（352e1a86）
+  纯开源内容，不另存。命名空间隔离原则入 lock：platform-core-java 自有
+  阶段 1-7 历史与 COLA 上游血脉以 `cola/` 前缀隔离，永不混线。
+- **废弃 cosineHu/COLA**：API 删除 403（git credential token 无
+  delete_repo scope）——**待用户页面手删**（Settings → Danger Zone），
+  这是归一仅剩的一步。
+- **本地收尾**：backup remote 改指 platform-core-java；增量备份一行命令
+  变为 `git push backup spring-boot-3:refs/heads/cola/spring-boot-3
+  spring-boot-4:refs/heads/cola/spring-boot-4`（dry-run 验证 up-to-date）；
+  克隆丢失恢复 = clone 私库取 cola/* 分支。upstream-lock.yaml cola 注记
+  同步重写。
