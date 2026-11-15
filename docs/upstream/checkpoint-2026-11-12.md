@@ -1541,3 +1541,30 @@ jar 制品字节级比对。
   + 12B 随机 IV + tag 128bit；主密钥 env 注入（APP_SECRET_MASTER_KEY）不入库、
   缺失 fail-closed（IllegalStateException 指引生成命令）；密文携带
   key_version 为轮换预留；测试 7 处引用在位。
+
+### 补记（2026-11-15·六）：agentscope 2.0.4 → 2.0.5 升级（用户拍板提前）
+
+五仓巡检记下的月度窗口项，用户拍板「AgentScope 可以更新，上游仓库的更新
+可以同步过来」——本轮即升。
+
+**升级前破坏面扫描**（2.0.4..2.0.5，166 commit）：
+
+- 消费面 `agentscope-openai-spring-boot-starter` **零变更**（区间内仅
+  Nacos/AGUI 测试新增 + Nacos 自动配置 2 行——本仓不用 Nacos）。
+- `Model` 接口唯一签名面变化 = 纯增量 default 方法
+  `supportsToolChoiceSpecific()`（结构化输出 fallback 用）——无破坏。
+- `#2796` schema 锁修复**仍未入 tag**（v2.0.5 无）——ExpertAnalyst 启动期
+  schema 缓存预热模式继续保留（doc 已注「升 BOM 吸收后可回退」暂不触发）。
+
+**验证三层**：
+
+1. BOM 2.0.5 全 reactor `install` 编译通过（backend/pom.xml 版本 + 注记翻新）。
+2. 本地三模块（domain/app/adapter）测试 **673/679 绿**——6 错全为
+   `Could not find a valid Docker environment`（testcontainers 持久化测试，
+   本地无 docker 连接的已知环境类，非升级回归；CI 真 Docker 全套为权威门）。
+3. **真实 LLM 冒烟**：容器拉起（WSL sleep 保活续命 + docker start）→ 后端
+   BOM 2.0.5 启动 → 冒烟用户登录 → `POST /ai/ping` 真实 DeepSeek 一问一答
+   返回 `pong 🏓` 全链通。冒烟后端已停（health=000）；临时用户 smoke205
+   （id=19）留在本地 dev 库。
+
+**记档**：lock 版本/tag_commit/note 三处翻 2.0.5；下轮窗口回归月度节律。

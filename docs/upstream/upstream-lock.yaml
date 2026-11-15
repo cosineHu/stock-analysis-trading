@@ -25,11 +25,11 @@ frameworks:                      # 构建期依赖
     cadence: 每 checkpoint
   agentscope-java:
     repo: https://github.com/agentscope-ai/agentscope-java
-    version: 2.0.4               # BOM 锁定（M0-04 票接入；checkpoint 2026-11-11 升 2.0.4——2.0.3..2.0.4 共 73 commit；直接受益 #3214 明文请求改 HTTP/1.1 修 JDK h2c upgrade 丢 POST body、#3156 模块化 core、#3236/#3220 JDBC 版本原子写；#2796 schema 锁仍在 main，app 层预热模式保留）
-    tag_commit: ae37574765ce133c95935bc232693d09bb03c5ec     # v2.0.4
+    version: 2.0.5               # BOM 锁定（M0-04 票接入；2026-11-11 升 2.0.4；2026-11-15 用户拍板提前升 2.0.5——2.0.4..2.0.5 共 166 commit）
+    tag_commit: 5df96ea7262e9d2e50953cdb1ac01061ff6e6002     # v2.0.5
     verify: [编译+Agent冒烟 /ai/ping]
     cadence: 月度
-    note: 2026-11-15 巡检：v2.0.5 已发布（2026-11-14，2.0.4..2.0.5 共 166 commit，含 memory durability 并发写修复、skill computeSignature O(n²) 修复、ConfirmResult 权限规则持久化等）。按月度节律不追升（2.0.4 刚于 11-11 升级），12 月窗口评估——届时重点验证 ConfirmResult 持久化对本仓确认闸门语义的影响
+    note: 2026-11-15 升级实证：消费面 agentscope-openai-spring-boot-starter 该区间零变更（仅 Nacos/AGUI 测试新增）；Model 接口纯增量 default 方法 supportsToolChoiceSpecific 无破坏；直接受益含 memory durability 并发写修复、skill computeSignature O(n²) 修复、ConfirmResult 权限规则持久化。#2796 schema 锁仍未入 2.0.x——app 层预热模式保留。冒烟：本地真实 LLM /ai/ping 一问一答通（DeepSeek 全链）；CI 全 reactor（含 testcontainers 持久化测试）为权威门。下轮窗口照月度节律
   cola:
     repo: https://github.com/alibaba/COLA
     version: 6.x-SNAPSHOT
