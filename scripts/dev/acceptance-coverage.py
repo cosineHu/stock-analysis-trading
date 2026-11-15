@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""验收覆盖对账（Q3，checkpoint 2026-11-16 补记·二十二）：后端路由面 × 两条
+验收面（e2e-*.mjs / FlowTest）交叉，产出「零验收覆盖端点」清单。
+
+纯**信息报告**，不是门禁：473 端点大量属于 UI 消费面（vendor 前端真调用、
+由 LIVE 守线与 tsc 探测兜着），零 e2e/FlowTest 覆盖 ≠ 缺陷——清单的用途是
+为「下次翻真/补验收」提供靶子与优先级参考。
+
+抽取口径：
+  e2e  ：e2e-assert-audit.extract_calls（重构为公共函数，单一真源）
+  Flow ：backend/start/src/test 的 *FlowTest.java + testsupport/Api.java，
+         形态 `call(..., "METHOD", "/api/path", ...)`——方法字面量紧邻路径字面量
+  归一 ：contract-doc-audit.norm（同款口径）；覆盖判定用双向 wildmatch
+         （测试侧具体 id 段归一成 * 后与后端 {} 段互配）
+
+用法：
+  python -I scripts/dev/acceptance-coverage.py                 # 摘要到 stdout
+  python -I scripts/dev/acceptance-coverage.py --emit          # 报告落 docs/upstream/
+"""
+from __future__ import annotations
+
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+REPORT = ROOT / 'docs' / 'upstream' / 'acceptance-coverage.md'
+START_TEST = ROOT / 'backend' / 'start' / 'src' / 'test'
+
+sys.path.insert(0, str(ROOT / 'scripts' / 'dev'))
+import importlib.util  # noqa: E402
+
+from api_surface import backend_endpoints  # noqa: E402
+
+
+def _load(name: str, file: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts' / 'dev' / file)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_cda = _load('contract_doc_audit', 'contract-doc-audit.py')
+_eaa = _load('e2e_assert_audit', 'e2e-assert-audit.py')
+norm = _cda.norm
+extract_calls = _eaa.extract_calls
+wildmatch = _eaa.wildmatch
+
+
+def flowtest_pairs() -> set[tuple[str, str]]:
+    """FlowTest 面：(method, 归一 path)。剥注释后抽 METHOD 相邻 path 对。"""
+    out: set[tuple[str, str]] = set()
+    files = sorted(START_TEST.rglob('*.java'))
+    for f in files:
+        src = f.read_text(encoding='utf-8', errors='ignore')
+        clean = re.sub(r'/\*.*?\*/',
+                       lambda m: re.sub(r'[^\n]', ' ', m.group(0)), src, flags=re.S)
+        clean = re.sub(r'(?<![:("\w])//.*',
+                       lambda m: re.sub(r'[^\n]', ' ', m.group(0)), clean)
+        for m in re.finditer(
+                r'"(GET|POST|PUT|DELETE|PATCH)"\s*,\s*\n?\s*"(/api/[A-Za-z0-9_/{}.$*?=&-]+)"',
+                clean):
+            out.add((m.group(1), norm(m.group(2))))
+    return out
+
+
+def e2e_pairs() -> set[tuple[str, str]]:
+    """e2e 面：显式 (method, path) + 裸 path 推断 GET（与防腐审计同口径）。"""
+    out: set[tuple[str, str]] = set()
+    for f in sorted(ROOT.joinpath('scripts', 'dev').glob('e2e-*.mjs')):
+        explicit, all_paths = extract_calls(
+            f.read_text(encoding='utf-8', errors='replace'))
+        for m, p in explicit:
+            out.add((m.upper(), norm(p)))
+        for p in all_paths:
+            if not any(pp == p for _, pp in explicit):
+                out.add(('GET', norm(p)))
+    return out
+
+
+def main() -> int:
+    be = {(m.upper(), norm(p)) for m, p in backend_endpoints(ROOT / 'backend')}
+    e2e = e2e_pairs()
+    flow = flowtest_pairs()
+
+    covered: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for m, p in sorted(be):
+        if any(em == m and (wildmatch(ep, p) or wildmatch(p, ep)) for em, ep in e2e):
+            covered[(m, p)].append('e2e')
+        if any(fm == m and (wildmatch(fp, p) or wildmatch(p, fp)) for fm, fp in flow):
+            covered[(m, p)].append('flow')
+
+    zero = sorted(k for k in be if k not in covered)
+    by_group: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for m, p in zero:
+        by_group[p.split('/', 1)[0]].append((m, p))
+
+    print(f'backend: {len(be)}  e2e-covered: {len([k for k, v in covered.items() if "e2e" in v])}'
+          f'  flow-covered: {len([k for k, v in covered.items() if "flow" in v])}'
+          f'  zero-coverage: {len(zero)}')
+
+    if '--emit' not in sys.argv:
+        for g in sorted(by_group):
+            print(f'\n### {g}（{len(by_group[g])}）')
+            for m, p in by_group[g]:
+                print(f'   {m} /api/{p}')
+        return 0
+
+    lines = [
+        '# 验收覆盖对账（机器生成，勿手改）',
+        '',
+        '> `scripts/dev/acceptance-coverage.py --emit` 产出（checkpoint 补记·二十二）。',
+        '> 零覆盖 ≠ 缺陷：UI 消费面由 vendor LIVE 守线与 tsc 探测兜着；本清单是',
+        '> 「下次翻真 / 补验收」的靶子清单。刷新：`python -I scripts/dev/acceptance-coverage.py --emit`',
+        '',
+        f'- 后端端点：**{len(be)}**',
+        f'- e2e 覆盖：{len([k for k, v in covered.items() if "e2e" in v])}',
+        f'- FlowTest 覆盖：{len([k for k, v in covered.items() if "flow" in v])}',
+        f'- 双面覆盖：{len([v for v in covered.values() if len(v) == 2])}',
+        f'- **零验收覆盖：{len(zero)}**（下列）',
+        '',
+    ]
+    for g in sorted(by_group):
+        lines.append(f'## /api/{g}（{len(by_group[g])}）')
+        lines.append('')
+        for m, p in by_group[g]:
+            lines.append(f'- `{m} /api/{p}`')
+        lines.append('')
+    REPORT.write_text('\n'.join(lines), encoding='utf-8')
+    print(f'report written: {REPORT}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

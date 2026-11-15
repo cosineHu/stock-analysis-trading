@@ -70,6 +70,36 @@ def wildmatch(template: str, concrete: str) -> bool:
     return re.match(pat, concrete + '/') is not None or re.match(pat, concrete) is not None
 
 
+def extract_calls(src: str) -> tuple[set[tuple[str, str]], set[str]]:
+    """抽取单个 e2e 脚本的调用面：返回（显式 (method, 归一 path) 集，裸 path 集）。
+
+    供本脚本 main 与 acceptance-coverage.py（Q3 验收覆盖对账）共用——单一真源。
+    """
+    lines = src.splitlines()
+    # 剥注释（保留换行 → 行号稳定）：块注释 //... 行注释；URL 的 // 不剥
+    # （前面不能是 : 字母数字）。注释里的端点文档（"POST /api/x" 形态）是
+    # 上轮腐烂的噪音源，必须先剥再抽。
+    clean = re.sub(r'/\*.*?\*/',
+                   lambda m: re.sub(r'[^\n]', ' ', m.group(0)), src, flags=re.S)
+    clean = re.sub(r'(?<![:"\w])//.*',
+                   lambda m: re.sub(r'[^\n]', ' ', m.group(0)), clean)
+    explicit: set[tuple[str, str]] = set()
+    all_paths: set[str] = set()
+    # 方法↔路径紧邻配对：同行 / 跨行先后 / 路径在前 method 在 options（可跨行）
+    adj = re.compile(
+        r"['\"](GET|POST|PUT|DELETE|PATCH)['\"],\s*['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)|"
+        r"['\"](GET|POST|PUT|DELETE|PATCH)['\"],?\s*\n\s*['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)|"
+        r"['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)['\"`],?\s*\n?\s*\{[^}]{0,80}?method:\s*['\"](GET|POST|PUT|DELETE|PATCH)['\"]")
+    for m in adj.finditer(clean):
+        path = m.group(2) or m.group(4) or m.group(5)
+        method = m.group(1) or m.group(3) or m.group(6)
+        explicit.add((method, path))
+        all_paths.add(path)
+    for p in re.findall(r"['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)", clean):
+        all_paths.add(p)
+    return explicit, all_paths
+
+
 def main() -> int:
     be = {tuple(x) for x in backend_endpoints(JAVA_ROOT)}
     be_norm: set[tuple[str, str]] = {(m.upper(), norm(p)) for m, p in be}
@@ -81,28 +111,8 @@ def main() -> int:
     e2e_files = sorted(E2E_DIR.glob('e2e-*.mjs'))
     for f in e2e_files:
         src = f.read_text(encoding='utf-8', errors='replace')
+        explicit, all_paths = extract_calls(src)
         lines = src.splitlines()
-        # 剥注释（保留换行 → 行号稳定）：块注释 //... 行注释；URL 的 // 不剥
-        # （前面不能是 : 字母数字）。注释里的端点文档（"POST /api/x" 形态）是
-        # 上轮腐烂的噪音源，必须先剥再抽。
-        clean = re.sub(r'/\*.*?\*/',
-                       lambda m: re.sub(r'[^\n]', ' ', m.group(0)), src, flags=re.S)
-        clean = re.sub(r'(?<![:"\w])//.*',
-                       lambda m: re.sub(r'[^\n]', ' ', m.group(0)), clean)
-        explicit: set[tuple[str, str]] = set()
-        all_paths: set[str] = set()
-        # 方法↔路径紧邻配对：同行 / 跨行先后 / 路径在前 method 在 options（可跨行）
-        adj = re.compile(
-            r"['\"](GET|POST|PUT|DELETE|PATCH)['\"],\s*['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)|"
-            r"['\"](GET|POST|PUT|DELETE|PATCH)['\"],?\s*\n\s*['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)|"
-            r"['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)['\"`],?\s*\n?\s*\{[^}]{0,80}?method:\s*['\"](GET|POST|PUT|DELETE|PATCH)['\"]")
-        for m in adj.finditer(clean):
-            path = m.group(2) or m.group(4) or m.group(5)
-            method = m.group(1) or m.group(3) or m.group(6)
-            explicit.add((method, path))
-            all_paths.add(path)
-        for p in re.findall(r"['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)", clean):
-            all_paths.add(p)
         # 状态断言：路径出现行的 ±2 行内的正极性 `=== NNN`
         statuses_by_path: dict[str, set[str]] = {}
         for i, ln in enumerate(lines):
