@@ -2059,3 +2059,27 @@ profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态�
   stream 即 SSE 进度面），未移植的只是 TSP 普通优化器 stream/cancel。
   api-contract.md 三处注记已改写，contract/gen 双审计复核绿。
 - **清理**：sweep1119（id=24）DB 删除；环境 local-down。
+
+### 补记（2026-11-16·三十一）：6:10 定时续推——权限面/写路径四场景 + EventsPage ADMIN 门
+
+定时任务（automation-58f78742）06:11 准点触发。基线核对后**不重做已完成项**
+（/m 代理与 dist-dir 修复均已随 309568591a 落库、30 页扫场已完成），直入
+剩余场景：
+
+- **F ADMIN 拒绝面双 PASS**（USER 角色直探）：事件录入 → 403 `EVT-403
+  仅 ADMIN 可录入事件`；知识库结论写入 → 403 `KNOW-403 仅 ADMIN 可写入
+  知识库结论`——errCode/errMessage/message/detail 四同形，fail-closed
+  权限面在岗。
+- **E 信号库写路径 PASS**：POST create（id 在体）→ list `{signals:[…]}`
+  contains → delete → 归零。首验 405/contains=False 均为探针自身错误
+  （PUT 方法误用 / list 键名 `signals` 非 `data`），后端无恙。
+- **G lots 写路径 PASS**：正确字段（symbol/qty/**cost_price**/**target_pct**
+  ——首验 400 系我编错字段名）→ create id=5 → list 1 → delete。
+- **H 基金查询 PASS**：/api/fund/profile?code=159915.SZ → 200，
+  **degraded=False 真 fuyao 数据**（fund_name/unit_nav/manager_name/
+  mgmt_name/fund_scale/estab_date_ms 全面）。
+- **改进落地**：EventsPage 手工录入表单加 ADMIN 门（USER 角色不再渲染
+  点了必 EVT-403 的入口；复用 ['auth','me'] 缓存键；早退置于全部 hooks
+  之后）+ 空态文案诚实化（「手工事件仅 ADMIN 可录入」）。浏览器验证
+  USER 侧表单消失、页面整体无恙；lint 9 警告 0 错、build 绿。
+- **清理**：sweep1120（id=25）删除；环境 local-down。

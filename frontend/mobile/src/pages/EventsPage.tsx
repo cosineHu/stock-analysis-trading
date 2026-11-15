@@ -9,6 +9,7 @@ import {
   type EventProvenance,
   type EventVerdict,
 } from '../api/events'
+import { authApi } from '../api/auth'
 
 // 事件日历页（M9 票05，桌面 ai-events 全功能移动布局 /m/events）：
 //   日历时间线（规则/手工徽标 + 区间双日期）→ 点击进详情（事件信息 + 「AI 影响分析」
@@ -116,7 +117,7 @@ export default function EventsPage() {
         <div className="py-10 text-center text-xs leading-relaxed text-slate-500">
           窗口内无事件
           <br />
-          调整查询区间，或在上方录入手工事件。
+          调整查询区间；手工事件仅 ADMIN 可录入。
         </div>
       ) : (
         <div className="space-y-2">
@@ -162,6 +163,10 @@ function EventCard({ event, onClick }: { event: CalendarEvent; onClick: () => vo
 // ===== 手工录入表单（ADMIN；非 ADMIN 后端 EVT-403 原样展示） =====
 
 function ManualEntryForm({ onCreated }: { onCreated: (id: string) => void }) {
+  // ADMIN 门（2026-11-16 扫场改进）：后端 EVT-403 fail-closed 在案，USER 角色
+  // 直接不渲染表单——点了必被拒的入口不该出现。复用 ['auth','me'] 缓存键。
+  const meQuery = useQuery({ queryKey: ['auth', 'me'], queryFn: authApi.me })
+  const isAdmin = meQuery.data?.role === 'ADMIN'
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [date, setDate] = useState('')
@@ -180,6 +185,10 @@ function ManualEntryForm({ onCreated }: { onCreated: (id: string) => void }) {
     },
     onError: e => setError(errText(e)),
   })
+
+  // 早退置于全部 hooks 之后（条件 hook 违规防御）；me 未加载完也先不渲染
+  // （ADMIN 常驻场景下缓存命中即秒显，无感）。
+  if (!isAdmin) return null
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/60">
