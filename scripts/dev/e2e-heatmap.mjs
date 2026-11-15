@@ -44,9 +44,11 @@ async function call(path, { method = 'GET', body, timeoutMs = 60_000 } = {}) {
 async function main() {
   console.log(`E2E heatmap @ backend=${BACKEND}`)
 
-  if ((await call('/api/heatmap/sectors?tag=industry')).status === 401)
-    pass_('未登录 401')
-  else fail_('未登录 401')
+  // 翻面（本仓偏差记录）：/api/heatmap/sectors 已入匿名 GET 白名单（公开降级面，
+  // GuestPublicAccessFlowTest 同口径）——未登录 200 空态而非 401
+  if ((await call('/api/heatmap/sectors?tag=industry')).status === 200)
+    pass_('未登录公开面 200（降级空态）')
+  else fail_('未登录公开面 200（降级空态）')
 
   const username = `e2e_heatmap_${Date.now() % 100000}`
   await call('/api/auth/register', { method: 'POST', body: { username, password: 'lightup-19-pass' } })

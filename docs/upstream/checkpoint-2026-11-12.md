@@ -1440,3 +1440,22 @@ TSP 真数据面，e2e-backtest-factors.mjs 实跑验证：
 教训：翻面型改动的验证三件套 = FlowTest（CI 容器）+ e2e 脚本同步翻面 +
 **本地真后端实跑**——前两者过了第三层仍能抓出脚本自身的断言腐烂（501/
 trading_bars===0 都是「写时正确、环境变迁后腐烂」的形态）。
+
+### §四十三-2 实证补记（续）：全 e2e 套件体检——三脚本断言腐烂同步修
+
+后端真实环境（TSP 真数据面）跑全部 e2e：**backtest-factors 16/16 ✓ · mining
+12/12 ✓ · upstream 6/6 ✓ · heatmap 5/5 ✓ · research 6+5SKIP ✓ · events 8+1SKIP ✓**
+（lightup/monitor 需 vite dev server，环境跳过）。三处同族腐烂修：
+
+- **heatmap**：未登录断言 401 → 200（`/api/heatmap/sectors` 已入匿名 GET 白名单
+  公开降级面——GuestPublicAccessFlowTest 同口径，票点亮后白名单扩张未跟）。
+- **events**：①admin 密码 env 化（E2E_PASSWORD，硬编码 lightup-19-pass 撞本机
+  实际密码）；②未登录日历断言 401 → 200（`/api/events/calendar` 同上公开面；
+  写面 401 断言保留——POST 认证语义未变）。
+- **research**：前端页断言 FAIL → SKIP（FRONTEND_BASE dev server 缺席是环境
+  跳过非契约失败；fail_/skip_ 分离）。
+
+**规律固化**：e2e 断言腐烂全是一形态——「票点亮时写死的瞬态环境假设」（占位
+501 / 空数据面 bars=0 / 认证口径 / 固定密码），环境变迁后静默腐烂。治理 =
+翻真型改动必须 grep 全 e2e 对自身端点的断言（本轮起纳入收尾清单）；数据量
+类断言只锁类型不锁数值。

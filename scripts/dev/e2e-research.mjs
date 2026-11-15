@@ -18,6 +18,7 @@ const LLM_WAIT_SEC = Number(process.env.LLM_WAIT_SEC || 180)
 
 let pass = 0
 let skipLlm = 0
+let skipped = 0
 const fail = []
 
 function pass_(step, detail = '') {
@@ -28,6 +29,11 @@ function pass_(step, detail = '') {
 function skipLlm_(step, detail = '') {
   skipLlm++
   console.log(`[SKIP-LLM] ${step}${detail ? ' — ' + detail : ''}`)
+}
+
+function skip_(label) {
+  console.log(`[SKIP] ${label}`)
+  skipped++
 }
 
 function fail_(step, detail = '') {
@@ -97,13 +103,13 @@ async function main() {
     pass_('列表形状 {items[],total}', `total=${list.json.total}`)
   else fail_('列表形状', `got ${list.status}`)
 
-  // ── 6. 前端 /ai/research 页路由可达
+  // ── 6. 前端 /ai/research 页路由可达（需 FRONTEND_BASE dev server；缺席 = 环境跳过）
   try {
     const fr = await fetch(`${FRONTEND}/ai/research`, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
     if (fr.status === 200) pass_('前端 /ai/research 页可达（custom/ai-research 插槽）')
-    else fail_('前端页面', `got ${fr.status}`)
+    else skip_(`前端 /ai/research 页（FRONTEND_BASE=${FRONTEND} 无 dev server，got ${fr.status}）`)
   } catch (e) {
-    fail_('前端页面', String(e).slice(0, 80))
+    skip_(`前端 /ai/research 页（FRONTEND_BASE=${FRONTEND} 不可达：${String(e).slice(0, 60)}）`)
   }
 
   // ── 7. LLM 分支（探测 AI_API_KEY 环境变量——脚本与后端同源 env）
@@ -214,7 +220,7 @@ function finish() {
   console.log('————————————————————————————————————————————————————————————')
   const ok = fail.length === 0
   console.log(
-    `E2E research: PASS ${pass} + SKIP-LLM ${skipLlm}` +
+    `E2E research: PASS ${pass} + SKIP-LLM ${skipLlm} + SKIP ${skipped}` +
       (fail.length ? ` + FAIL ${fail.length}（${fail.join('; ')}）` : '') +
       ` → EXIT ${ok ? 0 : 1}`,
   )

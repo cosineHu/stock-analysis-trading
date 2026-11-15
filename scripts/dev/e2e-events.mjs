@@ -50,15 +50,18 @@ async function call(path, { method = 'GET', body, timeoutMs = 30_000 } = {}) {
 async function main() {
   console.log(`E2E events @ backend=${BACKEND}`)
 
-  // ── 1. 未登录 401
-  if ((await call('/api/events/calendar')).status === 401) pass_('未登录日历 401')
-  else fail_('未登录 401')
+  // ── 1. 认证面（翻面注：/api/events/calendar 已入匿名 GET 白名单公开降级面
+  //     ——Guest 口径同 GuestPublicAccessFlowTest；写面仍认证 401）
+  if ((await call('/api/events/calendar')).status === 200)
+    pass_('未登录日历 200（公开降级面）')
+  else fail_('未登录日历 200（公开降级面）')
   if ((await call('/api/events', { method: 'POST', body: { title: 'x', date: '2026-09-17' } })).status === 401)
     pass_('未登录录入 401')
   else fail_('未登录录入 401')
 
   // ── 2. 登录（admin=既有用户，具备 ADMIN 录入权）
-  await call('/api/auth/login', { method: 'POST', body: { username: 'admin', password: 'lightup-19-pass' } })
+  const password = process.env.E2E_PASSWORD || 'lightup-19-pass'
+  await call('/api/auth/login', { method: 'POST', body: { username: 'admin', password } })
   if (sessionCookie) pass_('登录链（admin=ADMIN）')
   else { fail_('登录链'); return finish() }
 
