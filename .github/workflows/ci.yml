@@ -83,6 +83,14 @@ jobs:
       - name: Check LIVE unported endpoints against baseline
         run: python scripts/dev/unported-endpoints-report.py --check
 
+      # P4 e2e 断言防腐守线（checkpoint 补记·九）：静态抽取全部 e2e 的
+      # (端点, 方法, 正极性状态断言) 对三张面机械核对——A 调了后端不存在的
+      # 路由 / B `===501` 打在已翻真端点 / C `===401` 打在匿名白名单 GET。
+      # 「翻真型改动人肉 grep 全 e2e」的机械化替代（本会话 4 处同族腐烂 +
+      # 活抓 e2e-report 401 的教训）。发现即失败，修法 = 同步翻断言。
+      - name: e2e assertion rot audit
+        run: python -I scripts/dev/e2e-assert-audit.py --check
+
       - name: Upload report on failure
         if: failure()
         uses: actions/upload-artifact@v7
