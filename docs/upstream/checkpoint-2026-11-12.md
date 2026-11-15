@@ -1720,3 +1720,25 @@ runner 内存升级可重估 argLine 收紧后的 -T 1C 更深重叠。
   `git push backup --all --tags`
 - **三重冗余终态**：私库（盘损安全）+ 本地 bundle（防误删）+ vendored jars
   （编译兜底）——lock 待办清空
+
+### 补记（2026-11-15·十五）：手动全量入口四发验证链——逃生门闭环
+
+补记·十三的 workflow_dispatch 逃生门首版有坑，实跑实证四发修正：
+
+1. 79281ee64 `inputs.run_tests == true && '' || '-DskipTests'` —— dispatch
+   实跑恒 skip（1.2min）。
+2. e0c65f2418 双形态比较（`== 'true' || == true`）—— 仍恒 skip。此时才定位
+   **真根因不是类型比较而是结构**：模拟三元 `X && '' || Y` 的「真」分支是
+   空字符串（falsy），恒落 Y——无论 X 真假。
+3. e340ec6485 换真三元 `?:` —— **workflow parse 直接拒**（422）：GHA 表达式
+   **没有三元运算符**（规范误记，`Unexpected symbol: '?'`）。
+4. ef99d35b3 终版：**取反条件 + 非空值放真分支**——
+   `!(want_tests) && '-DskipTests' || ''`。第四发 dispatch：**12.1min 全量
+   测试绿**（覆盖最新 HEAD 全部生产变更：优化四连 + agentscope 2.0.5 +
+   防腐守线），逃生门闭环。
+
+**GHA 表达式三坑固化**：无三元 / 模拟三元真分支不可 falsy / REST 派发
+boolean 递字符串（`== 'true'` + `== true` 双形态都接）。ci.yml 注记同步。
+
+**HEAD 测试背书**：ef99d35b3 的全量绿 = 本会话全部生产变更（含 P1 并发化、
+agentscope 升级、CI 策略）在 docker 类测试面的最终确认。
