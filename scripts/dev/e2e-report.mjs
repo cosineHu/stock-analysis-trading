@@ -129,11 +129,13 @@ const findTodayReport = (items) => (items || []).find(
 async function main() {
   console.log(`E2E report @ backend=${BACKEND} frontend=${FRONTEND}（LLM 等待上限 ${LLM_WAIT_SEC}s）`)
 
-  // ── 1. 未登录门面：/api/ai/reports 401（系统级产物全域 authenticated 承载）
+  // ── 1. 未登录门面：/api/ai/reports 200（公开只读面——报告为全局非用户级
+  //     数据，WebSecurityConfig 匿名 GET 白名单承载；401 口径为白名单扩张前
+  //     的腐烂断言，2026-11-15 由 e2e-assert-audit 抓出翻面）
   {
     const r = await call(BACKEND, '/api/ai/reports', { useCookie: false })
-    r.status === 401 ? pass('未登录 /api/ai/reports 401（登录门面）')
-                     : fail('未登录 /api/ai/reports 401', `status=${r.status}`)
+    r.status === 200 ? pass('未登录 /api/ai/reports 200（公开只读面）')
+                     : fail('未登录 /api/ai/reports 200', `status=${r.status}`)
   }
 
   // ── 2. 登录链（admin；已存在则登录）

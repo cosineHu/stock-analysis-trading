@@ -1598,3 +1598,44 @@ jar 制品字节级比对。
 
 **环境状态**：vite 5173 + 后端 8080（BOM 2.0.5）+ 容器（restart
 unless-stopped + 2h 保活）本轮**保持在线**，供上述补测；下轮收尾时再停。
+
+### 补记（2026-11-15·九）：优化方向四连（P3/P1/P2/P4）
+
+用户点名「想想下一步优化方向」→ 给出五向排序 → 「帮我一一推进」。逐项：
+
+**P3 本地环境一键拉起**（5636d279aa）：`scripts/dev/local-up.sh` +
+`local-down.sh`——WSL 检活/容器 restart 策略/非标端口探活（bash /dev/tcp）/
+保活续命/可选 backend+vite 全部固化；幂等实测 + down→up 全循环 10s 复活。
+固化本会话实测三坑：WSL 睡眠连坐停机、5432/6379 relay 幽灵、保活到期
+dockerd 随会话终止（docker update --restart unless-stopped 顺带治）。
+
+**P1 optimizer 扫描并发化**（baf5deb6e9）：robust combo 循环 + walk-forward
+折内 IS 扫描改虚拟线程有界并行（`optimizer.sweep.parallelism` 1-8 默认 4）。
+前置核验：PanelCache 锁+single-flight、`StrategyBacktestService.run`
+无状态、registry 只读、panel 切片全拷贝 → 共享面只读可并行。确定性三保：
+结果按原 idx 装配、最终排名稳定排序（平分保持 idx 序）、IS best CAS 带
+平分取低 idx（=串行严格 > 首见语义）。cancel=派发侧检查（首查即退 0 结果
+语义同串行）。验收：7/7（新增 par1↔par4 逐键一致 ×2）；真数据 SSE 测量——
+**暖扫描（面板缓存）40 combo：par1 316ms → par4 110ms = 2.9×**；冷路径被
+面板加载主导（~4.9s，并发不可见）——如实记档，真收益场景=活跃策略×大
+网格×暖缓存。教训自抓：evalRobustCombo 首版误用 `cfg.direction()`（null
+时与串行解析值分叉），参数传递修正。
+
+**P2 CI 提速**（ci.yml `-T 1C`，本轮 push 即实验）：先测量——CI 全程
+11.3min 中 `mvnw test` 657s，start 模块 523s 占 80%（上下文缓存已生效仅
+1 次 boot；575s 纯测试执行摊 ~130 类，单类最大 27s 无单点）；类内并行有
+共享状态 flake 风险不做，取 `-T 1C` 让非 start 模块（~2:10）与前置构建段
+重叠。达标线 ≤8min，资源互踩/回退即撤销（注记已写在 ci.yml）。
+
+**P4 e2e 断言防腐机械化**：`scripts/dev/e2e-assert-audit.py`——静态抽取
+11 个 e2e 的 (端点,方法,正极性状态断言)，对后端 surface + 匿名白名单三面
+核对（A 无中生有路由 / B `===501` 打在真实端点 / C `===401` 打在匿名白名单
+GET）。三形态自检样例齐抓；对现存套件 **0 发现**——但实机开发中
+**活抓一条真腐烂**：`e2e-report.mjs` 未登录断言 401，而 `/api/ai/reports`
+已在匿名白名单（该套件因 SiliconFlow 门控从未实跑，腐烂隐形）→ 已翻 200
+公开面。抽取器三个坑如实记档：norm 规则顺序（`${}` 先于 `{}`，否则 `$`
+残留）、多行 call 的方法↔路径分家、注释里的端点文档当调用（先剥注释）。
+数据量类断言非静态可判，仍靠翻真时人肉同步。
+
+**收尾三查**：e2e-assert-audit --check 0 发现；e2e 矩阵现状 6/6 绿 +
+lightup/monitor 凭证门控（补记·八）；CI 以本 push 验证 -T 1C 实验。

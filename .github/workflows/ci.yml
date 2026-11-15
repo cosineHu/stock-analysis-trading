@@ -41,7 +41,11 @@ jobs:
         timeout-minutes: 40
         env:
           MAVEN_OPTS: "-Xmx1536m -XX:+ExitOnOutOfMemoryError"
-        run: ./mvnw -B -e -DargLine="-Xmx2g -XX:+ExitOnOutOfMemoryError" test
+        # -T 1C：模块级并行（P2，checkpoint 补记·九）——start 模块占 8:43/10:53
+        # 且必然最后，非 start 模块（~2:10）可与之之前的构建段重叠；各模块
+        # surefire 独立 fork + 独立 testcontainers，无跨模块状态。若出现资源
+        # 互踩（2g×多 fork 内存/OOM）或耗时回退，直接回退单线程。
+        run: ./mvnw -B -e -T 1C -DargLine="-Xmx2g -XX:+ExitOnOutOfMemoryError" test
 
       - name: Upload surefire/diagnostic reports
         if: failure()
