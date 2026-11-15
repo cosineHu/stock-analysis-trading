@@ -1686,3 +1686,21 @@ runner 内存升级可重估 argLine 收紧后的 -T 1C 更深重叠。
 与上轮「+94 需真环境验证」均为陈旧框架：**status: retired**，+94 drift 无需
 跟进，remote 仅为 prompt 资产跟踪保留。巡检面从「五仓」实质收窄为
 「四活仓」（tsp/agentscope/cola/financial-api + vt 按需）。
+
+### 补记（2026-11-15·十三）：CI 跳过测试类（用户决策）
+
+用户拍板「CI 时，跳过执行测试类吧」。落地形态：
+
+- **日常 push/PR**：`-DskipTests`——仍编译主代码 + 测试代码（编译门保留），
+  CI 预计 ~2-3min；job 更名 Build (JDK25)。
+- **手动全量入口**：workflow_dispatch 增 `run_tests` 输入（默认不勾 = 仅
+  编译）——需要全量时 Actions 页手动触发。**为什么必须留**：testcontainers
+  持久化测试 + start 全部 FlowTest 的唯一执行面是 CI（本地无 docker 连接，
+  本会话 infrastructure 6 错实证），跳过后它们无自动执行面，门必须留把手。
+- **守线 job 不动**：endpoint-guard（未移植端点 + e2e 断言防腐）与两个
+  tsc 探测是秒级守线非测试类，保留常开。
+- **风险如实记档**：本地轮次的单元测试照跑（app/domain/adapter 可本地跑），
+  但 docker 类测试转为手动触发——回归若只落在 docker 类测试上，将静默
+  存活直至下一次手动全量。翻真型改动的收尾三查（FlowTest/e2e/本地实跑）
+  中 FlowTest 层自此依赖手动 dispatch。
+- 历史实验记录（-T 1C 保留 / forkCount=2 回退）随注释瘦身迁至补记·九/十一。

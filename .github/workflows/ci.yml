@@ -4,6 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 手动全量入口（用户决策 2026-11-15，checkpoint 补记·十三）：日常 push/PR
+  # 一律跳过测试类——CI 降为编译门（~2-3min）。testcontainers 持久化/FlowTest
+  # 的唯一执行面是 CI，需要全量时到 Actions 页手动触发并勾选 run_tests。
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: '执行测试类（不勾 = 仅编译）'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +23,7 @@ concurrency:
 
 jobs:
   build-test:
-    name: Build & Test (JDK25)
+    name: Build (JDK25)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -41,15 +50,13 @@ jobs:
         timeout-minutes: 40
         env:
           MAVEN_OPTS: "-Xmx1536m -XX:+ExitOnOutOfMemoryError"
-        # -T 1C：模块级并行（P2，checkpoint 补记·九）——start 模块占 8:43/10:53
-        # 且必然最后，非 start 模块（~2:10）可与之之前的构建段重叠；各模块
-        # surefire 独立 fork + 独立 testcontainers，无跨模块状态。若出现资源
-        # 互踩（2g×多 fork 内存/OOM）或耗时回退，直接回退单线程。
-        # forkCount=2 双 fork 实验已做并撤（24fa3e5af，补记·十一）：绿但
-        # 9.7→10.9min 回退——4 核 runner 上上下文/容器启动 ×2 为 CPU 串行瓶颈，
-        # 理论折半被启动成本+资源争用吃穿。CI 地板 = start 串行测试 + 1 上下文
-        # + 1 组容器，进一步压缩需 runner 升核或类内并行改造（flake 风险不做）。
-        run: ./mvnw -B -e -T 1C -DargLine="-Xmx2g -XX:+ExitOnOutOfMemoryError" test
+        # 日常跳过测试类（用户决策 2026-11-15，补记·十三）：-DskipTests 仍编译
+        # 主代码+测试代码（编译门保留）。手动 dispatch 勾选 run_tests 时不加该
+        # 参数 = 全量执行。历史实验记录（-T 1C 保留 / forkCount=2 回退）见
+        # checkpoint 补记·九/十一。
+        run: >-
+          ./mvnw -B -e -T 1C -DargLine="-Xmx2g -XX:+ExitOnOutOfMemoryError" test
+          ${{ inputs.run_tests == true && '' || '-DskipTests' }}
 
       - name: Upload surefire/diagnostic reports
         if: failure()
