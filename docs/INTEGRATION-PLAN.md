@@ -333,16 +333,16 @@ git subtree pull --prefix=external/tick-stock-panel tsp main --squash   # 每个
 | 阶段 | 内容 | 验收标准 |
 |---|---|---|
 | **M0 基建+checkpoint** | COLA 迁移分支固化并 install 组件；六模块骨架创建（scanBasePackages 含 com.alibaba.cola）；agentscope BOM + Model bean + 最小 ReActAgent 冒烟（LLM 一问一答走通）；6 个上游 remotes（含 Financial-API）+ subtree TSP + lock/trace/sync 脚本 + 周报 Action；api-contract.md | 骨架可启动；`/ai/ping` 返回 LLM 应答；sync 产出差异报告 |
-| **M1 数据层+用户体系基础** | domain/market（交易日历探针/时段/涨跌停/限速口径）；infrastructure/provider（fuyao 并列主源 + 能力路由矩阵重画 §9.7-C，TickFlow 补分钟K/depth5）+ MarketDumpImporter（全市场日K/复权 dump Parquet 冷启动：预签名 ~5min 时效、(thscode,date_ms) UPSERT、落后>7 交易日走 10 日增量否则全量）；Parquet+DuckDB；轮询+SSE；盘前盘后管道；users/auth/Redis 会话、配置中心注册表、user_secrets 加密、PostgreSQL+Flyway、设置中心骨架（§9.7/§9.8）、数据规范与双源归一（§12.11） | vendor 前端 Dashboard/分时页点亮；直读已有 TSP 数据；登录/配置/密钥三件套可用 |
-| **M2 指标+选股** | domain/indicator（enriched 落盘 15 列 + 计算态指标列约 20 的增量流水线 + 市场级派生指标组 §10.1）+ strategy（26 builtin）；app/screener 两阶段编排；估值域接入（fuyao valuations：选股/监控估值条件） | Screener 页点亮；与 TSP 对拍一致 |
-| **M3 监控+推送** | domain/monitor 规则树/异动 + 异动原因解释层（§10.10）+ 竞价类规则（fuyao auction）；infrastructure/notify 四渠道 | 盘中触发→SSE 弹窗+带原因外推送 |
-| **M4 回测+因子** | domain/backtest T+1 引擎；因子一期（含热度因子 §10.1）；SSE 进度；策略持续观察·注册跟踪模式（§10.3） | Backtest/Factors 页点亮；口径对拍 |
+| **M1 数据层+用户体系基础** | domain/market（交易日历探针/时段/涨跌停/限速口径）；infrastructure/provider（fuyao 并列主源 + 能力路由矩阵重画 §9.7-C，TickFlow 补分钟K/depth5）+ MarketDumpImporter（全市场日K/复权 dump Parquet 冷启动：预签名 ~5min 时效、(thscode,date_ms) UPSERT、落后>7 交易日走 10 日增量否则全量）；Parquet+DuckDB；轮询+SSE；盘前盘后管道；users/auth/Redis 会话、配置中心注册表、user_secrets 加密、PostgreSQL+Flyway、设置中心骨架（§9.7/§9.8）、数据规范与双源归一（§12.11） | vendor 前端 Dashboard/分时页点亮；直读已有 TSP 数据；登录/配置/密钥三件套可用 **进度：已收口（2026-09-06，docs/m1-lightup-deviations.md）** |
+| **M2 指标+选股** | domain/indicator（enriched 落盘 15 列 + 计算态指标列约 20 的增量流水线 + 市场级派生指标组 §10.1）+ strategy（26 builtin）；app/screener 两阶段编排；估值域接入（fuyao valuations：选股/监控估值条件） | Screener 页点亮；与 TSP 对拍一致 **进度：已收口（2026-09-07，docs/m2-lightup-deviations.md，票09 点亮收口）** |
+| **M3 监控+推送** | domain/monitor 规则树/异动 + 异动原因解释层（§10.10）+ 竞价类规则（fuyao auction）；infrastructure/notify 四渠道 | 盘中触发→SSE 弹窗+带原因外推送 **进度：八票已收口（2026-09-08，docs/m3-lightup-deviations.md；e2e-monitor 14/14×2 真实 TSP 数据）** |
+| **M4 回测+因子** | domain/backtest T+1 引擎；因子一期（含热度因子 §10.1）；SSE 进度；策略持续观察·注册跟踪模式（§10.3） | Backtest/Factors 页点亮；口径对拍 **进度：已收口（2026-09-08，docs/m4-lightup-deviations.md；optimizer/walk-forward 后由 §四十三（2026-11-14）Java 原生补全）** |
 | **M4.5（2026-09-09 完成注记）** | 挖掘（mining）面按 ADR-0007 以受管 Python sidecar 直跑 TSP 原码**全量交付**（门房/端点/SSE/result/auto/availability/promote/publish/自定义因子导出，7 票全 done）；optimizer/walk-forward **顺延为独立小票（M5 后评估，ADR-0007 sidecar 判据适用）** | mining 面前端零改动点亮（e2e-mining 12/12×2 + 浏览器截图）；CI 全绿 |
 | **M5 AI 多专家分析（2026-09-10 完成注记）** | 四专家 fan-out（technical/intel/risk/specialist=策略信号，prompt 移植自 DSA 资产，ADR-0008）+ 结构化输出 + 三时段日报（盘后挂 enriched 钩子非 cron）+ 报告页（extensions 插槽 `/ai/daily`）+ 推送订阅（V26）+ 披露五元组横切；DSA sidecar 退役评估已完成=ADR-0008（资产移植替代）；RedisAgentStateStore 未建（会话记忆归 reports/ai_usage_logs 域） | 每日报告可用（六票代码全落地 CI 绿；真实 LLM e2e 待 SiliconFlow 充值后 `node scripts/dev/e2e-report.mjs` 收口） |
 | **M6 ReAct 研究 Agent** | ResearchAgentFactory + 自研聚合域 @Tool + streamEvents SSE + HITL；MCP 挂载 fuyao 官方×4 + vibe-trading-mcp（§4.3-B） | 工作台内自然语言研究→回测 run card；fuyao/VT 工具经 MCP 可调 **进度：六票已收口（2026-09-10，docs/m6-research-agent-deviations.md）；HITL 确认回传已补全（2026-11-14，checkpoint §十九）；vibe-trading MCP 挂载已补票（2026-11-14，checkpoint §二十，VibeMcpGateway SSE + 不可达降级，真实 sidecar 留证待部署环境）** |
-| **M7 上游同步中心** | upstream 域 REST 化 + 前端页面 | 6 上游 checkpoint 可视化 |
-| **M8 增强能力包** | 事件驱动模块（§10.4）、板块热力图（§10.5）、投研角色库（§10.6）、知识库雏形（§10.9） | 财报/议息事件日历 + AI 影响分析可用 |
-| **M9 移动端 PWA 工作台** | 自研 mobile-first 前端完整交付（骨架 M2 后即可启动，页面随里程碑增量交付，见 §十一） | 手机端完整工作台体验：看盘/自选/监控提醒/AI 日报/Agent 对话/策略观察/设置 |
+| **M7 上游同步中心** | upstream 域 REST 化 + 前端页面 | 6 上游 checkpoint 可视化 **进度：三票已收口（2026-09-10，docs/m7-upstream-sync-center-deviations.md）；Tier C 真盘对拍待真实 TSP 运行环境（外部门控）** |
+| **M8 增强能力包** | 事件驱动模块（§10.4）、板块热力图（§10.5）、投研角色库（§10.6）、知识库雏形（§10.9） | 财报/议息事件日历 + AI 影响分析可用 **进度：五票已收口（2026-09-10，docs/m8-enhancement-pack-deviations.md）；角色库/知识库 app 层在位（ResearchRoles/KnowledgeExe）** |
+| **M9 移动端 PWA 工作台** | 自研 mobile-first 前端完整交付（骨架 M2 后即可启动，页面随里程碑增量交付，见 §十一） | 手机端完整工作台体验：看盘/自选/监控提醒/AI 日报/Agent 对话/策略观察/设置 **进度：七票已收口（2026-09-11，docs/m9-mobile-pwa-deviations.md）；2026-11 T4 复核 18 路由全真实页无结构性缺口** |
 | **M10 App 端（可选）** | Capacitor 封装 workbench-mobile 成原生壳（系统推送/生物识别/应用商店分发）；后端配套 token 认证 + 设备推送注册（§11.5） | App 安装包可用，锁屏系统级推送可达 |  **进度：M10a 已收口（2026-09-11，token 认证 + 设备注册 + 版本协商 + Capacitor 壳骨架，docs/m10a-app-shell-deviations.md）；M10b 前置 = 公网部署 + 极光账号（推送实接/iOS/生物识别）** |
 
 每阶段收尾例行一次 Tier A/B checkpoint 更新；port-trace 随代码维护。

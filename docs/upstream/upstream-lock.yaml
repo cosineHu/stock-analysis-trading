@@ -35,7 +35,7 @@ frameworks:                      # 构建期依赖
     version: 6.x-SNAPSHOT
     branch: spring-boot-4        # 使用者维护的 JDK25+SB4 改造分支
     pinned_commit: cfe7f74b7252  # 本地 install 的组件构建基线
-    note: Central 5.0.0 不可用于 SB4; 升级需重 install 组件并跑编译+上下文冒烟。2026-11-15 去向调查收束：远端确已无 spring-boot-4；本地克隆 D:/MyCode/IdeaProjects/COLA 持有唯一副本，拓扑为 spring-boot-3（钉子 cfe7f74 所在，用户日常 checkout）与 spring-boot-4 分叉线（尖 6e05f96，领先钉子 5 提交：6.x-SNAPSHOT 升级本体 ccf5f5e + 3 个 docs/chore + samples JDK25 对齐 391df10）——钉后**组件 src/main 代码 0 变更**，仅 poms/docs/samples。消费制品三处一致：~/.m2（09-06 install）== backend/local-mvn-repo（vendored，CI/hermetic 解析兜底）字节级相同，均自 6e05f96 构建。风险升级：上游无远端分支 = 本地克隆是该改造线的唯一源（无备份），克隆丢失即组件源灭失——vendored 仓只含 5 个组件制品不含源码。待办：克隆入异地备份或推 GitHub 私库（用户侧动作）；升级窗口不再依赖远端，本地克隆即权威
+    note: Central 5.0.0 不可用于 SB4; 升级需重 install 组件并跑编译+上下文冒烟。2026-11-15 去向调查收束：远端确已无 spring-boot-4；本地克隆 D:/MyCode/IdeaProjects/COLA 持有唯一副本，拓扑为 spring-boot-3（钉子 cfe7f74 所在，用户日常 checkout）与 spring-boot-4 分叉线（尖 6e05f96，领先钉子 5 提交：6.x-SNAPSHOT 升级本体 ccf5f5e + 3 个 docs/chore + samples JDK25 对齐 391df10）——钉后**组件 src/main 代码 0 变更**，仅 poms/docs/samples。消费制品三处一致：~/.m2（09-06 install）== backend/local-mvn-repo（vendored，CI/hermetic 解析兜底）字节级相同，均自 6e05f96 构建。风险升级：上游无远端分支 = 本地克隆是该改造线的唯一源（无备份），克隆丢失即组件源灭失——vendored 仓只含 5 个组件制品不含源码。备份：2026-11-15 已建本地 bundle 兜底 `D:/MyCode/IdeaProjects/COLA-all-branches-20261115.bundle`（4.0MB，全 39 refs 含三分支，restore 实测可克隆）——防误删不防盘损；异地备份（推 GitHub 私库，用户侧动作）仍待办。升级窗口不再依赖远端，本地克隆即权威
     cadence: 跟随使用者分支
   financial-api:                 # Tier C 文档契约快照（docs 唯一源）
     repo: https://github.com/HiThink-Tech/Financial-API
