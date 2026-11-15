@@ -22,6 +22,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -42,6 +50,19 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class StrategyOptimizeExe {
+
+    /**
+     * 扫描并发度（P1 优化，checkpoint 2026-11-12 补记·九）：combo/IS 扫描为
+     * 纯 CPU 回测且共享面只读（PanelData 载入后切片全拷贝、registry 只读、
+     * StrategyBacktestService.run 无状态），可安全并行。虚拟线程有界池——
+     * 每任务持矩阵切片内存，并发度上限约束峰值内存。系统属性
+     * {@code optimizer.sweep.parallelism} 可调（1-8，默认 4；调用时读取，
+     * 测试可切 1 做串行等价对照）。
+     */
+    private static int sweepParallelism() {
+        return Math.max(1, Math.min(8,
+                Integer.getInteger("optimizer.sweep.parallelism", 4)));
+    }
 
     private final BacktestMarketView marketView;
     private final StrategyRegistry strategyRegistry;
@@ -152,80 +173,60 @@ public class StrategyOptimizeExe {
         StrategyBacktestService.PanelData panel = marketView.load(
                 cfg.symbols(), cfg.start(), cfg.end(), "stock");
 
+        // 并发扫描：combo 级虚拟线程有界并行（共享面只读性核验见类注）。结果按
+        // 原 idx 装配 → 最终排名按分数稳定排序（平分保持 idx 序 = 串行一致）。
+        // cancel 在派发侧检查：首查即退 → 0 结果；已派发任务跑完不中断（部分
+        // 结果语义与串行同形）。best_score = 已完成合格组的最大值（单调不降，
+        // 与串行 best-so-far 语义一致）。
         List<Map<String, Object>> rows = new ArrayList<>();
-        Double bestScore = null;
-        boolean cancelledFlag = false;
-        int idx = 0;
-        for (; idx < combos.size(); idx++) {
-            if (cancelled.getAsBoolean()) {
-                cancelledFlag = true;
-                break;
-            }
-            Map<String, Object> combo = combos.get(idx);
-            Map<String, Object> merged = mergeBase(cfg.baseParams(), combo);
-            List<Double> oosValues = new ArrayList<>();
-            List<Map<String, Object>> segStats = new ArrayList<>();
-            long tradesTotal = 0;
-            String error = null;
-            for (RobustSplit.Window w : windows) {
-                try {
-                    SimResult res = runOnce(cfg.strategyId(), schema, merged, panel,
-                            w.start(), w.end(), cfg.bt());
-                    SimStats st = res.stats();
-                    Double raw = statValue(st, cfg.objective());
-                    oosValues.add(raw == null ? null
-                            : ParamGrid.objectiveValue(k -> statValue(st, k),
-                                    cfg.objective(), direction));
-                    long nt = st.nTrades() == null ? 0 : st.nTrades();
-                    tradesTotal += nt;
-                    Map<String, Object> seg = new LinkedHashMap<>();
-                    seg.put("start", w.start().toString());
-                    seg.put("end", w.end().toString());
-                    seg.put("objective_raw", raw);
-                    seg.put("n_trades", st.nTrades());
-                    seg.put("total_return", st.totalReturn());
-                    seg.put("sharpe", st.sharpe());
-                    seg.put("max_drawdown", st.maxDrawdown());
-                    segStats.add(seg);
-                } catch (RuntimeException e) {
-                    // 单段异常隔离：一段失败不拖垮整组，该组记 error 参与展示但不得冠军
-                    error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                    break;
+        AtomicBoolean cancelledFlag = new AtomicBoolean(false);
+        {
+            AtomicInteger done = new AtomicInteger();
+            AtomicReference<Double> best = new AtomicReference<>();
+            Map<Integer, Map<String, Object>> byIdx = new ConcurrentHashMap<>();
+            ExecutorService pool = Executors.newFixedThreadPool(sweepParallelism(),
+                    Thread.ofVirtual().name("robust-sweep-", 0).factory());
+            List<Future<?>> futures = new ArrayList<>();
+            try {
+                for (int idx = 0; idx < combos.size(); idx++) {
+                    if (cancelled.getAsBoolean()) {
+                        cancelledFlag.set(true);
+                        break;
+                    }
+                    final int comboIdx = idx;
+                    Map<String, Object> combo = combos.get(idx);
+                    futures.add(pool.submit(() -> {
+                        Map<String, Object> row = evalRobustCombo(
+                                cfg, schema, combo, panel, windows, direction);
+                        byIdx.put(comboIdx, row);
+                        int d = done.incrementAndGet();
+                        if (row.get("error") == null
+                                && !Boolean.TRUE.equals(row.get("disqualified"))) {
+                            Object s = row.get("score");
+                            if (s instanceof Double score) {
+                                best.updateAndGet(cur ->
+                                        cur == null || score > cur ? score : cur);
+                            }
+                        }
+                        if (progress != null) {
+                            Map<String, Object> p = new LinkedHashMap<>();
+                            p.put("type", "robust_optimizer_progress");
+                            p.put("done", d);
+                            p.put("total", combos.size());
+                            p.put("best_score", best.get());
+                            progress.accept(p);
+                        }
+                    }));
                 }
+                awaitSweep(futures);
+            } finally {
+                pool.shutdownNow();
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("params", combo);
-            if (error != null) {
-                row.put("error", error);
-                row.put("oos_values", oosValues);
-                row.put("segments", segStats);
-                row.put("trades_total", tradesTotal);
-                row.put("disqualified", false);
-            } else {
-                RobustSplit.RobustScore sc = RobustSplit.robustScore(oosValues);
-                boolean qualified = OptimizerGuards.tradesOk(tradesTotal, cfg.minTradesTotal());
-                row.put("oos_values", oosValues);
-                row.put("segments", segStats);
-                row.put("trades_total", tradesTotal);
-                row.put("disqualified", !qualified);
-                row.put("disqualify_reason", qualified ? null
-                        : "K 段合计交易数 " + tradesTotal + " < " + cfg.minTradesTotal());
-                row.put("median", sc.median());
-                row.put("worst", sc.worst());
-                row.put("spread", sc.spread());
-                row.put("score", sc.score());
-                if (qualified && (bestScore == null || sc.score() > bestScore)) {
-                    bestScore = sc.score();
+            for (int i = 0; i < combos.size(); i++) {
+                Map<String, Object> r = byIdx.get(i);
+                if (r != null) {
+                    rows.add(r);
                 }
-            }
-            rows.add(row);
-            if (progress != null) {
-                Map<String, Object> p = new LinkedHashMap<>();
-                p.put("type", "robust_optimizer_progress");
-                p.put("done", idx + 1);
-                p.put("total", combos.size());
-                p.put("best_score", bestScore);
-                progress.accept(p);
             }
         }
 
@@ -252,7 +253,7 @@ public class StrategyOptimizeExe {
 
         // 阶段二：Top-N 全窗 IS 细化（仅诊断，不改排名）
         int stage2Evaluated = 0;
-        if (cfg.stage2TopN() > 0 && !cancelledFlag) {
+        if (cfg.stage2TopN() > 0 && !cancelledFlag.get()) {
             List<Map<String, Object>> top = new ArrayList<>();
             for (Map<String, Object> r : ordered) {
                 if (r.get("error") == null && !Boolean.TRUE.equals(r.get("disqualified"))) {
@@ -343,7 +344,7 @@ public class StrategyOptimizeExe {
         body.put("convergence", convergence);
         body.put("plateau", plateau);
         body.put("stage2", Map.of("top_n", cfg.stage2TopN(), "evaluated", stage2Evaluated));
-        body.put("cancelled", cancelledFlag);
+        body.put("cancelled", cancelledFlag.get());
         body.put("elapsed_ms", (System.nanoTime() - t0) / 1_000_000L);
         body.put("results", ordered);
         return body;
@@ -392,22 +393,50 @@ public class StrategyOptimizeExe {
                     cfg.bt().initialCapital(), "position", cfg.bt().holdingDays());
             Map<String, Object> bestParams = null;
             Double isScore = null;
-            for (Map<String, Object> combo : ParamGrid.expandParamGrid(schema, cfg.paramGrid())) {
-                if (cancelled.getAsBoolean()) {
-                    break;
+            {
+                // IS 扫描并发化（P1）：每 combo 独立回测（共享 panel 只读）。
+                // best 选取 CAS 带平分 tiebreak（分高者胜；平分取低 comboIdx）——
+                // 与串行「严格 > 首见保留」的确定性一致，与完成顺序无关。
+                record IsBest(Map<String, Object> params, double score, int idx) {
                 }
-                Map<String, Object> merged = mergeBase(cfg.baseParams(), combo);
+                AtomicReference<IsBest> bestRef = new AtomicReference<>();
+                ExecutorService pool = Executors.newFixedThreadPool(sweepParallelism(),
+                        Thread.ofVirtual().name("wf-is-sweep-", 0).factory());
+                List<Future<?>> futures = new ArrayList<>();
                 try {
-                    SimResult res = runOnce(cfg.strategyId(), schema, merged, panel,
-                            f.trainStart(), f.trainEnd(), isArgs);
-                    double v = ParamGrid.objectiveValue(
-                            k -> statValue(res.stats(), k), cfg.objective(), direction);
-                    if (bestParams == null || v > isScore) {
-                        bestParams = combo;
-                        isScore = v;
+                    List<Map<String, Object>> foldCombos =
+                            ParamGrid.expandParamGrid(schema, cfg.paramGrid());
+                    for (int ci = 0; ci < foldCombos.size(); ci++) {
+                        if (cancelled.getAsBoolean()) {
+                            break;
+                        }
+                        final int comboIdx = ci;
+                        Map<String, Object> combo = foldCombos.get(ci);
+                        futures.add(pool.submit(() -> {
+                            Map<String, Object> merged = mergeBase(cfg.baseParams(), combo);
+                            try {
+                                SimResult res = runOnce(cfg.strategyId(), schema, merged,
+                                        panel, f.trainStart(), f.trainEnd(), isArgs);
+                                double v = ParamGrid.objectiveValue(
+                                        k -> statValue(res.stats(), k),
+                                        cfg.objective(), direction);
+                                bestRef.updateAndGet(cur -> cur == null
+                                        || v > cur.score()
+                                        || (v == cur.score() && comboIdx < cur.idx())
+                                        ? new IsBest(combo, v, comboIdx) : cur);
+                            } catch (RuntimeException e) {
+                                // 单组合异常隔离：跳过该组合，继续扫其余（同串行）
+                            }
+                        }));
                     }
-                } catch (RuntimeException e) {
-                    // 单组合异常隔离：跳过该组合，继续扫其余
+                    awaitSweep(futures);
+                } finally {
+                    pool.shutdownNow();
+                }
+                IsBest b = bestRef.get();
+                if (b != null) {
+                    bestParams = b.params();
+                    isScore = b.score();
                 }
             }
             if (bestParams == null) {
@@ -495,6 +524,90 @@ public class StrategyOptimizeExe {
         }
         BuiltinStrategy s = strategyRegistry.get(strategyId);   // 未知 id 抛 IllegalArgumentException
         return s.paramsSchema();
+    }
+
+    /** 单 combo 全窗求值（并发任务体）：K 段循环 + 段内异常隔离 + 稳健分。
+     * 纯函数——共享 panel 只读切片、局部聚合，无 best/进度副作用（派发侧统一记）。 */
+    private Map<String, Object> evalRobustCombo(RobustConfig cfg, List<StrategyParam> schema,
+                                                Map<String, Object> combo,
+                                                StrategyBacktestService.PanelData panel,
+                                                List<RobustSplit.Window> windows,
+                                                String direction) {
+        Map<String, Object> merged = mergeBase(cfg.baseParams(), combo);
+        List<Double> oosValues = new ArrayList<>();
+        List<Map<String, Object>> segStats = new ArrayList<>();
+        long tradesTotal = 0;
+        String error = null;
+        for (RobustSplit.Window w : windows) {
+            try {
+                SimResult res = runOnce(cfg.strategyId(), schema, merged, panel,
+                        w.start(), w.end(), cfg.bt());
+                SimStats st = res.stats();
+                Double raw = statValue(st, cfg.objective());
+                oosValues.add(raw == null ? null
+                        : ParamGrid.objectiveValue(k -> statValue(st, k),
+                                cfg.objective(), direction));
+                long nt = st.nTrades() == null ? 0 : st.nTrades();
+                tradesTotal += nt;
+                Map<String, Object> seg = new LinkedHashMap<>();
+                seg.put("start", w.start().toString());
+                seg.put("end", w.end().toString());
+                seg.put("objective_raw", raw);
+                seg.put("n_trades", st.nTrades());
+                seg.put("total_return", st.totalReturn());
+                seg.put("sharpe", st.sharpe());
+                seg.put("max_drawdown", st.maxDrawdown());
+                segStats.add(seg);
+            } catch (RuntimeException e) {
+                // 单段异常隔离：一段失败不拖垮整组，该组记 error 参与展示但不得冠军
+                error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                break;
+            }
+        }
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("params", combo);
+        if (error != null) {
+            row.put("error", error);
+            row.put("oos_values", oosValues);
+            row.put("segments", segStats);
+            row.put("trades_total", tradesTotal);
+            row.put("disqualified", false);
+            return row;
+        }
+        RobustSplit.RobustScore sc = RobustSplit.robustScore(oosValues);
+        boolean qualified = OptimizerGuards.tradesOk(tradesTotal, cfg.minTradesTotal());
+        row.put("oos_values", oosValues);
+        row.put("segments", segStats);
+        row.put("trades_total", tradesTotal);
+        row.put("disqualified", !qualified);
+        row.put("disqualify_reason", qualified ? null
+                : "K 段合计交易数 " + tradesTotal + " < " + cfg.minTradesTotal());
+        row.put("median", sc.median());
+        row.put("worst", sc.worst());
+        row.put("spread", sc.spread());
+        row.put("score", sc.score());
+        return row;
+    }
+
+    /** join 全部扫描任务；隔离边界外的程序 bug（任务体未捕获异常）重抛首个——
+     * 串行版的 fail-fast 语义等价，且先 await 其余任务完整落账再抛。 */
+    private static void awaitSweep(List<Future<?>> futures) {
+        RuntimeException first = null;
+        for (Future<?> f : futures) {
+            try {
+                f.get();
+            } catch (ExecutionException e) {
+                if (first == null && e.getCause() instanceof RuntimeException re) {
+                    first = re;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("optimizer sweep interrupted", e);
+            }
+        }
+        if (first != null) {
+            throw first;
+        }
     }
 
     /** 单次回测（共享面板 + range 切片；上游 service.run 对等）。 */

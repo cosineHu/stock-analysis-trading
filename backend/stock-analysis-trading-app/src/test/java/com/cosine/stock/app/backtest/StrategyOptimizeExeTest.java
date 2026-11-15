@@ -236,4 +236,107 @@ class StrategyOptimizeExeTest {
         Map<String, Object> stage2 = (Map<String, Object>) result.get("stage2");
         assertThat((int) stage2.get("evaluated")).isEqualTo(0);
     }
+
+    /** P1 并发验收（checkpoint 补记·九）：6 值网格让并发真发生；parallelism=1
+     * 与 =4 两次全跑，结果按 rank 逐键一致（确定性引擎 + idx 装配 + 平分保持
+     * idx 序 ⇒ 并行不改变任何输出键值）。 */
+    @Test
+    void parallelSweepMatchesSerialByKey() {
+        seed();
+        Map<String, ParamGrid.GridSpec> grid6 = Map.of("min_boards",
+                new ParamGrid.GridSpec.Values(
+                        new ArrayList<>(List.of(1L, 2L, 3L, 4L, 5L, 6L))));
+        StrategyOptimizeExe exe = rig();
+        Map<String, Object> serial = runSweep(exe, grid6, 1);
+        Map<String, Object> parallel = runSweep(exe, grid6, 4);
+
+        assertThat(((Number) serial.get("n_combinations")).intValue()).isEqualTo(6);
+        assertThat(((Number) parallel.get("n_combinations")).intValue()).isEqualTo(6);
+        assertThat(((Number) parallel.get("n_completed")).intValue())
+                .isEqualTo(((Number) serial.get("n_completed")).intValue());
+        List<Map<String, Object>> a = results(serial);
+        List<Map<String, Object>> b = results(parallel);
+        assertThat(b).hasSameSizeAs(a);
+        for (int i = 0; i < a.size(); i++) {
+            Map<String, Object> ra = a.get(i);
+            Map<String, Object> rb = b.get(i);
+            assertThat(rb.get("rank")).as("rank@" + i).isEqualTo(ra.get("rank"));
+            assertThat(rb.get("params")).as("params@" + i).isEqualTo(ra.get("params"));
+            assertThat((Double) rb.get("score")).as("score@" + i)
+                    .isEqualTo((Double) ra.get("score"));
+            assertThat((Double) rb.get("median")).as("median@" + i)
+                    .isEqualTo((Double) ra.get("median"));
+            assertThat(rb.get("trades_total")).as("trades@" + i)
+                    .isEqualTo(ra.get("trades_total"));
+            assertThat((List<?>) rb.get("oos_values")).as("oos@" + i)
+                    .isEqualTo((List<?>) ra.get("oos_values"));
+            assertThat((List<?>) rb.get("segments")).as("segments@" + i)
+                    .isEqualTo((List<?>) ra.get("segments"));
+        }
+    }
+
+    /** walk-forward 折内 IS 扫描并发化对照：parallelism=1 vs 4 的 best_params/
+     * is_score/oos 逐折一致（平分 tiebreak=低 comboIdx，与串行严格 > 首见一致）。 */
+    @Test
+    void walkForwardIsSweepParallelMatchesSerial() {
+        seed();
+        Map<String, ParamGrid.GridSpec> grid6 = Map.of("min_boards",
+                new ParamGrid.GridSpec.Values(
+                        new ArrayList<>(List.of(1L, 2L, 3L, 4L, 5L, 6L))));
+        StrategyOptimizeExe exe = rig();
+        Map<String, Object> serial = runWf(exe, grid6, 1);
+        Map<String, Object> parallel = runWf(exe, grid6, 4);
+
+        assertThat((int) parallel.get("n_folds")).isEqualTo((int) serial.get("n_folds"));
+        assertThat((int) parallel.get("n_skipped")).isEqualTo((int) serial.get("n_skipped"));
+        List<Map<String, Object>> a = folds(serial);
+        List<Map<String, Object>> b = folds(parallel);
+        assertThat(b).hasSameSizeAs(a);
+        for (int i = 0; i < a.size(); i++) {
+            assertThat(b.get(i).get("best_params")).as("best@" + i)
+                    .isEqualTo(a.get(i).get("best_params"));
+            assertThat((Double) b.get(i).get("is_score")).as("is@" + i)
+                    .isEqualTo((Double) a.get(i).get("is_score"));
+            assertThat(b.get(i).get("oos_degraded")).as("deg@" + i)
+                    .isEqualTo(a.get(i).get("oos_degraded"));
+        }
+    }
+
+    private Map<String, Object> runSweep(StrategyOptimizeExe exe,
+                                         Map<String, ParamGrid.GridSpec> grid, int parallelism) {
+        System.setProperty("optimizer.sweep.parallelism", String.valueOf(parallelism));
+        try {
+            return exe.runRobust(robustConfig(grid, 2), null, () -> false);
+        } finally {
+            System.clearProperty("optimizer.sweep.parallelism");
+        }
+    }
+
+    private Map<String, Object> runWf(StrategyOptimizeExe exe,
+                                      Map<String, ParamGrid.GridSpec> grid, int parallelism) {
+        System.setProperty("optimizer.sweep.parallelism", String.valueOf(parallelism));
+        try {
+            StrategyOptimizeExe.WalkForwardConfig cfg =
+                    new StrategyOptimizeExe.WalkForwardConfig(
+                            "consecutive_limit_ups", grid, "total_return", null,
+                            10, 5, 10, 0,
+                            List.of(SYMBOL), FIRST, FIRST.plusDays(N_DAYS - 1L),
+                            Map.of(),
+                            new StrategyOptimizeExe.BtArgs("open_t+1", 0.0002, 5.0, 10,
+                                    1.0, 1_000_000.0, "position", 5));
+            return exe.runWalkForward(cfg, null, () -> false);
+        } finally {
+            System.clearProperty("optimizer.sweep.parallelism");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> results(Map<String, Object> result) {
+        return (List<Map<String, Object>>) result.get("results");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> folds(Map<String, Object> result) {
+        return (List<Map<String, Object>>) result.get("folds");
+    }
 }
