@@ -6,9 +6,9 @@
 
 - 后端端点：**473**
 - e2e 覆盖：106
-- FlowTest 覆盖：295
-- 双面覆盖：80
-- **零验收覆盖：152**（下列）
+- FlowTest 覆盖：300
+- 双面覆盖：81
+- **零验收覆盖：148**（下列）
 
 ## /api/ai（1）
 
@@ -35,9 +35,8 @@
 - `POST /api/config-backup/apply`
 - `POST /api/config-backup/inspect`
 
-## /api/custom（3）
+## /api/custom（2）
 
-- `POST /api/custom/assistant/chat`
 - `POST /api/custom/source-packages/inspect`
 - `POST /api/custom/source-packages/install`
 
@@ -96,14 +95,13 @@
 
 - `POST /api/factors/custom/*/unarchive`
 
-## /api/financials（7）
+## /api/financials（6）
 
 - `DELETE /api/financials/reports/*`
 - `GET /api/financials/balance-sheet`
 - `GET /api/financials/cash-flow`
 - `GET /api/financials/metrics`
 - `GET /api/financials/reports`
-- `POST /api/financials/analyze`
 - `POST /api/financials/reports`
 
 ## /api/fund（4）
@@ -167,10 +165,6 @@
 - `GET /api/pipeline/jobs/*`
 - `POST /api/pipeline/jobs/*/cancel`
 
-## /api/rps（1）
-
-- `POST /api/rps/rotation-analyze`
-
 ## /api/settings（36）
 
 - `DELETE /api/settings/ai`
@@ -221,14 +215,13 @@
 - `POST /api/stock-analysis/analyze`
 - `POST /api/stock-analysis/reports`
 
-## /api/strategies（12）
+## /api/strategies（11）
 
 - `DELETE /api/strategies/config/*`
 - `GET /api/strategies/*`
 - `GET /api/strategies/*/source`
 - `POST /api/strategies/*/publish`
 - `POST /api/strategies/ai/save`
-- `POST /api/strategies/build/stream`
 - `POST /api/strategies/code/save`
 - `POST /api/strategies/composite/save`
 - `POST /api/strategies/config`

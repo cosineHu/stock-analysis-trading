@@ -49,7 +49,14 @@ wildmatch = _eaa.wildmatch
 
 
 def flowtest_pairs() -> set[tuple[str, str]]:
-    """FlowTest 面：(method, 归一 path)。剥注释后抽 METHOD 相邻 path 对。"""
+    """FlowTest 面：(method, 归一 path)。剥注释后抽 METHOD 相邻 path 对。
+
+    第三形态（2026-11-16 自检补）：流式 helper 调用（readNdjsonUntil=POST /
+    readSseUntilTerminal=GET）的 URL 是拼接形态（`"http://..." + port +
+    "/api/x"`，甚至跨行分段）——方法字面量不相邻，按 helper 名定方法、取调用
+    语句窗口内的 /api/ 片段。多段拼接（runs/{id}/events）只记片段，孤儿键
+    不匹配后端即无害（覆盖判定以后端键为锚）。
+    """
     out: set[tuple[str, str]] = set()
     files = sorted(START_TEST.rglob('*.java'))
     for f in files:
@@ -62,6 +69,26 @@ def flowtest_pairs() -> set[tuple[str, str]]:
                 r'"(GET|POST|PUT|DELETE|PATCH)"\s*,\s*\n?\s*"(/api/[A-Za-z0-9_/{}.$*?=&-]+)"',
                 clean):
             out.add((m.group(1), norm(m.group(2))))
+        for helper, method in (('readNdjsonUntil', 'POST'),
+                               ('readSseUntilTerminal', 'GET')):
+            for hm in re.finditer(re.escape(helper) + r'\(', clean):
+                tail = clean[hm.end():]
+                semi = tail.find(';')
+                window = tail[:semi] if 0 <= semi <= 600 else tail[:600]
+                for pm in re.finditer(r'"(/api/[A-Za-z0-9/{}_.-]+)"', window):
+                    out.add((method, norm(pm.group(1))))
+        # 第四形态：裸 HttpRequest.newBuilder().uri(URI.create(... + "/api/x"))
+        # 链式 builder（AiAnalyzeFlowTest/RpsRotationApiFlowTest 等）——方法
+        # 字面量是 .POST(...) 形态，取 uri 行±3 行窗内的 .METHOD(；找不到不猜
+        lines = clean.splitlines()
+        for i, ln in enumerate(lines):
+            for pm in re.finditer(r'"(/api/[A-Za-z0-9/{}_.-]+)"', ln):
+                if 'URI.create' not in ln:
+                    continue
+                window = '\n'.join(lines[i:i + 4])
+                mm = re.search(r'\.(POST|GET|PUT|DELETE|PATCH)\(', window)
+                if mm:
+                    out.add((mm.group(1), norm(pm.group(1))))
     return out
 
 

@@ -1931,3 +1931,39 @@ profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态�
   spring-boot-4:refs/heads/cola/spring-boot-4`（dry-run 验证 up-to-date）；
   克隆丢失恢复 = clone 私库取 cola/* 分支。upstream-lock.yaml cola 注记
   同步重写。
+
+### 补记（2026-11-16·二十六）：echarts 6 真数据目检 PASS + 抓修冷装载竞态
+
+残项「echarts 6 真机渲染目检」提前收账（浏览器即同款 canvas 渲染路径，
+后端 + vite dev + fuyao 真数据在位）：
+
+- **首屏截图暴露存量 bug（非分包引入）**：320 条真实板块返回、容器 div
+  在、canvas 永不创建、零报错——useHeatmapChart 的 init effect 依赖 []
+  与条件渲染竞态：首挂载 isPending 时容器 div 未渲染，effect 空跑早退，
+  数据到达后 effect 不再重跑。此前「能用」是 react-query 15s staleTime
+  内 remount 命中缓存的假象（isPending=false 挂载即有 div）。
+- **修复**（c31c40281f）：init effect 改由 `option != null`（数据就绪）
+  翻转驱动；实例复用（instanceRef 守卫）与 cleanup（dispose+断开
+  ResizeObserver）语义不变。
+- **真数据验证**：treemap 渲染 PASS（红涨绿跌着色、320 板块布局、快照
+  时间刷新）；点击链 PASS（zrender click → pickSector → 板块详情卡出
+  884094.TI/-2.73%）——tooltip hover 链未单独验（注册面已证，低风险）。
+  检查手法留档：canvas 不进 DOM 快照（截图目检）+ 合成 mousedown/mouseup/
+  click 三连（CUA 单击缺按键对不触发 zrender）。
+- **运维教训**：手动全量派发后不得推 main——concurrency
+  `cancel-in-progress` 会用 push run 顶掉在跑的全量（首派发即此被取消，
+  重派后跑满）。
+
+- **全量裁决补**：手动派发（run_tests=true）4/4 job 绿——bcprov 1.87 后
+  testcontainers 威权门首次通过。运维两条实证：①首派发被修复推送的 push
+  run 按 concurrency `cancel-in-progress` 顶掉（同 ci-main 组），重派后
+  跑满；②本轮 wall ~19min 慢于历史 12.1min（runner 争用），结论不受影响。
+- **自检追加（用户「继续帮我自检」）**：①冷装载竞态同族排查——KlinePanel
+  （容器无条件渲染、覆盖层绝对定位）等四页无恙，HeatmapPage 唯一病灶已修；
+  ②acceptance-coverage 抽取器补第三/四形态（流式 helper URL 拼接窗口、
+  裸 builder URI.create+链式 .METHOD），FlowTest 覆盖 295→300、零覆盖
+  152→148——四条 NDJSON 流家族误报清零（chat/financials/rotation-analyze/
+  build/stream 均有真实 FlowTest）；③契约附录头注诚实化（全量 473 索引
+  而非「正文未展开」——它是唯一带控制器归属的机械索引）；④本地守线五件套
+  （contract-doc/gen-appendix/e2e-assert/api_surface pytest 15/unported
+  LIVE）全绿。

@@ -1366,11 +1366,12 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 
 <!-- BEGIN: generated-endpoint-appendix（scripts/dev/gen-contract-appendix.py 生成，勿手改） -->
 
-## 附录：后补端点目录（指针级，机器生成）
+## 附录：端点目录（指针级，机器生成）
 
-> 2026-11-16 契约对账（contract-doc-audit）补齐：正文各节为字段级契约
-> （以 TSP 兼容层与里程碑主线为主），本目录收录正文未展开的其余端点——
-> 方法 + 路径 + 所在控制器，字段形状以控制器源码为准。新增端点后运行
+> 2026-11-16 契约对账（contract-doc-audit）落地：本目录是**全量**端点索引
+> （方法 + 路径 + 所在控制器，含正文已展开者——本目录是唯一带控制器归属的
+> 机械索引）；字段形状以控制器源码为准，语义叙事在正文与各里程碑偏差文档
+> docs/m*-lightup-deviations.md。新增端点后运行
 > `python -I scripts/dev/gen-contract-appendix.py` 刷新；CI 以
 > `contract-doc-audit --check` 守线（后端有、正文与附录皆无 → 失败）。
 
