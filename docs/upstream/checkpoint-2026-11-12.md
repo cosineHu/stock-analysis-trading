@@ -1568,3 +1568,13 @@ jar 制品字节级比对。
    （id=19）留在本地 dev 库。
 
 **记档**：lock 版本/tag_commit/note 三处翻 2.0.5；下轮窗口回归月度节律。
+
+### 补记（2026-11-15·七）：升级收尾核验 ×2
+
+- **#3377（ConfirmResult 规则持久化）对本仓 HITL 无影响实证**：该 commit 在
+  2.0.5 的落地面仅 harness 模块测试文件新增（本仓不消费 harness）；
+  core 的 `ConfirmResult`/confirm 族文件 2.0.4..2.0.5 **diff 为空**。本仓
+  `ResearchSessionExe` 手工组装 `ConfirmResult` 列表挂 `METADATA_CONFIRM_RESULTS`
+  的用法不受影响；同会话静默放行的语义变化不存在。
+- **冒烟用户清理**：dev 库 `users` 表 `smoke205`（id=19，上轮 /ai/ping 冒烟
+  一次性账号）SQL 删除并验证 0 残留——补记六的遗留项闭环。
