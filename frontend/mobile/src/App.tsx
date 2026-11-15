@@ -1,22 +1,48 @@
+import { Suspense, lazy, type ComponentType, type ReactNode } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import MobileShell from './layouts/MobileShell'
-import MarketPage from './pages/MarketPage'
-import WatchPage from './pages/WatchPage'
-import WatchlistPage from './pages/WatchlistPage'
-import AlertsPage from './pages/AlertsPage'
-import DailyPage from './pages/DailyPage'
-import MePage from './pages/MePage'
-import LoginPage from './pages/LoginPage'
-import EventsPage from './pages/EventsPage'
-import HeatmapPage from './pages/HeatmapPage'
-import ResearchPage from './pages/ResearchPage'
-import TrackPage from './pages/TrackPage'
-import SettingsPage from './pages/SettingsPage'
-import KnowledgePage from './pages/KnowledgePage'
-import FundPage from './pages/FundPage'
-import LadderPage from './pages/LadderPage'
-import ConceptPage from './pages/ConceptPage'
-import StockDetailPage from './pages/StockDetailPage'
+import { SpinLoading } from 'antd-mobile'
+
+// 路由级代码分包（checkpoint 2026-11-12 补记·十九）：全部页面 lazy 化后，
+// echarts（仅热力图）/ lightweight-charts（仅 K 线面板）等重库只进真正
+// 消费它们的异步 chunk，首屏入口不再拉全量单块 JS（原 1.8MB）。
+// 注意：lazy() 必须在模块顶层调用——放在组件 render 内会每次渲染新建
+// 组件类型导致整页重挂载（丢滚动位置与组件状态）。
+const LazyMarketPage = lazy(() => import('./pages/MarketPage'))
+const LazyWatchPage = lazy(() => import('./pages/WatchPage'))
+const LazyWatchlistPage = lazy(() => import('./pages/WatchlistPage'))
+const LazyAlertsPage = lazy(() => import('./pages/AlertsPage'))
+const LazyDailyPage = lazy(() => import('./pages/DailyPage'))
+const LazyMePage = lazy(() => import('./pages/MePage'))
+const LazyLoginPage = lazy(() => import('./pages/LoginPage'))
+const LazyEventsPage = lazy(() => import('./pages/EventsPage'))
+const LazyHeatmapPage = lazy(() => import('./pages/HeatmapPage'))
+const LazyResearchPage = lazy(() => import('./pages/ResearchPage'))
+const LazyTrackPage = lazy(() => import('./pages/TrackPage'))
+const LazySettingsPage = lazy(() => import('./pages/SettingsPage'))
+const LazyKnowledgePage = lazy(() => import('./pages/KnowledgePage'))
+const LazyFundPage = lazy(() => import('./pages/FundPage'))
+const LazyLadderPage = lazy(() => import('./pages/LadderPage'))
+const LazyConceptPage = lazy(() => import('./pages/ConceptPage'))
+const LazyStockDetailPage = lazy(() => import('./pages/StockDetailPage'))
+
+// 懒加载页统一 fallback：antd-mobile 已随壳（TabBar）进入口 chunk，
+// 这里复用 SpinLoading 不引入新依赖。
+function page(children: ReactNode) {
+  return (
+    <Suspense
+      fallback={
+        <div className="grid place-items-center py-24">
+          <SpinLoading color="primary" />
+        </div>
+      }
+    >
+      {children}
+    </Suspense>
+  )
+}
+
+const el = (C: ComponentType) => page(<C />)
 
 // 路由（mobile-capabilities 票）：/m/ basename 下——
 //  5 tab：/（市场全景）/watch（自选看盘）/alerts /daily /me；
@@ -28,25 +54,25 @@ export default function App() {
   return (
     <Routes>
       <Route element={<MobileShell />}>
-        <Route index element={<MarketPage />} />
-        <Route path="watch" element={<WatchPage />} />
-        <Route path="watchlist" element={<WatchlistPage />} />
-        <Route path="alerts" element={<AlertsPage />} />
-        <Route path="daily" element={<DailyPage />} />
-        <Route path="me" element={<MePage />} />
-        <Route path="events" element={<EventsPage />} />
-        <Route path="heatmap" element={<HeatmapPage />} />
-        <Route path="research" element={<ResearchPage />} />
-        <Route path="track" element={<TrackPage />} />
-        <Route path="settings" element={<SettingsPage />} />
-        <Route path="knowledge" element={<KnowledgePage />} />
-        <Route path="fund" element={<FundPage />} />
-        <Route path="limit-ladder" element={<LadderPage />} />
-        <Route path="concept-analysis" element={<ConceptPage />} />
-        <Route path="stock-detail" element={<StockDetailPage />} />
+        <Route index element={el(LazyMarketPage)} />
+        <Route path="watch" element={el(LazyWatchPage)} />
+        <Route path="watchlist" element={el(LazyWatchlistPage)} />
+        <Route path="alerts" element={el(LazyAlertsPage)} />
+        <Route path="daily" element={el(LazyDailyPage)} />
+        <Route path="me" element={el(LazyMePage)} />
+        <Route path="events" element={el(LazyEventsPage)} />
+        <Route path="heatmap" element={el(LazyHeatmapPage)} />
+        <Route path="research" element={el(LazyResearchPage)} />
+        <Route path="track" element={el(LazyTrackPage)} />
+        <Route path="settings" element={el(LazySettingsPage)} />
+        <Route path="knowledge" element={el(LazyKnowledgePage)} />
+        <Route path="fund" element={el(LazyFundPage)} />
+        <Route path="limit-ladder" element={el(LazyLadderPage)} />
+        <Route path="concept-analysis" element={el(LazyConceptPage)} />
+        <Route path="stock-detail" element={el(LazyStockDetailPage)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
-      <Route path="login" element={<LoginPage />} />
+      <Route path="login" element={el(LazyLoginPage)} />
     </Routes>
   )
 }

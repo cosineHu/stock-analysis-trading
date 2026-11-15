@@ -11,6 +11,27 @@ const backendTarget = `http://127.0.0.1:${backendPort}`
 export default defineConfig({
   // spec Q2：同域 /m/ 路径托管，dev/build 双态一致
   base: '/m/',
+  build: {
+    rollupOptions: {
+      output: {
+        // vendor 稳定缓存（路由分包配套，见 src/App.tsx）：react 族与 antd-mobile
+        // 独立成 chunk，页面代码改动不再打掉 vendor 的内容 hash；echarts 不在此列
+        // ——它只被懒加载的热力图页消费，rollup 自动归入该路由异步 chunk。
+        // 函数形态：vite 8 本处类型只收 GetManualChunk（对象形态 TS2769），
+        // 且能顺带把 antd-mobile 的私有依赖（@use-gesture 族）圈进同一 chunk
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (id.includes('antd-mobile') || id.includes('@use-gesture')) {
+            return 'vendor-ui'
+          }
+          if (/\/node_modules\/(\.?react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) {
+            return 'vendor-react'
+          }
+          return undefined
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),

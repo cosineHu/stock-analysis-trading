@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import * as echarts from 'echarts'
-import type { ECharts, EChartsOption, TreemapSeriesOption } from 'echarts'
+// echarts 按需注册（Q1 分包配套）：全量 `import * as echarts` 会让本页 chunk
+// 背上 ~1.1MB；treemap + tooltip + canvas 三件套按需挂载后缩到 ~1/5。
+import { init, use as registerECharts } from 'echarts/core'
+import { TreemapChart } from 'echarts/charts'
+import { TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import type { ECharts, EChartsCoreOption } from 'echarts/core'
+import type { TreemapSeriesOption } from 'echarts/charts'
+
+// 别名 registerECharts：直接叫 use 会被 React hooks 命名约定 lint 误判（rules-of-hooks）
+registerECharts([TreemapChart, TooltipComponent, CanvasRenderer])
 import { useQuery } from '@tanstack/react-query'
 import { Flame, RefreshCw, TriangleAlert } from 'lucide-react'
 import { SpinLoading } from 'antd-mobile'
@@ -62,7 +71,7 @@ interface TreemapNode {
  * ECharts 实例管理（桌面 pages/backtest/charts/useECharts 的 init/resize/dispose
  * 模式照抄——本地复刻以暴露实例绑定 treemap 点击事件）。
  */
-function useHeatmapChart(option: EChartsOption | null, onPickSector: (code: string) => void) {
+function useHeatmapChart(option: EChartsCoreOption | null, onPickSector: (code: string) => void) {
   const containerRef = useRef<HTMLDivElement>(null)
   const instanceRef = useRef<ECharts | null>(null)
   const pickRef = useRef(onPickSector)
@@ -71,7 +80,7 @@ function useHeatmapChart(option: EChartsOption | null, onPickSector: (code: stri
   useEffect(() => {
     if (!containerRef.current) return
     const container = containerRef.current
-    const instance = echarts.init(container, undefined, { renderer: 'canvas' })
+    const instance = init(container, undefined, { renderer: 'canvas' })
     instanceRef.current = instance
     instance.on('click', (params: unknown) => {
       const p = params as { data?: { code?: unknown } }
@@ -130,7 +139,7 @@ export default function HeatmapPage() {
 
   const pickSector = (code: string) => setSelectedCode(cur => (cur === code ? null : code))
 
-  const option = useMemo<EChartsOption | null>(() => {
+  const option = useMemo<EChartsCoreOption | null>(() => {
     if (sectors.length === 0) return null
     const nodes: TreemapNode[] = sectors.map(s => ({
       name: s.name,
