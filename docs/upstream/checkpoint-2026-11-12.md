@@ -1967,3 +1967,23 @@ profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态�
   而非「正文未展开」——它是唯一带控制器归属的机械索引）；④本地守线五件套
   （contract-doc/gen-appendix/e2e-assert/api_surface pytest 15/unported
   LIVE）全绿。
+
+### 补记（2026-11-16·二十七）：移动端 15 场景真环境扫场——零新增缺陷
+
+用户「一一验证场景并改进」：后端 + vite dev + 真数据全拉起，移动端逐页
+走查（390×844 视口真浏览器）：
+
+- **覆盖**：登录页 / 注册即登录（一次性账号 sweep1116）/ 5 tab（市场·自选·
+  提醒·日报·我的）/ 8 二级页（watchlist·events·track·settings·knowledge·
+  fund·limit-ladder·concept）/ stock-detail 直链与自选行点击两路 / research
+  角色选择器 / 热力图（上轮已验）/ **自选写路径全环**（搜索→添加→标记/详情/
+  移除带二次确认）。
+- **结果：零新增缺陷**。两处快照假象澄清（stock-detail 与 limit-ladder
+  首访 pending 态：SpinLoading 不进 ARIA 树 + 查询 >2.5s，等足即全渲染——
+  非 bug）；提醒页 SSE 真连接、日报/knowledge 真实 AI 报告、事件日历真实
+  规则、fund/settings 空态与禁用态正确。
+- **数据面观察（非缺陷）**：dev DB 行情/概念域数据停在 2026-09-12~16
+  （pipeline 久未拉），热力图快照 11-15、AI 日报 11-10——域间新鲜度参差
+  属 dev 环境状态，拉数即可新。
+- **清理**：自选条目 UI 移除（验证了二次确认弹窗）+ sweep1116（users
+  id=21）DB 删除无 FK 残留，users 余 15；环境 local-down。
