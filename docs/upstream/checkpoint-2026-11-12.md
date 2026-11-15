@@ -1459,3 +1459,15 @@ trading_bars===0 都是「写时正确、环境变迁后腐烂」的形态）。
 501 / 空数据面 bars=0 / 认证口径 / 固定密码），环境变迁后静默腐烂。治理 =
 翻真型改动必须 grep 全 e2e 对自身端点的断言（本轮起纳入收尾清单）；数据量
 类断言只锁类型不锁数值。
+
+### 补记（2026-11-15）：复巡 + 记账清尾
+
+- **TSP 复巡**：`git fetch tsp` 后 `v0.3.37..tsp/main` **0 新提交**（上游尖端仍
+  `f9cb383c5`），vendored 树保持零漂移。
+- **未移植端点报告**：`unported-endpoints-report.py` → **0 未移植
+  （LIVE 0 / DORMANT 0）**——vendor 全站常驻面（含 AI 助手六端点，eab25f9ed
+  交付）全部翻真，端点收敛轨收线。
+- **票务台账**：`.scratch/guardian/issues/11-e2e-closeout.md` 内容早已交付
+  （GuardianFlowTest 真链路 + 基线归零优于票面 LIVE 16 目标 + 全 reactor +
+  CI 绿，2026-11-14 前），仅 Status 行遗留 `ready-for-agent` → 翻 done。
+  自此**票面无未结自供项**。
