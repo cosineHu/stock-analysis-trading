@@ -1485,3 +1485,30 @@ trading_bars===0 都是「写时正确、环境变迁后腐烂」的形态）。
 | daily_stock_analysis（sidecar） | 按需 | 上游 main **+94 commits**（钉 2026-09-05）——同上，过渡期 sidecar 本就朝退役方向（M5 评估），暂钉不动 |
 
 **巡查纪律确认**：漂移≠升级义务。本仓升级动作只在「节律到期 + 升级收益可验证 + 环境就绪」三条件齐时执行；本轮把三处漂移定性记录进 lock，为下一窗口提供决策底稿。
+
+### 补记（2026-11-15·三）：COLA spring-boot-4 分支去向调查收束
+
+11-11 巡检遗留的 ⚠「远端已无 spring-boot-4 分支，升级窗口需先确认分支去向」
+本轮收束。方法：本地克隆 `D:/MyCode/IdeaProjects/COLA` 逐 commit 核对 +
+jar 制品字节级比对。
+
+**拓扑结论**：
+
+- 远端（alibaba/COLA）确实没有 spring-boot-4——它是**纯本地分支**，本地克隆
+  是该 JDK25+SB4 改造线的唯一源。
+- lock 钉子 `cfe7f74`（11-11 注记误记为「本地 spring-boot-4 制品基线」）实际
+  在 **spring-boot-3 线**（用户日常 checkout 的分支）；spring-boot-4 从
+  `1cadfd3`（SB3/jakarta archetypes）分叉，经 `ccf5f5e`（**6.x-SNAPSHOT
+  JDK25+SB4 改造本体**）到尖 `6e05f96`，领先钉子 5 提交。
+- **钉后组件 src/main 代码 0 变更**（钉→尖 diff 只触 poms/docs/samples——
+  samples JDK25 对齐、AGENTS/CONTEXT 文档），即消费的 5 个组件
+  （domain-starter/exception/dto/extension-starter/catchlog-starter + BOM）
+  的代码在钉子处已冻结。
+
+**制品三处一致**：`~/.m2`（09-06 install）== `backend/local-mvn-repo`
+（vendored，CI/hermetic 兜底）**字节级相同**（exception jar 抽样 diff 0），
+均自 6e05f96 构建。即 vendored 仓制品与分支尖端一致，不存在「钉陈旧制品」。
+
+**风险定性升级**：本地克隆无异地备份（克隆丢失 = 组件源灭失，vendored 仓
+只有制品没有源码）。待办记入 lock：克隆推 GitHub 私库或入异地备份
+（用户侧动作，一次即可）；升级窗口不再依赖远端，本地克隆即权威。
