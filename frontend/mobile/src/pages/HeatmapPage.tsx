@@ -77,8 +77,13 @@ function useHeatmapChart(option: EChartsCoreOption | null, onPickSector: (code: 
   const pickRef = useRef(onPickSector)
   pickRef.current = onPickSector
 
+  // 数据就绪翻转驱动 init：原 [] 依赖有冷装载竞态——首挂载 isPending 时
+  // 条件渲染还没有容器 div，effect 空跑早退；数据到达 div 出现后 effect
+  // 不再重跑 → canvas 永不创建（仅 react-query 缓存命中的 remount 碰巧
+  // 工作，2026-11-16 真数据目检抓到）。
+  const chartReady = option != null
   useEffect(() => {
-    if (!containerRef.current) return
+    if (!chartReady || instanceRef.current || !containerRef.current) return
     const container = containerRef.current
     const instance = init(container, undefined, { renderer: 'canvas' })
     instanceRef.current = instance
@@ -91,10 +96,10 @@ function useHeatmapChart(option: EChartsCoreOption | null, onPickSector: (code: 
     resizeObserver.observe(container)
     return () => {
       resizeObserver.disconnect()
-      instanceRef.current?.dispose()
+      instance.dispose()
       instanceRef.current = null
     }
-  }, [])
+  }, [chartReady])
 
   useEffect(() => {
     if (!instanceRef.current || !option) return
