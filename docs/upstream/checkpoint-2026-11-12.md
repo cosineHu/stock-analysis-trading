@@ -1704,3 +1704,19 @@ runner 内存升级可重估 argLine 收紧后的 -T 1C 更深重叠。
   存活直至下一次手动全量。翻真型改动的收尾三查（FlowTest/e2e/本地实跑）
   中 FlowTest 层自此依赖手动 dispatch。
 - 历史实验记录（-T 1C 保留 / forkCount=2 回退）随注释瘦身迁至补记·九/十一。
+
+### 补记（2026-11-15·十四）：COLA 异地备份落地（用户授权）
+
+用户确认「基于 COLA 改造的工程可以上传到我的 GitHub，private」+「repo 名称
+以本地工程名为准」：
+
+- **私库**：`cosineHu/COLA`（private，命名 = 本地工程名 D:/MyCode/IdeaProjects/COLA；
+  先建 cola-sb4-backup 后按用户要求 PATCH 改名）
+- **内容**：全部分支（master / spring-boot-3 / spring-boot-4——后两者为
+  用户演进线，spring-boot-4 为本仓构建依赖源）+ 全部 tags（27 refs）
+- **restore 实测**：私库裸克隆 → checkout spring-boot-4 → 尖端 6e05f96 逐字
+  一致 + 6.x-SNAPSHOT pom + 改造文档（AGENTS.md / docs/adr/0001）在位 → 清理
+- **本地克隆同步挂 backup remote**：增量备份一条命令
+  `git push backup --all --tags`
+- **三重冗余终态**：私库（盘损安全）+ 本地 bundle（防误删）+ vendored jars
+  （编译兜底）——lock 待办清空
