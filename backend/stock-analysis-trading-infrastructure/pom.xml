@@ -90,7 +90,7 @@
         <dependency>
             <groupId>org.bouncycastle</groupId>
             <artifactId>bcprov-jdk18on</artifactId>
-            <version>1.78</version>
+            <version>1.87</version><!-- Dependabot #1-#5（2 critical）：修补线需 ≥1.85；1.87 = Central maven-metadata 最新（2026-11-16） -->
         </dependency>
 
         <dependency>

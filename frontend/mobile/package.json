@@ -11,28 +11,28 @@
     "cap:sync": "tsc -b && vite build --base=/ && cap sync android"
   },
   "dependencies": {
-    "@capacitor/core": "^8.5.1",
-    "@tanstack/react-query": "^5.102.8",
-    "antd-mobile": "^5.42.3",
-    "echarts": "^5.6.0",
+    "@capacitor/core": "^8.6.2",
+    "@tanstack/react-query": "^5.107.1",
+    "antd-mobile": "^5.43.0",
+    "echarts": "^6.1.0",
     "lightweight-charts": "^4.2.3",
-    "lucide-react": "^1.43.0",
+    "lucide-react": "^1.73.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.3"
+    "react-router-dom": "^7.18.5"
   },
   "devDependencies": {
-    "@capacitor/android": "^8.5.1",
-    "@capacitor/cli": "^8.5.1",
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/node": "^24.13.3",
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/cli": "^8.6.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^24.19.2",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
-    "@vitejs/plugin-react": "^6.1.0",
-    "oxlint": "^1.79.0",
-    "tailwindcss": "^4.3.3",
-    "typescript": "~6.0.2",
-    "vite": "^8.2.2",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.93.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.8",
     "vite-plugin-pwa": "^1.3.0",
     "workbox-window": "^7.4.1"
   }

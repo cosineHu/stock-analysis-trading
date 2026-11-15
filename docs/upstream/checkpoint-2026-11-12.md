@@ -1754,3 +1754,29 @@ agentscope 升级、CI 策略）在 docker 类测试面的最终确认。
 - **收尾总账**：本会话治理面全覆盖——端点 0/0、文档五处对齐、安全
   （密钥审计 + 告警开启）、CI（跳测策略 + 防腐守线 + 手动全量四发验证）、
   COLA 三重冗余、agentscope 2.0.5、上游巡检 + vt/dsa 定性、票务清账。
+
+### 补记（2026-11-15·十七）：依赖告警 31 条分诊修复——30 修 1 接受
+
+开启 Dependabot 后首个扫描 **31 条**（2 critical / 8 high / 15 medium / 6 low），
+逐一处置：
+
+- **backend `bcprov-jdk18on` 1.78 → 1.87**（5 条：2 critical + 2 high + 1
+  medium）：显式直接依赖（webpush 库 BC provider），直接升版即可——
+  Central maven-metadata 实测最新 1.87（搜索 API 索引滞后报 1.80，踩坑记档：
+  **版本查询用 maven-metadata.xml 不用 solrsearch**）。修补线需 ≥1.85
+  （critical 区间 <1.85），1.87 全覆盖。验收：WebPushSenderTest +
+  VapidSignerTest **8/8 绿**（VAPID 自签自验 + aes128gcm 回环直打 BC）。
+- **mobile 前端 26 条**（pnpm 锁内传递链）：`pnpm update` + `--depth 100` +
+  `dedupe` 刷新锁树——vite 8.2.2→8.3.8（6 条 ≤8.2.3 全清）、brace-expansion
+  （5 条，锁内新副本 5.0.13 在修补线外；残留 1.x 副本不在漏洞区间）、
+  fast-uri（5 条 → 3.1.9 ✓）、minimatch（→ 11.0.8 ✓）、glob（→ 14.0.6 ✓）、
+  serialize-javascript（→ 7.1.4 ✓）、source-map-js（→ 1.2.2 = 边界修补版 ✓）、
+  uuid（锁内已无副本）。**echarts 5.6.0 → 6.1.0**（medium ×2，major 升级）：
+  tsc -b --force 零错通过——echarts 6 类型面与 mobile 用法兼容（运行时渲染
+  差异待下一次真机回归顺带目检）。
+- **接受 1 条**：deepmerge #29（medium，≥4.2.0 ≤4.3.1）——npm latest 就是
+  4.3.1，**修补版未发布**，无版本可升；工具链传递依赖、非运行时面。接受
+  待上游发版后自然清除。
+- **方法论**：`maven-metadata.xml` > solrsearch（索引滞后）；`pnpm list` 只
+  反映根解析副本，锁内嵌套旧副本需 grep 锁文件本身；Dependabot 开启后
+  首扫 0 是生成延迟，隔分钟再看才是真数。
