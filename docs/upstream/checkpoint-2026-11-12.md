@@ -1863,3 +1863,37 @@ naive grep 显示 473 vs ~330 有缺口但双向噪音大，需格式感知解�
   （首轮 473 条全 fallback ？）。
 - **CI 接线**：endpoint-guard job 新增两步（gen --check 幂等 + audit
   --check 全覆盖）——新端点漏文档从此被拦。
+
+### 补记（2026-11-16·二十二）：验收覆盖对账——473 端点 × 双验收面交叉
+
+Q3 优化方向，纯信息报告非门禁：
+
+- e2e-assert-audit 的调用抽取逻辑提为公共函数 `extract_calls`（重构后
+  `--check` 复核 0 发现，行为零漂移）；新脚本 `acceptance-coverage.py`
+  以 FlowTest 形态 `call(..., "METHOD", "/api/path")` 抽后端测试面。
+- **结果**：e2e 盖 106 / FlowTest 盖 295 / 零验收覆盖 **152**——UI 消费面
+  由 vendor LIVE 守线与 tsc 探测兜着，清单定位为「翻真/补验收靶子」，
+  报告落 docs/upstream/acceptance-coverage.md（`--emit` 幂等刷新）。
+- 已知抽取局限：变量拼接形态的调用（如 AssistantApiFlowTest 的 chat 流）
+  可能漏抽——清单以人工复核为补充。commit 2d35c16de4。
+
+### 补记（2026-11-16·二十三）：冷启动测量 + platform-core-java tags 补推 + 卫生
+
+**Q4 冷启动（测量先行，结论：不动）**：`local-up.sh backend` 实测——
+应用上下文 **Started in 6.013s**（Java 25.0.2，devtools restartedMain，
+单次引导无重启抖动）；从命令到就绪 wall 306s，大头是 mvnw 依赖解析+增量
+编译阶段而非 Spring 引导。启动路径无 AI 预热日志（ExpertAnalyst 预热是
+请求驱动非启动驱动）。**无启动热点，不动**。注：6s 是温启动口径（依赖已
+解析、增量编译），零缓存冷启动未测（需要 clean target，成本不值当）。
+
+**platform-core-java 补账（用户消息「也传到GitHub私库吧」）**：核查发现
+三分支早已全同步（本地尖 = 远端尖逐哈希一致，工作树干净），唯一缺口 =
+本地 4 个 tags（COLA1.0/2.0/3.0/3.1）从未推送——`git push origin --tags`
+补齐，远端现 8 refs。另发现其 upstream remote 指向 alibaba/COLA——
+即 platform-core-java 是用户基于 COLA 的自有平台核心（全新历史阶段
+1-7），补记·二十的「独立工程」定性不变、血脉关系补记在案。
+
+**Q5 卫生**：.scratch 499MB → 17MB（清 edge-e2e-profile 459MB 浏览器
+profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态）；
+5 个已完结里程碑 spec 的 `Status: ready-for-agent` 漂移行删除（对齐
+「已完结 spec 无 Status 行」惯例，0 残留）。
