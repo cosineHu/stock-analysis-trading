@@ -1526,3 +1526,18 @@ jar 制品字节级比对。
   Tier C 外部门控）/ M8（09-10 五票，角色库/知识库 app 层在位）/
   M9（09-11 七票 + 2026-11 T4 复核）——全部引 deviation 文档为证，日期
   取自各文档头部，零虚构。M0/M4.5/M5/M6/M10 原有注记不动。
+
+### 补记（2026-11-15·五）：§十二 密钥卫生审计——全绿
+
+工程保障（INTEGRATION-PLAN §十二）密钥面例行核验，零发现：
+
+- **跟踪文件密钥模式扫描**（sk-/AKIA/ghp_/gho_/xox 前缀 + 高熵特征）：跟踪
+  文件 0 命中。
+- **`.env` 面**：gitignored（.gitignore:40）；全历史 `--diff-filter=A -- .env`
+  零提交（初始提交带入的只有 `.env.example` 模板）；两个模板密钥值均为空
+  （vendored 模板 grep 计数 2 为 CRLF `\r` 被 `.{1,}` 误配，CR 归一后 0——
+  上游文件自 subtree add 后仅 merge 提交触及，零改动纪律未破）。
+- **user_secrets 静态加密实证**（§9.4/§12.2）：`SecretCrypto` AES-256-GCM
+  + 12B 随机 IV + tag 128bit；主密钥 env 注入（APP_SECRET_MASTER_KEY）不入库、
+  缺失 fail-closed（IllegalStateException 指引生成命令）；密文携带
+  key_version 为轮换预留；测试 7 处引用在位。
