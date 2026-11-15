@@ -164,3 +164,11 @@
 - `ParitySweepFlowTest` 9（+1）：偏好写入后 GET 真能读回、`minute-sync` 拒绝且
   不留半截写入、`assistant-auto-approve` 拒绝、POST 触发类不裸 404
 - `SettingsTabsParityFlowTest` 6：`nav-order` 期望从「400 拒绝」改为落库
+
+## 后记（2026-11-15）
+
+本文写作时的「剩余 48 条」是当日快照，非终态。后续演进（同见
+`docs/upstream/checkpoint-2026-11-12.md`）：零散 25 条清尾（真做 10/具名
+拒绝 15）→ Guardian 真做（16）→ 模拟盘真做清零（0）→ AI 助手六端点翻真。
+**当前基线为空数组（LIVE 0 / DORMANT 0）**，`unported-endpoints-report.py`
+复核保持 0/0。本文其余判定记录（落库/拒绝分组、契约键）不受影响。

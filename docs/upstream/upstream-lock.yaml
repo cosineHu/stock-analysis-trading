@@ -21,7 +21,7 @@ frameworks:                      # 构建期依赖
     verify:
       - vendor 前端 tsc（CI 路径过滤探测——push/PR 触及 external/tick-stock-panel 即跑）
       - python scripts/dev/check-pull-endpoint-delta.py（增量端点对表：pull 新增的前端 /api/* 调用中后端缺失项须为 0——mid-round 两次踩到「vendor 前端已调、后端无端点 → 功能回退」，本脚本把该面机械化为可复现检查）
-      - python scripts/dev/unported-endpoints-report.py --check（CI `unported-endpoint guard` job 常驻：LIVE 未移植端点不得超出 docs/upstream/unported-live-baseline.json；LIVE=有页面真调用、点了 404。与上一条互补——上条只看本次 pull 增量，本条守全量存量不恶化。基线当前 48 条：2026-11-12 缺口治理总账（52→修正口径 150→补完 48，六处工具缺陷记录见 checkpoint-2026-11-11），剩余集中在模拟盘 15／策略守护 8／regime 5／零散 20）
+      - python scripts/dev/unported-endpoints-report.py --check（CI `unported-endpoint guard` job 常驻：LIVE 未移植端点不得超出 docs/upstream/unported-live-baseline.json；LIVE=有页面真调用、点了 404。与上一条互补——上条只看本次 pull 增量，本条守全量存量不恶化。基线当前为空数组 []：2026-11-12 缺口治理总账（52→修正口径 150→48，六处工具缺陷记录见 checkpoint-2026-11-11）→ 零散 25 条清尾（真做 10/具名拒绝 15）→ Guardian 真做 16 → 模拟盘真做 0 清零（checkpoint-2026-11-12 §六）；此后 AI 助手六端点等新面翻真，2026-11-15 五仓巡检复核 0/0 保持）
     cadence: 每 checkpoint
   agentscope-java:
     repo: https://github.com/agentscope-ai/agentscope-java
