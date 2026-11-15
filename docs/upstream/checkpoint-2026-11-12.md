@@ -1897,3 +1897,18 @@ Q3 优化方向，纯信息报告非门禁：
 profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态）；
 5 个已完结里程碑 spec 的 `Status: ready-for-agent` 漂移行删除（对齐
 「已完结 spec 无 Status 行」惯例，0 残留）。
+
+### 补记（2026-11-16·二十四）：私库 COLA 删除问询——裁决暂留
+
+用户问「私库中的 COLA 是不是可以删了」（语境：platform-core-java 已确认
+全量在 GitHub）。核查结论与裁决：
+
+- **独占内容**：cosineHu/COLA 的 spring-boot-4（尖 6e05f96）与
+  spring-boot-3（钉子 cfe7f74 所在线）源码为本地克隆唯一异地副本——
+  upstream alibaba/COLA 从未有此二分支；master + 27 tags 与开源重复。
+- **依赖现状**：本仓 pom 消费 cola-components-bom，vendored jars 出自
+  6e05f96 线；构建/运行不依赖私库（jar 在仓库内），但源码级追溯与重
+  构建依赖此备份。platform-core-java 无此血脉（补记·二十无共同祖先实测）。
+- **裁决（用户采纳推荐）= 暂留**：单副本风险不可接受、保留零成本。归一
+  方案（命名空间分支并入 platform-core-java 后删）仅在用户推翻两库并存
+  决策时重开。upstream-lock.yaml cola 注记已同步。
