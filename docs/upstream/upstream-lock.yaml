@@ -7,11 +7,12 @@ sidecars:                        # 运行时容器（本地构建/镜像）
     repo: https://github.com/HKUDS/Vibe-Trading
     pinned_commit: 5c2766f9eca2  # 本地集成基线（M5/M6 消费）
     integration: [mcp://vibe-trading-mcp, rest+sse://127.0.0.1:8899]
+    note: 2026-11-15 巡检：上游 main 前进 +1721 commits（钉 2026-09-05）。升级需真实 sidecar 环境重验证 M5/M6 消费面——外部条件门控，暂钉不动
   daily_stock_analysis:
     repo: https://github.com/ZhuLinsen/daily_stock_analysis
     pinned_commit: 303f4e1c18b7
     integration: [rest://127.0.0.1:8081]
-    note: 过渡期 sidecar；Java ai 域成熟后退役（M5 评估）
+    note: 过渡期 sidecar；Java ai 域成熟后退役（M5 评估）。2026-11-15 巡检：上游 main 前进 +94 commits（钉 2026-09-05）；升级同需真环境验证，暂钉不动
 
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
@@ -28,6 +29,7 @@ frameworks:                      # 构建期依赖
     tag_commit: ae37574765ce133c95935bc232693d09bb03c5ec     # v2.0.4
     verify: [编译+Agent冒烟 /ai/ping]
     cadence: 月度
+    note: 2026-11-15 巡检：v2.0.5 已发布（2026-11-14，2.0.4..2.0.5 共 166 commit，含 memory durability 并发写修复、skill computeSignature O(n²) 修复、ConfirmResult 权限规则持久化等）。按月度节律不追升（2.0.4 刚于 11-11 升级），12 月窗口评估——届时重点验证 ConfirmResult 持久化对本仓确认闸门语义的影响
   cola:
     repo: https://github.com/alibaba/COLA
     version: 6.x-SNAPSHOT

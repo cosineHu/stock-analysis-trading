@@ -1471,3 +1471,17 @@ trading_bars===0 都是「写时正确、环境变迁后腐烂」的形态）。
   （GuardianFlowTest 真链路 + 基线归零优于票面 LIVE 16 目标 + 全 reactor +
   CI 绿，2026-11-14 前），仅 Status 行遗留 `ready-for-agent` → 翻 done。
   自此**票面无未结自供项**。
+
+### 补记（2026-11-15·二）：五仓上游全巡检
+
+按 `upstream-lock.yaml` 节律逐仓核账（钉 vs 远端尖端）：
+
+| 仓 | 节律 | 结论 |
+|---|---|---|
+| tick-stock-panel | 每 checkpoint | **0 新提交**（f9cb383c5/v0.3.37 仍尖端）——零漂移 |
+| financial-api（docs 契约） | 每 checkpoint | 重抓 `llms-full.txt`（567,826 B）与 2026-11-09 快照 **字节级一致**——零漂移；本次纠正抓取路径：`/llms-full.txt` 在站点根而非 `/docs/` 前缀下 |
+| agentscope-java | 月度 | **v2.0.5 已发布**（11-14，2.0.4..2.0.5 共 166 commit：memory durability 并发写修复、skill computeSignature O(n²)、ConfirmResult 权限规则持久化）。月度节律不追升（2.0.4 于 11-11 刚升），12 月窗口评估，lock 已注记 |
+| vibe-trading（sidecar） | 按需 | 上游 main **+1721 commits**（钉 2026-09-05）——升级需真实 sidecar 环境重验证 M5/M6 消费面，外部条件门控，lock 已注记暂钉不动 |
+| daily_stock_analysis（sidecar） | 按需 | 上游 main **+94 commits**（钉 2026-09-05）——同上，过渡期 sidecar 本就朝退役方向（M5 评估），暂钉不动 |
+
+**巡查纪律确认**：漂移≠升级义务。本仓升级动作只在「节律到期 + 升级收益可验证 + 环境就绪」三条件齐时执行；本轮把三处漂移定性记录进 lock，为下一窗口提供决策底稿。
