@@ -65,9 +65,11 @@ class ParamGridTest {
 
     @Test
     void expandProducesCartesianDictionaryOrder() {
-        List<Map<String, Object>> combos = ParamGrid.expandParamGrid(SCHEMA, Map.of(
-                "window", new ParamGrid.GridSpec.Values(List.of(10L, 20L)),
-                "mode", new ParamGrid.GridSpec.Values(List.of("a", "b"))));
+        // LinkedHashMap 保序——expandParamGrid 字典序 = 输入键序（Map.of 不保序）
+        Map<String, ParamGrid.GridSpec> ordered = new java.util.LinkedHashMap<>();
+        ordered.put("window", new ParamGrid.GridSpec.Values(List.of(10L, 20L)));
+        ordered.put("mode", new ParamGrid.GridSpec.Values(List.of("a", "b")));
+        List<Map<String, Object>> combos = ParamGrid.expandParamGrid(SCHEMA, ordered);
         assertThat(combos).hasSize(4);
         // 首参数最外层（字典序）——plateau 候选序依赖
         assertThat(combos.get(0)).containsEntry("window", 10L).containsEntry("mode", "a");

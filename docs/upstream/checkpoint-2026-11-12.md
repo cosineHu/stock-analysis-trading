@@ -1375,3 +1375,46 @@ cancel）缺位 = 用户点开即红错（无 feature-hiding 降级）。
 测试数据用 `Arrays.asList`/`HashMap`；期望值先手算日历差（100 天 span 的
 33/33/33 切分）；测试网格值必须落在 schema 界内否则先触「超出范围」而非
 被测的「超过上限」——错误分支也要构造到「只有它会触发」。
+
+## 四十三-2、optimizer/walk-forward 下半——编排 Exe + 六端点翻真（2026-11-15）
+
+§四十三-1 数学核接线：StrategyOptimizeExe（app/backtest）编排 + BacktestTspController
+六端点从 M4.5 的 501 未启用态翻真。**共享面板对等物**：BacktestMarketView 整窗
+load 一次 + `request.range` 段切片（domain Range 语义「信号全量面板评估、模拟取
+区间行」= 上游 formal_range/sim_range + prepare_matrix_optimization 的只读时间
+视图同构）——零额外矩阵面。
+
+**robust 全链**：validate → expandParamGrid → K 窗切分 → 全网格逐组合逐段回测
+（单段异常隔离：一段失败不拖垮整组，该组 error 行透明垫底）→ robustScore →
+min_trades_total 除名 → 三层排序（合格按稳健分降序 → 除名 → 错误，rank 连续编）
+→ convergence/plateau 诊断（阶段一数据零额外回测）→ 阶段二 Top-N 全窗 IS 细化
+（degradation/degradation_pct 乐观偏差，仅诊断不改排名）→ done 装配（前端
+RobustResult 逐键）。
+
+**walk-forward 全链**：generateFolds → 共享面板全折区间一次 load → 折内 IS 全
+网格选参（**强制 position 模式**——full 会让训练折未平仓持仓用 OOS 区间真实 K
+平仓，IS 被未来污染，优化选参乐观偏移）→ OOS 用 best_params（保留用户 mode）→
+三态 skip（无 best_params / OOS 失败 / OOS 交易数 <10）transparent 不混入聚合 →
+aggregateOos 复利/退化/一致性。
+
+**端点**：preview ×2 同步（坏区间 → warnings 诚实提示不 500）；stream ×2 SSE
+（job{key}/progress/done/error 事件名与 robustTask/walkforwardTask 协议逐键对齐；
+连接前 4xx 预检先于流闸——坏参数不占槽，CI 泄漏路径同因教训；流闸 ≤4/用户 +
+配额闸复用 V17 口径）；cancel ×2（job_key → AtomicBoolean 注册表；未知/已结束
+ok:false）。断开连接不取消任务（sendQuiet 吞 IOException 任务继续跑完）。
+
+**V1 偏差（checkpoint 记录）**：无任务去重与结果回放（上游 md5 job key + SSE
+重连接回；本仓重连 = 新任务，浪费但语义正确）；cache_telemetry/shared_* 不返
+（前端 WalkForwardResult 不消费）；prepare 进度事件不发（本仓面板 load 快，
+前端 progress.type switch 无 prepare 分支照常走「阶段一」）。
+
+**测试**：StrategyOptimizeExeTest ×5（robust 全链键形/排名/诊断/阶段二、WF 折
+与泄漏隔断断言、composite 拒绝、cancel 部分结果）+ FlowTest Order(12) 翻面
+（preview 真形/stream 400 预检/cancel ok:false，404 evidence 与 candidates 200
+保留）。全 reactor BUILD SUCCESS。
+
+**教训 ×2**：①`Map.of` 不保序第二次咬人（expandParamGrid 字典序依赖输入键序
+——单测孤跑绿、全 reactor 换 hash seed 即红；有序输入必须 LinkedHashMap）；
+②`(int) objectRef` 对装箱 Long 的 cast 在断言上下文可能触发 Integer checkcast
+（javac 重载解析选了 assertThat(Object)）——跨类型数值断言统一
+`((Number) x).intValue()`。

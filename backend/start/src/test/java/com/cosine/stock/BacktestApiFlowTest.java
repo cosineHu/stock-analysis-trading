@@ -74,7 +74,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>/run 基础回测与策略路径同引擎同口径（stats/逐笔对拍等价面）；</li>
  *   <li>配额：SYSTEM 覆盖 quota.backtest.daily=1 → 第 2 个任务 429 {detail}、
  *       /status 可见；</li>
- *   <li>未启用态占位：optimize/walkforward stream 501 {detail}、cancel {ok:false}、
+ *   <li>optimize/walkforward 族翻真（§四十三-2）：preview 真形、stream 预检 400、cancel {ok:false}、
  *       candidates 空形。</li>
  * </ol>
  */
@@ -761,27 +761,37 @@ class BacktestApiFlowTest {
     @Test
     @Order(12)
     @Timeout(30)
-    void notEnabledPlaceholdersReturnContractShapes() throws Exception {
-        HttpClient c = loginClient("btplaceholder");
-        // 上游端点更名（B 组 #18）：/optimize/stream → /optimize-robust/{preview,stream}
-        JsonNode optimize = call(c, "GET", "/api/backtest/optimize-robust/preview", null);
-        assertThat(optimize.get("status").asInt()).isEqualTo(501);
-        assertThat(optimize.at("/body/detail").asText()).contains("未启用");
+    void optimizeFamilyServesRealContracts() throws Exception {
+        HttpClient c = loginClient("btoptimize");
+        // §四十三-2 翻面：optimize/walkforward 六端点 501 占位 → 真实现
+        JsonNode optimize = call(c, "GET",
+                "/api/backtest/optimize-robust/preview?start=2026-06-01&end=2026-09-08&k_segments=3",
+                null);
+        assertThat(optimize.get("status").asInt()).isEqualTo(200);
+        assertThat(optimize.at("/body/k_segments").asInt()).isEqualTo(3);
+        assertThat(optimize.at("/body/windows").size()).isEqualTo(3);
+        JsonNode wfPreview = call(c, "GET",
+                "/api/backtest/walkforward/preview?start=2026-01-01&end=2026-11-01"
+                        + "&train_days=100&test_days=30&step_days=100",
+                null);
+        assertThat(wfPreview.get("status").asInt()).isEqualTo(200);
+        assertThat(wfPreview.at("/body/n_folds").asInt()).isGreaterThanOrEqualTo(2);
+        // stream 连接前预检：缺 strategy_id / param_grid → 400（不占流槽）
         JsonNode optimizeStream = call(c, "GET", "/api/backtest/optimize-robust/stream", null);
-        assertThat(optimizeStream.get("status").asInt()).isEqualTo(501);
-        JsonNode wf = call(c, "GET", "/api/backtest/walkforward/stream", null);
-        assertThat(wf.get("status").asInt()).isEqualTo(501);
-        JsonNode wfPreview = call(c, "GET", "/api/backtest/walkforward/preview", null);
-        assertThat(wfPreview.get("status").asInt()).isEqualTo(501);
-        // 上游新增按 run_id 证据端点（本仓无版本记录面 → 诚实 404）
-        JsonNode runEvidence = call(c, "GET", "/api/backtest/strategy/runs/abc123/evidence", null);
-        assertThat(runEvidence.get("status").asInt()).isEqualTo(404);
+        assertThat(optimizeStream.get("status").asInt()).isEqualTo(400);
+        JsonNode wf = call(c, "GET", "/api/backtest/walkforward/stream"
+                + "?strategy_id=consecutive_limit_ups&objective=sortino", null);
+        assertThat(wf.get("status").asInt()).isEqualTo(400);
+        // cancel 未知 job_key → {ok:false, message}（前端置失败态同款容错）
         JsonNode optimizeCancel = call(c, "POST", "/api/backtest/optimize-robust/cancel",
                 "{\"job_key\":\"x\"}");
         assertThat(optimizeCancel.at("/body/ok").asBoolean()).isFalse();
         JsonNode wfCancel = call(c, "POST", "/api/backtest/walkforward/cancel",
                 "{\"job_key\":\"x\"}");
         assertThat(wfCancel.at("/body/ok").asBoolean()).isFalse();
+        // 上游新增按 run_id 证据端点（本仓无版本记录面 → 诚实 404）
+        JsonNode runEvidence = call(c, "GET", "/api/backtest/strategy/runs/abc123/evidence", null);
+        assertThat(runEvidence.get("status").asInt()).isEqualTo(404);
         JsonNode candidates = call(c, "GET", "/api/backtest/candidates", null);
         assertThat(candidates.get("status").asInt()).isEqualTo(200);
         assertThat(candidates.at("/body/items").size()).isEqualTo(0);

@@ -7,17 +7,22 @@ import com.cosine.stock.app.backtest.BacktestJobRegistry;
 import com.cosine.stock.app.backtest.BacktestMarketView;
 import com.cosine.stock.app.backtest.BacktestQuotaService;
 import com.cosine.stock.app.backtest.BacktestRequests;
+import com.cosine.stock.app.backtest.StrategyOptimizeExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.BacktestErrors;
+import com.cosine.stock.domain.strategy.optimize.ParamGrid;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.annotation.PreDestroy;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,12 +56,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * GET  /api/backtest/strategy/stream     SSE（Query 全参数；progress/done/error 事件）
  * POST /api/backtest/strategy/cancel     体 {qs} → {ok[, message]}（qs 原样回传）
  * GET  /api/backtest/strategy/evidence   Query 全参数 → run_card+五道门（吸收改进项07）
- * GET  /api/backtest/optimize-robust/preview → 501 {detail}（未启用态空形占位；上游更名）
- * GET  /api/backtest/optimize-robust/stream  → 501 {detail}（同上，B 组 #18 端点更名）
- * POST /api/backtest/optimize-robust/cancel  → {ok:false, message}
- * GET  /api/backtest/walkforward/preview  → 501 {detail}（上游新增 preview 端点占位）
- * GET  /api/backtest/walkforward/stream  → 501 {detail}（同上）
- * POST /api/backtest/walkforward/cancel  → {ok:false, message}
+ * GET  /api/backtest/optimize-robust/preview → {k_segments, windows, warnings}（§四十三-2 翻真）
+ * GET  /api/backtest/optimize-robust/stream  → SSE job{key}/progress/done/error（稳健优化全网格）
+ * POST /api/backtest/optimize-robust/cancel  → 体 {job_key} → {ok[, message]}
+ * GET  /api/backtest/walkforward/preview  → {n_folds, folds, warnings}（同上翻真）
+ * GET  /api/backtest/walkforward/stream  → SSE job{key}/progress{fold}/done/error
+ * POST /api/backtest/walkforward/cancel  → 体 {job_key} → {ok[, message]}
  * GET  /api/backtest/strategy/runs/{run_id}/evidence → 404 {detail}（本仓无版本记录面，诚实占位）
  * </pre>
  *
@@ -67,8 +72,11 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * error{message}。连接前 4xx 预检：参数非法 400 / 配额触达 429（{detail} 形状），
  * 前端 fetch(Accept: text/event-stream) 探测。
  *
- * <p>未启用态（M4.5 面）：optimize/walkforward 任务创建端点 501 形状、cancel 干净
- * {ok:false}——前端探测后走「未启用」降级，无全局 toast 噪音（spec Further Notes 修正）。
+ * <p>optimize/walkforward 族（§四十三-2，checkpoint）：M4.5 的 501 未启用态翻真
+ * ——Java 原生移植（StrategyOptimizeExe 编排 + domain strategy.optimize 数学核），
+ * SSE 事件名 job/progress/done/error 与前端 robustTask/walkforwardTask 协议逐键
+ * 对齐；断开连接不取消任务（仅显式 cancel）；V1 无任务去重与结果回放（重连 =
+ * 新任务，偏差记录）。
  */
 @RestController
 @RequestMapping("/api/backtest")
@@ -84,31 +92,31 @@ public class BacktestTspController {
     /** 单用户并发 SSE 流上限（§12.1 SSE 治理：单用户并发连接数上限）。 */
     private static final int MAX_STREAMS_PER_USER = 4;
 
-    private static final String NOT_ENABLED_DETAIL =
-            "参数优化（optimizer）未启用（M4.5 顺延），当前版本无此功能";
-    private static final String WF_NOT_ENABLED_DETAIL =
-            "步进优化（walk-forward）未启用（M4.5 顺延），当前版本无此功能";
-
     private final BacktestJobExe jobExe;
     private final BacktestJobRegistry registry;
     private final BacktestMarketView marketView;
     private final BacktestQuotaService quota;
     private final UserContextResolver users;
     private final BacktestEvidenceExe evidenceExe;
+    private final StrategyOptimizeExe optimizeExe;
     private final ExecutorService pumpExecutor;
     /** 单用户在开 SSE 流计数（连接关闭/出错/超时均递减）。 */
     private final Map<String, Integer> openStreams = new ConcurrentHashMap<>();
+    /** 优化/验证任务取消旗标（job_key → flag；任务结束移除，迟到 cancel ok:false）。 */
+    private final Map<String, AtomicBoolean> optimizeCancels = new ConcurrentHashMap<>();
 
     public BacktestTspController(BacktestJobExe jobExe, BacktestJobRegistry registry,
                                  BacktestMarketView marketView, BacktestQuotaService quota,
                                  UserContextResolver users,
-                                 BacktestEvidenceExe evidenceExe) {
+                                 BacktestEvidenceExe evidenceExe,
+                                 StrategyOptimizeExe optimizeExe) {
         this.jobExe = jobExe;
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
         this.users = users;
         this.evidenceExe = evidenceExe;
+        this.optimizeExe = optimizeExe;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-sse-", 0).factory();
         this.pumpExecutor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -259,37 +267,325 @@ public class BacktestTspController {
 
     // ── 未启用态占位（M4.5：optimize / walk-forward） ───────────────── */
 
-    // 上游更名（B 组 #18）：/optimize/stream → /optimize-robust/{preview,stream}
+    // ── 参数优化 / walk-forward（§四十三-2 翻真：上游 optimize-robust/walkforward
+    //    全族——preview 同步 + stream SSE + cancel；Java 原生移植非 sidecar，
+    //    编排/数学见 StrategyOptimizeExe + domain strategy.optimize 四件套） ── */
+
+    /** K 段验证窗预览（同步）。 */
     @GetMapping("/optimize-robust/preview")
-    public ResponseEntity<Map<String, Object>> optimizeRobustPreview() {
-        return notEnabled(NOT_ENABLED_DETAIL);
+    public Map<String, Object> optimizeRobustPreview(@RequestParam String start,
+                                                     @RequestParam String end,
+                                                     @RequestParam(required = false) Integer k_segments) {
+        return optimizeExe.previewRobust(requireDate(start, "start"),
+                requireDate(end, "end"), k_segments);
     }
 
-    @GetMapping("/optimize-robust/stream")
-    public ResponseEntity<Map<String, Object>> optimizeRobustStream() {
-        return notEnabled(NOT_ENABLED_DETAIL);
-    }
-
-    @PostMapping("/optimize-robust/cancel")
-    public Map<String, Object> optimizeRobustCancel() {
-        return notEnabledCancel();
-    }
-
-    /** 上游新增 preview 端点（B 组 #18 占位；未启用态同款 501 空形）。 */
+    /** fold 预览（同步）。 */
     @GetMapping("/walkforward/preview")
-    public ResponseEntity<Map<String, Object>> walkforwardPreview() {
-        return notEnabled(WF_NOT_ENABLED_DETAIL);
+    public Map<String, Object> walkforwardPreview(@RequestParam String start,
+                                                  @RequestParam String end,
+                                                  @RequestParam(required = false) Integer train_days,
+                                                  @RequestParam(required = false) Integer test_days,
+                                                  @RequestParam(required = false) Integer step_days) {
+        return optimizeExe.previewWalkForward(requireDate(start, "start"),
+                requireDate(end, "end"), train_days, test_days, step_days);
     }
 
+    /** 稳健优化流（SSE：job{key} / progress / done / error）。断开连接不取消
+     * 任务（仅显式 cancel 生效——上游同语义；V1 无结果回放：断开重连即新任务，
+     * 偏差记录）。 */
+    @GetMapping("/optimize-robust/stream")
+    public SseEmitter optimizeRobustStream(@RequestParam Map<String, String> query) {
+        String user = users.currentUsername();
+        // 连接前 4xx 预检（先于流闸——坏参数不占槽位，CI 实测泄漏路径同因）
+        StrategyOptimizeExe.RobustConfig cfg = parseRobustQuery(query);
+        AtomicBoolean cancel = beginOptimizeStream(user);
+        String jobKey = "ro_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        SseEmitter emitter = new SseEmitter(0L);
+        pumpExecutor.submit(() -> {
+            sendQuiet(emitter, "job", json(Map.of("key", jobKey)));
+            optimizeCancels.put(jobKey, cancel);
+            BacktestQuotaService.ReleaseHandle handle = acquireQuotaQuietly();
+            try {
+                Map<String, Object> result = optimizeExe.runRobust(cfg,
+                        p -> sendQuiet(emitter, "progress", json(p)), cancel::get);
+                sendQuiet(emitter, "done", json(result));
+                emitter.complete();
+            } catch (Exception e) {
+                sendQuiet(emitter, "error", json(Map.of("message",
+                        e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
+                emitter.complete();
+            } finally {
+                optimizeCancels.remove(jobKey);
+                releaseStream(user, handle);
+            }
+        });
+        return emitter;
+    }
+
+    /** 滚动 walk-forward 流（SSE 同上；progress 带 fold）。 */
     @GetMapping("/walkforward/stream")
-    public ResponseEntity<Map<String, Object>> walkforwardStream() {
-        return notEnabled(WF_NOT_ENABLED_DETAIL);
+    public SseEmitter walkforwardStream(@RequestParam Map<String, String> query) {
+        String user = users.currentUsername();
+        StrategyOptimizeExe.WalkForwardConfig cfg = parseWalkForwardQuery(query);
+        AtomicBoolean cancel = beginOptimizeStream(user);
+        String jobKey = "wf_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        SseEmitter emitter = new SseEmitter(0L);
+        pumpExecutor.submit(() -> {
+            sendQuiet(emitter, "job", json(Map.of("key", jobKey)));
+            optimizeCancels.put(jobKey, cancel);
+            BacktestQuotaService.ReleaseHandle handle = acquireQuotaQuietly();
+            try {
+                Map<String, Object> result = optimizeExe.runWalkForward(cfg,
+                        p -> sendQuiet(emitter, "progress", json(p)), cancel::get);
+                sendQuiet(emitter, "done", json(result));
+                emitter.complete();
+            } catch (Exception e) {
+                sendQuiet(emitter, "error", json(Map.of("message",
+                        e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
+                emitter.complete();
+            } finally {
+                optimizeCancels.remove(jobKey);
+                releaseStream(user, handle);
+            }
+        });
+        return emitter;
+    }
+
+    /** 取消：体 {job_key} → {ok}（未知/已结束 ok:false + message——前端置 denied 同款容错）。 */
+    @PostMapping("/optimize-robust/cancel")
+    public Map<String, Object> optimizeRobustCancel(@RequestBody Map<String, Object> body) {
+        return cancelOptimizeJob(body);
     }
 
     @PostMapping("/walkforward/cancel")
-    public Map<String, Object> walkforwardCancel() {
-        return notEnabledCancel();
+    public Map<String, Object> walkforwardCancel(@RequestBody Map<String, Object> body) {
+        return cancelOptimizeJob(body);
     }
+
+    /** 流闸（单用户 ≤4）+ 流槽释放件（任务 finally 递减——断开不中断任务）。 */
+    private AtomicBoolean beginOptimizeStream(String user) {
+        if (openStreams.compute(user, (k, open) -> open == null ? 1 : open + 1)
+                > MAX_STREAMS_PER_USER) {
+            openStreams.compute(user, (k, open) -> open == null ? 0 : open - 1);
+            throw new BizException(BacktestErrors.QUOTA_EXCEEDED,
+                    "SSE 连接数超限（每用户 ≤ " + MAX_STREAMS_PER_USER + "）");
+        }
+        return new AtomicBoolean(false);
+    }
+
+    private BacktestQuotaService.ReleaseHandle acquireQuotaQuietly() {
+        try {
+            return quota.acquire(quota.currentUserId());
+        } catch (RuntimeException e) {
+            // 配额闸失败不拖垮已建立连接——任务照跑（上游 worker 无配额面同形态）；
+            // 记录即不静默
+            log.warn("optimize stream quota acquire failed (continuing): {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private void releaseStream(String user, BacktestQuotaService.ReleaseHandle handle) {
+        if (handle != null) {
+            handle.release();
+        }
+        openStreams.computeIfPresent(user, (k, open) -> open <= 1 ? null : open - 1);
+    }
+
+    private Map<String, Object> cancelOptimizeJob(Map<String, Object> body) {
+        Object key = body.get("job_key");
+        AtomicBoolean flag = key instanceof String s ? optimizeCancels.get(s) : null;
+        Map<String, Object> payload = new LinkedHashMap<>();
+        boolean ok = flag != null && flag.compareAndSet(false, true);
+        payload.put("ok", ok);
+        if (!ok) {
+            payload.put("message", "任务不存在或已结束");
+        }
+        return payload;
+    }
+
+    /** robust stream query → 配置（fail-closed：缺键/坏 JSON 400 预检）。 */
+    private StrategyOptimizeExe.RobustConfig parseRobustQuery(Map<String, String> q) {
+        StrategyOptimizeExe.BtArgs bt = new StrategyOptimizeExe.BtArgs(
+                q.getOrDefault("matching", "open_t+1"),
+                doubleOr(q.get("fees_pct"), 0.0002),
+                doubleOr(q.get("slippage_bps"), 5.0),
+                (int) doubleOr(q.get("max_positions"), 10),
+                doubleOr(q.get("max_exposure_pct"), 1.0),
+                doubleOr(q.get("initial_capital"), 1_000_000.0),
+                q.getOrDefault("mode", "position"),
+                (int) doubleOr(q.get("holding_days"), 5));
+        return new StrategyOptimizeExe.RobustConfig(
+                requireParam(q.get("strategy_id"), "strategy_id"),
+                parseGrid(requireParam(q.get("param_grid"), "param_grid")),
+                requireParam(q.get("objective"), "objective"),
+                q.get("direction"),
+                (int) doubleOr(q.get("k_segments"), 4),
+                (int) doubleOr(q.get("min_trades_total"), 30),
+                (int) doubleOr(q.get("stage2_top_n"), 20),
+                parseSymbols(q.get("symbols")),
+                requireDate(q.get("start"), "start"),
+                requireDate(q.get("end"), "end"),
+                parseJsonObject(q.get("params"), "params"),
+                bt);
+    }
+
+    /** walkforward stream query → 配置。 */
+    private StrategyOptimizeExe.WalkForwardConfig parseWalkForwardQuery(Map<String, String> q) {
+        StrategyOptimizeExe.BtArgs bt = new StrategyOptimizeExe.BtArgs(
+                q.getOrDefault("matching", "open_t+1"),
+                doubleOr(q.get("fees_pct"), 0.0002),
+                doubleOr(q.get("slippage_bps"), 5.0),
+                (int) doubleOr(q.get("max_positions"), 10),
+                doubleOr(q.get("max_exposure_pct"), 1.0),
+                doubleOr(q.get("initial_capital"), 1_000_000.0),
+                q.getOrDefault("mode", "position"),
+                (int) doubleOr(q.get("holding_days"), 5));
+        return new StrategyOptimizeExe.WalkForwardConfig(
+                requireParam(q.get("strategy_id"), "strategy_id"),
+                parseGrid(requireParam(q.get("param_grid"), "param_grid")),
+                requireParam(q.get("objective"), "objective"),
+                q.get("direction"),
+                (int) doubleOr(q.get("train_days"), 252),
+                (int) doubleOr(q.get("test_days"), 63),
+                (int) doubleOr(q.get("step_days"), 63),
+                10,
+                parseSymbols(q.get("symbols")),
+                requireDate(q.get("start"), "start"),
+                requireDate(q.get("end"), "end"),
+                parseJsonObject(q.get("params"), "params"),
+                bt);
+    }
+
+    private static String requireParam(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new BizException(BacktestErrors.PARAM_INVALID, name + " is required");
+        }
+        return value.trim();
+    }
+
+    private static LocalDate requireDate(String value, String name) {
+        try {
+            return LocalDate.parse(requireParam(value, name));
+        } catch (BizException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new BizException(BacktestErrors.PARAM_INVALID,
+                    name + " must be ISO date: " + value);
+        }
+    }
+
+    private static double doubleOr(String value, double fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Double.parseDouble(value.trim());
+        } catch (NumberFormatException e) {
+            throw new BizException(BacktestErrors.PARAM_INVALID, "must be a number: " + value);
+        }
+    }
+
+    /** symbols 逗号串 → 列表（前端 join(',') 同源；null = 全市场）。 */
+    private static List<String> parseSymbols(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        List<String> out = new ArrayList<>();
+        for (String s : value.split(",")) {
+            if (!s.isBlank()) {
+                out.add(s.trim());
+            }
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    /** param_grid JSON → GridSpec（list / {values} / {min,max,step} 三型；坏 JSON 400）。 */
+    private Map<String, ParamGrid.GridSpec> parseGrid(String json) {
+        JsonNode root;
+        try {
+            root = JSON.readTree(json);
+        } catch (IOException e) {
+            throw new BizException(BacktestErrors.PARAM_INVALID, "param_grid must be valid JSON");
+        }
+        if (!root.isObject() || root.isEmpty()) {
+            throw new BizException(BacktestErrors.PARAM_INVALID, "param_grid must be a non-empty JSON object");
+        }
+        Map<String, ParamGrid.GridSpec> grid = new LinkedHashMap<>();
+        root.fields().forEachRemaining(e -> {
+            JsonNode spec = e.getValue();
+            if (spec.isArray()) {
+                grid.put(e.getKey(), new ParamGrid.GridSpec.Values(nodeValues(spec)));
+            } else if (spec.isObject() && spec.has("values")) {
+                grid.put(e.getKey(), new ParamGrid.GridSpec.Values(nodeValues(spec.get("values"))));
+            } else if (spec.isObject()) {
+                grid.put(e.getKey(), new ParamGrid.GridSpec.Range(
+                        spec.has("min") && !spec.get("min").isNull() ? spec.get("min").asDouble() : null,
+                        spec.has("max") && !spec.get("max").isNull() ? spec.get("max").asDouble() : null,
+                        spec.has("step") && !spec.get("step").isNull() ? spec.get("step").asDouble() : null));
+            } else {
+                throw new BizException(BacktestErrors.PARAM_INVALID,
+                        "param_grid." + e.getKey() + " 必须是列表或 {min,max,step} 对象");
+            }
+        });
+        return grid;
+    }
+
+    /** JSON 数组 → 原生值列表（数值/布尔/字符串——ParamGrid 逐值校验消费）。 */
+    private static List<Object> nodeValues(JsonNode array) {
+        List<Object> out = new ArrayList<>();
+        for (JsonNode n : array) {
+            if (n.isBoolean()) {
+                out.add(n.asBoolean());
+            } else if (n.isNumber()) {
+                if (n.canConvertToLong()) {
+                    out.add(n.asLong());
+                } else {
+                    out.add(n.asDouble());
+                }
+            } else {
+                out.add(n.asText());
+            }
+        }
+        return out;
+    }
+
+    /** params JSON → map（base_params 固定位；空/缺省 → 空 map）。 */
+    private Map<String, Object> parseJsonObject(String json, String name) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            JsonNode root = JSON.readTree(json);
+            if (!root.isObject()) {
+                throw new BizException(BacktestErrors.PARAM_INVALID, name + " must be a JSON object");
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            root.fields().forEachRemaining(e -> {
+                JsonNode n = e.getValue();
+                if (n.isBoolean()) {
+                    out.put(e.getKey(), n.asBoolean());
+                } else if (n.isNumber()) {
+                    out.put(e.getKey(), n.canConvertToLong() ? (Object) n.asLong() : (Object) n.asDouble());
+                } else {
+                    out.put(e.getKey(), n.asText());
+                }
+            });
+            return out;
+        } catch (IOException e) {
+            throw new BizException(BacktestErrors.PARAM_INVALID, name + " must be valid JSON");
+        }
+    }
+
+    private static String json(Object value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (IOException e) {
+            return "{}";
+        }
+    }
+
+
 
     /**
      * 按 run_id 取回测版本记录（上游 /strategy/runs/{run_id}/evidence 路径 parity）。
@@ -354,6 +650,16 @@ public class BacktestTspController {
         }
     }
 
+    /** optimize/walkforward 段的静默发送：断开（IOException）不影响任务继续跑
+     * ——仅显式 cancel 生效（上游同语义）；sendQuiet 在任务线程内消化异常。 */
+    private static void sendQuiet(SseEmitter emitter, String event, String json) {
+        try {
+            send(emitter, event, json);
+        } catch (IOException e) {
+            log.debug("optimize SSE send failed (client detached): {}", e.toString());
+        }
+    }
+
     private static void send(SseEmitter emitter, String event, String json)
             throws IOException {
         synchronized (emitter) {
@@ -362,24 +668,6 @@ public class BacktestTspController {
     }
 
     // ── 小工具 ────────────────────────────────────────────────────────
-
-    private static ResponseEntity<Map<String, Object>> notEnabled(
-            String detail) {
-        // 501 形状（任务创建端点未启用）：{detail} 与 TSP HTTPException 形状一致，
-        // 前端预检 fetch 探测后走「未启用」降级
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("detail", detail);
-        body.put("message", detail);
-        return ResponseEntity.status(
-                HttpStatus.NOT_IMPLEMENTED).body(body);
-    }
-
-    private static Map<String, Object> notEnabledCancel() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("ok", false);
-        body.put("message", "任务不存在或已完成");
-        return body;
-    }
 
     private void attachPanelCacheTelemetry(Map<String, Object> body) {
         var stats = marketView.cacheStats();

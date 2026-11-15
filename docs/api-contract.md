@@ -872,7 +872,7 @@ interface MiningRequestV1 {
 - `PATCH /api/backtest/candidates/{id}` — 体 `{ name?: string; status?: 'pending'|'validated'|'rejected' }` → `ResearchCandidate` [M4]
 - `DELETE /api/backtest/candidates/{id}` → `{ ok: boolean }` [M4]
 
-#### 参数优化 optimizer
+#### 参数优化 optimizer / robust / walk-forward（§四十三-2 翻真 2026-11-15）
 - `GET /api/backtest/optimize/stream` — **SSE**；Query（param_grid/params/overrides 为 JSON 字符串）:
   `strategy_id, param_grid, objective, direction?, max_workers?, matrix_cache_max_mb?, params?, overrides?, symbols(逗号), start, end, matching, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, mode('position'|'full'), holding_days` [M4]
   SSE 事件:
@@ -891,6 +891,34 @@ interface MiningRequestV1 {
   - `done` → data `WalkForwardResult`（形状见源 walkforwardTask.ts L35-45）
   - `error` → data `{ message?: string }`
 - `POST /api/backtest/walkforward/cancel` — 体 `{ job_key: string }` [M4]
+
+#### 稳健优化 optimize-robust（§四十三-2 翻真；上游 B 组 #18 更名族）
+- `GET /api/backtest/optimize-robust/preview` — Query: `start, end, k_segments?=4` →
+  `{ k_segments: number; windows: { start: string; end: string; days: number }[]; warnings: string[] }`
+  （§四十三 RobustSplit K 窗日历等分；切不出段 → windows=[] + warnings 诚实提示，不 500）
+- `GET /api/backtest/optimize-robust/stream` — **SSE**；Query（param_grid/params 为 JSON 字符串、
+  symbols 逗号串）: `strategy_id, param_grid, objective, direction?, k_segments?=4,
+  min_trades_total?=30, stage2_top_n?=20, max_workers?, matrix_cache_max_mb?, params?,
+  overrides?, symbols?, start, end, matching, fees_pct, slippage_bps, max_positions,
+  max_exposure_pct, initial_capital, position_sizing, mode('position'|'full'), holding_days`
+  （**连接前 4xx 预检**：缺 strategy_id/param_grid/start/end 400 不占流槽）。SSE 事件:
+  - `job` → data `{ key: string }`
+  - `progress` → data `{ type: 'robust_optimizer_prepare'|'robust_optimizer_progress'|'robust_optimizer_stage2'; done; total; best_score? }`
+  - `done` → data RobustResult（形状 = 源 robustTask.ts L58-76；results 行 params/score/median/
+    worst/spread/oos_values/segments/trades_total/disqualified/rank/is_full/degradation）
+  - `error` → data `{ message?: string }`
+  编排 = Java 原生移植（StrategyOptimizeExe + domain strategy.optimize 数学核；共享面板
+  经 BacktestMarketView 缓存——上游 prepare_matrix_optimization 对等物；composite/
+  research_only 无参数 schema fail-closed 拒绝）。
+- `POST /api/backtest/optimize-robust/cancel` — 体 `{ job_key: string }` → `{ ok: boolean[, message] }`
+  （未知/已结束 ok:false；断开连接不取消任务——仅显式 cancel 生效；**V1 无任务去重与结果
+  回放**：同参重连 = 新任务，偏差记录）
+
+**walk-forward 编排翻面注（§四十三-2）**：上 walkforward/stream 同链翻真——IS 折强制
+position 模式堵前视泄漏（test_start = train_end+1 隔断日）、无效折 transparent skip
+（无 best_params / OOS 失败 / OOS 交易数 < 10）不混入聚合、summary 复利/退化/一致性；
+`cache_telemetry`/`shared_market_data_bytes`/`shared_market_data_status` 本仓简化不返
+（前端 WalkForwardResult 不消费——诚实缺位）。
 
 ---
 
