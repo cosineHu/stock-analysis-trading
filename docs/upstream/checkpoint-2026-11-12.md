@@ -1331,3 +1331,47 @@ instruments 诚实 null）。
 摸仓储文件——Spring @ConfigurationProperties 不是系统属性，且 exe 越层摸
 布局破坏封装；正解是仓储补统计公共面（ParquetKlineRepository.storageStats
 先例）。写完即自查出，未带病提交。
+
+## 四十三、optimizer/walk-forward Java 原生移植·上半——纯数学核（2026-11-15）
+
+M4 顺延项（optimizer/walk-forward，ADR-0007 预留）survey 后立项。**架构裁决：
+Java 原生移植，不走 sidecar**——上游 optimizer.py(463)/robust_optimizer.py(507)/
+walkforward.py(405)/guards.py(42) ~1417 行中真正含 Python 机器的只有编排外壳
+（spawn worker/RSS watchdog）与它调用的 Polars/numba 引擎本体（~11200 行）；
+而编排数学是纯函数，且它调的回测服务在本仓已有 Java 对等物（M4 交付的
+StrategyBacktestService + BuiltinStrategy.paramsSchema 即上游 META["params"]
+对偶 + StrategyParams.of min/max 闭区间校验 + evaluate(window,params)）——
+直接接本仓引擎即可，引擎/参数化/面板缓存（BacktestMarketView）三块全在。
+
+前端事实（survey 确认）：StrategyOptimizer/StrategyWalkForward/
+RobustnessValidation/paramSweep 四件是 **vendor core**（/backtest?tab=robustness
+已路由，非扩展页）；六端点（optimize-robust/walkforward 各 preview/stream/
+cancel）缺位 = 用户点开即红错（无 feature-hiding 降级）。
+
+**本轮交付（§四十三-1）**：domain/strategy/optimize 四件套（逐语义移植）——
+- OptimizerGuards：PRIMARY/DEGENERATE 目标白名单 + tradesOk fail-closed。
+- ParamGrid：spec 三型展开（list/values/min-max-step；整数计数保端点、步数
+  向下取整防越界、1e-9 容差保整除端点）、schema 闭区间逐值校验、笛卡尔积
+  字典序（首参最外层——plateau 候选序依赖）、2000 硬上限、objectiveValue
+  归一（缺/坏/NaN/Inf=-inf、min 取负）、方向推导（仅 avg_holding_days=min）。
+- RobustSplit：K 窗日历等分（余数摊前段、2..6 段界、每段≥14 自然日）、
+  R=0.6×median+0.4×worst（全坏=-inf）、冠军收敛三档（unanimous/majority/
+  scattered）、邻域高原四档（plateau≥0.6/slope/peak/isolated；tol=5%×
+  max(|冠军分|,全体合格分极差)）。
+- WalkForwardFolds：滚动 fold 切分（test_start=train_end+1 泄漏隔断——闭区间
+  回测同日进训练与 OOS 即前视）、放不下一折抛、aggregateOos（折间复利、归一
+  空间 IS−OOS 退化、正收益折占比一致性、四位舍入）。
+- 测试 ×18 全绿（8+5+5；含端点保序/越界拒绝/上限拒绝/泄漏隔断/退化方向）。
+- 偏差记录：本仓 StrategyParam 无 options 元数据——STRING（上游 select）型
+  网格仅支持显式候选列表，取值合法性由策略 evaluate fail-closed。
+
+**下轮（§四十三-2）**：编排 Exe（共享面板 sweep→逐组合 run→排名）+ 六端点
+（两 preview 同步 + 两 stream SSE + 两 cancel）+ FlowTest。
+
+**本轮顺带**：T2 上游 Tier C 巡检——v0.3.37（11-14 钉入）后上游 **0 新提交**，
+零漂移无需 subtree pull；agentscope 2.0.4 BOM 月度节奏未到。
+
+**教训（测试构建 ×3 踩同坑）**：`List.of`/`Map.of` 不容 null——含 null 值
+测试数据用 `Arrays.asList`/`HashMap`；期望值先手算日历差（100 天 span 的
+33/33/33 切分）；测试网格值必须落在 schema 界内否则先触「超出范围」而非
+被测的「超过上限」——错误分支也要构造到「只有它会触发」。
