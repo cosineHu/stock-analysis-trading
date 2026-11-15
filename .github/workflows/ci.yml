@@ -45,11 +45,11 @@ jobs:
         # 且必然最后，非 start 模块（~2:10）可与之之前的构建段重叠；各模块
         # surefire 独立 fork + 独立 testcontainers，无跨模块状态。若出现资源
         # 互踩（2g×多 fork 内存/OOM）或耗时回退，直接回退单线程。
-        # surefire.forkCount=2：start 双 fork 实验（checkpoint 补记·十一）——
-        # start 523s 纯串行测试执行（sleep 类等待仅 ~9s，无水分），双 fork 各自
-        # 完整隔离（独立 JVM/上下文/容器/DB，RANDOM_PORT 无端口面）可切半墙钟；
-        # 等待类代码仅 ~9s 所以并行直接折算。红/变慢即撤此参数。
-        run: ./mvnw -B -e -T 1C -Dsurefire.forkCount=2 -DargLine="-Xmx2g -XX:+ExitOnOutOfMemoryError" test
+        # forkCount=2 双 fork 实验已做并撤（24fa3e5af，补记·十一）：绿但
+        # 9.7→10.9min 回退——4 核 runner 上上下文/容器启动 ×2 为 CPU 串行瓶颈，
+        # 理论折半被启动成本+资源争用吃穿。CI 地板 = start 串行测试 + 1 上下文
+        # + 1 组容器，进一步压缩需 runner 升核或类内并行改造（flake 风险不做）。
+        run: ./mvnw -B -e -T 1C -DargLine="-Xmx2g -XX:+ExitOnOutOfMemoryError" test
 
       - name: Upload surefire/diagnostic reports
         if: failure()
