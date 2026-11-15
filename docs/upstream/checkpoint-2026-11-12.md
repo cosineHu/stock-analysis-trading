@@ -1578,3 +1578,23 @@ jar 制品字节级比对。
   的用法不受影响；同会话静默放行的语义变化不存在。
 - **冒烟用户清理**：dev 库 `users` 表 `smoke205`（id=19，上轮 /ai/ping 冒烟
   一次性账号）SQL 删除并验证 0 残留——补记六的遗留项闭环。
+
+### 补记（2026-11-15·八）：lightup/monitor 跳过口径修正——环境跳过 → 凭证门控
+
+上轮全 e2e 体检把 lightup/monitor 记作「环境跳过（需 vite 5173）」。本轮
+实机补测把口径修正：**环境面已齐**（vendor 前端 npm install + vite 5173
+起、后端 BOM 2.0.5 起、容器 up），两套件真跑到 **凭证门**：
+
+- 脚本登录链走 `E2E_PASSWORD`（默认 `lightup-19-pass`）——本机 dev 库真实
+  admin 密码系用户自设（登录实测 AUTH-004 拒绝），脚本按设计要求
+  `me.username === 'admin'`，普通新注册用户不满足 → 认证步全 401。
+- 实测 lightup **2/15**：PASS 恰为「未登录访问受保护端点 → 401（前端全局
+  拦截跳登录）」+ 前端接线步；FAIL 全为认证后步骤。monitor 同门（同
+  PASSWORD 机制，代码级核对）。
+- **门控定性**：与 M5 真 LLM e2e（SiliconFlow 充值）同类——脚本就绪、
+  基建就绪，缺用户侧凭据。用户补测一条命令（服务本轮保持在线）：
+  `E2E_PASSWORD=<真实密码> node scripts/dev/e2e-lightup.mjs && E2E_PASSWORD=<真实密码> node scripts/dev/e2e-monitor.mjs`
+  ——过门即 e2e 矩阵 8/8 封顶。
+
+**环境状态**：vite 5173 + 后端 8080（BOM 2.0.5）+ 容器（restart
+unless-stopped + 2h 保活）本轮**保持在线**，供上述补测；下轮收尾时再停。
