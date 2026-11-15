@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# 本地环境一键拉起（Git Bash / Windows）。
+#
+# 背景（checkpoint-2026-11-12 补记·五/八）：WSL 睡眠会连坐容器停机；非标端口
+# 55432/56379 才是真实映射（标准 5432/6379 是 relay 幽灵）；dockerd 随 wsl 会话
+# 终止——保活到期后容器一并停（本会话实测 ×3）。本脚本把这些坑固化成幂等步骤。
+#
+# 用法：
+#   scripts/dev/local-up.sh            # 仅基建（WSL/容器/端口/保活）
+#   scripts/dev/local-up.sh backend    # 基建 + 后端 8080（BOM 当前版，日志 /tmp/backend-local.log）
+#   scripts/dev/local-up.sh vite       # 基建 + vendor 前端 5173（日志 /tmp/vite-5173.log）
+#   scripts/dev/local-up.sh all        # 基建 + 两者
+# 幂等：重复执行安全（容器已起则跳过，端口已通即过，服务重复拉起无害）。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+say() { printf '[local-up] %s\n' "$*"; }
+die() { printf '[local-up] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# ── 1. WSL 活性（VM 睡眠时 wsl 调用会卡/失败） ──
+if ! wsl true 2>/dev/null; then
+  die "WSL 不可达（VM 可能睡眠）——先手动打开任意 wsl 终端唤醒，再重试"
+fi
+say "WSL 可达"
+
+# ── 2. 容器：restart 策略 + start（幂等；策略保证 dockerd 存活期间自动拉起） ──
+wsl sh -c 'docker update --restart unless-stopped pgvector redis >/dev/null 2>&1 || true
+docker start pgvector redis >/dev/null 2>&1 || true' || true
+say "容器 pgvector/redis 已确保启动（restart=unless-stopped）"
+
+# ── 3. 端口探活（bash /dev/tcp，比 Test-NetConnection 快） ──
+wait_port() {
+  local port="$1" name="$2" i
+  for i in $(seq 1 30); do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+      exec 3>&- 3<&- || true
+      say "$name :$port 通（第 ${i} 次探测）"
+      return 0
+    fi
+    sleep 2
+  done
+  die "$name :$port 60s 未通——运行 wsl docker ps -a 查容器状态（可能 CrashLoop）"
+}
+wait_port 55432 pgvector
+wait_port 56379 redis
+
+# ── 4. 保活续命（2h；防 dockerd 随最后一个 wsl 会话终止——补记·八实证） ──
+(wsl sleep 7200 >/dev/null 2>&1 &)
+say "保活已续（wsl sleep 7200，2h）"
+
+# ── 5. 可选服务 ──
+start_backend() {
+  cd "$ROOT/backend"
+  # shellcheck disable=SC1091
+  set -a; source ../.env; set +a
+  export DB_URL="jdbc:postgresql://127.0.0.1:55432/stock?stringtype=unspecified"
+  export REDIS_PORT=56379
+  if curl -s -o /dev/null --max-time 2 http://127.0.0.1:8080/ 2>/dev/null; then
+    say "后端 8080 已在运行——跳过（如需重启先 local-down.sh）"
+    return 0
+  fi
+  nohup env JAVA_HOME=C:/Applications/Java/jdk-25 \
+    ./mvnw -q -pl start spring-boot:run \
+    -Dspring-boot.run.arguments="--app.data.dir=$APP_DATA_DIR" \
+    > /tmp/backend-local.log 2>&1 &
+  say "后端拉起中（日志 /tmp/backend-local.log）——curl /actuator/health 返回 401/200 即就绪（约 10-40s）"
+}
+start_vite() {
+  cd "$ROOT/external/tick-stock-panel/frontend"
+  if curl -s -o /dev/null --max-time 2 http://127.0.0.1:5173/ 2>/dev/null; then
+    say "vite 5173 已在运行——跳过"
+    return 0
+  fi
+  [ -d node_modules ] || { say "node_modules 缺席——npm install（首次数分钟）"; npm install --no-audit --no-fund; }
+  nohup npx vite --port 5173 --strictPort > /tmp/vite-5173.log 2>&1 &
+  say "vite 拉起中（日志 /tmp/vite-5173.log）"
+}
+
+case "${1:-}" in
+  backend) start_backend ;;
+  vite)    start_vite ;;
+  all)     start_backend; start_vite ;;
+  "")      say "基建就绪。拉服务：local-up.sh backend | vite | all" ;;
+  *)       die "未知参数：$1（可选 backend | vite | all）" ;;
+esac
