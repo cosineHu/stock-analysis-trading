@@ -7,12 +7,13 @@ sidecars:                        # 运行时容器（本地构建/镜像）
     repo: https://github.com/HKUDS/Vibe-Trading
     pinned_commit: 5c2766f9eca2  # 本地集成基线（M5/M6 消费）
     integration: [mcp://vibe-trading-mcp, rest+sse://127.0.0.1:8899]
-    note: 2026-11-15 巡检：上游 main 前进 +1721 commits（钉 2026-09-05）。升级需真实 sidecar 环境重验证 M5/M6 消费面——外部条件门控，暂钉不动
+    note: 2026-11-15 巡检：上游 main 前进 +1721 commits（钉 2026-09-05）。**MCP 消费面漂移摸底**（checkpoint 补记·十二）：本仓 VibeMcpGateway 经 agentscope `registerMcpClient` **动态注册全量工具**（Java 不钉工具名）——上游工具面增删不破坏接线。pin→tip 工具面变化：-4（qveris 族 search/inspect/execute、iwencai_search 整族移除）、refresh_strategy_evidence 改签名（+scope）、新增 ~24（paper_trade_step/reconcile、read_run_artifact、list_backtest_runs、adapt_strategy、get_southbound_flow、get_fund_nav、get_cn_macro_series/announcements 等）+ list/call 中间件钩子。升级仍需真实 sidecar 环境重验证 M5/M6 消费面——外部条件门控，暂钉不动
   daily_stock_analysis:
     repo: https://github.com/ZhuLinsen/daily_stock_analysis
     pinned_commit: 303f4e1c18b7
     integration: [rest://127.0.0.1:8081]
-    note: 过渡期 sidecar；Java ai 域成熟后退役（M5 评估）。2026-11-15 巡检：上游 main 前进 +94 commits（钉 2026-09-05）；升级同需真环境验证，暂钉不动
+    status: retired                # ADR-0008（2026-09-10）：评估完成，结论「退役/不引入」
+    note: **已退役不引入**（ADR-0008：DSA 价值在 prompt 资产与模板，运行时为负资产；M5 四专家为 Java 移植替代）。代码零运行时依赖（仅 AnalysisReport 等 prompt 移植注释引其名）；remote 仅为 prompt 资产升级跟踪保留。上游 main +94 commits（2026-11-15 巡检）**无需跟进**——2026-11-15 早前注记「升级需真环境验证」系框架错误，撤
 
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel

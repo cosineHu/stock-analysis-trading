@@ -1665,3 +1665,24 @@ runner 内存升级可重估 argLine 收紧后的 -T 1C 更深重叠。
 - **终局定性**：CI 地板 ≈ 9.6min。进一步压缩的三条路各有代价——runner 升
   核（外部条件）、类内并行（共享状态 flake 风险，明确不做）、测试瘦身（=
   砍覆盖，方向性错误）。**P2 到此收线**：-T 1C（-14%）为最终保留项。
+
+### 补记（2026-11-15·十二）：P5 观察项收线——vt MCP 面摸底 + dsa 退役定性修正
+
+**vt +1721 MCP 消费面摸底**（P5 遗留观察项，本轮交付快照）：
+
+- 本仓接线面：`VibeMcpGateway.registerInto` 经 agentscope
+  `toolkit.registerMcpClient` **动态注册全量工具**，Java 侧不钉工具名——
+  上游工具增删不破坏接线，风险仅限「LLM 可见工具面语义漂移」。
+- pin（2026-09-05）→ tip 工具面 diff：**-4**（qveris_search/inspect/execute
+  + iwencai_search 整族移除）、`refresh_strategy_evidence` 改签名（+scope）、
+  **新增 ~24**（paper_trade_step/paper_trade_reconcile、read_run_artifact、
+  list_backtest_runs、adapt_strategy、get_southbound_flow、get_fund_nav、
+  get_cn_macro_series/get_cn_announcements、计算工作台等）+ on_list_tools/
+  on_call_tool 中间件钩子。结论记入 lock：升级仍外部条件门控，接线零风险。
+
+**dsa 退役定性修正**（自查发现上轮巡检框架错误）：ADR-0008 早已完成评估，
+结论是**「退役/不引入」**而非「迁移到 sidecar 待升级」——代码零运行时依赖
+（grep 实证：仅 prompt 移植注释引其名）。lock 原「过渡期 sidecar…M5 评估」
+与上轮「+94 需真环境验证」均为陈旧框架：**status: retired**，+94 drift 无需
+跟进，remote 仅为 prompt 资产跟踪保留。巡检面从「五仓」实质收窄为
+「四活仓」（tsp/agentscope/cola/financial-api + vt 按需）。
