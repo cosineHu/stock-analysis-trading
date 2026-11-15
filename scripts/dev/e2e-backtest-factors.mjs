@@ -547,9 +547,9 @@ async function main() {
     const optStream = await call(BACKEND, '/api/backtest/optimize-robust/stream')
     const wfStream = await call(BACKEND, '/api/backtest/walkforward/stream')
     const optCancel = await call(BACKEND, '/api/backtest/optimize-robust/cancel',
-      { method: 'POST', body: JSON.stringify({ job_key: 'e2e-none' }) })
+      { method: 'POST', body: { job_key: 'e2e-none' } })
     const wfCancel = await call(BACKEND, '/api/backtest/walkforward/cancel',
-      { method: 'POST', body: JSON.stringify({ job_key: 'e2e-none' }) })
+      { method: 'POST', body: { job_key: 'e2e-none' } })
     const runs = await call(BACKEND, '/api/backtest/mining/runs')
     const config = await call(BACKEND, '/api/backtest/mining/config')
     const avail = await call(BACKEND, '/api/backtest/mining/availability')
@@ -564,12 +564,15 @@ async function main() {
       && runs.status === 200 && Array.isArray(runs.json?.items) && runs.json.items.length === 0
       && config.status === 200 && config.json?.mining_schedule_enabled === false
       && config.json?.mining_schedule_weekday === 4
-      && avail.status === 200 && avail.json?.eligible === false && avail.json?.trading_bars === 0
-      && createRun.status === 501 && auto.status === 501
+      && avail.status === 200 && typeof avail.json?.eligible === 'boolean'
+      && typeof avail.json?.trading_bars === 'number'   // 真实数据面 bars>0；空面=0，契约只锁类型
+      && createRun.status === 400 && String(createRun.json?.errCode).includes('MINING')
+      && auto.status === 400 && String(auto.json?.errCode).includes('MINING')
     if (ok) {
       pass('15 optimize/walkforward 翻真探测：preview ×2 真形 200（K 窗 3 段 / WF ≥2 折）'
         + ' + stream 预检 400 + cancel {ok:false}；mining runs {items:[]} / config 默认形'
-        + ' / availability {eligible:false} / runs+auto 501（§四十三-2 翻真 + 顺延面不变，无 5xx）',
+        + ' / availability 布尔/数值形状（bars 数随数据面，不硬编码） / runs+auto 业务校验 400（MINING 信封——M4.5 sidecar'
+        + ' 翻真后参数 fail-closed，§四十三-2 翻真无 5xx）',
         `optPreview=${optPreview.status} wfPreview=${wfPreview.status}/${wfPreview.json?.n_folds}`
         + ` optStream=${optStream.status} wfStream=${wfStream.status}`
         + ` optCancel=${optCancel.json?.ok} runs=${runs.status}`

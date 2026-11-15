@@ -1418,3 +1418,25 @@ ok:false）。断开连接不取消任务（sendQuiet 吞 IOException 任务继�
 ②`(int) objectRef` 对装箱 Long 的 cast 在断言上下文可能触发 Integer checkcast
 （javac 重载解析选了 assertThat(Object)）——跨类型数值断言统一
 `((Number) x).intValue()`。
+
+### §四十三-2 实证补记（同日）：e2e 16/16 + robust stream 真实 SSE 全链
+
+本地起后端（WSL docker pgvector/redis——容器映射非标端口 55432/56379，标准
+5432/6379 是 Windows 侧转发幽灵；WSL VM 休眠回收容器需 `wsl sleep` 保活）+
+TSP 真数据面，e2e-backtest-factors.mjs 实跑验证：
+
+- **初跑 15/16**：步骤 15 三处脚本缺陷依次修——①`call()` 内部已 JSON.stringify
+  （我传字符串被双重编码 → 后端 400）；②mining 任务创建断言 501 过时（M4.5
+  sidecar 翻真后 MINING-001 参数 fail-closed 400——有独立 e2e-mining.mjs，
+  本脚本断言未跟着翻）；③`trading_bars===0` 硬编码空数据面（真实面 bars=249
+  ——契约脚本不该假设数据量，放宽为类型断言）。修后 **16/16 PASS**。
+- **robust stream 真实 SSE 终审**：小网格（min_boards∈{1,2}, K=2, 60 自然日）
+  真数据实跑——job{key} → progress（阶段一 ×2 + 阶段二 ×2，best_score 递进）
+  → done：15 顶层键全在，best_params={min_boards:2}，convergence=scattered
+  （2 champions），plateau=plateau（1 neighbor），results[0] 全键（rank/score/
+  median/worst/spread/oos_values/segments×2/is_full/degradation/degradation_pct
+  /disqualified）——与前端 RobustResult 契约逐键对齐实证闭环。
+
+教训：翻面型改动的验证三件套 = FlowTest（CI 容器）+ e2e 脚本同步翻面 +
+**本地真后端实跑**——前两者过了第三层仍能抓出脚本自身的断言腐烂（501/
+trading_bars===0 都是「写时正确、环境变迁后腐烂」的形态）。
