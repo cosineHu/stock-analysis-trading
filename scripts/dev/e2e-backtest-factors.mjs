@@ -12,7 +12,7 @@
  *   票07）→ batch（metrics_v2）→ 自定义因子建目（探针）→ candidates CRUD →
  *   注册跟踪注册 + 观测查询空态（票09；记账链路无 HTTP 手动触发端点，由
  *   TrackPipelineFlowTest 直种 listener 覆盖——见步骤内声明）→ 未启用态探测
- *   （optimize/walkforward 501 + mining 空形，无 5xx）→ 探针清理（candidates/
+ *   （optimize/walkforward 翻真契约 + mining 空形，无 5xx）→ 探针清理（candidates/
  *   注册/自定义因子/配额覆盖用后即删）。
  *
  * 离线口径（同 M3 G 节）：后端以 --app.pipeline.enabled=false 等离线参数启动
@@ -534,35 +534,51 @@ async function main() {
         + ` resumed=${resumed.json?.data?.status} del=${del.status} gone=${gone}`)
     }
   }
-  // 15. 未启用态探测（M4.5 顺延面，票03/07 占位契约）：optimize/walkforward 501 {detail}
-  //     + cancel {ok:false}；mining runs 空形/config 默认/availability eligible=false +
-  //     任务创建 501——前端探测后干净降级，全程无 5xx
+  // 15. optimize/walkforward 族翻真探测（§四十三-2，原 M4.5 501 占位契约翻面）：
+  //     preview ×2 真形 200 / stream ×2 连接前预检 400（缺参不占流槽）/ cancel ×2
+  //     未知 job_key {ok:false}；mining 顺延面不变（runs 空形/config 默认/
+  //     availability eligible=false + 任务创建 501）——全程无 5xx
   {
-    const optStream = await call(BACKEND, '/api/backtest/optimize/stream')
-    const optCancel = await call(BACKEND, '/api/backtest/optimize/cancel', { method: 'POST', body: {} })
+    const optPreview = await call(BACKEND,
+      '/api/backtest/optimize-robust/preview?start=2026-01-01&end=2026-04-10&k_segments=3')
+    const wfPreview = await call(BACKEND,
+      '/api/backtest/walkforward/preview?start=2026-01-01&end=2026-11-01'
+      + '&train_days=100&test_days=30&step_days=100')
+    const optStream = await call(BACKEND, '/api/backtest/optimize-robust/stream')
     const wfStream = await call(BACKEND, '/api/backtest/walkforward/stream')
-    const wfCancel = await call(BACKEND, '/api/backtest/walkforward/cancel', { method: 'POST', body: {} })
+    const optCancel = await call(BACKEND, '/api/backtest/optimize-robust/cancel',
+      { method: 'POST', body: JSON.stringify({ job_key: 'e2e-none' }) })
+    const wfCancel = await call(BACKEND, '/api/backtest/walkforward/cancel',
+      { method: 'POST', body: JSON.stringify({ job_key: 'e2e-none' }) })
     const runs = await call(BACKEND, '/api/backtest/mining/runs')
     const config = await call(BACKEND, '/api/backtest/mining/config')
     const avail = await call(BACKEND, '/api/backtest/mining/availability')
     const createRun = await call(BACKEND, '/api/backtest/mining/runs', { method: 'POST', body: {} })
     const auto = await call(BACKEND, '/api/backtest/mining/auto', { method: 'POST', body: {} })
-    const ok = optStream.status === 501 && String(optStream.json?.detail).includes('未启用')
+    const ok = optPreview.status === 200 && optPreview.json?.k_segments === 3
+      && Array.isArray(optPreview.json?.windows) && optPreview.json.windows.length === 3
+      && wfPreview.status === 200 && wfPreview.json?.n_folds >= 2
+      && optStream.status === 400 && wfStream.status === 400
       && optCancel.status === 200 && optCancel.json?.ok === false
-      && wfStream.status === 501 && wfCancel.json?.ok === false
+      && wfCancel.json?.ok === false
       && runs.status === 200 && Array.isArray(runs.json?.items) && runs.json.items.length === 0
       && config.status === 200 && config.json?.mining_schedule_enabled === false
       && config.json?.mining_schedule_weekday === 4
       && avail.status === 200 && avail.json?.eligible === false && avail.json?.trading_bars === 0
       && createRun.status === 501 && auto.status === 501
     if (ok) {
-      pass('15 未启用态探测：optimize/walkforward stream 501 {detail 未启用} + cancel {ok:false}；'
-        + ' mining runs {items:[]} / config 默认形 / availability {eligible:false} / runs+auto 501'
-        + '（占位契约形状齐、无 5xx 全局噪音——M4.5 顺延面干净降级）',
-        `opt=${optStream.status} wf=${wfStream.status} runs=${runs.status}`
+      pass('15 optimize/walkforward 翻真探测：preview ×2 真形 200（K 窗 3 段 / WF ≥2 折）'
+        + ' + stream 预检 400 + cancel {ok:false}；mining runs {items:[]} / config 默认形'
+        + ' / availability {eligible:false} / runs+auto 501（§四十三-2 翻真 + 顺延面不变，无 5xx）',
+        `optPreview=${optPreview.status} wfPreview=${wfPreview.status}/${wfPreview.json?.n_folds}`
+        + ` optStream=${optStream.status} wfStream=${wfStream.status}`
+        + ` optCancel=${optCancel.json?.ok} runs=${runs.status}`
         + ` create=${createRun.status} auto=${auto.status}`)
     } else {
-      fail('15 未启用态', `opt=${optStream.status}/${optStream.json?.detail} wf=${wfStream.status}`
+      fail('15 optimize/walkforward 翻真探测',
+        `optPreview=${optPreview.status}/${JSON.stringify(optPreview.json).slice(0, 120)}`
+        + ` wfPreview=${wfPreview.status}/${wfPreview.json?.n_folds}`
+        + ` optStream=${optStream.status} wfStream=${wfStream.status}`
         + ` optCancel=${optCancel.json?.ok} runs=${runs.status}/${JSON.stringify(runs.json)}`
         + ` config=${config.status} avail=${avail.status}/${avail.json?.eligible}`
         + ` create=${createRun.status} auto=${auto.status}`)
