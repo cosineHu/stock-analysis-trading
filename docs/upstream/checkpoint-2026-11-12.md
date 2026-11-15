@@ -1800,3 +1800,66 @@ agentscope 升级、CI 策略）在 docker 类测试面的最终确认。
   **修补版未发布**，无版本可升；非运行时面工具链依赖，待上游发版自然清除。
 - 终态复扫：**1 open**（= deepmerge）；CI 含 mobile tsc 探测绿
   （echarts 6 类型面兼容实证）。
+
+### 补记（2026-11-16·十九）：mobile 产物分包——首屏 -73% + echarts 按需注册
+
+Q1 优化方向（本轮 Q1-Q5 之首，用户拍板「一一推进」）：
+
+- **实据**：`dist/assets` 单 JS chunk **1.8MB**——echarts + antd-mobile +
+  lightweight-charts + react 全量一坨；vite.config 无 manualChunks、App.tsx
+  全 18 页静态 import。
+- **做法**：全页 `React.lazy` 化（App.tsx）+ vendor manualChunks（vite.config，
+  vendor-react / vendor-ui 独立 chunk）+ echarts 按需注册（HeatmapPage 从
+  `import * as echarts` 改 `echarts/core` + TreemapChart + TooltipComponent +
+  CanvasRenderer 三件套）。
+- **坑三条**：① `lazy()` 必须提升模块顶层——render 内新建组件类型会整页
+  重挂载丢状态；② vite 8 的 rollupOptions.output 类型只收函数形态
+  manualChunks（对象形态 TS2769）；③ echarts 的 `use([...])` 注册函数撞
+  React hooks 命名 lint（rules-of-hooks error）——别名 `registerECharts`
+  解决，lint 回基线 9 警告 0 错。
+- **实测**：首屏 1.8MB → 456KB（gzip ~575KB → ~154KB，**-73%**）；echarts
+  chunk 1124KB → 452KB（gzip 153KB）只进热力图路由；precache 1912 → 1256KB
+  （-34%）。`vite preview` 真浏览器冒烟：壳/TabBar 正常，MarketPage 与
+  HeatmapPage 懒加载 chunk 完整执行（后端未起 502 降级态即本页 UI，证明
+  chunk 已跑通 echarts 注册面）。真数据 treemap 绘制仍留真机回归项。
+- commit 0602d5a242，CI 绿（mobile tsc 探测路径过滤触发）。
+
+### 补记（2026-11-16·二十）：私库归置——platform-core-java 是独立工程，两库并存（用户拍板）
+
+用户对 cosineHu/COLA 命名不认可（「当前工程使用的不应该是
+platform-core-java 嘛？」），调查后事实：
+
+- **cosineHu/platform-core-java 是独立工程**：2026-09-06 创建（private），
+  main/spring-boot-3/spring-boot-4 三分支，sb4 有自己的阶段 1-7 演进史
+  （core-starter-ai、HITL 契约测试、ADR 0011，尖 d408eec 2026-11-09），
+  与 COLA 改造线（尖 6e05f96）**无共同祖先**。
+- 主工程零引用 platform-core-java：backend poms 消费
+  `com.alibaba.cola:cola-components-bom`，vendored local-mvn-repo 只有
+  com/alibaba/cola 组。
+- **用户决策：两库并存**——COLA 改造留 cosineHu/COLA（备份一行命令不变：
+  `cd D:/MyCode/IdeaProjects/COLA && git push backup --all --tags`），
+  platform-core-java 不动。调查用临时 fetch refs（refs/remotes/pcj/*）
+  已清理。
+- 教训：改名/合并类诉求先查内容拓扑（ls-remote + merge-base），「名字
+  应该是 X」不等于「内容与 X 相同」。
+
+### 补记（2026-11-16·二十一）：契约文档覆盖守线——473 端点全量对账入 CI
+
+Q2 优化方向。api-contract.md（对外契约总账）与后端真实路由面此前无对账，
+naive grep 显示 473 vs ~330 有缺口但双向噪音大，需格式感知解析器：
+
+- **新脚本** `scripts/dev/contract-doc-audit.py`：抽文档 `` `METHOD /api/path` ``
+  代码跨 vs api_surface.backend_endpoints 双向对账——A doc-rot（文档记载后端
+  已无）/ B doc-gap（后端真实正文未载）。**首轮 30 条 A 类假阳性教训**：
+  文档散文大量基座省略简写（`GET /{id}/rows` 等，/api/ext-data 与
+  /api/paper-trade 小节）——只收全限定 `/api/`（白名单 /health）后 A 清零；
+  「未移植」内联标注行豁免（optimize stream/cancel SSE 面：本仓优化器
+  同步制，有意未移植，文档如实保留标注定性，不进基线文件）。
+- **附录生成器** `scripts/dev/gen-contract-appendix.py`：指针级端点目录
+  （方法+路径+控制器，180 条正文未展开项 + 全量 473 幂等刷新）落
+  api-contract.md 附录段，零捏造（字段形状以控制器源码为准）。坑两条：
+  ① 表行必须单代码跨 `` `METHOD /api/path` ``（两列分开写审计解析不到）；
+  ② 控制器抽取读原文——api_surface.strip_comments 连字符串字面量一起抹
+  （首轮 473 条全 fallback ？）。
+- **CI 接线**：endpoint-guard job 新增两步（gen --check 幂等 + audit
+  --check 全覆盖）——新端点漏文档从此被拦。

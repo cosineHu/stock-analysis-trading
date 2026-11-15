@@ -59,7 +59,7 @@ async function request<T>(path: string, init?: RequestOptions): Promise<T>
 2. **SSE (EventSource, GET)**：
    - `GET /api/intraday/stream` — 全局实时行情/告警推送（见 2.1）
    - `GET /api/backtest/strategy/stream` — 策略回测进度
-   - `GET /api/backtest/optimize/stream` — 参数优化进度
+   - `GET /api/backtest/optimize/stream` — 参数优化进度（未移植：同步制无 SSE 面见 §optimizer）
    - `GET /api/backtest/walkforward/stream` — walk-forward 进度
    - `GET /api/backtest/mining/runs/{runId}/events` — 挖掘任务进度
 
@@ -873,14 +873,14 @@ interface MiningRequestV1 {
 - `DELETE /api/backtest/candidates/{id}` → `{ ok: boolean }` [M4]
 
 #### 参数优化 optimizer / robust / walk-forward（§四十三-2 翻真 2026-11-15）
-- `GET /api/backtest/optimize/stream` — **SSE**；Query（param_grid/params/overrides 为 JSON 字符串）:
+- `GET /api/backtest/optimize/stream` — **SSE**（**未移植**：本仓优化器为同步制——`POST /api/backtest/optimize` 直接回全量结果，SSE 进度面未建。2026-11-16 契约对账定性）；Query（param_grid/params/overrides 为 JSON 字符串）:
   `strategy_id, param_grid, objective, direction?, max_workers?, matrix_cache_max_mb?, params?, overrides?, symbols(逗号), start, end, matching, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, mode('position'|'full'), holding_days` [M4]
   SSE 事件:
   - `job` → data `{ key: string }`（job_key 回吐，供 cancel）
   - `progress` → data `OptimizeProgress { type: string; done: number; total: number; best_score: number | null; shared_matrix_bytes?: number; elapsed_ms?: number }`
   - `done` → data `OptimizeResult`（形状见源 optimizerTask.ts L24-43）
   - `error` → data `{ message?: string }`；无 data = 断线（上限 5 次重连）
-- `POST /api/backtest/optimize/cancel` — 体 `{ job_key: string }` [M4]
+- `POST /api/backtest/optimize/cancel` — 体 `{ job_key: string }` [M4]（**未移植**：同上，同步制无任务可取消，2026-11-16 契约对账定性）
 
 #### Walk-forward
 - `GET /api/backtest/walkforward/stream` — **SSE**；Query:
@@ -1361,3 +1361,761 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 **唯一端点数**：本文目录共编目 **232 个唯一 method+path 端点**（含 1 个全局 SSE `/api/intraday/stream` 与 4 个任务 SSE 流端点、5 个 NDJSON POST 流端点）。`api.ts` 中多个前端方法共用同一端点（如 `screenerStrategies` 与 `strategyList` 共用 `GET /api/strategies`；`installPlugin`/`uninstallPlugin` 共用 `/api/settings/plugins/{name}/install` 的 POST/DELETE），已合并为单条目并在文中注明。
 
 **防遗漏措施**：① request-helper 252 个调用点逐一归入目录（合并同端点后仍一一对应）；② 5 个 NDJSON fetch 与 5 个 EventSource URL 手工列出并核对；③ `grep -l` 扫描 lib 全目录确认无第 4 类调用方式。差异（调用点 266+ 处 vs 端点 232 个）全部由"多方法共用端点"与"helper 定义行"解释，无未编目调用点。
+
+---
+
+<!-- BEGIN: generated-endpoint-appendix（scripts/dev/gen-contract-appendix.py 生成，勿手改） -->
+
+## 附录：后补端点目录（指针级，机器生成）
+
+> 2026-11-16 契约对账（contract-doc-audit）补齐：正文各节为字段级契约
+> （以 TSP 兼容层与里程碑主线为主），本目录收录正文未展开的其余端点——
+> 方法 + 路径 + 所在控制器，字段形状以控制器源码为准。新增端点后运行
+> `python -I scripts/dev/gen-contract-appendix.py` 刷新；CI 以
+> `contract-doc-audit --check` 守线（后端有、正文与附录皆无 → 失败）。
+
+
+### /api/abnormal（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/abnormal/intraday` | AbnormalTspController |
+| `GET /api/abnormal/overview` | AbnormalTspController |
+
+### /api/admin（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/admin/data-source/pool` | AdminDataSourceController |
+
+### /api/ai（9）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/ai/ping` | AiController |
+| `GET /api/ai/reports` | ReportTspController |
+| `GET /api/ai/reports/{}` | ReportTspController |
+| `GET /api/ai/research/sessions` | ResearchTspController |
+| `POST /api/ai/research/sessions` | ResearchTspController |
+| `GET /api/ai/research/sessions/{}` | ResearchTspController |
+| `POST /api/ai/research/sessions/{}/confirm` | ResearchTspController |
+| `GET /api/ai/research/sessions/{}/events` | ResearchTspController |
+| `POST /api/ai/research/sessions/{}/messages` | ResearchTspController |
+
+### /api/alerts（4）
+
+| 条目 | 控制器 |
+|---|---|
+| `DELETE /api/alerts` | AlertTspController |
+| `GET /api/alerts` | AlertTspController |
+| `POST /api/alerts/seed` | AlertTspController |
+| `DELETE /api/alerts/{}` | AlertTspController |
+
+### /api/analysis-menus（6）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/analysis-menus` | SystemTspController |
+| `POST /api/analysis-menus/reorder` | SettingsTabsTspController |
+| `PUT /api/analysis-menus/reorder` | SystemTspController |
+| `DELETE /api/analysis-menus/{}` | SettingsTabsTspController |
+| `GET /api/analysis-menus/{}` | SettingsTabsTspController |
+| `POST /api/analysis-menus/{}` | SettingsTabsTspController |
+
+### /api/app（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/app/min-version` | AppVersionController |
+
+### /api/auth（11）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/auth/change-password` | AuthTspController |
+| `POST /api/auth/login` | AuthController |
+| `POST /api/auth/logout` | AuthController |
+| `GET /api/auth/me` | AuthController |
+| `POST /api/auth/register` | AuthController |
+| `POST /api/auth/setup` | AuthTspController |
+| `GET /api/auth/status` | AuthTspController |
+| `GET /api/auth/token/devices` | AuthTokenController |
+| `POST /api/auth/token/login` | AuthTokenController |
+| `POST /api/auth/token/refresh` | AuthTokenController |
+| `POST /api/auth/token/revoke` | AuthTokenController |
+
+### /api/backtest（54）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/backtest/candidates` | CandidateTspController |
+| `POST /api/backtest/candidates` | CandidateTspController |
+| `DELETE /api/backtest/candidates/{}` | CandidateTspController |
+| `PATCH /api/backtest/candidates/{}` | CandidateTspController |
+| `POST /api/backtest/factor/batch` | FactorBacktestTspController |
+| `GET /api/backtest/factor/columns` | FactorBacktestTspController |
+| `POST /api/backtest/factor/run` | FactorBacktestTspController |
+| `POST /api/backtest/guardian/combinations/create` | GuardianTspController |
+| `POST /api/backtest/guardian/combinations/scan` | GuardianTspController |
+| `GET /api/backtest/guardian/config` | GuardianTspController |
+| `PATCH /api/backtest/guardian/config` | GuardianTspController |
+| `GET /api/backtest/guardian/overview` | GuardianTspController |
+| `POST /api/backtest/guardian/run` | GuardianTspController |
+| `GET /api/backtest/guardian/runs` | GuardianTspController |
+| `GET /api/backtest/guardian/runs/{}` | GuardianTspController |
+| `GET /api/backtest/guardian/runs/{}/events` | GuardianTspController |
+| `POST /api/backtest/guardian/{}/adopt` | GuardianTspController |
+| `POST /api/backtest/guardian/{}/drop` | GuardianTspController |
+| `POST /api/backtest/guardian/{}/rerun` | GuardianTspController |
+| `GET /api/backtest/lab/report` | GuardianTspController |
+| `POST /api/backtest/mining/auto` | MiningTspController |
+| `GET /api/backtest/mining/availability` | MiningTspController |
+| `GET /api/backtest/mining/config` | MiningTspController |
+| `PATCH /api/backtest/mining/config` | MiningTspController |
+| `GET /api/backtest/mining/lock` | MiningLockTspController |
+| `POST /api/backtest/mining/lock/force-release` | MiningLockTspController |
+| `POST /api/backtest/mining/lock/recover` | MiningLockTspController |
+| `GET /api/backtest/mining/runs` | MiningTspController |
+| `POST /api/backtest/mining/runs` | MiningTspController |
+| `GET /api/backtest/mining/runs/{}` | MiningTspController |
+| `POST /api/backtest/mining/runs/{}/cancel` | MiningTspController |
+| `POST /api/backtest/mining/runs/{}/candidates/{}/promote` | MiningTspController |
+| `POST /api/backtest/mining/runs/{}/candidates/{}/publish` | MiningTspController |
+| `GET /api/backtest/mining/runs/{}/events` | MiningTspController |
+| `GET /api/backtest/mining/runs/{}/result` | MiningTspController |
+| `POST /api/backtest/optimize-robust/cancel` | BacktestTspController |
+| `GET /api/backtest/optimize-robust/preview` | BacktestTspController |
+| `GET /api/backtest/optimize-robust/stream` | BacktestTspController |
+| `GET /api/backtest/position-policies` | SettingsTabsTspController |
+| `POST /api/backtest/position-policies` | SettingsTabsTspController |
+| `GET /api/backtest/position-policies/templates` | SettingsTabsTspController |
+| `POST /api/backtest/position-policies/validate` | SettingsTabsTspController |
+| `DELETE /api/backtest/position-policies/{}` | SettingsTabsTspController |
+| `GET /api/backtest/position-policies/{}` | SettingsTabsTspController |
+| `POST /api/backtest/run` | BacktestTspController |
+| `GET /api/backtest/status` | BacktestTspController |
+| `POST /api/backtest/strategy/cancel` | BacktestTspController |
+| `GET /api/backtest/strategy/evidence` | BacktestTspController |
+| `POST /api/backtest/strategy/run` | BacktestTspController |
+| `GET /api/backtest/strategy/runs/{}/evidence` | BacktestTspController |
+| `GET /api/backtest/strategy/stream` | BacktestTspController |
+| `POST /api/backtest/walkforward/cancel` | BacktestTspController |
+| `GET /api/backtest/walkforward/preview` | BacktestTspController |
+| `GET /api/backtest/walkforward/stream` | BacktestTspController |
+
+### /api/capabilities（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/capabilities` | SystemTspController |
+| `POST /api/capabilities/redetect` | SystemTspController |
+
+### /api/config-backup（3）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/config-backup/apply` | SettingsTabsTspController |
+| `GET /api/config-backup/export` | SettingsTabsTspController |
+| `POST /api/config-backup/inspect` | SettingsTabsTspController |
+
+### /api/custom（14）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/custom/assistant/actions/{}/decision` | AssistantTspController |
+| `POST /api/custom/assistant/chat` | AssistantTspController |
+| `GET /api/custom/assistant/sessions` | AssistantTspController |
+| `PUT /api/custom/assistant/sessions` | AssistantTspController |
+| `GET /api/custom/assistant/status` | AssistantTspController |
+| `GET /api/custom/assistant/suggests` | AssistantTspController |
+| `PUT /api/custom/paper-execution/binding` | PaperExecutionTspController |
+| `GET /api/custom/paper-execution/bindings` | PaperExecutionTspController |
+| `POST /api/custom/paper-execution/enabled` | PaperExecutionTspController |
+| `POST /api/custom/paper-execution/preview` | PaperExecutionTspController |
+| `GET /api/custom/paper-execution/state` | PaperExecutionTspController |
+| `POST /api/custom/source-packages/inspect` | SettingsTabsTspController |
+| `POST /api/custom/source-packages/install` | SettingsTabsTspController |
+| `POST /api/custom/source-packages/{}/manage` | CapabilityGapsTspController |
+
+### /api/custom-signals（7）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/custom-signals` | CustomSignalTspController |
+| `POST /api/custom-signals` | CustomSignalTspController |
+| `POST /api/custom-signals/ai/generate` | CustomSignalTspController |
+| `GET /api/custom-signals/options` | CustomSignalTspController |
+| `DELETE /api/custom-signals/{}` | CustomSignalTspController |
+| `POST /api/custom-signals/{}/archive` | CustomSignalTspController |
+| `POST /api/custom-signals/{}/unarchive` | CustomSignalTspController |
+
+### /api/data（17）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/data/adjustment/discrepancies` | AdjustmentController |
+| `POST /api/data/adjustment/sync` | AdjustmentController |
+| `POST /api/data/clear` | SystemTspController |
+| `POST /api/data/dump/import` | DumpImportController |
+| `GET /api/data/dump/progress` | DumpImportController |
+| `GET /api/data/integrity` | DataIntegrityTspController |
+| `POST /api/data/integrity/repair` | DataIntegrityTspController |
+| `POST /api/data/integrity/scan` | DataIntegrityTspController |
+| `GET /api/data/pipeline/jobs` | PipelineController |
+| `POST /api/data/pipeline/{}/rerun` | PipelineController |
+| `GET /api/data/quality/latest` | QualityController |
+| `POST /api/data/refresh-cache` | SystemTspController |
+| `GET /api/data/schema/{}` | DataTspController |
+| `GET /api/data/status` | DataTspController |
+| `POST /api/data/valuations/refresh` | ValuationAdminController |
+| `GET /api/data/version` | SystemTspController |
+| `GET /api/data/workload` | DataTspController |
+
+### /api/decision-signals（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/decision-signals` | DecisionSignalTspController |
+| `POST /api/decision-signals/evaluate` | DecisionSignalTspController |
+
+### /api/definitions（7）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/definitions` | SettingsTabsTspController |
+| `GET /api/definitions/resources` | SettingsTabsTspController |
+| `POST /api/definitions/resources/apply` | SettingsTabsTspController |
+| `POST /api/definitions/resources/export` | SettingsTabsTspController |
+| `POST /api/definitions/resources/export/preview` | SettingsTabsTspController |
+| `POST /api/definitions/resources/inspect` | SettingsTabsTspController |
+| `POST /api/definitions/smoke` | SettingsTabsTspController |
+
+### /api/devices（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/devices/register` | DeviceController |
+
+### /api/etf（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/etf/board` | EtfBoardController |
+
+### /api/events（5）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/events` | EventController |
+| `GET /api/events/calendar` | EventController |
+| `GET /api/events/earnings` | EventController |
+| `GET /api/events/{}` | EventController |
+| `POST /api/events/{}/analyze` | EventController |
+
+### /api/ext-data（25）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/ext-data` | ExtDataTspController |
+| `POST /api/ext-data` | ExtDataTspController |
+| `POST /api/ext-data/config/import` | ExtDataTspController |
+| `POST /api/ext-data/config/inspect` | ExtDataTspController |
+| `POST /api/ext-data/detect-fields` | ExtDataTspController |
+| `POST /api/ext-data/detect-url` | ExtDataTspController |
+| `POST /api/ext-data/presets/{}/fetch` | ExtDataTspController |
+| `GET /api/ext-data/schema-all` | ExtDataTspController |
+| `DELETE /api/ext-data/{}` | ExtDataTspController |
+| `PUT /api/ext-data/{}` | ExtDataTspController |
+| `GET /api/ext-data/{}/api-key` | ExtDataTspController |
+| `PUT /api/ext-data/{}/api-key` | ExtDataTspController |
+| `POST /api/ext-data/{}/backfill` | ExtDataTspController |
+| `GET /api/ext-data/{}/config/export` | ExtDataTspController |
+| `GET /api/ext-data/{}/dimension-intraday` | ExtDataTspController |
+| `GET /api/ext-data/{}/dimension-members` | ExtDataTspController |
+| `POST /api/ext-data/{}/fix-symbol` | ExtDataTspController |
+| `POST /api/ext-data/{}/ingest` | ExtDataTspController |
+| `PUT /api/ext-data/{}/pull` | ExtDataTspController |
+| `POST /api/ext-data/{}/pull/run` | ExtDataTspController |
+| `POST /api/ext-data/{}/pull/test` | ExtDataTspController |
+| `GET /api/ext-data/{}/rows` | ExtDataTspController |
+| `GET /api/ext-data/{}/series` | ExtDataTspController |
+| `POST /api/ext-data/{}/upload` | ExtDataTspController |
+| `GET /api/ext-data/{}/values` | ExtDataTspController |
+
+### /api/ext-pages（9）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/ext-pages` | SettingsTabsTspController |
+| `POST /api/ext-pages/import-source` | SettingsTabsTspController |
+| `POST /api/ext-pages/import-source/from-project` | SettingsTabsTspController |
+| `GET /api/ext-pages/import-source/namespaces` | SettingsTabsTspController |
+| `POST /api/ext-pages/upload` | SettingsTabsTspController |
+| `DELETE /api/ext-pages/{}` | SettingsTabsTspController |
+| `GET /api/ext-pages/{}/bundle.js` | CapabilityGapsTspController |
+| `PUT /api/ext-pages/{}/enabled` | SettingsTabsTspController |
+| `PUT /api/ext-pages/{}/manifest` | SettingsTabsTspController |
+
+### /api/extension-packages（5）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/extension-packages` | SettingsTabsTspController |
+| `POST /api/extension-packages` | CapabilityGapsTspController |
+| `POST /api/extension-packages/frontend` | SettingsTabsTspController |
+| `POST /api/extension-packages/install` | SettingsTabsTspController |
+| `POST /api/extension-packages/{}/manage` | SettingsTabsTspController |
+
+### /api/factors（11）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/factors` | FactorTspController |
+| `POST /api/factors/composite` | FactorTspController |
+| `POST /api/factors/custom` | FactorTspController |
+| `DELETE /api/factors/custom/{}` | FactorTspController |
+| `POST /api/factors/custom/{}/archive` | FactorTspController |
+| `POST /api/factors/custom/{}/group` | FactorTspController |
+| `POST /api/factors/custom/{}/status` | FactorTspController |
+| `POST /api/factors/custom/{}/unarchive` | FactorTspController |
+| `POST /api/factors/custom/{}/update` | FactorTspController |
+| `POST /api/factors/trial` | FactorTspController |
+| `POST /api/factors/validate` | FactorTspController |
+
+### /api/financials（11）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/financials/analyze` | AiAnalyzeTspController |
+| `GET /api/financials/balance-sheet` | ReportsRegimeTspController |
+| `GET /api/financials/cash-flow` | ReportsRegimeTspController |
+| `GET /api/financials/income` | ReportsRegimeTspController |
+| `GET /api/financials/metrics` | ReportsRegimeTspController |
+| `GET /api/financials/reports` | ReportsRegimeTspController |
+| `POST /api/financials/reports` | ReportsRegimeTspController |
+| `DELETE /api/financials/reports/{}` | ReportsRegimeTspController |
+| `GET /api/financials/shares` | ReportsRegimeTspController |
+| `GET /api/financials/status` | ReportsRegimeTspController |
+| `POST /api/financials/sync/{}` | ReportsRegimeTspController |
+
+### /api/fund（4）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/fund/holdings` | FundController |
+| `GET /api/fund/nav` | FundController |
+| `GET /api/fund/profile` | FundController |
+| `GET /api/fund/snapshot` | FundController |
+
+### /api/health（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /health` | SystemTspController |
+
+### /api/heatmap（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/heatmap/sectors` | HeatmapController |
+
+### /api/import-center（3）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/import-center/inspect` | SettingsTabsTspController |
+| `POST /api/import-center/page` | SettingsTabsTspController |
+| `POST /api/import-center/project` | SettingsTabsTspController |
+
+### /api/index（4）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/index/daily` | IndexTspController |
+| `GET /api/index/minute` | IndexTspController |
+| `POST /api/index/sync_daily` | IndexTspController |
+| `POST /api/index/sync_instruments` | IndexTspController |
+
+### /api/intraday（7）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/intraday/data-versions` | IntradayTspController |
+| `GET /api/intraday/indices` | IntradayTspController |
+| `POST /api/intraday/refresh` | IntradayTspController |
+| `GET /api/intraday/status` | IntradayTspController |
+| `GET /api/intraday/stream` | IntradayTspController |
+| `DELETE /api/intraday/subscriptions/{}` | CapabilityGapsTspController |
+| `PUT /api/intraday/subscriptions/{}` | CapabilityGapsTspController |
+
+### /api/kline（17）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/kline/clear_minute` | SystemTspController |
+| `GET /api/kline/daily` | KlineTspController |
+| `POST /api/kline/daily-batch` | KlineTspController |
+| `GET /api/kline/daily/latest` | KlineTspController |
+| `POST /api/kline/extend_history` | SystemTspController |
+| `POST /api/kline/instruments/names` | KlineTspController |
+| `GET /api/kline/instruments/search` | KlineTspController |
+| `GET /api/kline/minute` | KlineTspController |
+| `POST /api/kline/minute-batch` | KlineTspController |
+| `GET /api/kline/minute-gaps` | KlineTspController |
+| `GET /api/kline/minute-range` | KlineTspController |
+| `POST /api/kline/rebuild_enriched` | SystemTspController |
+| `POST /api/kline/repair_daily` | SystemTspController |
+| `POST /api/kline/repair_minute_gaps` | KlineTspController |
+| `POST /api/kline/sync` | KlineTspController |
+| `POST /api/kline/sync_minute` | SystemTspController |
+| `POST /api/kline/sync_minute_single` | SystemTspController |
+
+### /api/knowledge（3）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/knowledge/entries` | KnowledgeController |
+| `GET /api/knowledge/entries/{}` | KnowledgeController |
+| `PUT /api/knowledge/entries/{}/conclusion` | KnowledgeController |
+
+### /api/lots（3）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/lots` | LotTspController |
+| `POST /api/lots` | LotTspController |
+| `DELETE /api/lots/{}` | LotTspController |
+
+### /api/m（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/m` | MobileRootController |
+
+### /api/market（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/market/indicators` | MarketController |
+| `GET /api/market/indicators/latest` | MarketController |
+
+### /api/market-recap（6）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/market-recap/analyze` | AiAnalyzeTspController |
+| `GET /api/market-recap/auction-benchmark` | MarketRecapTspController |
+| `GET /api/market-recap/dragon-tiger` | MarketRecapTspController |
+| `GET /api/market-recap/reports` | ReportsRegimeTspController |
+| `POST /api/market-recap/reports` | ReportsRegimeTspController |
+| `DELETE /api/market-recap/reports/{}` | ReportsRegimeTspController |
+
+### /api/monitor-rules（7）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/monitor-rules` | MonitorTspController |
+| `POST /api/monitor-rules` | MonitorTspController |
+| `GET /api/monitor-rules/options` | MonitorTspController |
+| `POST /api/monitor-rules/seed` | MonitorTspController |
+| `POST /api/monitor-rules/test-ladder` | MonitorTspController |
+| `POST /api/monitor-rules/trigger-ladder` | MonitorTspController |
+| `DELETE /api/monitor-rules/{}` | MonitorTspController |
+
+### /api/overview（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/overview/market` | OverviewTspController |
+
+### /api/pages-admin（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/pages-admin/backups/{}` | SettingsTabsTspController |
+| `DELETE /api/pages-admin/source-extensions/{}` | SettingsTabsTspController |
+
+### /api/paper（22）
+
+| 条目 | 控制器 |
+|---|---|
+| `DELETE /api/paper/account` | PaperTspController |
+| `GET /api/paper/account` | PaperTspController |
+| `POST /api/paper/account` | PaperTspController |
+| `GET /api/paper/accounts` | PaperTspController |
+| `POST /api/paper/arena/batch_create` | PaperTspController |
+| `GET /api/paper/auto_rules` | PaperTspController |
+| `POST /api/paper/auto_rules` | PaperTspController |
+| `DELETE /api/paper/auto_rules/{}` | PaperTspController |
+| `POST /api/paper/auto_rules/{}/enabled` | PaperTspController |
+| `GET /api/paper/compare` | PaperTspController |
+| `POST /api/paper/freeze` | PaperTspController |
+| `GET /api/paper/nav` | PaperTspController |
+| `GET /api/paper/orders` | PaperTspController |
+| `POST /api/paper/orders` | PaperTspController |
+| `DELETE /api/paper/orders/{}` | PaperTspController |
+| `GET /api/paper/overview` | PaperTspController |
+| `GET /api/paper/positions` | PaperTspController |
+| `POST /api/paper/rebuild` | PaperTspController |
+| `GET /api/paper/rounds` | PaperTspController |
+| `POST /api/paper/settings` | PaperTspController |
+| `GET /api/paper/stats` | PaperTspController |
+| `GET /api/paper/trades` | PaperTspController |
+
+### /api/pipeline（5）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/pipeline/adj-factor/run` | PipelineTspController |
+| `GET /api/pipeline/jobs` | PipelineTspController |
+| `GET /api/pipeline/jobs/{}` | PipelineTspController |
+| `POST /api/pipeline/jobs/{}/cancel` | PipelineTspController |
+| `POST /api/pipeline/run` | PipelineTspController |
+
+### /api/regime（8）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/regime/coverage` | ReportsRegimeTspController |
+| `GET /api/regime/history` | RegimeTspController |
+| `GET /api/regime/latest` | RegimeTspController |
+| `GET /api/regime/mainline` | CapabilityGapsTspController |
+| `POST /api/regime/mainline/recompute` | ReportsRegimeTspController |
+| `GET /api/regime/phases` | RegimeTspController |
+| `POST /api/regime/recompute` | RegimeTspController |
+| `GET /api/regime/states` | RegimeTspController |
+
+### /api/rps（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/rps/rotation` | RpsTspController |
+| `POST /api/rps/rotation-analyze` | AiAnalyzeTspController |
+
+### /api/screener（9）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/screener/cached` | ScreenerTspController |
+| `GET /api/screener/cached-result/{}` | ScreenerTspController |
+| `GET /api/screener/cached-summary` | ScreenerTspController |
+| `GET /api/screener/limit-ladder` | ScreenerTspController |
+| `GET /api/screener/market-snapshot` | ScreenerTspController |
+| `POST /api/screener/run` | ScreenerTspController |
+| `POST /api/screener/run_all` | ScreenerTspController |
+| `POST /api/screener/run_preset` | ScreenerTspController |
+| `GET /api/screener/strategies` | ScreenerTspController |
+
+### /api/sector-rotation（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/sector-rotation` | SectorRotationTspController |
+
+### /api/settings（73）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/settings` | SystemTspController |
+| `DELETE /api/settings/ai` | SystemTspController |
+| `GET /api/settings/ai` | SystemTspController |
+| `POST /api/settings/ai` | SystemTspController |
+| `GET /api/settings/ai/sponsor-models` | SettingsTabsTspController |
+| `POST /api/settings/ai/test` | SystemTspController |
+| `GET /api/settings/api-tokens` | SettingsTabsTspController |
+| `POST /api/settings/api-tokens` | SettingsTabsTspController |
+| `DELETE /api/settings/api-tokens/{}` | SettingsTabsTspController |
+| `GET /api/settings/capability-matrix` | SystemTspController |
+| `GET /api/settings/data-sources` | SystemTspController |
+| `POST /api/settings/data-sources` | SettingsTabsTspController |
+| `POST /api/settings/data-sources/reload` | SystemTspController |
+| `POST /api/settings/data-sources/test` | SystemTspController |
+| `DELETE /api/settings/data-sources/{}` | SettingsTabsTspController |
+| `GET /api/settings/data-sources/{}` | SettingsTabsTspController |
+| `POST /api/settings/datasources` | DataSourceController |
+| `GET /api/settings/datasources/list` | DataSourceController |
+| `PUT /api/settings/datasources/routing` | DataSourceController |
+| `GET /api/settings/datasources/routing/effective` | DataSourceController |
+| `GET /api/settings/datasources/routing/list` | DataSourceController |
+| `DELETE /api/settings/datasources/routing/{}` | DataSourceController |
+| `DELETE /api/settings/datasources/{}` | DataSourceController |
+| `PUT /api/settings/datasources/{}` | DataSourceController |
+| `POST /api/settings/datasources/{}/donate` | DataSourceController |
+| `POST /api/settings/datasources/{}/probe` | DataSourceController |
+| `GET /api/settings/emotion-score/config` | SettingsTabsTspController |
+| `PUT /api/settings/emotion-score/config` | SettingsTabsTspController |
+| `GET /api/settings/endpoints` | SystemTspController |
+| `POST /api/settings/llm` | LlmConfigController |
+| `GET /api/settings/llm/list` | LlmConfigController |
+| `DELETE /api/settings/llm/{}` | LlmConfigController |
+| `PUT /api/settings/llm/{}` | LlmConfigController |
+| `POST /api/settings/llm/{}/test` | LlmConfigController |
+| `GET /api/settings/minute-refresh/status` | SystemTspController |
+| `POST /api/settings/notify/channels` | NotifyChannelController |
+| `GET /api/settings/notify/channels/list` | NotifyChannelController |
+| `DELETE /api/settings/notify/channels/{}` | NotifyChannelController |
+| `PUT /api/settings/notify/channels/{}` | NotifyChannelController |
+| `POST /api/settings/notify/channels/{}/test` | NotifyChannelController |
+| `PUT /api/settings/notify/routes` | NotifyRouteController |
+| `GET /api/settings/notify/routes/list` | NotifyRouteController |
+| `POST /api/settings/onboarding/complete` | SettingsTabsTspController |
+| `POST /api/settings/plugin-key` | SystemTspController |
+| `DELETE /api/settings/plugin-key/{}` | SettingsTabsTspController |
+| `DELETE /api/settings/plugins/{}/install` | SettingsTabsTspController |
+| `POST /api/settings/plugins/{}/install` | SettingsTabsTspController |
+| `GET /api/settings/preferences` | SystemTspController |
+| `GET /api/settings/preferences/limit-ladder-monitor/run` | SystemTspController |
+| `POST /api/settings/preferences/limit-ladder-monitor/run` | SystemTspController |
+| `GET /api/settings/preferences/quote-interval` | SystemTspController |
+| `GET /api/settings/preferences/screener-result-columns` | SystemTspController |
+| `GET /api/settings/preferences/watchlist-columns` | SystemTspController |
+| `POST /api/settings/preferences/webhook-test` | SystemTspController |
+| `GET /api/settings/preferences/{}` | SystemTspController |
+| `PUT /api/settings/preferences/{}` | SystemTspController |
+| `POST /api/settings/push/subscribe` | PushController |
+| `GET /api/settings/push/subscriptions` | PushController |
+| `POST /api/settings/push/test` | PushController |
+| `GET /api/settings/push/vapid-public` | PushController |
+| `GET /api/settings/resolved/{}` | SettingController |
+| `GET /api/settings/secrets/{}` | SettingController |
+| `PUT /api/settings/secrets/{}` | SettingController |
+| `GET /api/settings/sound-packs` | SettingsTabsTspController |
+| `POST /api/settings/sound-packs` | SettingsTabsTspController |
+| `DELETE /api/settings/sound-packs/{}` | SettingsTabsTspController |
+| `GET /api/settings/sound-packs/{}/file` | SettingsTabsTspController |
+| `POST /api/settings/switch_endpoint` | SettingsTabsTspController |
+| `POST /api/settings/test_endpoint` | SettingsTabsTspController |
+| `DELETE /api/settings/tickflow-key` | SettingsTabsTspController |
+| `POST /api/settings/tickflow-key` | SystemTspController |
+| `DELETE /api/settings/user/{}` | SettingController |
+| `PUT /api/settings/user/{}` | SettingController |
+
+### /api/stock（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/stock/detail` | StockDetailTspController |
+
+### /api/stock-analysis（5）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/stock-analysis/analyze` | AiAnalyzeTspController |
+| `GET /api/stock-analysis/levels` | StockLevelsTspController |
+| `GET /api/stock-analysis/reports` | ReportsRegimeTspController |
+| `POST /api/stock-analysis/reports` | ReportsRegimeTspController |
+| `DELETE /api/stock-analysis/reports/{}` | ReportsRegimeTspController |
+
+### /api/strategies（20）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/strategies` | StrategyTspController |
+| `POST /api/strategies/ai/iterate` | StrategyTspController |
+| `POST /api/strategies/ai/save` | StrategyTspController |
+| `GET /api/strategies/ai/status` | SystemTspController |
+| `POST /api/strategies/ai/test` | StrategyTspController |
+| `POST /api/strategies/build` | StrategyTspController |
+| `POST /api/strategies/build/stream` | StrategyTspController |
+| `POST /api/strategies/code/save` | StrategyTspController |
+| `POST /api/strategies/code/validate` | StrategyTspController |
+| `POST /api/strategies/composite/save` | StrategyTspController |
+| `PATCH /api/strategies/config` | StrategyTspController |
+| `POST /api/strategies/config` | StrategyTspController |
+| `DELETE /api/strategies/config/{}` | StrategyTspController |
+| `POST /api/strategies/reload` | StrategyTspController |
+| `POST /api/strategies/run` | StrategyTspController |
+| `POST /api/strategies/run-all` | StrategyTspController |
+| `DELETE /api/strategies/{}` | StrategyTspController |
+| `GET /api/strategies/{}` | StrategyTspController |
+| `POST /api/strategies/{}/publish` | StrategyTspController |
+| `GET /api/strategies/{}/source` | StrategyTspController |
+
+### /api/strategy-pool（12）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/strategy-pool` | StrategyPoolTspController |
+| `PUT /api/strategy-pool/entries` | StrategyPoolTspController |
+| `DELETE /api/strategy-pool/entries/{}` | StrategyPoolTspController |
+| `POST /api/strategy-pool/entries/{}` | StrategyPoolTspController |
+| `POST /api/strategy-pool/groups` | StrategyPoolTspController |
+| `PUT /api/strategy-pool/groups/reorder` | StrategyPoolTspController |
+| `DELETE /api/strategy-pool/groups/{}` | StrategyPoolTspController |
+| `PUT /api/strategy-pool/groups/{}` | StrategyPoolTspController |
+| `POST /api/strategy-pool/strategies/{}/archive` | StrategyPoolTspController |
+| `POST /api/strategy-pool/strategies/{}/group` | StrategyPoolTspController |
+| `DELETE /api/strategy-pool/strategies/{}/record` | StrategyPoolTspController |
+| `POST /api/strategy-pool/strategies/{}/unarchive` | StrategyPoolTspController |
+
+### /api/task-registry（4）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/task-registry` | TaskRegistryTspController |
+| `DELETE /api/task-registry/{}` | TaskRegistryTspController |
+| `GET /api/task-registry/{}` | TaskRegistryTspController |
+| `PUT /api/task-registry/{}` | TaskRegistryTspController |
+
+### /api/track（11）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/track/health` | TrackController |
+| `GET /api/track/registrations` | TrackController |
+| `POST /api/track/registrations` | TrackController |
+| `DELETE /api/track/registrations/{}` | TrackController |
+| `GET /api/track/registrations/{}` | TrackController |
+| `GET /api/track/registrations/{}/equity` | TrackController |
+| `GET /api/track/registrations/{}/health` | TrackController |
+| `POST /api/track/registrations/{}/pause` | TrackController |
+| `GET /api/track/registrations/{}/positions` | TrackController |
+| `POST /api/track/registrations/{}/resume` | TrackController |
+| `GET /api/track/registrations/{}/signals` | TrackController |
+
+### /api/upgrade-guard（4）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/upgrade-guard/dismiss-report` | UpgradeGuardTspController |
+| `POST /api/upgrade-guard/restore` | UpgradeGuardTspController |
+| `POST /api/upgrade-guard/scan` | UpgradeGuardTspController |
+| `GET /api/upgrade-guard/status` | UpgradeGuardTspController |
+
+### /api/upstream（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/upstream/checkpoints` | UpstreamController |
+| `POST /api/upstream/refresh` | UpstreamController |
+
+### /api/watchlist（24）
+
+| 条目 | 控制器 |
+|---|---|
+| `DELETE /api/watchlist` | WatchlistTspController |
+| `GET /api/watchlist` | WatchlistTspController |
+| `POST /api/watchlist` | WatchlistTspController |
+| `POST /api/watchlist/batch` | WatchlistTspController |
+| `GET /api/watchlist/enriched` | WatchlistTspController |
+| `GET /api/watchlist/groups` | WatchlistTspController |
+| `POST /api/watchlist/groups` | WatchlistTspController |
+| `PUT /api/watchlist/groups/reorder` | WatchlistTspController |
+| `DELETE /api/watchlist/groups/{}` | WatchlistTspController |
+| `PUT /api/watchlist/groups/{}` | WatchlistTspController |
+| `POST /api/watchlist/groups/{}/clear` | WatchlistTspController |
+| `DELETE /api/watchlist/groups/{}/members/{}` | WatchlistTspController |
+| `POST /api/watchlist/groups/{}/members/{}` | WatchlistTspController |
+| `POST /api/watchlist/groups/{}/transfer` | WatchlistTspController |
+| `POST /api/watchlist/import-codes` | WatchlistTspController |
+| `POST /api/watchlist/import-csv` | WatchlistTspController |
+| `POST /api/watchlist/import-image` | WatchlistTspController |
+| `GET /api/watchlist/ocr-status` | WatchlistTspController |
+| `POST /api/watchlist/prepare` | WatchlistTspController |
+| `GET /api/watchlist/quotes` | WatchlistTspController |
+| `DELETE /api/watchlist/{}` | WatchlistTspController |
+| `PUT /api/watchlist/{}/group` | WatchlistTspController |
+| `PUT /api/watchlist/{}/position` | WatchlistTspController |
+| `POST /api/watchlist/{}/top` | WatchlistTspController |
+
+<!-- END: generated-endpoint-appendix -->

@@ -106,6 +106,15 @@ jobs:
       - name: e2e assertion rot audit
         run: python -I scripts/dev/e2e-assert-audit.py --check
 
+      # Q2 契约文档覆盖守线（checkpoint 补记·二十一）：api-contract.md 与后端
+      # 真实路由面双向对账——文档记载后端已无（rot，如 optimize SSE 有意未移植
+      # 需内联标注）/ 后端真实正文未载（gap，由指针级附录兜底）。第一条验证
+      # 附录与后端面同步（生成幂等），第二条验证正文+附录覆盖后端全量。
+      - name: Contract doc coverage audit
+        run: |
+          python -I scripts/dev/gen-contract-appendix.py --check
+          python -I scripts/dev/contract-doc-audit.py --check
+
       - name: Upload report on failure
         if: failure()
         uses: actions/upload-artifact@v7
