@@ -161,7 +161,8 @@ class ReportSchedulerTest {
         }
 
         @Override
-        public long countBy() {
+        public long countByIdGreaterThan(Long id) {
+            // 假仓储无 SYSTEM 哨兵行：全量计数即可（等价原 countBy 语义）
             return admins.size();
         }
 

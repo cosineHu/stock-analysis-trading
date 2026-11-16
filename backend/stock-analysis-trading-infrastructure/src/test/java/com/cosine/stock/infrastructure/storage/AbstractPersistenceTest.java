@@ -1,7 +1,10 @@
 package com.cosine.stock.infrastructure.storage;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 
@@ -17,6 +20,30 @@ import org.testcontainers.containers.PostgreSQLContainer;
  */
 @Tag("integration")
 public abstract class AbstractPersistenceTest {
+
+    @Autowired
+    JdbcTemplate jdbcTemplate;
+
+    /**
+     * fixture 用户池（V38 外键级联配套，checkpoint 补记·三十三）：用户域表自
+     * V38 起对 users 有 ON DELETE CASCADE 外键，持久化测试的合成 user_id
+     * （实测 11/12/42）必须引用真实 users 行。每个测试方法前幂等预置 id
+     * 1..50；超池 id 用 {@link #seedUser(long)}。
+     */
+    @BeforeEach
+    void seedFixtureUsers() {
+        String sql = "INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'fixture') ON CONFLICT DO NOTHING";
+        for (long id = 1; id <= 50; id++) {
+            jdbcTemplate.update(sql, id, "fixture-" + id);
+        }
+    }
+
+    /** 超池 fixture id 的按需预置（幂等）。 */
+    protected void seedUser(long id) {
+        jdbcTemplate.update(
+                "INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'fixture') ON CONFLICT DO NOTHING",
+                id, "fixture-" + id);
+    }
 
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("pgvector/pgvector:pg18-trixie")

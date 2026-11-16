@@ -78,7 +78,7 @@ public class AuthTspController {
 
     @GetMapping("/status")
     public Map<String, Object> status() {
-        boolean configured = userRepository.countBy() > 0;
+        boolean configured = userRepository.countByIdGreaterThan(0L) > 0;
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         boolean authenticated = authentication != null
                 && authentication.isAuthenticated()
@@ -100,7 +100,7 @@ public class AuthTspController {
         if (password.isBlank()) {
             throw new BizException("AUTH-TSP-001", "password is required");
         }
-        if (userRepository.countBy() > 0) {
+        if (userRepository.countByIdGreaterThan(0L) > 0) {
             throw new BizException("AUTH-TSP-002", "访问密码已设置，请直接登录");
         }
         registerCmdExe.execute(new RegisterCmd(bridgeUsername, password, "TSP Viewer", ""));

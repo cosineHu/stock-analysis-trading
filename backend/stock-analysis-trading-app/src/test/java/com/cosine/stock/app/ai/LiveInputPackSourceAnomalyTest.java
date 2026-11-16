@@ -95,6 +95,11 @@ class LiveInputPackSourceAnomalyTest {
             }
 
             @Override
+            public long countByIdGreaterThan(Long id) {
+                return 0; // 假仓储无真实用户（首用户 ADMIN 语义不受影响——本测试不触注册路径）
+            }
+
+            @Override
             public Optional<UserEntity> findById(Long id) {
                 return Optional.empty();
             }

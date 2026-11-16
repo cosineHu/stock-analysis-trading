@@ -45,7 +45,8 @@ public class UserRegisterCmdExe {
         }
 
         // 首个注册用户自动 ADMIN（§9.2）
-        String role = userRepository.countBy() == 0 ? "ADMIN" : "USER";
+        // 首用户判定排除 SYSTEM 哨兵（id=0，V39 物化）——否则首个真实注册永远拿不到 ADMIN
+        String role = userRepository.countByIdGreaterThan(0L) == 0 ? "ADMIN" : "USER";
         UserEntity saved = userRepository.save(new UserEntity(
                 cmd.username(), passwordEncoder.encode(cmd.password()), cmd.nickname(), role));
 

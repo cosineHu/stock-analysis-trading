@@ -2111,3 +2111,30 @@ profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态�
   10.8s 收敛 done（预期 60s+）——「断开不取消、仅显式 cancel 生效」契约
   语义实测成立。
 - **清理**：sweep1121/1122 级联删净（lots 归零即证）；环境 local-down。
+
+### 补记（2026-11-16·三十三）：V38/39 全量红三连诊断——bootstrap 语义击穿与修复链
+
+V38+V39 上全量 testcontainers 首跑**红**（手动派发 43779430416），诊断链：
+
+1. **第一红（fixture 层）**：infrastructure 10 个持久化测试类全 Errors——
+   持久化测试 fixture 用合成 user_id（11/12/42）直插数据、无 users 行，
+   V38 外键后必炸。修 = AbstractPersistenceTest 基类集中预置 fixture 用户
+   池（@BeforeEach 幂等插 id 1..50 + `seedUser(long)` 供超池），57/57 绿。
+2. **第二红（语义层，真回归）**：修完 fixture 后剩 1 类——
+   ReportSubscription 用 `user_id=0` 作 **SYSTEM 全局层哨兵**
+   （UserConfigValueRepository.SYSTEM_USER_ID），外键拒绝哨兵。修 = V39
+   物化 SYSTEM 用户行（id=0，序列从 1 起永不冲突，password 随机不可登录）。
+   **但 V39 击穿 bootstrap 语义**：`configured = countBy() > 0` 与「首注册
+   用户 = ADMIN」均把哨兵行计为真实用户——新环境 setup/register 永远
+   400、系统永远无 ADMIN。修 = UserRepository `countBy()` 改
+   `countByIdGreaterThan(0L)` 三处（configured 状态/setup 闸/首用户 ADMIN
+   判定）；两处测试假仓储（ReportSchedulerTest 具名 + 
+   LiveInputPackSourceAnomalyTest 匿名）同步实现新抽象方法。
+3. **第三红（环境瞬断）**：修复后全量 201 跑 1 Errors——
+   DataAccessResourceFailure（容器连接 I/O）且**漂移测试名**（上轮
+   MonitorRule / 本轮 MiningRunIndex），隔离复跑 9/9 绿 = M8 假红先例同款
+   环境瞬断，非代码。
+4. **终态**：全 reactor 本地绿；CI 编译门绿；全量权威门重新派发。
+5. **附带修复**：local-up.sh 两阶段（install -am → run）——裸 `-pl start`
+   从 ~/.m2 解析旧 infrastructure jar 致 V38 首启未跑（工程约定「-pl 必带
+   -am」的脚本级违反实证）。
