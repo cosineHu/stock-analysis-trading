@@ -2301,3 +2301,22 @@ M10b 部署形态同构）：生成时间 11:35/09:01 与桌面完全一致—�
 保持原样是设计语义）——探测必须带 Accept: text/html；②mobile dev 端口
 与 vendor 同为 5173，local-up.sh start_vite 起的是 vendor 面——移动
 dev 需单独起（或直接走 8080 托管 dist，本轮实证后者更贴近部署）。
+
+### 补记（2026-11-17·四十一）：移动端数据同步面——拉新数据入口缺口补齐
+
+GUI 移动深验 + 9 功能页批量探测（全部可达真实）后，桌面 vs 移动能力对比
+锁定缺口：POST /api/pipeline/run（盘后管道拉新数据）此前仅桌面「数据」页
+/ 看板「获取数据」可达，移动端市场页数据停在旧交易日时用户无路可走。
+加强 = 三件套零后端改动：①api/pipeline.ts（PipelineTspController 裸投影：
+jobs 列表/单 job 进度/run 幂等启动）②SyncPage（立即同步按钮 + 进度条 3s
+轮询 + 同步历史列表；reused=true 幂等复用语义与桌面同构；终态 Toast +
+下拉刷新）③路由 /m/sync + MobileShell 标题 + MePage 更多功能首条入口。
+
+验证：tsc 0 错 + oxlint 0 error（11 警告存量）+ build 绿（precache 46）+
+生产托管面活体全链：历史列表诚实渲染（fuyao 1002 失败摘要/interrupted by
+restart 标记/562s 长任务）→ 点击触发真实管道 → 按钮态翻转 + 进度 50% →
+29s 终态 100% + 错误详情（fuyao 1002 上游已知问题）→ 按钮复位。
+
+附带澄清：GUI 探测中「第 5 个 tab 显示『市场』」为低分辨率截图误读——
+只读 evaluate 读 adm-tab-bar-item DOM 五项 title 全对（市场/自选/提醒/
+日报/我的），无缺陷；教训：视觉判定前先做只读 DOM 交叉验证。

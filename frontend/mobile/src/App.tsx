@@ -25,6 +25,7 @@ const LazyFundPage = lazy(() => import('./pages/FundPage'))
 const LazyLadderPage = lazy(() => import('./pages/LadderPage'))
 const LazyConceptPage = lazy(() => import('./pages/ConceptPage'))
 const LazyStockDetailPage = lazy(() => import('./pages/StockDetailPage'))
+const LazySyncPage = lazy(() => import('./pages/SyncPage'))
 
 // 懒加载页统一 fallback：antd-mobile 已随壳（TabBar）进入口 chunk，
 // 这里复用 SpinLoading 不引入新依赖。
@@ -70,6 +71,7 @@ export default function App() {
         <Route path="limit-ladder" element={el(LazyLadderPage)} />
         <Route path="concept-analysis" element={el(LazyConceptPage)} />
         <Route path="stock-detail" element={el(LazyStockDetailPage)} />
+        <Route path="sync" element={el(LazySyncPage)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
       <Route path="login" element={el(LazyLoginPage)} />

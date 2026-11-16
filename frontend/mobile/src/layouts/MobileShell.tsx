@@ -40,6 +40,7 @@ const TITLES: Record<string, string> = {
   '/limit-ladder': '连板梯队',
   '/concept-analysis': '概念·行业',
   '/stock-detail': '股票详情',
+  '/sync': '数据同步',
 }
 
 export default function MobileShell() {
