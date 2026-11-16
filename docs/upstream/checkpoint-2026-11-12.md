@@ -2154,3 +2154,26 @@ V38+V39 上全量 testcontainers 首跑**红**（手动派发 43779430416），�
   假实现形态都要扫（本轮各抓一处）；②maven 增量编译陈旧态（target 残留
   旧类与新源并存）会让 test-compile 报「幽灵错误」——清 target 全量重编
   即解，勿与真实语法错混淆。
+
+### 补记（2026-11-16·三十五）：矿测 fixture 收尾 + CI 账单封锁（needs-human）
+
+- **最后一红（start 模块矿测）**：43788621922 实跑抓到
+  MarketIndicatorsFlowTest ×2——start 模块矿测用合成 user_id（9101-9107/
+  9201）无 users 行，V38 外键同款炸法（补记·三十三 fixture 池只盖
+  infrastructure 持久化测试）。修 = 两测试类 @BeforeEach 预置 users 行
+  （4eabf84b0d）。
+- **CI 账单封锁（账号级，代码无关）**：4eabf84b0d 的权威门三连零步失败
+  （原跑 + rerun-failed-jobs + 全新 workflow_dispatch，02:40–03:14Z）——
+  4 job 全部 ~2s 内 conclusion=failure、steps=0、日志 BlobNotFound、无
+  runner 分配。check-run annotation 给出根因：「The job was not started
+  because recent account payments have failed or your spending limit needs
+  to be increased」——GitHub 拒绝启动任何 job，账单/payment 问题需账号
+  持有人到 Settings → Billing & plans 处理（**Agent 不可代办**）。修复后
+  rerun 43796973875 即可拿权威门。
+- **诊断签名沉淀**：「零步秒败 ×全 job」≠ 代码红（代码红有 steps 9-11 与
+  具名失败步骤）也 ≠ 补记·三十二的 runner 瞬断（那次 rerun 即愈）；连续
+  三跑同签名 + annotation 才定账单。查法：job → check_run_url →
+  /annotations。
+- **复测账号清理**：/api/auth/me=id:null 复现排查中建的 mkadmin_repro/
+  hashdonor/mkadmin_rp 三号已删（V38 级联扫净子表，孤儿复核 0）——工程
+  约定「一次性测试账号用后即删」兑现。
