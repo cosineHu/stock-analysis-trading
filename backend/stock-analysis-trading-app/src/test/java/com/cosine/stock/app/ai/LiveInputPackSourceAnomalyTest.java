@@ -135,11 +135,6 @@ class LiveInputPackSourceAnomalyTest {
             }
 
             @Override
-            public long countBy() {
-                return 1;
-            }
-
-            @Override
             public void deleteById(Long id) {
             }
 
