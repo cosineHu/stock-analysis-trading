@@ -35,12 +35,14 @@ import org.apache.avro.generic.GenericRecord;
 import org.apache.parquet.avro.AvroParquetWriter;
 import org.apache.parquet.io.LocalOutputFile;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -86,6 +88,14 @@ class MiningSidecarDualRunConsistencyTest {
     static final int TRADING_DAYS = 225;
     static final List<String> SYMBOLS = List.of("600001.SH", "000002.SZ");
     static final long USER = 9201;
+
+    @Autowired JdbcTemplate jdbc;
+
+    @BeforeEach
+    void seedFixtureUsers() {
+        // V38 外键级联（补记·三十三）：合成 user_id 需真实 users 行
+        jdbc.update("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'fixture') ON CONFLICT DO NOTHING", USER, "fixture-9201");
+    }
 
     static final Path dataDir = createTempDir("mining-dualrun-data");
 

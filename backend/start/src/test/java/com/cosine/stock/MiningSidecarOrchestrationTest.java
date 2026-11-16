@@ -37,12 +37,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -107,6 +109,16 @@ class MiningSidecarOrchestrationTest {
     static final long USER_MUTEX_B = 9104;
     static final long USER_DUP = 9106;
     static final long USER_DUP_OTHER = 9107;
+
+    @Autowired JdbcTemplate jdbc;
+
+    @BeforeEach
+    void seedFixtureUsers() {
+        // V38 外键级联（补记·三十三）：合成 user_id 需真实 users 行
+        for (long id : new long[]{USER_SUCCEED, USER_CANCEL, USER_MUTEX_A, USER_MUTEX_B, USER_DUP, USER_DUP_OTHER}) {
+            jdbc.update("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'fixture') ON CONFLICT DO NOTHING", id, "fixture-" + id);
+        }
+    }
 
     static final Path dataDir = createTempDir("mining-orch-data");
     static final Path stubScript = writeStub(createTempDir("mining-orch-stub"));
