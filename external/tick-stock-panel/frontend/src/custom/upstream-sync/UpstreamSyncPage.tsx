@@ -14,6 +14,7 @@ import { GitCompareArrows, Loader2, RefreshCw, TriangleAlert, Unplug } from 'luc
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
 import { cn } from '@/lib/cn'
+import { cnDateTimeFromUtc } from '@/lib/format'
 import { UpstreamApiError, upstreamApi, upstreamSyncQK } from './api'
 import type { PortTrace, UpstreamSource, UpstreamSyncState } from './api'
 
@@ -25,9 +26,9 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** ISO 时刻 → 本地可读（YYYY-MM-DD HH:mm） */
+/** ISO 时刻 → 北京可读（YYYY-MM-DD HH:mm）；非法回落旧截断（同 ai-daily 时区修正） */
 function fmtIso(iso: string): string {
-  return iso.slice(0, 16).replace('T', ' ')
+  return (cnDateTimeFromUtc(iso) || iso.slice(0, 16).replace('T', ' ')).slice(0, 16)
 }
 
 /** commit → 前 12 位短 hash；null（head 取不到）→ 「—」 */

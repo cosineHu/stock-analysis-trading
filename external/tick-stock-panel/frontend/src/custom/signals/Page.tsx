@@ -6,6 +6,7 @@ import { api, type CustomSignal } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { refreshResourceQueries } from '@/lib/importCenter'
 import { type SignalKind } from '@/lib/signals'
+import { cnDateTimeFromUtc } from '@/lib/format'
 import { CustomSignalDialog } from '@/components/signals/CustomSignalDialog'
 import { toast } from '@/components/Toast'
 import { Skeleton } from '@/components/data/Skeleton'
@@ -166,7 +167,7 @@ function SignalsBody({ highlight }: { highlight: string }) {
                     </div>
                     <p className="mt-1 truncate font-mono text-[11px] text-muted">{sig.column ?? `csg_${sig.id}`}</p>
                     {sig.archived && sig.archived_at && (
-                      <p className="mt-1 text-[10px] text-muted/80">归档于 {sig.archived_at.slice(0, 16).replace('T', ' ')}</p>
+                      <p className="mt-1 text-[10px] text-muted/80">归档于 {(cnDateTimeFromUtc(sig.archived_at) || sig.archived_at.slice(0, 16).replace('T', ' ')).slice(0, 16)}</p>
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">

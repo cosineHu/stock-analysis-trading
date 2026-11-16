@@ -32,6 +32,7 @@ import { Bot, ChevronRight, Loader2, Plus, RefreshCw, ShieldCheck, Wrench } from
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
 import { cn } from '@/lib/cn'
+import { cnDateTimeFromUtc } from '@/lib/format'
 import { AiResearchApiError, aiResearchApi, aiResearchQK } from './api'
 import Markdown from './Markdown'
 
@@ -78,7 +79,7 @@ function errText(err: unknown): string {
 
 /** ISO 时刻 → 本地可读（YYYY-MM-DD HH:mm） */
 function fmtIso(iso: string): string {
-  return iso.slice(0, 16).replace('T', ' ')
+  return (cnDateTimeFromUtc(iso) || iso.slice(0, 16).replace('T', ' ')).slice(0, 16)
 }
 
 function fmtPct(v: unknown): string {

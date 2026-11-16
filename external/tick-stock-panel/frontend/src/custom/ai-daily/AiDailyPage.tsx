@@ -16,6 +16,7 @@ import { ArrowLeft, FileText, RefreshCw, Target } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
 import { cn } from '@/lib/cn'
+import { cnDateTimeFromUtc } from '@/lib/format'
 import {
   AiDailyApiError,
   aiDailyApi,
@@ -35,10 +36,13 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** ISO 时刻 → 本地可读（YYYY-MM-DD HH:mm）；null 透传（不补零） */
+/** ISO 时刻 → 北京可读（YYYY-MM-DD HH:mm）；null 透传（不补零）。
+ *  此前 iso.slice(0,16) 直显 UTC 原值——与正文 content_html 的本地时区呈现
+ *  自相矛盾（详情横幅 03:35 vs 正文 11:35，GUI 验证实证），统一走共享
+ *  cnDateTimeFromUtc（Asia/Shanghai，naive/带 Z 双兼容），非法串回落旧截断。 */
 function fmtIso(iso: string | null): string {
   if (iso == null) return '（缺失）'
-  return iso.slice(0, 16).replace('T', ' ')
+  return (cnDateTimeFromUtc(iso) || iso.slice(0, 16).replace('T', ' ')).slice(0, 16)
 }
 
 function SectionCard({ title, extra, children }: {

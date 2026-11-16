@@ -2234,3 +2234,38 @@ MarketIndicatorsFlowTest 两败从未被 FK 级联解释穷尽）：
    构建期），本仓源码零直接引用、不喂不可信对象进 antd-mobile 配置
    合并——按「接受风险、上游修复后随升」挂账；GHSA 告警维持 open，
    UI 侧可手工 dismiss 为 no-fix-available。
+
+### 补记（2026-11-17·三十八）：GUI 三轮收口的三个真缺陷——时区双标/会话漂移锁死/proxy 端口
+
+浏览器三轮 GUI 验证（13 场景全过）后，用户指定深挖，连环抓到三个真缺陷：
+
+1. **AI 日报披露时间双标**：详情横幅 03:35 vs 正文条 11:35（GUI 截图自相矛盾
+   实证）。根因 = vendor 前端 4 处 `fmtIso` 直接 `iso.slice(0,16)` 截 UTC 原串
+   （ai-daily/ai-research/signals/upstream-sync），而后端 content_html 与
+   DB created_at(+00) 语义为 UTC=北京 11:35。修 = 统一走既有共享
+   `cnDateTimeFromUtc`（Asia/Shanghai，naive/带 Z 双兼容，零新增函数），
+   非法串回落旧截断；tsc 0 错 + format 8/8 + 活体复核两处 11:35 一致。
+   调度语义随之显形：盘前 09:01/午盘 11:35 北京时间——此前 UTC 直显一直
+   骗人。
+2. **会话漂移锁死**：删号后旧 session 仍「已认证」（安全链盲信 session 里
+   username 不查库）→ 业务层 UserContextResolver 查库炸 500 裸 toast
+   （用户截图点名）+ 登出按钮无响应 + 登录页 redirect 劫走，用户锁死
+   损坏态。修 = SessionPrincipalFilter（adapter/security，与 BearerTokenFilter
+   同款非 bean 装配，置其前）：session 形态认证逐请求 findByUsername 验活，
+   不存在/DISABLED → clearContext → anyRequest() 收口 401 → 前端全局
+   登录跳转（api-contract 契约语义），自愈 = 重登覆盖 cookie。确定性验证
+   3/3：登录→删号→同 cookie /me=401、/watchlist=401、permitAll status
+   authenticated:false（不再 500/泄露）；新 session 全周期 401 正确；
+   匿名 token 显式排除；curl 复现链完整。
+3. **vite proxy 端口回落**：裸启 vite 缺 `BACKEND_PORT` → config 缺省回落
+   vendor 上游 3018 → /api 全部 ECONNREFUSED → 页面 500 空体（本轮排查
+   最大绕弯：一度误判为会话问题）。日志指纹 = 「http proxy error: connect
+   ECONNREFUSED 3018」。修 = local-up.sh start_vite 显式 `BACKEND_PORT=8080`
+   固化。附带发现：/api/intraday/indices 冷启动 TtlMemo 未命中时 winutils
+   缺失 Parquet 读炸 500（缓存命中长期掩盖）——本轮 reactor 唯一红
+   （RealtimeSseFlowTest 1/429）即此面，隔离复跑 6/6 绿 = 环境瞬断
+   （M8 假红先例同款），挂账观察。
+4. **交互工具面沉淀**：本站微动画致 Playwright actionability 全量超时，
+   CUA 坐标与 dom_cua node_id 路径互补可用（登录钮 form submit 走
+   dom_cua 成功）；后端重启后 vite proxy 必须同重启（keepalive 连接
+   随进程死）。

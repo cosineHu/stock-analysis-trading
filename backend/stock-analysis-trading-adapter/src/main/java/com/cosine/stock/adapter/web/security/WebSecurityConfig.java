@@ -43,6 +43,10 @@ public class WebSecurityConfig {
             // M10a 票01：Bearer JWT 过滤链（App 端双通道；非 bean 避免 servlet 全局链双跑）
             .addFilterBefore(new BearerTokenFilter(accessTokenCodec, authTokenStore, userRepository, clock),
                     UsernamePasswordAuthenticationFilter.class)
+            // 会话主体验活（补记·三十八）：用户被删/禁用后旧 session 统一降级 401，
+            // 杜绝「登出无响应 + 登录页被劫走」的损坏态锁死
+            .addFilterBefore(new SessionPrincipalFilter(userRepository),
+                    UsernamePasswordAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/setup",
                             "/api/auth/status", "/health",

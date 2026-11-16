@@ -82,8 +82,11 @@ start_vite() {
     return 0
   fi
   [ -d node_modules ] || { say "node_modules 缺席——npm install（首次数分钟）"; npm install --no-audit --no-fund; }
-  nohup npx vite --port 5173 --strictPort > /tmp/vite-5173.log 2>&1 &
-  say "vite 拉起中（日志 /tmp/vite-5173.log）"
+  # BACKEND_PORT 必须显式给：vite.config proxy target 缺省回落 vendor 上游默认
+  # 3018（FastAPI 端口）→ /api 全部 ECONNREFUSED → 页面 500 空体（2026-11-16
+  # GUI 漂移排查绕弯实证：日志「http proxy error: connect ECONNREFUSED 3018」）
+  nohup env BACKEND_PORT=8080 npx vite --port 5173 --strictPort > /tmp/vite-5173.log 2>&1 &
+  say "vite 拉起中（BACKEND_PORT=8080，日志 /tmp/vite-5173.log）"
 }
 
 case "${1:-}" in
