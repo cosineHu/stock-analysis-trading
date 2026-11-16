@@ -2138,3 +2138,19 @@ V38+V39 上全量 testcontainers 首跑**红**（手动派发 43779430416），�
 5. **附带修复**：local-up.sh 两阶段（install -am → run）——裸 `-pl start`
    从 ~/.m2 解析旧 infrastructure jar 致 V38 首启未跑（工程约定「-pl 必带
    -am」的脚本级违反实证）。
+
+### 补记（2026-11-16·三十四）：修复链收尾——countByIdGreaterThan 语义面全绿
+
+补记·三十三修复链的最后两处：
+
+- **UserRegisterCmdExeTest**：Proxy invocation-handler mock 的
+  `case "countBy"` 同步改名 `countByIdGreaterThan`（首用户判定语义同源）。
+- **全仓残留扫描**：`countBy()` 零残留（LiveInputPackSourceAnomalyTest 匿名
+  类的 `countBy()` 覆写在三十三轮已删，CI 编译门抓到 [137,13] does not
+  override 即此残留）。
+- **终态**：app 模块 681/681 + infrastructure 201/201 全绿（本地）；CI 全量
+  权威门派发（testcontainers 新库跑 V38+V39 迁移链）。
+- **经验沉淀**：①接口抽象方法改名时，匿名类/Proxy handler/具名 Stub 三种
+  假实现形态都要扫（本轮各抓一处）；②maven 增量编译陈旧态（target 残留
+  旧类与新源并存）会让 test-compile 报「幽灵错误」——清 target 全量重编
+  即解，勿与真实语法错混淆。

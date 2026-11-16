@@ -31,7 +31,8 @@ class UserRegisterCmdExeTest {
                 UserRepository.class.getClassLoader(), new Class<?>[]{UserRepository.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "findByUsername" -> found;
-                    case "countBy" -> found.isPresent() ? 1L : 0L;
+                    // V39 SYSTEM 哨兵（id=0）后：首用户判定走 countByIdGreaterThan(0)
+                    case "countByIdGreaterThan" -> found.isPresent() ? 1L : 0L;
                     case "save" -> {
                         saves.incrementAndGet();
                         yield args[0];
