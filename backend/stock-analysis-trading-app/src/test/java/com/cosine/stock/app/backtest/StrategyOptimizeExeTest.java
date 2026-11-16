@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -111,7 +112,7 @@ class StrategyOptimizeExeTest {
     void robustSweepsGridRanksAndDiagnoses() {
         seed();
         StrategyOptimizeExe exe = rig();
-        List<Map<String, Object>> progress = new ArrayList<>();
+        List<Map<String, Object>> progress = new CopyOnWriteArrayList<>(); // 并发 worker 发射，需线程安全
         Map<String, Object> result = exe.runRobust(
                 robustConfig(grid("min_boards", List.of(1L, 2L)), 2),
                 progress::add, () -> false);
@@ -165,7 +166,7 @@ class StrategyOptimizeExeTest {
     void walkForwardRunsFoldsAndAggregates() {
         seed();
         StrategyOptimizeExe exe = rig();
-        List<Map<String, Object>> progress = new ArrayList<>();
+        List<Map<String, Object>> progress = new CopyOnWriteArrayList<>(); // 并发 worker 发射，需线程安全
         StrategyOptimizeExe.WalkForwardConfig cfg = new StrategyOptimizeExe.WalkForwardConfig(
                 "consecutive_limit_ups", grid("min_boards", List.of(1L, 2L)),
                 "total_return", null, 10, 5, 10, 0,

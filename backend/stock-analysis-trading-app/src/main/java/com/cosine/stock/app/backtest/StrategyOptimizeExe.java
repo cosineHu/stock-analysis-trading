@@ -88,13 +88,26 @@ public class StrategyOptimizeExe {
                          String mode, int holdingDays) {
     }
 
-    /** 稳健优化配置（上游 RobustOptimizeConfig 对等，键子集=前端消费面）。 */
+    /** 稳健优化配置（上游 RobustOptimizeConfig 对等，键子集=前端消费面）。
+     * maxWorkers：TSP 契约 max_workers（1-8 钳位，null=走系统属性缺省 4）。 */
     public record RobustConfig(String strategyId, Map<String, ParamGrid.GridSpec> paramGrid,
                                String objective, String direction, int kSegments,
                                int minTradesTotal, int stage2TopN,
                                List<String> symbols, LocalDate start, LocalDate end,
-                               Map<String, Object> baseParams, BtArgs bt) {
+                               Map<String, Object> baseParams, BtArgs bt,
+                               Integer maxWorkers) {
+
+    /** 便捷构造：未指定 max_workers（=null，走系统属性缺省）——存量调用面零改。 */
+    public RobustConfig(String strategyId, Map<String, ParamGrid.GridSpec> paramGrid,
+                        String objective, String direction, int kSegments,
+                        int minTradesTotal, int stage2TopN,
+                        List<String> symbols, LocalDate start, LocalDate end,
+                        Map<String, Object> baseParams, BtArgs bt) {
+        this(strategyId, paramGrid, objective, direction, kSegments,
+                minTradesTotal, stage2TopN, symbols, start, end,
+                baseParams, bt, null);
     }
+}
 
     /** walk-forward 配置（上游 WalkForwardConfig 对等；minTradesOos 上游固定 10）。 */
     public record WalkForwardConfig(String strategyId, Map<String, ParamGrid.GridSpec> paramGrid,
@@ -184,7 +197,11 @@ public class StrategyOptimizeExe {
             AtomicInteger done = new AtomicInteger();
             AtomicReference<Double> best = new AtomicReference<>();
             Map<Integer, Map<String, Object>> byIdx = new ConcurrentHashMap<>();
-            ExecutorService pool = Executors.newFixedThreadPool(sweepParallelism(),
+            // 池大小：请求显式 max_workers（1-8 钳位）优先，缺省回落系统属性
+            int poolSize = cfg.maxWorkers() != null
+                    ? Math.max(1, Math.min(8, cfg.maxWorkers()))
+                    : sweepParallelism();
+            ExecutorService pool = Executors.newFixedThreadPool(poolSize,
                     Thread.ofVirtual().name("robust-sweep-", 0).factory());
             List<Future<?>> futures = new ArrayList<>();
             try {

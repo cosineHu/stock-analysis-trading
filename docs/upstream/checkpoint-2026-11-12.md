@@ -2083,3 +2083,31 @@ profile 残留 + ci_34_fail.log 20MB 陈年日志 + e2e-lightup/tmp-jar 瞬态�
   之后）+ 空态文案诚实化（「手工事件仅 ADMIN 可录入」）。浏览器验证
   USER 侧表单消失、页面整体无恙；lint 9 警告 0 错、build 绿。
 - **清理**：sweep1120（id=25）删除；环境 local-down。
+
+### 补记（2026-11-16·三十二）：V38 外键级联 + max_workers 接线 + P1 实测 1.92x + cancel 活体
+
+定时续推轮的深水区四改进：
+
+- **V38 外键级联（迁移）**：扫场直删测试号暴露**全库零外键**——6 表 42 孤儿
+  （screener_runs/watchlists/audit_logs/user_config_values/track_registrations/
+  strategy_pool_state）。V38 迁移 = 孤儿清理 + 24 张用户域表补
+  `ON DELETE CASCADE` FK；**audit_logs / ai_usage_logs 刻意排除**（审计与
+  用量留痕独立于用户存续）。活体验证：lot create → DB 删号 → lots 自动
+  归零；Flyway 38:true、24 约束就位。
+- **local-up 两阶段修复**：V38 首启未跑——裸 `-pl start` 从 ~/.m2 旧 jar
+  解析 infrastructure（新迁移不在其中），违反「-pl 必带 -am」工程约定的
+  脚本实证。改 `install -am -DskipTests`（增量）→ `spring-boot:run` 两阶段。
+- **max_workers 契约接线**：TSP 参数 `max_workers` 全仓零引用（静默死参）。
+  RobustConfig 尾加 `Integer maxWorkers`（可空）+ parseRobustQuery 解析钳位
+  + sweep 池大小「显式优先、属性缺省回落」；record 加 12 参便捷构造（存量
+  调用面零改）。
+- **测试竞态修复（P1 轮埋的雷）**：StrategyOptimizeExeTest 进度收集器是裸
+  ArrayList，并发 worker `add` 竞态丢事件——本轮 7 跑 1 失败实爆（expected
+  2 got 1）。改 CopyOnWriteArrayList，7/7 绿。
+- **P1 实测首证**：max_workers 接线后 A/B（3 组合×2 段冷窗口）——
+  **1 worker 64.3s vs 4 workers 33.5s = 1.92x**（组合级并行上限 3x，受面板
+  共享与 combo 数折损）；接线前 1.0x（两跑同为默认 4）反证接线必要。
+- **cancel 活体 PASS**：8 组合×4 段长跑 4s 后显式 cancel → `{ok:true}` →
+  10.8s 收敛 done（预期 60s+）——「断开不取消、仅显式 cancel 生效」契约
+  语义实测成立。
+- **清理**：sweep1121/1122 级联删净（lots 归零即证）；环境 local-down。

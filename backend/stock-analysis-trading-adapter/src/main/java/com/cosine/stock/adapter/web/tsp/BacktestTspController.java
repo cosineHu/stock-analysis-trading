@@ -427,7 +427,8 @@ public class BacktestTspController {
                 requireDate(q.get("start"), "start"),
                 requireDate(q.get("end"), "end"),
                 parseJsonObject(q.get("params"), "params"),
-                bt);
+                bt,
+                q.containsKey("max_workers") ? (int) doubleOr(q.get("max_workers"), 4) : null);
     }
 
     /** walkforward stream query → 配置。 */

@@ -59,6 +59,10 @@ start_backend() {
     say "后端 8080 已在运行——跳过（如需重启先 local-down.sh）"
     return 0
   fi
+  # 两阶段（2026-11-16 扫场抓到）：裸 `-pl start` 不带 -am 时，infrastructure
+  # 从 ~/.m2 旧 jar 解析——新迁移/新类不生效（V38 首启未跑实证）。先 install
+  # 上游模块（-am + skipTests，增量秒级），再单模块 run。
+  ./mvnw -q -pl start -am -DskipTests install > /tmp/backend-local.log 2>&1
   nohup env JAVA_HOME=C:/Applications/Java/jdk-25 \
     APP_MOBILE_DIST_DIR="$(cygpath -w "$ROOT/frontend/mobile/dist")" \
     ./mvnw -q -pl start spring-boot:run \
