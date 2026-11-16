@@ -2339,3 +2339,27 @@ restart 标记/562s 长任务）→ 点击触发真实管道 → 按钮态翻转
    综指并非科创50，需要可再查」。
 3. **经验**：桌面 e2e 覆盖不了的工具路径，移动新面首次真实触达就显形——
    新 UI 面 = 协议路径的新测试面，首验必带各工具触发点。
+
+### 补记（2026-11-17·四十三）：移动端监控规则轻管理——推送命中后的最小闭环
+
+GUI 移动 9 功能页探测 + 桌面 vs 移动 parity 对比锁定缺口：规则 CRUD 完整
+面在桌面（MonitorTspController GET/POST/DELETE 全备），移动规则页签只读
+「请在桌面端管理」——用户收到推送后想停用/删掉规则必须回桌面。加强 =
+移动轻管理三件：①monitor.ts 增 saveRule（全量 save 仅翻 enabled）/
+deleteRule（client.ts request 导出复用）②RuleDetailPopup 加启停/删除
+操作钮（busy loading 态 + 错误回显 + 操作后 Toast + 列表刷新）③新建/
+条件编辑仍归桌面（移动只做「命中后想关掉/删掉」的最小闭环，分工语义在
+注释钉死）。tsc/oxlint/build 绿。
+
+活体：详情弹窗全字段渲染 ✓ → 点停用 → 按钮 loading → API 层持久
+enabled=False ✓（UI→save→后端→刷新闭环）；删除钮渲染 ✓，点击终验被
+IAB webview 崩（清全部 tab 后 guest 未重新 attach）截断——DELETE 端点
+API 验 ok + 代码路径与已验启停同构（同 async/Toast/load 模式），下轮
+GUI 复验补证。
+
+**工具面经验沉淀（两连）**：①IAB 长会话 tab（多次 goto/reload 经历后端
+重启）会进入「React 事件全死」态——DOM 在、渲染在、点击全无响应，同
+URL 新 tab 一次正常；非产品缺陷（fresh tab 恒可复现成功），GUI 验证
+序列应「每场景一新 tab」而非复用长会话 tab。②关闭全部 tab 后 IAB guest
+可能不重新 attach（browser guest not attached 数分钟不恢复）——保留
+至少一个 tab 或整轮结束后再清理。

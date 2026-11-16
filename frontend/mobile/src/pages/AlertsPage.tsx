@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { DotLoading, Popup, PullToRefresh, Tabs, Toast } from 'antd-mobile'
+import { Button, DotLoading, Popup, PullToRefresh, Tabs, Toast } from 'antd-mobile'
 import { ALERT_SSE_EVENT, ALERT_STREAM_PATH, monitorApi } from '../api/monitor'
 import type { AlertEvent, MonitorRule } from '../api/monitor'
 
@@ -258,7 +258,16 @@ function HistoryTab({ alerts, total, visible, loading, error, onMore, reload, st
 
 // ───────────────────────────────── 监控规则 tab（只读 MVP）
 
-function RuleDetailPopup({ rule, onClose }: { rule: MonitorRule | null; onClose: () => void }) {
+function RuleDetailPopup({ rule, onClose, onToggled, onDeleted }: {
+  rule: MonitorRule | null
+  onClose: () => void
+  onToggled: (rule: MonitorRule) => Promise<void>
+  onDeleted: (rule: MonitorRule) => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [opErr, setOpErr] = useState<string | null>(null)
+  if (!rule) return <Popup visible={false} onClose={onClose} />
+
   const conditions = rule?.conditions ?? []
   return (
     <Popup
@@ -309,6 +318,48 @@ function RuleDetailPopup({ rule, onClose }: { rule: MonitorRule | null; onClose:
               </div>
             ))}
           </dl>
+          {opErr && <p className="rounded border border-rose-500/30 bg-rose-500/10 p-2 text-rose-400">{opErr}</p>}
+          <div className="flex gap-2 pt-1">
+            <Button
+              size="small"
+              color={rule.enabled ? 'warning' : 'primary'}
+              loading={busy}
+              onClick={async () => {
+                setBusy(true)
+                setOpErr(null)
+                try {
+                  await onToggled(rule)
+                  onClose()
+                } catch (e) {
+                  setOpErr(e instanceof Error ? e.message : '操作失败')
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              {rule.enabled ? '停用' : '启用'}
+            </Button>
+            <Button
+              size="small"
+              color="danger"
+              fill="outline"
+              loading={busy}
+              onClick={async () => {
+                setBusy(true)
+                setOpErr(null)
+                try {
+                  await onDeleted(rule)
+                  onClose()
+                } catch (e) {
+                  setOpErr(e instanceof Error ? e.message : '删除失败')
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              删除
+            </Button>
+          </div>
         </div>
       )}
     </Popup>
@@ -376,7 +427,20 @@ function RulesTab() {
           ))}
         </div>
       </PullToRefresh>
-      <RuleDetailPopup rule={detail} onClose={() => setDetail(null)} />
+      <RuleDetailPopup
+        rule={detail}
+        onClose={() => setDetail(null)}
+        onToggled={async rule => {
+          await monitorApi.saveRule({ ...rule, enabled: !rule.enabled })
+          Toast.show({ content: rule.enabled ? '已停用' : '已启用', duration: 1500 })
+          await load()
+        }}
+        onDeleted={async rule => {
+          await monitorApi.deleteRule(rule.id)
+          Toast.show({ content: '已删除', duration: 1500 })
+          await load()
+        }}
+      />
     </>
   )
 }

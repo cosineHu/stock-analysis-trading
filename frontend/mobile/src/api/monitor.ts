@@ -8,7 +8,7 @@
 //  - 实时告警：无 /api/alerts/events 独立端点——strategy_alert 命名事件经全局
 //    GET /api/intraday/stream（SseEmitterRegistry 按登录用户定向推送，心跳注释行
 //    保活，data = { alerts: AlertEvent[] }，见 api-contract §2.1）。
-import { apiGet } from './client'
+import { apiGet, request } from './client'
 
 /** 告警实时流 SSE 路径（无独立 /api/alerts/events；告警与行情共用全局流） */
 export const ALERT_STREAM_PATH = '/api/intraday/stream'
@@ -175,6 +175,16 @@ function query(params?: Record<string, string | number | undefined>): string {
 export const monitorApi = {
   /** GET /api/monitor-rules → {rules}（仅本人，created_at 倒序） */
   listRules: () => apiGet<{ rules: MonitorRule[] }>('/monitor-rules'),
+  // 轻管理（mobile-rules-mgmt 票）：启停走全量 save（规则原样回存仅翻 enabled），
+  // 新建/条件编辑仍归桌面——移动只做收到的推送「命中后想关掉/删掉」的最小闭环。
+  saveRule: (rule: MonitorRule) =>
+    request<{ ok: boolean; rule: MonitorRule }>('/monitor-rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rule),
+    }),
+  deleteRule: (id: string) =>
+    request<{ ok: boolean }>(`/monitor-rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** GET /api/alerts（days 护栏 [1,365] 缺省 7；limit [1,5000] 缺省 5000；时间倒序） */
   listAlerts: (params?: { days?: number; limit?: number; source?: string; type?: string }) =>
     apiGet<AlertList>(`/alerts${query(params)}`),
