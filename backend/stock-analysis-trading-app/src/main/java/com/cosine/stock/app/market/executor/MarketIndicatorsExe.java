@@ -29,9 +29,9 @@ import java.util.Optional;
  * 按传入 userId 即时解析（{@code market.temperature.weights}，V9 注册，USER
  * scope；链 = 注册表默认 → SYSTEM 覆盖 → 用户覆盖）。userId 由调用面决定：
  * <ul>
- *   <li>盘后管道 = 执行用户上下文（调度面为借用的首个 ACTIVE ADMIN，rerun 为调用
- *       管理员——{@code PostMarketPipeline} 经 UserContextResolver 传入）。市场指标
- *       值是全局数据，权重是用户级配置：快照以执行者的权重链计算；</li>
+ *   <li>盘后管道 = 执行用户上下文（rerun 为调用管理员；调度面借用首个「真实」
+ *       ACTIVE ADMIN——V39 哨兵 id=0 排除，见 {@code firstRealActiveAdmin}）。
+ *       市场指标值是全局数据，权重是用户级配置：快照以执行者的权重链计算；</li>
  *   <li>测试/未来用户触发的按需计算：显式传用户 id。</li>
  * </ul>
  *
