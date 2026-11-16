@@ -96,11 +96,13 @@ class AuthFlowTest {
         assertThat(c.cookieHandler().map(CookieManager.class::isInstance).orElse(false)).isTrue();
         assertThat(((CookieManager) c.cookieHandler().orElseThrow()).getCookieStore().getCookies()).isNotEmpty();
 
-        // 携会话访问受保护端点
+        // 携会话访问受保护端点（id/nickname 从用户库回填——此前字面量 null）
         Resp me = call(c, "GET", "/api/auth/me", null);
         assertThat(me.status()).isEqualTo(200);
         assertThat(me.body().at("/data/username").asText()).isEqualTo("alice");
         assertThat(me.body().at("/data/role").asText()).isEqualTo("ADMIN");
+        assertThat(me.body().at("/data/id").asLong()).isGreaterThanOrEqualTo(1L);
+        assertThat(me.body().at("/data/nickname").asText()).isEqualTo("Alice");
 
         // 未登录（新 client）访问被拒
         Resp anon = call(client(), "GET", "/api/auth/me", null);

@@ -2210,3 +2210,27 @@ MarketIndicatorsFlowTest 两败从未被 FK 级联解释穷尽）：
    null 回落借用面；调度面/AssistantToolGateway 维持借用。
 5. **终态**：三测试类 6/6+7/7+1/1 → 全 reactor 六模块绿（本地）。
    CI 权威门仍压在账单封锁下（三十五），解除后 rerun 即验。
+
+### 补记（2026-11-16·三十七）：/api/auth/me 档案回填 + deepmerge 评估收口 + 两工程约定再实证
+
+1. **/api/auth/me id:null 修复**（复现排查挂账项收口）：me() 硬编码
+   `new UserVO(null, principal, null, role)`——id/nickname 字面量 null，
+   移动端 MePage 只消费 username/role 才未撞见。修 = UserContextResolver
+   增 `currentUser()`（username→实体解析链复用），me() 回填真实
+   id/nickname（role 仍取会话授予语义不变）；AuthFlowTest 补逐键断言
+   （id≥1 + nickname）钉死契约。移动端 UserVO 类型本就 `id: number|null`
+   兼容——新值严格向后兼容。
+2. **「-pl 必带 -am」测试版再实证**：AuthFlowTest 隔离复跑漏 -am →
+   start 从 ~/.m2 解析旧 adapter jar → 新断言打到旧 me() 行为
+   （id=null → asLong() 恰好回 0 的 JSON 假象，险些误读为「哨兵中毒」
+   同款）。local-up.sh 两阶段教训（三十二）的测试侧翻版——固化：任何
+   隔离复跑都必须 -am。
+3. **环境瞬断两连**：AuthFlowTest 首跑撞 dockerd 保活过期
+   （Can't get Docker image）→ local-up.sh 救活续 2h；二跑撞 V12 迁移
+   中途 08006 连接 I/O 瞬断（三十三·同款漂移签名）→ 隔离复跑即愈。
+   两类均非代码红。
+4. **deepmerge（Dependabot #29，LOW）评估收口**：4.3.1 即最新（2023-03
+   后无发版、无补丁），纯传递依赖（antd-mobile 运行时 + rollup 插件
+   构建期），本仓源码零直接引用、不喂不可信对象进 antd-mobile 配置
+   合并——按「接受风险、上游修复后随升」挂账；GHSA 告警维持 open，
+   UI 侧可手工 dismiss 为 no-fix-available。

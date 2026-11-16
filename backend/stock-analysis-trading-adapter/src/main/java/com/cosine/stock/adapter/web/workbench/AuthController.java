@@ -3,6 +3,7 @@ package com.cosine.stock.adapter.web.workbench;
 import com.alibaba.cola.dto.SingleResponse;
 import com.cosine.stock.adapter.web.security.SessionAuthenticator;
 import com.cosine.stock.app.user.executor.LoginQryExe;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.user.executor.UserRegisterCmdExe;
 import com.cosine.stock.client.dto.LoginCmd;
 import com.cosine.stock.client.dto.RegisterCmd;
@@ -39,14 +40,17 @@ public class AuthController {
     private final UserRegisterCmdExe registerCmdExe;
     private final LoginQryExe loginQryExe;
     private final SessionAuthenticator sessionAuthenticator;
+    private final UserContextResolver userContextResolver;
     private final String tspBridgeUsername;
 
     public AuthController(UserRegisterCmdExe registerCmdExe, LoginQryExe loginQryExe,
                           SessionAuthenticator sessionAuthenticator,
+                          UserContextResolver userContextResolver,
                           @Value("${app.auth.tsp-bridge-username:admin}") String tspBridgeUsername) {
         this.registerCmdExe = registerCmdExe;
         this.loginQryExe = loginQryExe;
         this.sessionAuthenticator = sessionAuthenticator;
+        this.userContextResolver = userContextResolver;
         this.tspBridgeUsername = tspBridgeUsername;
     }
 
@@ -76,6 +80,10 @@ public class AuthController {
         return SingleResponse.of(null);
     }
 
+    /**
+     * 当前用户档案——id/nickname 从用户库回填（此前字面量 null，移动端 MePage
+     * 只消费 username/role 才未撞见）；role 仍取会话授予（登录时刻语义）。
+     */
     @GetMapping("/me")
     public SingleResponse<UserVO> me(Principal principal) {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -85,7 +93,8 @@ public class AuthController {
                 .map(a -> a.substring("ROLE_".length()))
                 .findFirst()
                 .orElse("USER");
-        return SingleResponse.of(new UserVO(null, principal.getName(), null, role));
+        var user = userContextResolver.currentUser();
+        return SingleResponse.of(new UserVO(user.getId(), principal.getName(), user.getNickname(), role));
     }
 
     private static String clientIp(HttpServletRequest request) {

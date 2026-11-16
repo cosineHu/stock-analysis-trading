@@ -22,14 +22,17 @@ public class UserContextResolver {
     }
 
     public long currentUserId() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new IllegalStateException("no authenticated user in context");
-        }
-        String username = authentication.getName();
+        return currentUser().getId();
+    }
+
+    /**
+     * 当前登录用户实体（/me 等「全量档案」面用——username 之外还带 id/nickname；
+     * {@code currentUserId} 之外需要更多字段时复用同一解析链）。
+     */
+    public UserEntity currentUser() {
+        String username = currentUsername();
         return userRepository.findByUsername(username)
-                .orElseThrow(() -> new IllegalStateException("authenticated user missing in store: " + username))
-                .getId();
+                .orElseThrow(() -> new IllegalStateException("authenticated user missing in store: " + username));
     }
 
     /**
