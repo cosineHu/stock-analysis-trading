@@ -10,6 +10,7 @@ import {
   type EventVerdict,
 } from '../api/events'
 import { authApi } from '../api/auth'
+import { cnDateTimeFromUtc } from '../lib/format'
 
 // 事件日历页（M9 票05，桌面 ai-events 全功能移动布局 /m/events）：
 //   日历时间线（规则/手工徽标 + 区间双日期）→ 点击进详情（事件信息 + 「AI 影响分析」
@@ -382,7 +383,7 @@ function VerdictCard({
         <div className="mt-2.5 border-t border-slate-800 pt-2 text-[10px] leading-relaxed text-slate-500">
           数据覆盖率 {(100 * (provenance.data_coverage ?? 0)).toFixed(0)}% · 置信度{' '}
           {provenance.confidence ?? '—'} ·{' '}
-          {provenance.generated_at?.slice(0, 19).replace('T', ' ')} · 模型 {provenance.model ?? '—'}
+          {cnDateTimeFromUtc(provenance.generated_at) || (provenance.generated_at?.slice(0, 19).replace('T', ' ') ?? '')} · 模型 {provenance.model ?? '—'}
           <br />
           {provenance.risk_notice}
         </div>

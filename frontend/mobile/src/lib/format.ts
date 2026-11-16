@@ -20,3 +20,33 @@ export function pctTone(v: number | null | undefined): string {
   if (v == null || Number.isNaN(v) || v === 0) return 'text-slate-400'
   return v > 0 ? 'text-red-400' : 'text-emerald-400'
 }
+
+// ===== UTC 时刻 → 北京时间（补记·三十九） =====
+
+const CN_DATE_TIME_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+  hourCycle: 'h23',
+})
+
+/** naive UTC 串 → Date；空/非法返回 null。naive 串按 UTC 解析，已带偏移的保持原样。 */
+function parseUtcNaive(utcIso: string | null | undefined): Date | null {
+  const raw = String(utcIso ?? '').trim()
+  if (!raw) return null
+  const d = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}Z`)
+  return isNaN(d.getTime()) ? null : d
+}
+
+/**
+ * UTC ISO 串（naive 或带 Z/偏移）→ 北京日期时间 'YYYY-MM-DD HH:mm:ss'；
+ * 空/非法返回 ''。与桌面端 lib/format.ts 同实现——AI 日报/事件/热力等
+ * 披露时刻此前 UTC 直显（03:35），与 content_html 本地呈现（11:35）双标。
+ */
+export function cnDateTimeFromUtc(utcIso: string | null | undefined): string {
+  const d = parseUtcNaive(utcIso)
+  if (!d) return ''
+  const parts = CN_DATE_TIME_FMT.formatToParts(d)
+  const pick = (type: string) => parts.find(p => p.type === type)?.value ?? ''
+  return `${pick('year')}-${pick('month')}-${pick('day')} ${pick('hour')}:${pick('minute')}:${pick('second')}`
+}

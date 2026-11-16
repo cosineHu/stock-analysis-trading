@@ -2285,3 +2285,19 @@ RealtimeSseFlowTest 1/429 即此面，隔离复跑绿属「异常不重现」而
 IndexQuoteQryExeTest 2 用例钉死（批内 正常+读失败+无数据 三态共存 /
 降级结果 TTL 复用）——本仓 app 模块无 Mockito，按惯例匿名子类覆盖
 class 形态 fake。
+
+### 补记（2026-11-17·四十）：移动端时区双标——三端统一收口
+
+桌面 4 处 fmtIso 修复（三十八）后移动 GUI 深验轮同源扫出：mobile 3 页面
+4 消费点 UTC 直显（DailyPage fmtIso 列表角标+披露表 / EventsPage 披露行 /
+HeatmapPage 快照时间）。修 = mobile lib/format.ts 增共享
+cnDateTimeFromUtc（镜像桌面实现），3 文件统一改用，非法串回落旧截断；
+mobile tsc 0 错。活体验证走**生产托管面**（npm run build → 8080 /m/，
+M10b 部署形态同构）：生成时间 11:35/09:01 与桌面完全一致——三端
+（桌面 vendor / 移动 dist / DB UTC 语义）时间统一完成。
+
+附带沉淀：①8080 /m/ 的 401 假象 = curl `Accept: */*` 不触发 SPA 文档
+回退（MobileSpaFallbackFilter 仅 text/html 导航 forward，脚本/fetch 404
+保持原样是设计语义）——探测必须带 Accept: text/html；②mobile dev 端口
+与 vendor 同为 5173，local-up.sh start_vite 起的是 vendor 面——移动
+dev 需单独起（或直接走 8080 托管 dist，本轮实证后者更贴近部署）。

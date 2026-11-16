@@ -16,6 +16,7 @@ import { Flame, RefreshCw, TriangleAlert } from 'lucide-react'
 import { SpinLoading } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { HEATMAP_TAGS, heatmapApi, type HeatmapSector, type HeatmapTag } from '../api/heatmap'
+import { cnDateTimeFromUtc } from '../lib/format'
 
 // 板块热力图页（M9 票05，桌面 heatmap 移动布局 /m/heatmap）：
 //   tag 四 tab（概念/行业/区域/特色）+ ECharts treemap（温度着色：红涨 #e05252 系 /
@@ -320,7 +321,7 @@ export default function HeatmapPage() {
             面积=成员数{sectors.some(s => s.member_count == null) ? '（缺失时等面积）' : ''} · 红=涨 /
             绿=跌 / 灰=平盘或缺失 · 点击板块查看快照详情
           </span>
-          <span>快照时间 {q.data.generated_at.slice(0, 19).replace('T', ' ')}</span>
+          <span>快照时间 {(cnDateTimeFromUtc(q.data.generated_at) || q.data.generated_at.slice(0, 19).replace('T', ' ')).slice(0, 19)}</span>
         </div>
       )}
     </div>

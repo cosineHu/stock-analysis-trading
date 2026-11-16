@@ -14,6 +14,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, FileText, RefreshCw } from 'lucide-react'
 import { aiApi, aiQK, type ReportItem, type ReportProvenance } from '../api/ai'
+import { cnDateTimeFromUtc } from '../lib/format'
 
 const PAGE_SIZE = 20
 
@@ -26,10 +27,12 @@ function errText(err: unknown): string {
   return String(err)
 }
 
-/** ISO 时刻 → 本地可读（YYYY-MM-DD HH:mm）；null 透传「（缺失）」（不补零） */
+/** ISO 时刻 → 北京可读（YYYY-MM-DD HH:mm）；null 透传「（缺失）」（不补零）。
+ *  此前 slice 直显 UTC 原值——与桌面端同款双标（补记·三十九），统一走
+ *  cnDateTimeFromUtc，非法串回落旧截断。 */
 function fmtIso(iso: string | null): string {
   if (iso == null) return '（缺失）'
-  return iso.slice(0, 16).replace('T', ' ')
+  return (cnDateTimeFromUtc(iso) || iso.slice(0, 16).replace('T', ' ')).slice(0, 16)
 }
 
 /** 时段徽标配色：morning=盘前 sky / midday=午盘 amber / close=盘后 emerald（未知回落 slate） */
