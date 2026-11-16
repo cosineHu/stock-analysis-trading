@@ -58,11 +58,16 @@ public class IndexQuoteQryExe {
 
     /**
      * 指定符号的指数行情行（保持入参顺序）。无 kline 数据的符号照常输出行，
-     * 价格字段 null——前端卡片显示空值而非报错。
+     * 价格字段 null——前端卡片显示空值而非报错。symbols null/空 → 核心四只
+     * （{@link #CORE_INDEX_NAMES}，IntradayTspController 看板同口径）——此前
+     * null 直落 String.join NPE（AI 助手 get_indices 无参调用实证，补记·四十二）。
      */
     public List<Map<String, Object>> quotes(List<String> symbols) {
-        String key = String.join(",", symbols);
-        return memoBySymbolKey.get(key, k -> build(symbols));
+        List<String> effective = symbols == null || symbols.isEmpty()
+                ? List.copyOf(CORE_INDEX_NAMES.keySet())
+                : symbols;
+        String key = String.join(",", effective);
+        return memoBySymbolKey.get(key, k -> build(effective));
     }
 
     /** 强失效缓存（POST /api/data/refresh-cache 消费；下次 get 全量重建）。 */

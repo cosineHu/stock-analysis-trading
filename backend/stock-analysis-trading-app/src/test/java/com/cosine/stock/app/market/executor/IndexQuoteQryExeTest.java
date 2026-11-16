@@ -78,4 +78,16 @@ class IndexQuoteQryExeTest {
         List<Map<String, Object>> again = exe.quotes(List.of("399001.SZ"));
         assertThat(again.get(0).get("last_price")).isNull();
     }
+
+    @Test
+    void nullOrEmptySymbolsFallBackToCoreFour() {
+        IndexQuoteQryExe exe = new IndexQuoteQryExe(fakeIndexKline(), fakeInstruments(), Clock.systemUTC());
+        // AI 助手 get_indices 无参调用实证（补记·四十二）：null 直落 String.join NPE
+        List<Map<String, Object>> fromNull = exe.quotes(null);
+        assertThat(fromNull).hasSize(IndexQuoteQryExe.CORE_INDEX_NAMES.size());
+        assertThat(fromNull.get(0).get("symbol")).isEqualTo("000001.SH");
+        List<Map<String, Object>> fromEmpty = exe.quotes(List.of());
+        assertThat(fromEmpty).hasSize(IndexQuoteQryExe.CORE_INDEX_NAMES.size());
+        assertThat(fromEmpty.get(0).get("name")).isEqualTo("上证指数");
+    }
 }

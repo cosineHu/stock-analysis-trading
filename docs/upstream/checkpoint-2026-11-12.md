@@ -2320,3 +2320,22 @@ restart 标记/562s 长任务）→ 点击触发真实管道 → 按钮态翻转
 附带澄清：GUI 探测中「第 5 个 tab 显示『市场』」为低分辨率截图误读——
 只读 evaluate 读 adm-tab-bar-item DOM 五项 title 全对（市场/自选/提醒/
 日报/我的），无缺陷；教训：视觉判定前先做只读 DOM 交叉验证。
+
+### 补记（2026-11-17·四十二）：移动端 AI 助手面 + 移动 e2e 抓出 get_indices NPE
+
+1. **移动端 AI 助手面**（mobile-assistant 票，桌面抽屉的移动对话形态）：
+   api/assistant.ts（AssistantTspController 6 端点协议镜像——NDJSON 逐行
+   事件流 async generator、sessions camelCase 载荷 PUT 同步、确认闸门
+   decide）+ AssistantPage（气泡流 + 工具足迹面板 + 确认卡批准/拒绝 +
+   快捷指令 chips + 输入条停止态 + localStorage 持久与服务端静默合并）+
+   /m/assistant 路由。tsc/oxlint/build 绿。
+2. **移动 e2e 抓出后端真缺陷**：get_indices 无参调用 NPE——AI 助手工具
+   `getIndices` 对 `indexQuoteQryExe.quotes(null)`，exe 内
+   `String.join(",", null)` 直接 NPE（桌面抽屉验证用的 overview 路径没碰
+   它——移动问指数才显形）。修 = exe 层 null/空 symbols 降级核心四只
+   （CORE_INDEX_NAMES，看板 IntradayTspController 同口径）+ IndexQuoteQryExeTest
+   nullOrEmpty 用例钉死（3/3 绿）。活体：干净会话重问四指数 → 足迹
+   get_indices 绿点成功 + 四指数表全真实点位 + AI 诚实澄清「返回的是科创
+   综指并非科创50，需要可再查」。
+3. **经验**：桌面 e2e 覆盖不了的工具路径，移动新面首次真实触达就显形——
+   新 UI 面 = 协议路径的新测试面，首验必带各工具触发点。

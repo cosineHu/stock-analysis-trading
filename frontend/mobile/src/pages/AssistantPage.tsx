@@ -1,0 +1,299 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Button, TextArea } from 'antd-mobile'
+import {
+  assistantChatStream,
+  assistantSessions,
+  assistantStatus,
+  assistantSuggests,
+  decideAssistantAction,
+  putAssistantSessions,
+} from '../api/assistant'
+import type { QuickSuggest } from '../api/assistant'
+
+// AI 助手移动面（mobile-assistant 票）：桌面悬浮球抽屉的移动对话形态。
+// 协议全复用（NDJSON 事件流 + 确认闸门三态 + 会话服务端同步），UI 按
+// 移动惯例重排（全屏气泡流 + 底部输入条）。本地会话 localStorage 持久
+// （秒开）+ 服务端 PUT 同步（换设备可见；GET 合并在页载入时静默执行）。
+
+const MAX_INPUT_CHARS = 2000
+const HISTORY_TAIL = 16 // 发送历史截尾（桌面同口径）
+const SESSIONS_KEY = 'assistant.mobile.sessions.v1'
+
+interface UiMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  streaming?: boolean
+}
+
+interface Footprint {
+  id: string
+  name: string
+  ok?: boolean
+  summary: string
+}
+
+interface ConfirmCard {
+  callId: string
+  name: string
+  label: string
+  risk: string
+}
+
+interface UiSession {
+  id: string
+  title: string
+  createdAt: number
+  messages: UiMessage[]
+  footprints: Footprint[]
+}
+
+function newSession(): UiSession {
+  return { id: `s-${Date.now()}`, title: '新会话', createdAt: Date.now(), messages: [], footprints: [] }
+}
+
+function loadLocal(): UiSession {
+  try {
+    const raw = localStorage.getItem(SESSIONS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as UiSession
+      if (parsed && Array.isArray(parsed.messages)) return parsed
+    }
+  } catch { /* 损坏降级新会话 */ }
+  return newSession()
+}
+
+function uid(): string {
+  return `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+}
+
+function Bubble({ children, own }: { children: ReactNode; own: boolean }) {
+  return (
+    <div className={`flex ${own ? 'justify-end' : 'justify-start'}`}>
+      <div
+        className={`max-w-[85%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
+          own ? 'bg-sky-600/80 text-slate-50' : 'border border-slate-800 bg-slate-900/80 text-slate-200'
+        }`}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export default function AssistantPage() {
+  const [status, setStatus] = useState<{ configured: boolean; model: string } | null>(null)
+  const [suggests, setSuggests] = useState<QuickSuggest[]>([])
+  const [session, setSession] = useState<UiSession>(() => loadLocal())
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [confirms, setConfirms] = useState<ConfirmCard[]>([])
+  const [sendErr, setSendErr] = useState<string | null>(null)
+  const streamAbort = useRef<AbortController | null>(null)
+  const bottomRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    void assistantStatus().then(s => setStatus({ configured: s.configured, model: s.model })).catch(() => setStatus({ configured: false, model: '' }))
+    void assistantSuggests().then(setSuggests).catch(() => setSuggests([]))
+    // 服务端会话静默合并：本地为空且服务端有 → 采用服务端活跃会话
+    void assistantSessions()
+      .then(resp => {
+        if (session.messages.length === 0 && resp.sessions.length > 0) {
+          const remote = resp.sessions[0]
+          const restored: UiSession = {
+            id: remote.id, title: remote.title, createdAt: remote.createdAt,
+            messages: remote.messages.map(m => ({ id: uid(), role: m.role, content: m.content })),
+            footprints: [],
+          }
+          setSession(restored)
+        }
+      })
+      .catch(() => { /* 同步面不可用静默 */ })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 会话变更：本地持久 + 服务端同步（fire-and-forget）
+  useEffect(() => {
+    try {
+      localStorage.setItem(SESSIONS_KEY, JSON.stringify(session))
+    } catch { /* 配额满静默 */ }
+    if (session.messages.length > 0) {
+      void putAssistantSessions(
+        [{ id: session.id, title: session.title, createdAt: session.createdAt,
+           messages: session.messages.filter(m => m.content).map(m => ({ role: m.role, content: m.content })) }],
+        session.id,
+      )
+    }
+  }, [session])
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [session.messages.length, session.messages[session.messages.length - 1]?.content])
+
+  const send = useCallback(async (text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed || sending || !status?.configured) return
+    setSendErr(null)
+    const userMsg: UiMessage = { id: uid(), role: 'user', content: trimmed }
+    const asstId = uid()
+    setSession(prev => ({
+      ...prev,
+      title: prev.messages.length === 0 ? trimmed.slice(0, 16) : prev.title,
+      messages: [...prev.messages, userMsg, { id: asstId, role: 'assistant', content: '', streaming: true }],
+    }))
+    setInput('')
+    setSending(true)
+    const history = [...session.messages, userMsg]
+      .filter(m => m.content)
+      .slice(-HISTORY_TAIL)
+      .map(m => ({ role: m.role, content: m.content }))
+    const ctrl = new AbortController()
+    streamAbort.current = ctrl
+    try {
+      for await (const ev of assistantChatStream({ messages: history }, ctrl.signal)) {
+        if (ev.type === 'delta' && ev.content) {
+          setSession(prev => ({
+            ...prev,
+            messages: prev.messages.map(m => (m.id === asstId ? { ...m, content: m.content + ev.content } : m)),
+          }))
+        } else if (ev.type === 'tool_result') {
+          setSession(prev => ({
+            ...prev,
+            footprints: [...prev.footprints, { id: ev.call_id ?? uid(), name: ev.name ?? '', ok: ev.ok, summary: ev.summary ?? '' }],
+          }))
+        } else if (ev.type === 'action_confirm' && ev.call_id) {
+          setConfirms(prev => [...prev, { callId: ev.call_id!, name: ev.name ?? '', label: ev.label ?? '', risk: ev.risk ?? '' }])
+        } else if (ev.type === 'notice' && ev.message) {
+          setSession(prev => ({ ...prev, footprints: [...prev.footprints, { id: uid(), name: 'notice', summary: ev.message! }] }))
+        } else if (ev.type === 'error') {
+          setSendErr(`${ev.message ?? '生成失败'}${ev.hint ? `（${ev.hint}）` : ''}`)
+        } else if (ev.type === 'done') {
+          break
+        }
+      }
+    } catch (e) {
+      setSendErr(e instanceof Error ? e.message : '对话失败')
+    } finally {
+      setSession(prev => ({ ...prev, messages: prev.messages.map(m => (m.id === asstId ? { ...m, streaming: false } : m)) }))
+      setSending(false)
+      streamAbort.current = null
+    }
+  }, [sending, status, session.messages])
+
+  const decide = async (callId: string, approve: boolean) => {
+    try {
+      await decideAssistantAction(callId, approve)
+      setConfirms(prev => prev.filter(c => c.callId !== callId))
+      ToastShow(approve ? '已批准，执行中…' : '已拒绝')
+    } catch (e) {
+      ToastShow(`确认失败：${e instanceof Error ? e.message : '未知'}`)
+    }
+  }
+
+  const resetSession = () => {
+    streamAbort.current?.abort()
+    setSending(false)
+    setConfirms([])
+    setSendErr(null)
+    setSession(newSession())
+  }
+
+  return (
+    <div className="flex min-h-[70vh] flex-col">
+      {/* 状态条 */}
+      {status && (
+        <p className="mb-2 px-1 text-[11px] text-slate-500">
+          {status.configured ? `AI 助手 · ${status.model}` : 'AI 助手未配置（需 AI_* 环境变量，见部署文档）'}
+        </p>
+      )}
+
+      {/* 消息流 */}
+      <div className="flex-1 space-y-2.5">
+        {session.messages.length === 0 && (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-center text-xs text-slate-500">
+            {status?.configured
+              ? '基于本地真实数据回答 · 每次取数都可展开核对'
+              : '配置 AI 后即可在此对话（行情/自选/策略/数据面查询）'}
+          </div>
+        )}
+        {session.messages.map(m => (
+          <Bubble key={m.id} own={m.role === 'user'}>
+            {m.content || (m.streaming ? '…' : '')}
+          </Bubble>
+        ))}
+        {session.footprints.length > 0 && (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2">
+            {session.footprints.slice(-6).map(f => (
+              <p key={f.id} className="truncate text-[11px] text-slate-500">
+                <span className={f.ok === false ? 'text-amber-400' : 'text-emerald-400'}>▣</span>{' '}
+                {f.name === 'notice' ? '' : `${f.name} · `}{f.summary}
+              </p>
+            ))}
+          </div>
+        )}
+        {confirms.map(c => (
+          <div key={c.callId} className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+            <p className="text-xs font-medium text-amber-300">{c.label || c.name}</p>
+            <p className="mt-1 text-[11px] text-slate-400">{c.risk}</p>
+            <div className="mt-2 flex gap-2">
+              <Button size="mini" color="primary" onClick={() => void decide(c.callId, true)}>批准执行</Button>
+              <Button size="mini" fill="outline" onClick={() => void decide(c.callId, false)}>拒绝</Button>
+            </div>
+          </div>
+        ))}
+        {sendErr && (
+          <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-400">{sendErr}</p>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* 快捷指令（空会话） */}
+      {session.messages.length === 0 && suggests.length > 0 && status?.configured && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {suggests.slice(0, 6).map(s => (
+            <button
+              key={s.id}
+              onClick={() => void send(s.prompt)}
+              className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-300 active:bg-slate-800"
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 底部输入条 */}
+      <div className="sticky bottom-14 mt-3 flex items-end gap-2 border-t border-slate-800 pt-2">
+        <TextArea
+          placeholder={status?.configured ? '问点什么…' : 'AI 未配置'}
+          value={input}
+          onChange={setInput}
+          maxLength={MAX_INPUT_CHARS}
+          rows={1}
+          autoSize={{ minRows: 1, maxRows: 4 }}
+          className="flex-1 rounded-lg border border-slate-800 bg-slate-900/70 text-[13px]"
+          disabled={!status?.configured}
+        />
+        {sending ? (
+          <Button size="small" color="warning" onClick={() => streamAbort.current?.abort()}>停止</Button>
+        ) : (
+          <Button
+            size="small"
+            color="primary"
+            disabled={!input.trim() || !status?.configured}
+            onClick={() => void send(input)}
+          >
+            发送
+          </Button>
+        )}
+        <Button size="mini" fill="none" onClick={resetSession} className="shrink-0 text-slate-500">新</Button>
+      </div>
+    </div>
+  )
+}
+
+// antd-mobile Toast 是命令式导入——延迟引用避免顶层副作用
+function ToastShow(content: string) {
+  void import('antd-mobile').then(({ Toast }) => Toast.show({ content, duration: 1500 }))
+}

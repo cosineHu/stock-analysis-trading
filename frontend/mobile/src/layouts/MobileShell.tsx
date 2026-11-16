@@ -41,6 +41,7 @@ const TITLES: Record<string, string> = {
   '/concept-analysis': '概念·行业',
   '/stock-detail': '股票详情',
   '/sync': '数据同步',
+  '/assistant': 'AI 助手',
 }
 
 export default function MobileShell() {
