@@ -43,3 +43,11 @@ _Avoid_: 元数据（泛称）、免责声明（只是其中一项）
 **AI 日报**:
 盘前/午盘/盘后三时段生成的结构化报告，四专家产出经 DSA 模板结构渲染为 HTML；路由 `/ai/daily`（extensions 插槽自研页，vendored 前端无此页）。
 _Avoid_: 每日报告（泛称）、研报（易与券商研报混淆）
+
+**SYSTEM 哨兵**:
+V39 物化的 id=0 用户行（不可登录），user_config_values 全局层锚点（SYSTEM_USER_ID）。两种消费语义严格分界：**借用面**（调度管道/AI 报告等无请求上下文处借「首真实 ACTIVE ADMIN」身份执行）必须排除哨兵（id>0，UserRepository.firstRealActiveAdmin 单点）——借到哨兵等于配置链永远默认层；**成员判定**（requireAdmin 族查「是否 ADMIN 集合成员」）包含哨兵（哨兵 role=ADMIN 属 V39 设计语义）。配套 SessionPrincipalFilter 会话主体验活：session 认证逐请求查库，用户已删/DISABLED 统一降级 401（杜绝漂移锁死）。
+_Avoid_: 系统账号（泛称）、内置用户（不表达 id=0 与分层锚点语义）
+
+**零编造**:
+降级点亮在 AI 生成面的表达：数据缺席时明说缺席（「concept_rank 返回为空」「缺证即无依据，不解读为利好或利空」），不编排行、不补叙事、缺证即观望。与降级点亮互补——后者管数据面（值 null 不补零），前者管生成面（话术诚实）。披露五元组是其结构化承载。
+_Avoid_: 诚实降级（泛称）、免责声明（只是风险提示一项）
