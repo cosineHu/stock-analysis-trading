@@ -515,9 +515,7 @@ public class ResearchTools {
     }
 
     private long firstAdminId() {
-        return users.findByRoleAndStatusOrderByIdAsc("ADMIN", "ACTIVE").stream()
-                .filter(u -> u.getId() != null)
-                .findFirst()
+        return users.firstRealActiveAdmin()
                 .map(UserEntity::getId)
                 .orElse(-1L);
     }

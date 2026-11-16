@@ -98,10 +98,9 @@ public class GuardianDailyScheduler implements PipelineCompletionListener {
         }
     }
 
-    /** 第一个 ACTIVE ADMIN（调度面无请求上下文，run 归属借用——ReportScheduler 先例）。 */
+    /** 首「真实」ACTIVE ADMIN（调度面无请求上下文，run 归属借用——V39 哨兵 id=0 排除）。 */
     private long firstActiveAdminId() {
-        return users.findByRoleAndStatusOrderByIdAsc("ADMIN", "ACTIVE").stream()
-                .findFirst()
+        return users.firstRealActiveAdmin()
                 .map(user -> user.getId())
                 .orElse(-1L);
     }

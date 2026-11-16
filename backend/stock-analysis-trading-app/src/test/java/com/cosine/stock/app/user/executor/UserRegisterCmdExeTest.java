@@ -12,6 +12,7 @@ import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,7 +30,12 @@ class UserRegisterCmdExeTest {
     private static UserRepository users(Optional<UserEntity> found, AtomicInteger saves) {
         return (UserRepository) Proxy.newProxyInstance(
                 UserRepository.class.getClassLoader(), new Class<?>[]{UserRepository.class},
-                (proxy, method, args) -> switch (method.getName()) {
+                (proxy, method, args) -> {
+                    if (method.isDefault()) {
+                        // 接口 default 方法走默认实现（未来演进免疫）
+                        return InvocationHandler.invokeDefault(proxy, method, args);
+                    }
+                    return switch (method.getName()) {
                     case "findByUsername" -> found;
                     // V39 SYSTEM 哨兵（id=0）后：首用户判定走 countByIdGreaterThan(0)
                     case "countByIdGreaterThan" -> found.isPresent() ? 1L : 0L;
@@ -38,6 +44,7 @@ class UserRegisterCmdExeTest {
                         yield args[0];
                     }
                     default -> null;
+                    };
                 });
     }
 

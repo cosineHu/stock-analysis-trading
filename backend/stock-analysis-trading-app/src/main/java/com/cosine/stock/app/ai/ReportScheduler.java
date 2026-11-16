@@ -429,11 +429,9 @@ public class ReportScheduler implements PipelineCompletionListener {
         return day.getValue() - 1 == scheduleWeekday;
     }
 
-    /** 调度面借用首个 ACTIVE ADMIN id（PipelineJobRunner 先例；无 → -1）。 */
+    /** 调度面借用首「真实」ACTIVE ADMIN id（V39 哨兵 id=0 排除；无 → -1）。 */
     private long firstActiveAdminId() {
-        return users.findByRoleAndStatusOrderByIdAsc("ADMIN", "ACTIVE").stream()
-                .filter(u -> u.getId() != null)
-                .findFirst()
+        return users.firstRealActiveAdmin()
                 .map(UserEntity::getId)
                 .orElse(-1L);
     }

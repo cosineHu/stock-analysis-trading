@@ -2177,3 +2177,36 @@ V38+V39 上全量 testcontainers 首跑**红**（手动派发 43779430416），�
 - **复测账号清理**：/api/auth/me=id:null 复现排查中建的 mkadmin_repro/
   hashdonor/mkadmin_rp 三号已删（V38 级联扫净子表，孤儿复核 0）——工程
   约定「一次性测试账号用后即删」兑现。
+
+### 补记（2026-11-16·三十六）：V39 哨兵借用面中毒——weight-override 真红根因与五面修复
+
+三十五轮账单封锁期间本地深验，抓到 V39 连带真回归（CI 43788621922 的
+MarketIndicatorsFlowTest 两败从未被 FK 级联解释穷尽）：
+
+1. **矿测 fixture 漏种**：MiningSidecarOrchestrationTest 首轮只种常量用户
+   （9101-9107），用例内联 id（9108 提交/9109 配额/9110 用户覆盖/9112 独立
+   配额）仍裸奔 FK——教训：**合成 id 扫描要按值扫（91xx 全集），不能只扫
+   常量声明**。
+2. **weight-override 两败真根因 = V39 哨兵借用面中毒**：FK 修好后测试才
+   跑到 indicators 步显形。`PipelineJobRunner.runAsSystemAdmin` 借
+   `findByRoleAndStatusOrderByIdAsc("ADMIN","ACTIVE").get(0)`——V39 后
+   id=0 SYSTEM 哨兵（role=ADMIN/ACTIVE）排最前，管道永远借到哨兵 →
+   `resolveWeights(0)` 走哨兵配置链 → 用户级覆盖永不可见（override 断言
+   得默认 41.25）+ invalid 覆盖同不可见（fail-closed 断言得 SUCCEEDED）。
+   **全仓同毒借用面 5 处**：PipelineJobRunner / LiveInputPackSource /
+   ReportScheduler / ResearchTools / GuardianDailyScheduler；成员判定 2 处
+   （Event/Knowledge requireAdmin）哨兵=ADMIN 属 V39 设计语义，不动。
+3. **修法 = 接口 default 方法**：UserRepository 增
+   `firstRealActiveAdmin()`（id>0 过滤 + V39 语义注释）——default 继承
+   既有抽象方法，**四个假实现零改动**（匿名类/具名 Stub 直接继承；两
+   Proxy handler 各补 `method.isDefault() → invokeDefault` 分支，永久免疫
+   未来 default 演进——这是第三种假实现形态的新坑位）。成员判定与借用的
+   语义分界在接口注释里钉死。
+4. **rerun = 调用管理员语义落地**：注释一直写「rerun 为调用管理员」但代码
+   从未实现（恒借用）。`PipelineJobRunner.run(name, forced, runAsUserId)`
+   三参重载：PipelineController（同步）与 PipelineTspController（异步——
+   **请求线程内先捕获 caller 再 spawn 虚拟线程**，虚拟线程无
+   SecurityContext 工程约定的又一实例）传 `currentUserIdOrNull()`；游客
+   null 回落借用面；调度面/AssistantToolGateway 维持借用。
+5. **终态**：三测试类 6/6+7/7+1/1 → 全 reactor 六模块绿（本地）。
+   CI 权威门仍压在账单封锁下（三十五），解除后 rerun 即验。

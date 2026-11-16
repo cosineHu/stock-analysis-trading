@@ -31,8 +31,9 @@ import org.springframework.stereotype.Component;
  *       不重复副作用）；FAILED/不存在 → 认领续跑；</li>
  *   <li>强制（admin rerun 端点）：无条件重置当日行为 RUNNING 重跑；</li>
  *   <li>失败捕获：步骤异常摘要写入 error_summary，job 记 FAILED，不抛出不崩进程；</li>
- *   <li>调度面无请求上下文，管道内借用第一个 ACTIVE ADMIN 身份执行
- *       （复权同步的用户密钥/设置链需要登录用户上下文）。</li>
+ *   <li>调度面无请求上下文，管道内借用首个「真实」ACTIVE ADMIN 身份执行
+ *       （V39 SYSTEM 哨兵 id=0 排除；复权同步的用户密钥/设置链需要登录用户
+ *       上下文）；rerun 端点以调用管理员身份执行。</li>
  * </ul>
  */
 @Component
@@ -76,6 +77,15 @@ public class PipelineJobRunner {
 
     /** 执行管道任务（forced=true 为 admin 手动重跑；false 为调度幂等路径）。 */
     public RunResult run(String jobName, boolean forced) {
+        return run(jobName, forced, null);
+    }
+
+    /**
+     * 执行管道任务，可指定执行身份（runAsUserId）。rerun 端点传调用管理员
+     * （MarketIndicatorsExe 权重链按执行者即时解析——注释语义「rerun = 调用
+     * 管理员」的代码落地）；null = 调度/工具面借用首真实 ACTIVE ADMIN。
+     */
+    public RunResult run(String jobName, boolean forced, Long runAsUserId) {
         MarketPipeline pipeline = pipelines.get(jobName);
         if (pipeline == null) {
             throw new BizException("PIPE-001", "未知管道任务: " + jobName
@@ -91,7 +101,7 @@ public class PipelineJobRunner {
         }
         long start = System.nanoTime();
         try {
-            runAsSystemAdmin(pipeline);
+            runAs(runAsUserId, pipeline);
             long durationMs = durationMs(start);
             jobStore.succeed(jobName, tradeDate, durationMs);
             notifyCompletion(jobName, tradeDate);
@@ -120,14 +130,26 @@ public class PipelineJobRunner {
         }
     }
 
-    /** 调度面借用第一个 ACTIVE ADMIN 身份（设置链/用户密钥依赖登录上下文）。 */
-    private void runAsSystemAdmin(MarketPipeline pipeline) throws Exception {
+    /**
+     * 管道执行身份：rerun 传入调用者 id（设置链/权重链按调用管理员解析）；
+     * null = 调度面借用首「真实」ACTIVE ADMIN（{@code firstRealActiveAdmin}，
+     * V39 SYSTEM 哨兵 id=0 排除——借到哨兵等于配置链永远默认层）。
+     */
+    private void runAs(Long runAsUserId, MarketPipeline pipeline) throws Exception {
         Authentication original = SecurityContextHolder.getContext().getAuthentication();
-        List<UserEntity> admins = userRepository.findByRoleAndStatusOrderByIdAsc("ADMIN", "ACTIVE");
-        if (admins.isEmpty()) {
-            throw new IllegalStateException("no ACTIVE admin user available for pipeline execution");
+        String username;
+        if (runAsUserId != null) {
+            UserEntity caller = userRepository.findById(runAsUserId)
+                    .filter(u -> "ACTIVE".equals(u.getStatus()))
+                    .orElseThrow(() -> new IllegalStateException(
+                            "rerun caller missing or inactive in store: " + runAsUserId));
+            username = caller.getUsername();
+        } else {
+            username = userRepository.firstRealActiveAdmin()
+                    .orElseThrow(() -> new IllegalStateException(
+                            "no ACTIVE admin user available for pipeline execution"))
+                    .getUsername();
         }
-        String username = admins.get(0).getUsername();
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 username, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
         try {

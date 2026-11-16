@@ -114,8 +114,12 @@ class MiningSidecarOrchestrationTest {
 
     @BeforeEach
     void seedFixtureUsers() {
-        // V38 外键级联（补记·三十三）：合成 user_id 需真实 users 行
-        for (long id : new long[]{USER_SUCCEED, USER_CANCEL, USER_MUTEX_A, USER_MUTEX_B, USER_DUP, USER_DUP_OTHER}) {
+        // V38 外键级联（补记·三十三）：合成 user_id 需真实 users 行。
+        // 9108/9109/9110/9112 是各用例内联用量（提交/配额/白名单），与上方
+        // 常量用户一样必须预置——4eabf84b0d 首轮漏种实证（quotaDaily…
+        // 与 sidecarEnvironment… 两用例 FK 红）。
+        for (long id : new long[]{USER_SUCCEED, USER_CANCEL, USER_MUTEX_A, USER_MUTEX_B,
+                                  USER_DUP, USER_DUP_OTHER, 9108, 9109, 9110, 9112}) {
             jdbc.update("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'fixture') ON CONFLICT DO NOTHING", id, "fixture-" + id);
         }
     }

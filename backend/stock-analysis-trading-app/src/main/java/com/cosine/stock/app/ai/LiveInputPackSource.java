@@ -454,11 +454,9 @@ public class LiveInputPackSource implements ReportInputPackSource {
 
     // ---------------------------------------------------------------- 公共小件
 
-    /** 调度面借用首个 ACTIVE ADMIN（PipelineJobRunner 同款先例；无 → -1 表示缺席）。 */
+    /** 调度面借用首「真实」ACTIVE ADMIN（V39 哨兵 id=0 排除；无 → -1 表示缺席）。 */
     private long firstAdminId() {
-        return users.findByRoleAndStatusOrderByIdAsc("ADMIN", "ACTIVE").stream()
-                .filter(u -> u.getId() != null)
-                .findFirst()
+        return users.firstRealActiveAdmin()
                 .map(UserEntity::getId)
                 .orElse(-1L);
     }

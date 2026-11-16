@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.workbench;
 
 import com.alibaba.cola.dto.SingleResponse;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,17 +27,22 @@ public class PipelineController {
 
     private final PipelineJobRunner runner;
     private final PipelineJobStore jobStore;
+    private final UserContextResolver userContextResolver;
 
-    public PipelineController(PipelineJobRunner runner, PipelineJobStore jobStore) {
+    public PipelineController(PipelineJobRunner runner, PipelineJobStore jobStore,
+                              UserContextResolver userContextResolver) {
         this.runner = runner;
         this.jobStore = jobStore;
+        this.userContextResolver = userContextResolver;
     }
 
+    /** rerun 以调用管理员身份执行（权重/设置链按调用者解析；调度面走借用）。 */
     @PostMapping("/{name}/rerun")
     public SingleResponse<PipelineJobRunner.RunResult> rerun(
             @PathVariable String name,
             @RequestParam(defaultValue = "true") boolean forced) {
-        return SingleResponse.of(runner.run(name, forced));
+        return SingleResponse.of(runner.run(name, forced,
+                userContextResolver.currentUserIdOrNull()));
     }
 
     @GetMapping("/jobs")

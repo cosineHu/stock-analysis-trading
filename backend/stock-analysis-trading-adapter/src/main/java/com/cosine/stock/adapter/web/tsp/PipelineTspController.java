@@ -3,6 +3,7 @@ package com.cosine.stock.adapter.web.tsp;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.adjustment.executor.AdjustmentSyncExe;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
@@ -52,17 +53,20 @@ public class PipelineTspController {
     private final AdjustmentSyncExe adjustmentSync;
     private final ParquetInstrumentsRepository instruments;
     private final RealtimeProperties realtimeProperties;
+    private final UserContextResolver userContextResolver;
 
     public PipelineTspController(PipelineJobRunner runner, PipelineJobStore jobStore, Clock clock,
                                  AdjustmentSyncExe adjustmentSync,
                                  ParquetInstrumentsRepository instruments,
-                                 RealtimeProperties realtimeProperties) {
+                                 RealtimeProperties realtimeProperties,
+                                 UserContextResolver userContextResolver) {
         this.runner = runner;
         this.jobStore = jobStore;
         this.clock = clock;
         this.adjustmentSync = adjustmentSync;
         this.instruments = instruments;
         this.realtimeProperties = realtimeProperties;
+        this.userContextResolver = userContextResolver;
     }
 
     /** POST /run：异步启动盘后管道；当日已 RUNNING/SUCCEEDED → reused=true 幂等。 */
@@ -78,7 +82,10 @@ public class PipelineTspController {
                 && PipelineJobStore.STATUS_SUCCEEDED.equals(existing.get().status())) {
             return Map.of("job_id", String.valueOf(existing.get().id()), "reused", true);
         }
-        Thread.ofVirtual().name("pipeline-manual-" + today).start(() -> runner.run(DASHBOARD_JOB, true));
+        // 请求线程内先捕获调用者 id（虚拟线程无 SecurityContext）——权重/设置链
+        // 按调用者解析；游客（null）回落调度借用面
+        Long runAsUser = userContextResolver.currentUserIdOrNull();
+        Thread.ofVirtual().name("pipeline-manual-" + today).start(() -> runner.run(DASHBOARD_JOB, true, runAsUser));
         // claim 在异步线程内完成：短暂等待拿到落库行 id（拿不到退化为 job 名寻址）
         String jobId = existing.map(j -> String.valueOf(j.id())).orElse(null);
         for (int i = 0; i < 25 && jobId == null; i++) {

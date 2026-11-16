@@ -7,6 +7,7 @@ import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -156,6 +157,11 @@ class GuardianGateAndSchedulerTest {
                 UserRepository.class.getClassLoader(),
                 new Class<?>[]{UserRepository.class},
                 (proxy, method, args) -> {
+                    if (method.isDefault()) {
+                        // 接口 default 方法（firstRealActiveAdmin 等）走默认实现——
+                        // 否则回退分支 Optional.empty() 会把借用身份变 -1
+                        return InvocationHandler.invokeDefault(proxy, method, args);
+                    }
                     if (method.getName().equals("findByRoleAndStatusOrderByIdAsc")) {
                         return List.of(admin);
                     }
