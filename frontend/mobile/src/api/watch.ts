@@ -195,6 +195,12 @@ export const watchApi = {
     ),
   /** GET /api/watchlist/groups → { groups: WatchlistGroup[] }（分组栏序） */
   groups: () => apiGet<{ groups: WatchlistGroup[] }>('/watchlist/groups'),
+  /** PUT /api/watchlist/{symbol}/group：单分组指派（group_id=null 移出到未分组；mobile-groups 票） */
+  setSymbolGroup: (symbol: string, groupId: string | null) =>
+    apiPut<{ symbols: WatchlistEntry[] }>(
+      `/watchlist/${encodeURIComponent(symbol)}/group`,
+      { group_id: groupId },
+    ),
   /** GET /api/watchlist/quotes → { quotes: Quote[] }（缓存命中子集；空集 200 不报错） */
   quotes: () => apiGet<{ quotes: Quote[] }>('/watchlist/quotes'),
 }

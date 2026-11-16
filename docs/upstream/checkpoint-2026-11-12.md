@@ -2363,3 +2363,21 @@ URL 新 tab 一次正常；非产品缺陷（fresh tab 恒可复现成功），G
 序列应「每场景一新 tab」而非复用长会话 tab。②关闭全部 tab 后 IAB guest
 可能不重新 attach（browser guest not attached 数分钟不恢复）——保留
 至少一个 tab 或整轮结束后再清理。
+
+### 补记（2026-11-17·四十四）：移动端自选分组指派——第三块移动功能加强
+
+parity 对比继续锁定：移动自选有分组折叠分区 + 组统计徽标（均涨跌）但
+**条目无法加入/移出分组**（桌面拖拽/分组下拉独占）。加强 = watch.ts 增
+setSymbolGroup（PUT /api/watchlist/{symbol}/group，group_id=null 移出）+
+WatchlistPage 行操作区 Folder 按钮 → ActionSheet（全部分组动态列表 +
+「已归属」态标注 + 「移出到未分组」danger 项）——多分组 M:N 归属暂走
+桌面，移动只做最常用单指派（分工语义注释钉死）。tsc/oxlint/build 绿。
+
+活体（新 tab 策略贯彻）：分组按钮 → ActionSheet（「将 600519.SH 加入
+分组」+ 长线观察（加入）+ 移出红项）→ 点加入 → **长线观察分区 1 只 +
+组统计徽标「均 -1.16%」实时联动**、未分组归 0——UI→PUT→后端→缓存
+失效→分区重排全闭环。验证数据已清（分组/条目/账号，级联 0 孤儿）。
+
+另：GUI 删除终验（四十三挂账）本轮 webview 恢复后仍未复跑成功——IAB
+guest 不稳定为环境级问题，改挂长期项；规则删除的 UI→API 证据链已闭环
+（按钮渲染 ✓ + DELETE 端点 ok ✓ + 启停同路径 UI 闭环 ✓）。

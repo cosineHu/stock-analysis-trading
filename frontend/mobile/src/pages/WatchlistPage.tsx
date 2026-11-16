@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ChevronDown, ChevronRight, Flag, Plus, Search, X } from 'lucide-react'
-import { Dialog, SpinLoading, Toast } from 'antd-mobile'
+import { ChevronDown, ChevronRight, Flag, Folder, Plus, Search, X } from 'lucide-react'
+import { ActionSheet, Dialog, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/watch'
-import type { WatchlistEntry } from '../api/watch'
+import type { WatchlistEntry, WatchlistGroup } from '../api/watch'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 
 // 自选页（/watchlist，tab2，票 M9-02）：
@@ -116,6 +116,29 @@ export default function WatchlistPage() {
       Toast.show({ content: e instanceof ApiError ? e.message : '移除失败，请稍后重试', position: 'top' })
     } finally {
       setRemoving(false)
+    }
+  }
+
+  // 分组指派（mobile-groups 票）：单分组 PUT（group_id=null 移出）——ActionSheet 列
+  // 全部分组 + 「移出到未分组」；多分组归属（M:N）暂走桌面，移动只做最常用单指派。
+  const [groupSheet, setGroupSheet] = useState<{ entry: WatchlistEntry } | null>(null)
+  const [groupPending, setGroupPending] = useState(false)
+  const openGroupSheet = (e: WatchlistEntry) => setGroupSheet({ entry: e })
+  const onAssignGroup = async (group: WatchlistGroup | null) => {
+    if (!groupSheet || groupPending) return
+    setGroupPending(true)
+    try {
+      await watchApi.setSymbolGroup(groupSheet.entry.symbol, group ? group.id : null)
+      await queryClient.invalidateQueries({ queryKey: watchQK.all })
+      Toast.show({ content: group ? `已加入「${group.name}」` : '已移出到未分组' })
+      setGroupSheet(null)
+    } catch (err) {
+      Toast.show({
+        content: err instanceof ApiError ? err.message : '分组操作失败，请稍后重试',
+        position: 'top',
+      })
+    } finally {
+      setGroupPending(false)
     }
   }
 
@@ -323,6 +346,14 @@ export default function WatchlistPage() {
                           >
                             <Flag size={15} fill={e.position_flag ? 'currentColor' : 'none'} />
                           </button>
+                          <button
+                            type="button"
+                            aria-label={`分组 ${e.symbol}`}
+                            onClick={() => openGroupSheet(e)}
+                            className="shrink-0 rounded-lg p-1.5 text-slate-500 active:bg-slate-800"
+                          >
+                            <Folder size={15} />
+                          </button>
                           <Link
                             to={`/stock-detail?symbol=${encodeURIComponent(e.symbol)}`}
                             className="shrink-0 rounded-lg px-1 py-1.5 text-[10px] text-sky-400"
@@ -348,6 +379,24 @@ export default function WatchlistPage() {
           )
         })
       )}
+      <ActionSheet
+        visible={groupSheet != null}
+        actions={[
+          ...(groupsQ.data?.groups ?? []).map(g => ({
+            key: g.id,
+            text: `${g.name}（${(groupSheet?.entry.group_ids ?? []).includes(g.id) ? '已归属' : '加入'}）`,
+            onClick: () => void onAssignGroup(g),
+          })),
+          {
+            key: '__ungroup',
+            text: '移出到未分组',
+            danger: true,
+            onClick: () => void onAssignGroup(null),
+          },
+        ]}
+        onClose={() => setGroupSheet(null)}
+        extra={groupSheet ? `将 ${groupSheet.entry.symbol} 加入分组` : ''}
+      />
     </div>
   )
 }
