@@ -12,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -24,6 +26,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class IndexQuoteQryExe {
+
+    private static final Logger log = LoggerFactory.getLogger(IndexQuoteQryExe.class);
 
     /** 核心指数清单单一权威（镜像 upstream app/services/index_const.py）。 */
     public static final Map<String, String> CORE_INDEX_NAMES;
@@ -69,7 +73,17 @@ public class IndexQuoteQryExe {
     private List<Map<String, Object>> build(List<String> symbols) {
         List<Map<String, Object>> out = new ArrayList<>(symbols.size());
         for (String symbol : symbols) {
-            List<KlineRow> bars = indexKline.readDaily(symbol, 2);
+            List<KlineRow> bars;
+            try {
+                bars = indexKline.readDaily(symbol, 2);
+            } catch (RuntimeException e) {
+                // 单符号读失败（Parquet 分区损坏 / Windows winutils 权限抖动等）不拖垮
+                // 整批——降级为 null 价格行（与「无数据」同语义，本类 javadoc 口径），
+                // 看板卡片显示空值而非 500 穿透；log 留痕不吞数据面问题。
+                log.warn("index kline read failed, degrade to null row: {} ({})",
+                        symbol, e.getMessage());
+                bars = List.of();
+            }
             Double last = bars.size() >= 1 ? bars.get(bars.size() - 1).close() : null;
             Double prev = bars.size() >= 2 ? bars.get(bars.size() - 2).close() : null;
             Double changeAmount = last != null && prev != null && prev != 0 ? last - prev : null;

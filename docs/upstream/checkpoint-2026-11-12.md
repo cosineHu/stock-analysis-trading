@@ -2269,3 +2269,19 @@ MarketIndicatorsFlowTest 两败从未被 FK 级联解释穷尽）：
    CUA 坐标与 dom_cua node_id 路径互补可用（登录钮 form submit 走
    dom_cua 成功）；后端重启后 vite proxy 必须同重启（keepalive 连接
    随进程死）。
+
+### 补记（2026-11-17·三十九）：指数行情冷读 500 穿透修复——单符号降级 null 行
+
+三十八轮挂账项收口：/api/intraday/indices 冷启动 TtlMemo 未命中时
+`IndexQuoteQryExe.build` 内 `readDaily` 异常（Parquet 分区损坏 /
+Windows winutils 权限抖动）直穿 controller → 500——缓存命中长期掩盖，
+后端每次重启首个轮询窗口必炸（本轮 reactor 唯一红
+RealtimeSseFlowTest 1/429 即此面，隔离复跑绿属「异常不重现」而非无缺陷）。
+
+修 = 单符号 try-catch 降级：读失败 → null 价格行 + log.warn 留痕，与
+本类 javadoc「无 kline 数据照常输出行、价格字段 null——前端卡片显示空值
+而非报错」自述口径对齐；多符号批内隔离（一个炸不拖垮整批）；TtlMemo
+30s 把降级结果同样 memo 化（异常风暴被缓存挡住）。新增
+IndexQuoteQryExeTest 2 用例钉死（批内 正常+读失败+无数据 三态共存 /
+降级结果 TTL 复用）——本仓 app 模块无 Mockito，按惯例匿名子类覆盖
+class 形态 fake。
