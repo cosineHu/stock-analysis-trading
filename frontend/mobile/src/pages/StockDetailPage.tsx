@@ -1,8 +1,9 @@
+import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, Loader2, Star, TriangleAlert } from 'lucide-react'
-import { SpinLoading, Toast } from 'antd-mobile'
-import { ApiError } from '../api/client'
+import { ChevronLeft, Loader2, RadioTower, Star, TriangleAlert } from 'lucide-react'
+import { Button, Popup, SpinLoading, Toast } from 'antd-mobile'
+import { ApiError, request } from '../api/client'
 import { stockDetailApi, type StockDetail } from '../api/stockdetail'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
@@ -401,6 +402,47 @@ export default function StockDetailPage() {
     onError: e => Toast.show({ content: e instanceof Error ? e.message : '操作失败', duration: 2000 }),
   })
 
+  // 快捷价格监控（mobile-detail-actions 票）：桌面「加监控」打开完整编辑器，
+  // 移动取最小可用——方向（涨过/跌破）+ 阈值价 → save 全量规则（price 型 /
+  // scope=symbols / close 阈值 / cooldown 1h）。条件编辑仍归桌面；MONITOR-006
+  // 白名单校验 fail-closed 由后端兜底。
+  const [monOpen, setMonOpen] = useState(false)
+  const [monDir, setMonDir] = useState<'up' | 'down'>('up')
+  const [monPrice, setMonPrice] = useState('')
+  const [monPending, setMonPending] = useState(false)
+  const monName = (detailQ.data?.name ?? symbol)
+  const submitMonitor = async () => {
+    const value = Number(monPrice)
+    if (!Number.isFinite(value) || value <= 0) {
+      Toast.show({ content: '请输入有效的价格阈值', duration: 1800 })
+      return
+    }
+    setMonPending(true)
+    try {
+      await request<{ ok: boolean }>('/monitor-rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: `${monName} ${monDir === 'up' ? '涨过' : '跌破'} ${value}`,
+          type: 'price',
+          scope: 'symbols',
+          symbols: [symbol],
+          direction: monDir,
+          conditions: [{ field: 'close', op: monDir === 'up' ? '>' : '<', value }],
+          severity: 'info',
+          cooldown_seconds: 3600,
+          enabled: true,
+        }),
+      })
+      Toast.show({ content: '监控已创建 · 命中即推送提醒', duration: 2000 })
+      setMonOpen(false)
+    } catch (e) {
+      Toast.show({ content: e instanceof Error ? e.message : '创建失败', duration: 2500 })
+    } finally {
+      setMonPending(false)
+    }
+  }
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -408,6 +450,7 @@ export default function StockDetailPage() {
           <ChevronLeft className="h-4 w-4" /> 返回自选
         </Link>
         {symbol !== '' && (
+          <>
           <button
             type="button"
             aria-label={inListQ.data ? `移出自选 ${symbol}` : `加入自选 ${symbol}`}
@@ -422,6 +465,15 @@ export default function StockDetailPage() {
             <Star size={14} fill={inListQ.data ? 'currentColor' : 'none'} />
             {inListQ.data ? '已加自选' : '加入自选'}
           </button>
+          <button
+            type="button"
+            aria-label={`加监控 ${symbol}`}
+            onClick={() => setMonOpen(true)}
+            className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-300 active:bg-amber-500/20"
+          >
+            <RadioTower size={14} /> 加监控
+          </button>
+          </>
         )}
       </div>
       {!symbol ? (
@@ -451,6 +503,49 @@ export default function StockDetailPage() {
       ) : (
         <DetailBody d={detailQ.data} />
       )}
+
+      {/* 快捷价格监控表单 */}
+      <Popup
+        visible={monOpen}
+        onMaskClick={() => !monPending && setMonOpen(false)}
+        bodyStyle={{ background: '#0f172a', borderTopLeftRadius: 12, borderTopRightRadius: 12, padding: 16 }}
+      >
+        <div className="space-y-3 text-xs text-slate-300">
+          <h2 className="text-sm font-semibold text-slate-100">快捷价格监控 · {monName}</h2>
+          <p className="text-[11px] text-slate-500">收盘价 {monDir === 'up' ? '涨过' : '跌破'}阈值即推送提醒（冷却 1 小时）。</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setMonDir('up')}
+              className={`flex-1 rounded-lg border px-3 py-2 ${monDir === 'up' ? 'border-rose-500/50 bg-rose-500/15 text-rose-300' : 'border-slate-700 bg-slate-900/60 text-slate-400'}`}
+            >
+              涨过 ↑
+            </button>
+            <button
+              type="button"
+              onClick={() => setMonDir('down')}
+              className={`flex-1 rounded-lg border px-3 py-2 ${monDir === 'down' ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 bg-slate-900/60 text-slate-400'}`}
+            >
+              跌破 ↓
+            </button>
+          </div>
+          <input
+            inputMode="decimal"
+            value={monPrice}
+            onChange={e => setMonPrice(e.target.value)}
+            placeholder="价格阈值，如 1300"
+            className="w-full rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 font-mono text-sm text-slate-100 outline-none focus:border-sky-500/60"
+          />
+          <div className="flex gap-2">
+            <Button block color="primary" loading={monPending} onClick={() => void submitMonitor()}>
+              创建监控
+            </Button>
+            <Button block fill="outline" color="default" disabled={monPending} onClick={() => setMonOpen(false)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      </Popup>
     </div>
   )
 }

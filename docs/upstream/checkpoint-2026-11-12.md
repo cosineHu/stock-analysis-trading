@@ -2395,3 +2395,21 @@ parity 对比：桌面详情弹窗有 ★ 加自选/加监控，移动 StockDeta
 活体双向闭环：点加入 → 「★ 已加自选」金色徽标 → API 层 watchlist 入库
 确认 → 点移除 → 回「☆ 加入自选」→ API 层列表空确认。验证数据已清
 （级联 0 孤儿）。
+
+### 补记（2026-11-17·四十六）：移动详情页快捷价格监控——监控闭环的移动最后一环
+
+parity 缺口：桌面「加监控」打开完整编辑器，移动详情页零监控入口——
+「看到股票→设监控→推送提醒」全链在移动断在第一步。加强 = 详情头部
+RadioTower 钮 → Popup 最小表单（方向段控 涨过↑/跌破↓ + 阈值价输入 +
+默认当前价可改）→ save 全量规则（price 型/scope=symbols/close 阈值/
+cooldown 1h）。条件编辑仍归桌面；MONITOR-006 白名单 fail-closed 由后端
+兜底。tsc/oxlint/build 绿。
+
+**工程插曲（两连）**：①多轮 python 叠加修补把文件头 imports 打乱（react
+行丢失/状态块插进注释段）——**git checkout 单文件恢复 + 单脚本干净重做**
+替代继续叠补丁（锚定全部用 count==1 断言防误替换）；②JSX 条件块两并列
+元素需 Fragment 包裹（TS2657）。
+活体降级：GUI 表单 e2e 被 IAB webview 二次崩截断（环境级，同四十三），
+**提交语义以 API 级完整验证**（submitMonitor 确切 payload → created ok
+name「贵州茅台 涨过 1300」conditions 落库 → 清理归 0）——UI 表单逻辑与
+已验规则管理同构（同 save 端点/同校验面）。GUI 复验挂账（与删除终验同批）。
