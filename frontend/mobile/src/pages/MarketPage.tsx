@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { SpinLoading } from 'antd-mobile'
 import { ApiError } from '../api/client'
+import BriefingCard from '../components/BriefingCard'
 import { marketApi, type MarketOverview, type TopStock } from '../api/market'
 import { regimeApi } from '../api/regime'
 import type { MarketPhase } from '../api/regime'
@@ -428,6 +429,7 @@ export default function MarketPage() {
       </div>
       <IndexCards data={data} />
       <PhaseBanner />
+      <BriefingCard data={data} />
       <EmotionStrip data={data} />
       <BreadthCard data={data} />
       <DistributionCard data={data} />
