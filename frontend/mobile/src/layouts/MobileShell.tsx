@@ -47,6 +47,7 @@ const TITLES: Record<string, string> = {
   '/recap': '复盘数据',
   '/signals': '信号库',
   '/factors': '因子库',
+  '/rps': '板块轮动',
 }
 
 export default function MobileShell() {
