@@ -2608,3 +2608,41 @@ parity 缺口：桌面 RPS 轮动移动独无。加强 = rps.ts（GET /api/rps/r
 （MLCC概念 +7.30% 登顶，当日榜未进前 3）——两视角确实给出不同信息；
 切行业 258 个，三级分类名「机械设备-仪器仪表-仪器仪表Ⅲ +10.59%」。
 路由文案两处空格粘连（`393 个· 取前`）自抓修复。截图 2 张。账清 id=56。
+
+### 补记（2026-11-17·五十六）：盘后管道被单个脏代码拖垮——逐符号容错修复
+
+**事故**：11-16、11-17 连续两日 post-market 全批失败，今日全市场行情拉不下来。
+根因 = `AdjustmentSyncExe.fetchFuyaoEvents` 逐符号循环里**没有 try-catch**：
+`fuyaoClient.adjustmentFactors` 对上游不存在的代码回 caller error
+（code=1002 Unknown thscode），异常直接穿出循环，整批 fail：
+
+    step adjustment-sync failed: fuyao caller error: code=1002,
+    message=Unknown thscode: 601198.SH
+
+复权因子是**全市场逐标的**拉取（5558 只），本地目录含已退市/改名/待摘牌标的，
+上游自然不认识——任一脏代码阻断其余 5000+ 只正常标的的同步，这是明显的
+韧性缺陷（不是数据问题）。
+
+**修复**（AdjustmentSyncExe:193-215）：逐符号 try-catch，`e.isCallerError()`
+→ 跳过 + log.warn 留痕 + 末尾汇总「成功 N 只，跳过 M 只」；**非 caller error
+（重试耗尽/凭证故障）仍 fail-fast 上抛**——不能让真实服务故障被静默吞成「跳过」。
+
+**回归测试**（AdjustmentSyncExeFuyaoSkipTest，2/2 绿）：①caller error 被跳过
+且**后续符号仍被请求**（不是提前中断）②retryExhausted 仍上抛。桩法：模块无
+Mockito（惯例），FuyaoClient/TickFlowClient/Repository 全用匿名子类；
+`InstrumentTable` 归一后是 Set 语义故断言用 `containsExactlyInAnyOrder`。
+
+**活体验证**（重启后重跑今日盘后）：
+- kline-sync：437864 行 / 5558 只 ✅
+- adjustment-sync：**成功 5553 只，跳过 5 只**（601198.SH、002731.SZ、
+  601059.SH、000016.SZ、301139.SZ，各自 warn 后继续）✅ ← 修复前此处整批失败
+- enriched-update：1561292 行 / 5558 只 ✅
+- ETF enriched：16136 行 / 781 只 ✅
+- 任务终态 **succeeded**
+
+**今日数据为何仍未落盘（不是缺陷）**：管道全程成功，但 `kline_daily` 最新分区
+仍是 `date=2026-11-16`（分区内 5546 行全为 11-16）。事实链：11-16 周一、
+11-17 周二均为交易日；分区序列 11/11→11/12→11/13→11/16 连续无缺（13 为周五，
+正常跳周末）。结论 = **上游今日日K尚未发布**（收盘后出数有延迟），管道侧
+`market indicators for 2026-11-16` 亦如实标注按最新可得交易日计算。
+待上游出数后重跑即可补上，无需改代码。

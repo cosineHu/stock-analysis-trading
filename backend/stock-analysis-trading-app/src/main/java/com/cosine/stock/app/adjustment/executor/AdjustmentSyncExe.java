@@ -16,6 +16,7 @@ import com.cosine.stock.domain.market.adjustment.AdjustmentMerger;
 import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoAdjustmentNormalizer;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
+import com.cosine.stock.infrastructure.provider.fuyao.FuyaoException;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowAdjFactorNormalizer;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.storage.audit.AuditLog;
@@ -190,9 +191,27 @@ public class AdjustmentSyncExe {
         }
         FuyaoAdjustmentNormalizer normalizer = new FuyaoAdjustmentNormalizer();
         List<AdjustmentEvent> events = new ArrayList<>();
+        int skipped = 0;
         for (String thscode : thscodes) {
-            fuyaoClient.adjustmentFactors(apiKey, thscode, null, null)
-                    .ifPresent(data -> events.addAll(normalizer.normalize(data)));
+            try {
+                fuyaoClient.adjustmentFactors(apiKey, thscode, null, null)
+                        .ifPresent(data -> events.addAll(normalizer.normalize(data)));
+            } catch (FuyaoException e) {
+                // 上游 caller error（典型 code=1002 Unknown thscode——本地目录含已退市/
+                // 改名/待摘牌标的，上游已无该代码）是**逐符号数据问题**而非服务故障：
+                // 跳过该符号并留痕，不打断整批。此前单符号报错即整批失败（601198.SH
+                // 连续两日拖垮盘后管道，补记·五十六）——复权因子是全市场逐标的拉取，
+                // 任一脏代码都不该阻断其余数千标的的同步。
+                if (!e.isCallerError()) {
+                    throw e;   // 重试耗尽 / 凭证等非数据类错误仍上抛（fail-fast）
+                }
+                skipped++;
+                log.warn("复权因子跳过不可用标的 {}: {}", thscode, e.getMessage());
+            }
+        }
+        if (skipped > 0) {
+            log.info("复权因子同步完成：成功 {} 只，跳过 {} 只（上游无该代码）",
+                    thscodes.size() - skipped, skipped);
         }
         return events;
     }
