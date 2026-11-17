@@ -50,6 +50,7 @@ const TITLES: Record<string, string> = {
   '/rps': '板块轮动',
   '/screener': '智能选股',
   '/paper': '模拟盘',
+  '/etf': 'ETF 看板',
 }
 
 export default function MobileShell() {

@@ -29,6 +29,7 @@ const MORE_PAGES: ReadonlyArray<{ path: string; title: string }> = [
   { path: '/rps', title: '板块轮动' },
   { path: '/screener', title: '智能选股' },
   { path: '/paper', title: '模拟盘' },
+  { path: '/etf', title: 'ETF 看板' },
   { path: '/sync', title: '数据同步' },
   { path: '/concept-analysis', title: '概念·行业' },
   { path: '/limit-ladder', title: '连板梯队' },
