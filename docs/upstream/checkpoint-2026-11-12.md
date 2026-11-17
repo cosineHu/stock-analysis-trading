@@ -2893,3 +2893,18 @@ regime+分派表清单同步（Gateway 构造传 null 序列加参）。
 上一账号的本地会话（服务端 sessions 按 userId 子目录隔离正确，API 实锤
 p4probe sessions=0；串号仅限浏览器侧本地缓存）。修法方向：key 按登录态
 动态化或登录切换时清空。
+
+### 补记（2026-11-17·六十六）：助手本地会话串号缺陷修复（同浏览器多账号隔离）
+
+补记六十五记录的缺陷当日修复：AssistantPage 本地会话 localStorage key
+`assistant.mobile.sessions.v1` 不带用户标识 → 同浏览器多账号登录会读到
+上一账号的本地会话。修复 = key 加 username 后缀
+（`{KEY}.{username}`，`authApi.me()` 就绪后恢复；owner 未就绪不落盘不写
+localStorage——避免写进错误的用户分区），重组恢复链：owner effect 恢复
+本地 → 本地空且服务端有 → 采用服务端活跃会话（原逻辑语义保留）。
+
+**双向活体**（fixa id=70 / fixb id=71）：fixa 登录 → 助手页空会话+
+suggests（不再串号修复前残留在无后缀 key 里的旧对话）；发消息留痕 →
+退出 → fixb 登录 → 助手页全新空会话、看不到 fixa 消息（
+`fixb_sees_fixa_session=false`）。修复前残留的无后缀旧 key 数据自然废弃
+（不再被读取）。账清：fixa/fixb（users+audit 各 2）。

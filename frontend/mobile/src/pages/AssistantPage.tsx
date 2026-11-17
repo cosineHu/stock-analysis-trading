@@ -10,6 +10,7 @@ import {
   putAssistantSessions,
 } from '../api/assistant'
 import type { QuickSuggest } from '../api/assistant'
+import { authApi } from '../api/auth'
 
 // AI 助手移动面（mobile-assistant 票）：桌面悬浮球抽屉的移动对话形态。
 // 协议全复用（NDJSON 事件流 + 确认闸门三态 + 会话服务端同步），UI 按
@@ -53,9 +54,9 @@ function newSession(): UiSession {
   return { id: `s-${Date.now()}`, title: '新会话', createdAt: Date.now(), messages: [], footprints: [] }
 }
 
-function loadLocal(): UiSession {
+function loadLocal(username: string): UiSession {
   try {
-    const raw = localStorage.getItem(SESSIONS_KEY)
+    const raw = localStorage.getItem(`${SESSIONS_KEY}.${username}`)
     if (raw) {
       const parsed = JSON.parse(raw) as UiSession
       if (parsed && Array.isArray(parsed.messages)) return parsed
@@ -85,7 +86,10 @@ function Bubble({ children, own }: { children: ReactNode; own: boolean }) {
 export default function AssistantPage() {
   const [status, setStatus] = useState<{ configured: boolean; model: string } | null>(null)
   const [suggests, setSuggests] = useState<QuickSuggest[]>([])
-  const [session, setSession] = useState<UiSession>(() => loadLocal())
+  // 本地会话按登录用户隔离（缺陷修复：原 key 不带 userId，同浏览器多账号
+  // 会读到上一账号的会话）。owner 未就绪前 session 保持空，恢复在其后进行。
+  const [owner, setOwner] = useState<string | null>(null)
+  const [session, setSession] = useState<UiSession>(() => newSession())
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [confirms, setConfirms] = useState<ConfirmCard[]>([])
@@ -94,12 +98,19 @@ export default function AssistantPage() {
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    void authApi.me().then(me => setOwner(me.username)).catch(() => setOwner(null))
     void assistantStatus().then(s => setStatus({ configured: s.configured, model: s.model })).catch(() => setStatus({ configured: false, model: '' }))
     void assistantSuggests().then(setSuggests).catch(() => setSuggests([]))
-    // 服务端会话静默合并：本地为空且服务端有 → 采用服务端活跃会话
+  }, [])
+
+  // owner 就绪后从该用户的本地会话恢复；本地为空且服务端有 → 采用服务端活跃会话
+  useEffect(() => {
+    if (owner == null) return
+    const local = loadLocal(owner)
+    setSession(local)
     void assistantSessions()
       .then(resp => {
-        if (session.messages.length === 0 && resp.sessions.length > 0) {
+        if (local.messages.length === 0 && resp.sessions.length > 0) {
           const remote = resp.sessions[0]
           const restored: UiSession = {
             id: remote.id, title: remote.title, createdAt: remote.createdAt,
@@ -111,21 +122,24 @@ export default function AssistantPage() {
       })
       .catch(() => { /* 同步面不可用静默 */ })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [owner])
 
   // 会话变更：本地持久 + 服务端同步（fire-and-forget）
   useEffect(() => {
     try {
-      localStorage.setItem(SESSIONS_KEY, JSON.stringify(session))
+      // owner 未就绪（或未登录）不落盘——避免写进错误的用户分区
+      if (owner != null) {
+        localStorage.setItem(`${SESSIONS_KEY}.${owner}`, JSON.stringify(session))
+      }
     } catch { /* 配额满静默 */ }
-    if (session.messages.length > 0) {
+    if (owner != null && session.messages.length > 0) {
       void putAssistantSessions(
         [{ id: session.id, title: session.title, createdAt: session.createdAt,
            messages: session.messages.filter(m => m.content).map(m => ({ role: m.role, content: m.content })) }],
         session.id,
       )
     }
-  }, [session])
+  }, [session, owner])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
