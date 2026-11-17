@@ -21,6 +21,7 @@ const ROLE_LABEL: Record<string, string> = {
 /** 更多功能入口：非 tab 有壳页（含 tab 达不到的全部面） */
 const MORE_PAGES: ReadonlyArray<{ path: string; title: string }> = [
   { path: '/assistant', title: 'AI 助手' },
+  { path: '/lots', title: '持仓台账' },
   { path: '/sync', title: '数据同步' },
   { path: '/concept-analysis', title: '概念·行业' },
   { path: '/limit-ladder', title: '连板梯队' },

@@ -2472,3 +2472,22 @@ locator actionability 检查永不满足 → click 超时。此前归因「长�
 get_visible_dom 提取——**蒙层也是 ref**，正则宽匹配会把 option 点成蒙层
 静默关面板，本轮实证）；②页面级按钮坐标点击（CUA，截图取坐标）稳定；
 ③判定一律以 API 终态为准（aria 树不可信：动画冻结残留 + 快照滞后双坑）。
+
+### 补记（2026-11-17·五十）：移动端持仓台账页——LotTspController 三端点镜像 + 引擎派生语义全复用
+
+parity 缺口继续收口：桌面「持仓提醒」（custom/lots 批次登记）移动独无。
+加强 = lot.ts（list/save/remove 协议镜像）+ LotsPage（/lots，我的 → 更多
+功能入口）：列表行（代码+目录名 / 数量·成本 / **成本 vs 日K 最近收盘盈亏
+%**——桌面 CostPnL 同口径纯价格比例，红涨绿跌 / 止盈止损 chips / 提醒剩
+余天数徽章（超期琥珀色））；登记/编辑共用底部 Popup（原生 date/number
+input 轻表单，maxHeight 80vh）；删除 Dialog.confirm。零后端改动——
+LotExe normalize→validate fail-closed（qty/cost 正数、target/stop ≥0）
++ upsert（带 id 更新保留 created_at）+ 引擎每轮从 lots 现读派生虚拟规则
+（target/stop 价格规则 + remind/lead 日期规则），移动登记即时生效。
+
+活体全链（lotstest 临时账）：登记 600519（**裸代码服务端归一 600519.SH
+实证**）→ 行渲染「贵州茅台 -3.07% 现 1453.90」+ 止盈+20%/止损-10% +
+8天后提醒（11-25 减今日 8 天逐字对）→ API 复核 id/qty/cost/remind 全对 →
+编辑 qty 100→200 → 200股 + **created_at 保留（upsert 非重建）**→ 删除
+确认框文案核对 → 空态回归 + API [] → 校验护栏 qty=0/非法代码双双 400
+（fail-closed 活体）。截图 3 张。账清：DELETE users id=50 → lots 级联 0。
