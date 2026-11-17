@@ -2756,3 +2756,40 @@ IAB 恒超时（登录按钮同象限），dom_cua ref 点与 CUA 坐标点均�
 残留（custom_signals 仅真实用户 1/25）。数据库访问路径固化：PG 实际在
 127.0.0.1:55432（local-up.sh 注入 DB_URL，非 yaml 默认 5432）；无 psql，
 用 ~/.m2 postgresql-42.7.13.jar + JDK25 单文件源码跑 SQL。
+
+### 补记（2026-11-17·六十一）：M11 首票——决策环 P0.5（管道挂 regime）+ P1（移动端市场环境页）
+
+设计纪要 docs/m11-decision-loop-design.md（三上游设计核心合流：TSP 情绪周期
+应对文案 / DSA 决策仪表盘四段式 battle_plan / VT 证据工件）落地首票。
+
+**P0.5 管道挂 regime**：①偏好写路径激活——`pipeline-regime-enabled` 与
+`regime-batch-params` 从 PreferenceWriteExe 拒绝类迁移到支持类（原拒绝理由
+「本仓无 regime 数据面」已过期：RegimeBuilderExe + /api/regime/* 早落地；
+ADR-0007 双轨判据不冲突，regime 走的正是 Java 主干轨）；批量参数双键 PATCH
+语义专用 write 方法 + knownConfigKeys 手动登记（否则 GET /preferences 的
+stored 覆盖层读不回）。②PostMarketPipeline 尾部新增 `regime-recompute`
+步骤：开关默认关（未设置 = 上游默认，不改变既有行为）；窗口 = regime_batch_days
+偏好（默认 3，日历日近似，幂等安全）；阶段标签由 relabelPhases 对合并后
+全序列重推，增量与全量一致；非交易日分区缺 → 区间无行零替换天然跳过。
+活体：PUT 开关/批量参数均 200 + stored 读回 True/5（此前 PREF-501）；
+管道步骤本身留今晚调度窗口首跑（如实标注未活体）。
+
+**P1 移动端 /regime 页**：regime.ts（latest/states/phases/coverage 四端点
+镜像，promo_rate/ladder_completeness 可空口径注释）+ RegimePage：当前阶段
+大卡（阶段色板对齐上游 MARKET_PHASE_COLORS 六色 + meaning + action 应对
+文案——上游 MARKET_PHASE_GUIDE 同源 + 「非投资建议」同款免责）+ 当日 12
+格梯队广度网格 + 4 维分 + 驱动指标五条（琥珀刻度线 = 上游 1454 交易日
+分位标定阈值，标注「仅参考非本仓拟合」）+ 近 60 日 5 档分布堆叠条 +
+23 段时间线（当前段高亮徽章）；主线识别 REGIME-ML-001 恒空如实页脚注明；
+历史曲线留桌面。
+
+**活体对数全中**（m11test）：修复 repair 卡 = API latest 逐字段一致
+（2026-11-17 · 综合分 7 · 本段已持续 48 天——48 天取段时间线段内天数
+不自数）；网格 12 格（涨停 37/跌停 83/炸板 27/首板 31/2板+6/晋级率
+18.2%/封板率 57.8%/最高连板 3/上涨 1316/下跌 4102/MA20 上 17.3%）+
+赚钱2/投机3/抗跌0/趋势25 + 成交 1.46万亿全对；五条指标条刻度与当前值
+比例正确；60 日分布五段百分比与 /states 一致；时间线当前段高亮 +
+「仅显示最近 12 段」。截图 3 张。后端僵死第三次（间隔 ~1.5h，同模式）
+——重启纪律再次生效。
+
+账清：m11test id=65 全 user_id 表扫描零残留（偏好键随用户级联）。

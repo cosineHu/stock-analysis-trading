@@ -36,6 +36,7 @@ const LazyRpsPage = lazy(() => import('./pages/RpsPage'))
 const LazyScreenerPage = lazy(() => import('./pages/ScreenerPage'))
 const LazyPaperPage = lazy(() => import('./pages/PaperPage'))
 const LazyEtfPage = lazy(() => import('./pages/EtfPage'))
+const LazyRegimePage = lazy(() => import('./pages/RegimePage'))
 
 // 懒加载页统一 fallback：antd-mobile 已随壳（TabBar）进入口 chunk，
 // 这里复用 SpinLoading 不引入新依赖。
@@ -92,6 +93,7 @@ export default function App() {
         <Route path="screener" element={el(LazyScreenerPage)} />
         <Route path="paper" element={el(LazyPaperPage)} />
         <Route path="etf" element={el(LazyEtfPage)} />
+        <Route path="regime" element={el(LazyRegimePage)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
       <Route path="login" element={el(LazyLoginPage)} />

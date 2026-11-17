@@ -1,0 +1,305 @@
+import { useQuery } from '@tanstack/react-query'
+import { PullToRefresh, SpinLoading } from 'antd-mobile'
+import { regimeApi } from '../api/regime'
+import type { MarketPhase, RegimeRow, RegimeSegment, RegimeState } from '../api/regime'
+
+// 市场环境页（M11-P1 票）：桌面 Regime 页核心能力的移动形态——回答「市场处于
+// 情绪周期什么位置、现在该以什么姿态应对」。设计语言吸收上游 MARKET_PHASE_GUIDE
+// （每阶段 meaning + action 应对文案）与阈值分位标定思想；不做的部分：echarts
+// 历史曲线/驱动指标明细表（留桌面）；主线识别本部署未接入（REGIME-ML-001，
+// 恒空不渲染，页脚如实注明）。
+// 应对提示为周期语义说明（与上游同款免责口径），非投资建议、不构成荐股。
+
+const PHASE_GUIDE: Record<MarketPhase, { label: string; meaning: string; action: string }> = {
+  ice: { label: '冰点', meaning: '高度/宽度/首板同时贴地，亏钱效应极致', action: '观望 · 跟踪率先异动股' },
+  ignite: { label: '启动', meaning: '低位放量扩张，晋级率回升', action: '试仓主线 · 快进快出' },
+  rally: { label: '主升', meaning: '高度+宽度+晋级率共振', action: '持股 · 顺势而为' },
+  climax: { label: '高潮', meaning: '情绪极端宣泄，批量二板+', action: '逐步兑现 · 不追高' },
+  ebb: { label: '退潮', meaning: '自高位回落，晋级率坍塌', action: '防守 · 不接力' },
+  repair: { label: '修复', meaning: '多空拉锯，无明确方向', action: '轻仓试错 · 控回撤' },
+}
+
+// 色板对齐上游 MARKET_PHASE_COLORS / REGIME_STATE_COLORS（dot 用原 hex）
+const PHASE_STYLE: Record<MarketPhase, { text: string; bg: string; border: string; dot: string }> = {
+  ice: { text: 'text-sky-300', bg: 'bg-sky-500/15', border: 'border-sky-500/40', dot: '#38bdf8' },
+  ignite: { text: 'text-amber-300', bg: 'bg-amber-500/15', border: 'border-amber-500/40', dot: '#f59e0b' },
+  rally: { text: 'text-red-300', bg: 'bg-red-500/15', border: 'border-red-500/40', dot: '#ef4444' },
+  climax: { text: 'text-fuchsia-300', bg: 'bg-fuchsia-500/15', border: 'border-fuchsia-500/40', dot: '#d946ef' },
+  ebb: { text: 'text-teal-300', bg: 'bg-teal-500/15', border: 'border-teal-500/40', dot: '#14b8a6' },
+  repair: { text: 'text-slate-300', bg: 'bg-slate-500/15', border: 'border-slate-500/40', dot: '#94a3b8' },
+}
+
+const STATE_STYLE: Record<RegimeState, { text: string; dot: string }> = {
+  strong: { text: 'text-red-400', dot: '#ef4444' },
+  lean_strong: { text: 'text-orange-400', dot: '#f97316' },
+  range: { text: 'text-slate-400', dot: '#6b7280' },
+  lean_weak: { text: 'text-blue-400', dot: '#3b82f6' },
+  weak: { text: 'text-emerald-400', dot: '#10b981' },
+}
+
+// 驱动指标阈值刻度（上游 market_phase.md：2020-08~2026-08 全市场 1454 交易日
+// p10/p60/p90 分位标定的阶段判定阈值，取整引用作参考线；非本仓重拟合）
+const METRICS: {
+  key: keyof RegimeRow
+  label: string
+  max: number
+  fmt?: 'pct'
+  marks: { v: number; label: string }[]
+}[] = [
+  { key: 'max_consecutive', label: '连板高度', max: 12, marks: [{ v: 4, label: '冰4' }, { v: 7, label: '主升7' }] },
+  { key: 'ge2_count', label: '2板+宽度', max: 60, marks: [{ v: 6, label: '冰6' }, { v: 15, label: '主升15' }, { v: 50, label: '高潮50' }] },
+  { key: 'first_board', label: '首板家数', max: 240, marks: [{ v: 24, label: '冰24' }, { v: 220, label: '高潮220' }] },
+  { key: 'promo_rate', label: '晋级率', max: 0.4, fmt: 'pct', marks: [{ v: 0.15, label: '退15%' }, { v: 0.23, label: '主升23%' }, { v: 0.3, label: '强30%' }] },
+  { key: 'seal_rate', label: '封板率', max: 1, fmt: 'pct', marks: [{ v: 0.57, label: '双弱57%' }] },
+]
+
+function fmtInt(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return Math.round(v).toLocaleString('zh-CN')
+}
+
+/** 元 → 亿/万亿（成交额人性化，缺料 —） */
+function fmtAmount(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  if (v >= 1e12) return `${(v / 1e12).toFixed(2)}万亿`
+  if (v >= 1e8) return `${(v / 1e8).toFixed(0)}亿`
+  return String(Math.round(v))
+}
+
+function fmtPctNum(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${(v * 100).toFixed(1)}%`
+}
+
+function GridCell({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="rounded-lg bg-slate-800/30 px-2 py-1.5">
+      <p className="text-[10px] text-slate-500">{label}</p>
+      <p className={`font-mono text-[13px] ${tone ?? 'text-slate-200'}`}>{value}</p>
+    </div>
+  )
+}
+
+/** 驱动指标条：当前值填充 + 阈值刻度线（当前值缺失如实空条） */
+function MetricBar({ row, m }: { row: RegimeRow; m: (typeof METRICS)[number] }) {
+  const raw = row[m.key]
+  const v = raw == null || Number.isNaN(raw) ? null : Number(raw)
+  const shown = m.fmt === 'pct' ? fmtPctNum(v) : fmtInt(v)
+  return (
+    <div className="py-1.5">
+      <div className="mb-1 flex items-baseline justify-between">
+        <span className="text-[11px] text-slate-400">{m.label}</span>
+        <span className="font-mono text-[13px] text-slate-100">{shown}</span>
+      </div>
+      <div className="relative h-1.5 rounded bg-slate-800">
+        {v != null && (
+          <div
+            className="absolute inset-y-0 left-0 rounded bg-sky-500/60"
+            style={{ width: `${Math.min(100, (v / m.max) * 100)}%` }}
+          />
+        )}
+        {m.marks.map(k => (
+          <div
+            key={k.label}
+            className="absolute -top-0.5 h-2.5 w-px bg-amber-400/70"
+            style={{ left: `${Math.min(100, (k.v / m.max) * 100)}%` }}
+            title={k.label}
+          />
+        ))}
+      </div>
+      <div className="mt-0.5 flex justify-end gap-2">
+        {m.marks.map(k => (
+          <span key={k.label} className="text-[9px] text-amber-400/60">{k.label}</span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export default function RegimePage() {
+  const latestQ = useQuery({ queryKey: ['regime-latest'], queryFn: regimeApi.latest, staleTime: 600_000 })
+  const statesQ = useQuery({ queryKey: ['regime-states'], queryFn: () => regimeApi.states(60), staleTime: 600_000 })
+  const phasesQ = useQuery({ queryKey: ['regime-phases'], queryFn: regimeApi.phases, staleTime: 600_000 })
+
+  const row = latestQ.data?.row ?? null
+  const segments = phasesQ.data?.segments ?? []
+  const dist = statesQ.data?.distribution ?? []
+  // 当前段 = 包含 latest.date 的段（持续天数取段内天数，不自己数日历日）
+  const curSeg: RegimeSegment | undefined = row
+    ? segments.find(s => s.start <= row.date && row.date <= s.end)
+    : undefined
+  const reversed = [...segments].reverse()
+
+  const refresh = async () => {
+    await Promise.all([latestQ.refetch(), statesQ.refetch(), phasesQ.refetch()])
+  }
+
+  return (
+    <PullToRefresh onRefresh={refresh}>
+      {latestQ.isPending && <div className="grid place-items-center py-16"><SpinLoading color="primary" /></div>}
+      {latestQ.isError && (
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+          {latestQ.error?.message ?? '加载失败'}
+        </p>
+      )}
+
+      {latestQ.isSuccess && !row && (
+        <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-center text-xs text-slate-500">
+          暂无环境数据 · 盘后管道开启 regime 步骤后自动生成（或桌面端手动重算）
+        </p>
+      )}
+
+      {row && (() => {
+        const guide = PHASE_GUIDE[row.phase] ?? PHASE_GUIDE.repair
+        const st = PHASE_STYLE[row.phase] ?? PHASE_STYLE.repair
+        const stateStyle = STATE_STYLE[row.state] ?? STATE_STYLE.range
+        return (
+          <>
+            {/* 当前阶段大卡：meaning + action（上游 MARKET_PHASE_GUIDE 同源文案） */}
+            <section className={`mb-3 rounded-xl border p-4 ${st.border} ${st.bg}`}>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: st.dot }} />
+                  <span className={`text-lg font-semibold ${st.text}`}>{guide.label}</span>
+                  <span className="text-[10px] uppercase tracking-wider text-slate-500">{row.phase}</span>
+                </div>
+                <span className={`rounded border px-1.5 py-0.5 text-[10px] leading-none ${stateStyle.text} border-slate-700`}>
+                  <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle" style={{ background: stateStyle.dot }} />
+                  {row.state}
+                </span>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-slate-300">{guide.meaning}</p>
+              <p className={`mt-1.5 text-[13px] font-medium ${st.text}`}>→ {guide.action}</p>
+              <p className="mt-2 text-[10px] text-slate-500">
+                {row.date} · 综合分 {row.score}
+                {curSeg ? ` · 本段已持续 ${curSeg.days} 天` : ''}
+              </p>
+              <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
+                阶段判定含 EMA 平滑与 2 日确认；应对提示为周期语义说明，非投资建议。
+              </p>
+            </section>
+
+            {/* 当日情绪网格 */}
+            <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <h2 className="mb-2 text-[13px] font-medium text-slate-300">当日梯队与广度</h2>
+              <div className="grid grid-cols-3 gap-1.5">
+                <GridCell label="涨停" value={fmtInt(row.limit_up)} tone="text-red-400" />
+                <GridCell label="跌停" value={fmtInt(row.limit_down)} tone="text-emerald-400" />
+                <GridCell label="炸板" value={fmtInt(row.broken_limit)} tone="text-amber-400" />
+                <GridCell label="首板" value={fmtInt(row.first_board)} />
+                <GridCell label="2板+" value={fmtInt(row.ge2_count)} />
+                <GridCell label="3板+" value={fmtInt(row.ge3_count)} />
+                <GridCell label="晋级率" value={fmtPctNum(row.promo_rate)} />
+                <GridCell label="封板率" value={fmtPctNum(row.seal_rate)} />
+                <GridCell label="最高连板" value={fmtInt(row.max_consecutive)} />
+                <GridCell label="上涨" value={fmtInt(row.up_count)} tone="text-red-400" />
+                <GridCell label="下跌" value={fmtInt(row.down_count)} tone="text-emerald-400" />
+                <GridCell label="站上MA20" value={fmtPctNum(row.above_ma20_pct)} />
+              </div>
+              <div className="mt-2 border-t border-slate-800/60 pt-2">
+                <div className="grid grid-cols-4 gap-1.5">
+                  <GridCell label="赚钱" value={fmtInt(row.profit_score)} />
+                  <GridCell label="投机" value={fmtInt(row.speculation_score)} />
+                  <GridCell label="抗跌" value={fmtInt(row.resilience_score)} />
+                  <GridCell label="趋势" value={fmtInt(row.trend_score)} />
+                </div>
+                <p className="mt-1.5 text-[10px] text-slate-600">
+                  成交 {fmtAmount(row.total_amount)} · 4 维综合分 {row.score}
+                </p>
+              </div>
+            </section>
+
+            {/* 驱动指标条（阈值刻度 = 上游 1454 交易日分位标定，参考线非本仓拟合） */}
+            <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <h2 className="mb-1 text-[13px] font-medium text-slate-300">驱动指标 · 距切换多远</h2>
+              <p className="mb-1 text-[10px] text-slate-600">琥珀刻度线 = 阶段判定阈值（上游全历史分位标定，仅参考）</p>
+              {METRICS.map(m => <MetricBar key={m.key} row={row} m={m} />)}
+            </section>
+
+            {/* 近 60 日 5 档分布 */}
+            {dist.length > 0 && (
+              <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <h2 className="mb-2 text-[13px] font-medium text-slate-300">
+                  近 {statesQ.data?.days ?? 60} 日环境分布
+                </h2>
+                <div className="flex h-3 overflow-hidden rounded">
+                  {dist.map(d => (
+                    <div
+                      key={d.state}
+                      style={{
+                        width: `${d.pct}%`,
+                        background: STATE_STYLE[d.state]?.dot ?? '#6b7280',
+                      }}
+                      title={`${d.label} ${d.pct}%`}
+                    />
+                  ))}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+                  {dist.map(d => (
+                    <span key={d.state} className="text-[10px] text-slate-500">
+                      <span
+                        className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle"
+                        style={{ background: STATE_STYLE[d.state]?.dot ?? '#6b7280' }}
+                      />
+                      {d.label} {d.pct}%
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* 阶段时间线（倒序，当前段高亮；弱档否决语义随阶段如实呈现） */}
+            {segments.length > 0 && (
+              <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <h2 className="mb-2 text-[13px] font-medium text-slate-300">
+                  阶段时间线 · {phasesQ.data?.total ?? segments.length} 段
+                </h2>
+                <ul className="space-y-1.5">
+                  {reversed.slice(0, 12).map(s => {
+                    const st2 = PHASE_STYLE[s.phase] ?? PHASE_STYLE.repair
+                    const isCur = curSeg != null && s.start === curSeg.start
+                    return (
+                      <li
+                        key={s.start}
+                        className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 ${
+                          isCur ? `${st2.border} ${st2.bg}` : 'border-slate-800/70'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: st2.dot }} />
+                          <span className={`text-[12px] font-medium ${st2.text}`}>{s.label}</span>
+                          {isCur && (
+                            <span className="shrink-0 rounded border border-sky-500/40 bg-sky-500/15 px-1 py-0.5 text-[9px] leading-none text-sky-300">
+                              当前
+                            </span>
+                          )}
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {s.start.slice(5)}~{s.end.slice(5)}
+                          </span>
+                          <span className={`ml-2 font-mono text-[11px] ${st2.text}`}>{s.days}天</span>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+                {segments.length > 12 && (
+                  <p className="mt-1.5 text-center text-[10px] text-slate-600">
+                    仅显示最近 12 段（共 {segments.length} 段）
+                  </p>
+                )}
+              </section>
+            )}
+
+            <p className="px-1 text-[10px] leading-relaxed text-slate-600">
+              数据面：enriched 分区逐日聚合（零外呼）。主线识别依赖 concept/industry
+              rank 面，本部署未接入（REGIME-ML-001 如实拒），故无主线榜。历史曲线与
+              驱动指标明细表请用桌面端。应对提示非投资建议。
+            </p>
+          </>
+        )
+      })()}
+    </PullToRefresh>
+  )
+}

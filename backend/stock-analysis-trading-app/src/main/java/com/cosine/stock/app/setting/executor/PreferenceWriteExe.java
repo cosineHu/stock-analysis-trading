@@ -85,7 +85,12 @@ public class PreferenceWriteExe {
             Map.entry("watchlist-groups-in-nav", new Spec("watchlist_groups_in_nav",
                     body -> bool(body, "watchlist_groups_in_nav", "自选分组入导航"))),
             Map.entry("realtime-quotes", new Spec("realtime_quotes_enabled",
-                    body -> bool(body, "realtime_quotes_enabled", "实时行情开关")))
+                    body -> bool(body, "realtime_quotes_enabled", "实时行情开关"))),
+            // M11-P0.5：regime 管道开关落点（原拒绝类迁移——regime 数据面已 Java
+            // 主干轨落地：RegimeBuilderExe + /api/regime/*，上游 pipeline_regime_enabled
+            // 开关语义对齐：默认关，开后盘后管道尾部增量补算）
+            Map.entry("pipeline-regime-enabled", new Spec("pipeline_regime_enabled",
+                    body -> bool(body, "pipeline_regime_enabled", "regime 管道开关")))
     );
 
     /**
@@ -98,8 +103,6 @@ public class PreferenceWriteExe {
             Map.entry("minute-batch-compress", "分钟批量传输压缩本部署未建"),
             Map.entry("daily-batch-compress", "日线批量传输压缩本部署未建"),
             Map.entry("pipeline-pull-types", "管道拉取范围由 env 固定，不支持界面覆写"),
-            Map.entry("pipeline-regime-enabled", "本仓无 regime 数据面（ADR-0007），该开关无落点"),
-            Map.entry("regime-batch-params", "本仓无 regime 计算面，批量参数无落点"),
             Map.entry("pipeline-index-symbols", "管道指数标的由 env 固定，不支持界面覆写"),
             Map.entry("pipeline-schedule", "盘后管道触发时刻由 env 固定（app.pipeline.*），不支持界面覆写"),
             Map.entry("instruments-schedule", "标的同步调度本部署未建"),
@@ -196,6 +199,9 @@ public class PreferenceWriteExe {
         }
         if ("ui-prefs".equals(slug)) {
             return writeUiPrefs(body);
+        }
+        if ("regime-batch-params".equals(slug)) {
+            return writeRegimeBatch(body);
         }
         String reason = UNSUPPORTED_REASON.get(slug);
         if (reason != null) {
@@ -411,6 +417,39 @@ public class PreferenceWriteExe {
      * PUT ui-prefs（上游 {@code set_ui_prefs} 对偶）：合并保存界面偏好的后端权威副本。
      * 白名单外键忽略；值只收标量；null = 删除该项（回前端默认）；整个 blob ≤16KB。
      */
+    /**
+     * M11-P0.5：regime 批量参数（上游 {@code updateRegimeBatchParams} 对偶）。
+     * body {@code {batch_days?, warmup_days?}} 双键均可选（PATCH 语义）；键全缺
+     * → 报形状错。batch_days = 盘后管道 regime 增量窗口（交易日窗口按日历日近似，
+     * 幂等重算安全）；warmup_days 契约在位但计算面预热固定 20 交易日
+     * （RegimeBuilderExe#WARMUP_DAYS），落库不接线——如实标注而非假生效。
+     */
+    private Map<String, Object> writeRegimeBatch(Map<String, Object> body) {
+        boolean hasBatch = body.containsKey("batch_days");
+        boolean hasWarmup = body.containsKey("warmup_days");
+        if (!hasBatch && !hasWarmup) {
+            throw badShape("regime 批量参数至少提交一项（batch_days / warmup_days）");
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        if (hasBatch) {
+            int batchDays = asInt(body.get("batch_days"), "batch_days");
+            if (batchDays < 1 || batchDays > 365) {
+                throw badShape("batch_days 须在 1..365: " + batchDays);
+            }
+            persist("regime_batch_days", batchDays);
+            response.put("regime_batch_days", batchDays);
+        }
+        if (hasWarmup) {
+            int warmupDays = asInt(body.get("warmup_days"), "warmup_days");
+            if (warmupDays < 0 || warmupDays > 365) {
+                throw badShape("warmup_days 须在 0..365: " + warmupDays);
+            }
+            persist("regime_warmup_days", warmupDays);
+            response.put("regime_warmup_days", warmupDays);
+        }
+        return response;
+    }
+
     private Map<String, Object> writeUiPrefs(Map<String, Object> body) {
         Map<String, Object> current = new LinkedHashMap<>();
         readValue(userContext.currentUserId(), "ui_prefs").ifPresent(stored -> {
@@ -509,6 +548,10 @@ public class PreferenceWriteExe {
         keys.addAll(MONITOR_KEYS.keySet());
         keys.add("nav_layout");
         keys.add("ui_prefs");
+        // M11-P0.5：regime-batch-params 双键（专用 write 方法不入 SUPPORTED，手动登记
+        // 让 GET /preferences 的 stored 覆盖层能读回）
+        keys.add("regime_batch_days");
+        keys.add("regime_warmup_days");
         return keys;
     }
 

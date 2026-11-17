@@ -9,6 +9,8 @@ import com.cosine.stock.app.kline.executor.EtfEnrichedUpdateExe;
 import com.cosine.stock.app.kline.executor.IndexDailySyncExe;
 import com.cosine.stock.app.market.executor.MarketIndicatorsExe;
 import com.cosine.stock.app.notify.executor.SystemEventBridge;
+import com.cosine.stock.app.regime.RegimeBuilderExe;
+import com.cosine.stock.app.setting.executor.PreferenceWriteExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
@@ -18,6 +20,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+
+import java.time.LocalDate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +58,8 @@ public class PostMarketPipeline implements MarketPipeline {
     private final EtfDailySyncExe etfDailySync;
     private final EtfAdjFactorSyncExe etfAdjFactorSync;
     private final EtfEnrichedUpdateExe etfEnrichedUpdate;
+    private final RegimeBuilderExe regimeBuilder;
+    private final PreferenceWriteExe preferenceWrite;
 
     public PostMarketPipeline(DailyKlineSyncExe dailyKlineSync, AdjustmentSyncExe adjustmentSync,
                               EnrichedUpdateExe enrichedUpdate, MarketIndicatorsExe marketIndicators,
@@ -64,7 +70,8 @@ public class PostMarketPipeline implements MarketPipeline {
             @Qualifier("parquetEtfInstrumentsRepository")
             ParquetInstrumentsRepository etfInstrumentsRepository,
             IndexDailySyncExe indexDailySync, EtfDailySyncExe etfDailySync,
-            EtfAdjFactorSyncExe etfAdjFactorSync, EtfEnrichedUpdateExe etfEnrichedUpdate) {
+            EtfAdjFactorSyncExe etfAdjFactorSync, EtfEnrichedUpdateExe etfEnrichedUpdate,
+            RegimeBuilderExe regimeBuilder, PreferenceWriteExe preferenceWrite) {
         this.dailyKlineSync = dailyKlineSync;
         this.adjustmentSync = adjustmentSync;
         this.enrichedUpdate = enrichedUpdate;
@@ -79,6 +86,8 @@ public class PostMarketPipeline implements MarketPipeline {
         this.etfDailySync = etfDailySync;
         this.etfAdjFactorSync = etfAdjFactorSync;
         this.etfEnrichedUpdate = etfEnrichedUpdate;
+        this.regimeBuilder = regimeBuilder;
+        this.preferenceWrite = preferenceWrite;
     }
 
     @Override
@@ -152,6 +161,32 @@ public class PostMarketPipeline implements MarketPipeline {
         snapshot.ifPresent(s -> log.info(
                 "post-market market indicators for {}: temperature {}, active index {}",
                 s.date(), s.indicators().temperature().score(), s.indicators().activeMarketIndex()));
+
+        // M11-P0.5：regime 增量补算（上游 pipeline_regime_enabled 开关语义，默认关）。
+        // 依赖当日 enriched 分区（regime 聚合只读 enriched），置于其后；窗口 =
+        // regime_batch_days 偏好（默认 3，日历日近似交易日窗口——幂等重算安全），
+        // 阶段标签由 relabelPhases 对合并后全序列重推，增量与全量一致。分区缺
+        // （非交易日）→ recompute 区间无行、合并零替换，天然跳过。开关/窗口按
+        // 借用用户偏好解析（调度面 = 借用的首个 ACTIVE ADMIN，同 market-indicators
+        // 温度权重口径）；regime_history 不可写会抛 → 记 error_summary（与其他
+        // 步骤同语义，调度器次日重试幂等）。
+        long regimeUid = userContextResolver.currentUserId();
+        boolean regimeEnabled = preferenceWrite.read(regimeUid, "pipeline_regime_enabled")
+                .filter(Boolean.class::isInstance)
+                .map(Boolean.class::cast)
+                .orElse(false);   // 未设置 = 上游默认关——不改变既有管道行为
+        if (regimeEnabled) {
+            int regimeBatchDays = preferenceWrite.read(regimeUid, "regime_batch_days")
+                    .filter(Number.class::isInstance)
+                    .map(n -> ((Number) n).intValue())
+                    .orElse(3);
+            var regimeResult = step("regime-recompute", () -> regimeBuilder.recompute(
+                    LocalDate.now().minusDays(Math.max(regimeBatchDays, 1) - 1L), null));
+            log.info("post-market regime recompute: computed {} phase days {}",
+                    regimeResult.get("computed"), regimeResult.get("phase_days"));
+        } else {
+            log.info("post-market regime recompute skipped (pipeline_regime_enabled=false)");
+        }
 
         qualityCheck.check();   // 质量校验自身失败同样记 error_summary
 
