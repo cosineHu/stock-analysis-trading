@@ -1,0 +1,88 @@
+// 模拟盘 API（mobile-paper 票）：PaperTspController 核心端点协议镜像
+// （桌面 custom/paper 同构——移动面为**单账户 default 的总览/持仓/委托/
+// 成交/下单/撤单**；多账户管理、冻结、跟单规则、回合明细留桌面）。
+// 语义要点（后端资金记账域）：
+//  - 收盘后市价单排队（status=pending）到下一开盘撮合——T+1 语义，非 bug；
+//  - 卖出带 T+1 可卖约束（available_qty）；费用 = 佣金 + 印花税（卖出）+ 滑点；
+//  - 归档/撤单：DELETE /orders/{id} 仅对 pending 有效。
+import { apiDelete, apiGet, apiPost } from './client'
+
+export interface PaperAccount {
+  id: string
+  name?: string
+  initial_cash: number
+  cash: number
+  status: 'active' | 'frozen'
+  created_at: string
+}
+
+export interface PaperHolding {
+  symbol: string
+  asset_type: string
+  qty: number
+  avg_cost: number
+  last_price: number
+  market_value: number
+  pnl: number
+  pnl_pct: number
+  /** T+1 可卖数量 */
+  available_qty: number
+}
+
+export interface PaperOverview {
+  initialized: boolean
+  account_id?: string
+  account_name?: string
+  status?: 'active' | 'frozen'
+  cash?: number
+  market_value?: number
+  total?: number
+  total_pnl?: number
+  initial_cash?: number
+  estimating?: boolean
+  holdings?: PaperHolding[]
+  fees?: { commission_pct: number; stamp_tax_pct: number; slippage_bps: number }
+}
+
+export interface PaperOrder {
+  id: string
+  symbol: string
+  asset_type: string
+  side: 'buy' | 'sell'
+  qty: number
+  order_type: 'market' | 'next_open' | 'close'
+  status: 'pending' | 'filled' | 'cancelled' | 'expired'
+  ref_price?: number | null
+  postponed: number
+  created_at: string
+  filled_at?: string | null
+  fill_price?: number | null
+  fees?: number | null
+  reason?: string | null
+}
+
+export interface PaperFill {
+  seq: number
+  ts: string
+  date: string
+  order_id: string | null
+  symbol: string
+  side: 'buy' | 'sell' | 'corp_action'
+  qty?: number
+  price?: number
+  fee?: number
+  kind?: 'fill' | 'corp_action'
+}
+
+export const paperApi = {
+  overview: () => apiGet<PaperOverview>('/paper/overview'),
+  positions: () => apiGet<{ holdings: PaperHolding[]; initialized: boolean }>('/paper/positions'),
+  orders: () => apiGet<{ orders: PaperOrder[] }>('/paper/orders'),
+  trades: () => apiGet<{ fills: PaperFill[] }>('/paper/trades'),
+  /** 下单：order_type market|next_open|close（收盘后 market 排队到下一开盘） */
+  placeOrder: (body: { symbol: string; side: 'buy' | 'sell'; qty: number; order_type: string; ref_price?: number }) =>
+    apiPost<{ order: PaperOrder }>('/paper/orders', body),
+  /** 撤单：仅 pending 有效 */
+  cancelOrder: (orderId: string) =>
+    apiDelete<{ ok: boolean }>(`/paper/orders/${encodeURIComponent(orderId)}`),
+}

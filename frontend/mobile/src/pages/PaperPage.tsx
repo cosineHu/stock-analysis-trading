@@ -1,0 +1,332 @@
+import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
+import { Button, Dialog, Popup, Segmented, SpinLoading, Toast } from 'antd-mobile'
+import { ApiError } from '../api/client'
+import { paperApi } from '../api/paper'
+import type { PaperOrder } from '../api/paper'
+import { fmtPrice, pctTone } from '../lib/format'
+
+// 模拟盘页（mobile-paper 票）：桌面 custom/paper 单账户核心能力的移动形态。
+// 总览卡（现金/市值/总资产/总盈亏）+ 持仓（T+1 可卖数量）+ 委托（pending 可撤）
+// + 成交台账 + 下单 Popup（市价/次日开盘/收盘价）。
+// 不做的部分：多账户管理、冻结/删除账户、跟单规则、回合明细（FIFO）、净值
+// 曲线图——重操作或需图表库，留桌面（页尾明示）。
+// 语义：收盘后市价单排队到下一开盘（status=pending 非 bug，T+1）；卖出受
+// available_qty 约束，后端拒绝时错误文案原样透出。
+// 金额展示：元（2 位小数）；盈亏色 A 股语义红涨绿跌。
+
+const ORDER_TYPE_LABEL: Record<string, string> = {
+  market: '市价', next_open: '次日开盘', close: '收盘价',
+}
+const STATUS_META: Record<string, { label: string; cls: string }> = {
+  pending: { label: '排队中', cls: 'border-sky-500/40 bg-sky-500/15 text-sky-400' },
+  filled: { label: '已成交', cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400' },
+  cancelled: { label: '已撤单', cls: 'border-slate-600/40 bg-slate-600/15 text-slate-500' },
+  expired: { label: '已过期', cls: 'border-amber-500/40 bg-amber-500/15 text-amber-400' },
+}
+
+const QK = ['paper'] as const
+
+function fmtMoney(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+export default function PaperPage() {
+  const qc = useQueryClient()
+  const [orderOpen, setOrderOpen] = useState(false)
+  const [side, setSide] = useState<'buy' | 'sell'>('buy')
+  const [symbol, setSymbol] = useState('')
+  const [qty, setQty] = useState('')
+  const [orderType, setOrderType] = useState('market')
+  const [pending, setPending] = useState(false)
+
+  const ovQ = useQuery({ queryKey: [...QK, 'overview'], queryFn: paperApi.overview })
+  const ordersQ = useQuery({ queryKey: [...QK, 'orders'], queryFn: paperApi.orders })
+  const tradesQ = useQuery({ queryKey: [...QK, 'trades'], queryFn: paperApi.trades })
+
+  const ov = ovQ.data
+  const holdings = ov?.holdings ?? []
+  const orders = ordersQ.data?.orders ?? []
+  const fills = tradesQ.data?.fills ?? []
+
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: QK })
+  }
+
+  const submit = async () => {
+    if (pending) return
+    const n = Number(qty)
+    if (!symbol.trim() || !(n > 0)) {
+      Toast.show({ content: '代码与数量为必填（数量须正整数）', position: 'top' })
+      return
+    }
+    setPending(true)
+    try {
+      await paperApi.placeOrder({
+        symbol: symbol.trim().toUpperCase(),
+        side,
+        qty: n,
+        order_type: orderType,
+      })
+      Toast.show({ content: '委托已提交' })
+      setOrderOpen(false)
+      setSymbol('')
+      setQty('')
+      invalidate()
+    } catch (err) {
+      Toast.show({
+        content: err instanceof ApiError ? err.message : '下单失败，请稍后重试',
+        position: 'top',
+      })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const onCancel = async (o: PaperOrder) => {
+    const ok = await Dialog.confirm({ content: `撤单「${o.side === 'buy' ? '买入' : '卖出'} ${o.symbol} ${o.qty}股」？` })
+    if (!ok) return
+    try {
+      await paperApi.cancelOrder(o.id)
+      Toast.show({ content: '已撤单' })
+      invalidate()
+    } catch (err) {
+      Toast.show({
+        content: err instanceof ApiError ? err.message : '撤单失败',
+        position: 'top',
+      })
+    }
+  }
+
+  const inputCls =
+    'w-full rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500/60'
+
+  return (
+    <div className="min-h-[70vh]">
+      {ovQ.isPending && <div className="grid place-items-center py-16"><SpinLoading color="primary" /></div>}
+      {ovQ.isError && (
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+          {ovQ.error?.message ?? '加载失败'}
+        </p>
+      )}
+
+      {ov && !ov.initialized && (
+        <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-center text-xs text-slate-500">
+          模拟盘未初始化 · 请先在桌面端创建账户
+        </p>
+      )}
+
+      {ov?.initialized && (
+        <>
+          {/* 总览卡 */}
+          <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-slate-400">总资产</p>
+              <span className={`rounded border px-1.5 py-0.5 text-[10px] leading-none ${
+                ov.status === 'frozen'
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-400'
+                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+              }`}>
+                {ov.status === 'frozen' ? '已冻结' : '运行中'}
+              </span>
+            </div>
+            <p className="mt-1 font-mono text-2xl font-semibold text-slate-100">{fmtMoney(ov.total)}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+              <p className="text-slate-500">可用现金 <span className="font-mono text-slate-200">{fmtMoney(ov.cash)}</span></p>
+              <p className="text-slate-500">持仓市值 <span className="font-mono text-slate-200">{fmtMoney(ov.market_value)}</span></p>
+              <p className="col-span-2 text-slate-500">
+                总盈亏{' '}
+                <span className={`font-mono ${pctTone(ov.total_pnl && ov.total_pnl > 0 ? 1 : ov.total_pnl && ov.total_pnl < 0 ? -1 : 0)}`}>
+                  {fmtMoney(ov.total_pnl)}
+                </span>
+                <span className="ml-2 text-slate-600">初始 {fmtMoney(ov.initial_cash)}</span>
+              </p>
+            </div>
+            <Button
+              block
+              color="primary"
+              size="small"
+              className="mt-3"
+              onClick={() => setOrderOpen(true)}
+            >
+              下单（买入 / 卖出）
+            </Button>
+          </section>
+
+          {/* 持仓 */}
+          <section className="mb-4">
+            <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
+              持仓 {holdings.length > 0 ? `· ${holdings.length} 只` : ''}
+            </h2>
+            {holdings.length === 0 ? (
+              <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-xs text-slate-500">
+                暂无持仓
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {holdings.map(h => (
+                  <li key={h.symbol} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                    <div className="flex items-center justify-between">
+                      <Link to={`/stock-detail?symbol=${encodeURIComponent(h.symbol)}`}>
+                        <p className="text-sm font-medium text-slate-100">{h.symbol}</p>
+                      </Link>
+                      <p className="font-mono text-sm text-slate-100">{fmtPrice(h.last_price)}</p>
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                      <span>数量 {h.qty}（可卖 {h.available_qty}）</span>
+                      <span>成本 {fmtPrice(h.avg_cost)}</span>
+                      <span>市值 <span className="font-mono text-slate-300">{fmtMoney(h.market_value)}</span></span>
+                      <span>
+                        盈亏 <span className={`font-mono ${pctTone(h.pnl)}`}>{fmtMoney(h.pnl)}</span>
+                        <span className={`ml-1 font-mono ${pctTone(h.pnl_pct)}`}>
+                          {h.pnl_pct != null ? `${h.pnl_pct > 0 ? '+' : ''}${(h.pnl_pct * 100).toFixed(2)}%` : ''}
+                        </span>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* 委托 */}
+          <section className="mb-4">
+            <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">委托 {orders.length > 0 ? `· ${orders.length} 条` : ''}</h2>
+            {orders.length === 0 ? (
+              <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-xs text-slate-500">暂无委托</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {orders.slice(0, 20).map(o => {
+                  const meta = STATUS_META[o.status]
+                  return (
+                    <li key={o.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[13px] text-slate-100">
+                          <span className={o.side === 'buy' ? 'text-red-400' : 'text-emerald-400'}>
+                            {o.side === 'buy' ? '买入' : '卖出'}
+                          </span>
+                          {' '}{o.symbol} {o.qty}股
+                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] text-slate-500">{ORDER_TYPE_LABEL[o.order_type] ?? o.order_type}</span>
+                          {meta && <span className={`rounded border px-1.5 py-0.5 text-[10px] leading-none ${meta.cls}`}>{meta.label}</span>}
+                        </div>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+                        <span>
+                          {o.status === 'filled' && o.fill_price != null
+                            ? `成交价 ${fmtPrice(o.fill_price)} · 费用 ${fmtMoney(o.fees)}`
+                            : o.ref_price != null ? `参考价 ${fmtPrice(o.ref_price)}` : '—'}
+                          {o.reason ? ` · ${o.reason}` : ''}
+                        </span>
+                        {o.status === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => void onCancel(o)}
+                            className="rounded border border-rose-500/30 px-2 py-0.5 text-rose-400 active:bg-rose-500/10"
+                          >
+                            撤单
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+
+          {/* 成交台账 */}
+          <section className="mb-4">
+            <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">成交台账 {fills.length > 0 ? `· ${fills.length} 笔` : ''}</h2>
+            {fills.length === 0 ? (
+              <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-xs text-slate-500">暂无成交</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {fills.slice(0, 20).map(f => (
+                  <li key={f.seq} className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-[12px]">
+                    <span>
+                      <span className={f.side === 'buy' ? 'text-red-400' : 'text-emerald-400'}>
+                        {f.side === 'buy' ? '买入' : f.side === 'sell' ? '卖出' : '公司行为'}
+                      </span>
+                      {' '}{f.symbol} {f.qty != null ? `${f.qty}股` : ''}
+                    </span>
+                    <span className="font-mono text-slate-400">
+                      {f.price != null ? fmtPrice(f.price) : '—'}
+                      {f.date ? <span className="ml-2 text-[10px] text-slate-600">{f.date}</span> : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <p className="px-1 text-[10px] leading-relaxed text-slate-600">
+            收盘后市价单排队至下一开盘撮合（T+1）；卖出受可卖数量约束。多账户 / 净值曲线 / 回合明细 / 跟单规则请用桌面端。
+          </p>
+        </>
+      )}
+
+      {/* 下单 Popup */}
+      <Popup
+        visible={orderOpen}
+        onMaskClick={() => !pending && setOrderOpen(false)}
+        bodyStyle={{
+          background: '#0f172a',
+          borderTopLeftRadius: 12,
+          borderTopRightRadius: 12,
+          padding: 16,
+          maxHeight: '80vh',
+          overflowY: 'auto',
+        }}
+      >
+        <div className="space-y-3 text-xs text-slate-300">
+          <h2 className="text-sm font-semibold text-slate-100">模拟盘下单</h2>
+          <Segmented
+            value={side}
+            onChange={v => setSide(v as 'buy' | 'sell')}
+            options={[
+              { value: 'buy', label: '买入' },
+              { value: 'sell', label: '卖出' },
+            ]}
+          />
+          <input
+            value={symbol}
+            onChange={e => setSymbol(e.target.value)}
+            placeholder="股票代码（如 600519.SH）"
+            className={inputCls}
+          />
+          <input
+            value={qty}
+            onChange={e => setQty(e.target.value)}
+            placeholder="数量（股）*"
+            inputMode="numeric"
+            className={inputCls}
+          />
+          <Segmented
+            value={orderType}
+            onChange={v => setOrderType(v as string)}
+            options={[
+              { value: 'market', label: '市价' },
+              { value: 'next_open', label: '次日开盘' },
+              { value: 'close', label: '收盘价' },
+            ]}
+          />
+          <p className="text-[11px] leading-relaxed text-slate-500">
+            费用 = 佣金 {(ov?.fees?.commission_pct ?? 0) * 100}% + 印花税 {(ov?.fees?.stamp_tax_pct ?? 0) * 100}%（卖出）+ 滑点 {ov?.fees?.slippage_bps ?? 0}bps。
+          </p>
+          <div className="flex gap-2">
+            <Button block color="primary" loading={pending} onClick={() => void submit()}>
+              提交委托
+            </Button>
+            <Button block fill="outline" color="default" disabled={pending} onClick={() => setOrderOpen(false)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      </Popup>
+    </div>
+  )
+}

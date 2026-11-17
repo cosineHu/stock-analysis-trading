@@ -2667,3 +2667,32 @@ screener.ts（GET strategies + POST run_preset 协议镜像）+ ScreenerPage
 2026-11-16、后端 34ms；结果行 000001.SZ 等显示量比/RSI14/涨跌（红涨绿
 跌），首行 name 缺如实「000001(代码)」；详情跳转 /m/stock-detail?
 symbol=000001.SZ 正常。截图 2 张。账清 id=59。
+
+### 补记（2026-11-17·五十八）：移动端模拟盘页——单账户总览/持仓/委托/下单/撤单
+
+parity 缺口：桌面 custom/paper 移动独无。加强 = paper.ts（overview/
+positions/orders/trades/placeOrder/cancelOrder 六端点镜像）+ PaperPage
+（/paper）：总览卡（总资产大字/现金/市值/总盈亏/运行中或冻结徽章）+ 持仓
+（T+1 可卖数量标注 + 盈亏红涨绿跌）+ 委托列表（四态徽章：排队中/已成交/
+已撤单/已过期，pending 带撤单钮）+ 成交台账 + 下单 Popup（买卖段控 +
+市价/次日开盘/收盘价三型 + 费用公式说明）。**取舍**：多账户管理、冻结/
+删除、跟单规则、回合明细（FIFO）、净值曲线图留桌面——重操作或需图表库，
+页尾明示。零后端改动。
+
+**语义如实呈现**：收盘后市价单 status=pending 是 T+1 正常态（排队到下一
+开盘撮合）而非失败——UI 用「排队中」措辞 + 参考价展示；卖出受
+available_qty 约束，后端拒绝文案原样透出。
+
+活体（papertest 临时账）：API 初始化 default 账户 100 万 → 页面总览
+1,000,000.00/运行中/暂无持仓 → 预置一条市价单显示「排队中 参考价
+1457.70」→ 下单 Popup 买 600036.SH 200 股次日开盘 → 提交 → 委托 · 2 条
+→ 撤单确认框 → 确定 → 「已撤单」徽章 + 排队中剩 1 → API 终态核对：
+next_open=cancelled / market=pending。截图 2 张。账清 id=61 + paper/61
+数据目录删除（APP_DATA_DIR 下按 userId 隔离，与 custom_signals 同构）。
+
+**后端僵死二次观察（环境级）**：15:13 重启的新后端运行约 70 分钟后再次
+全局僵死（16:22 login 500 HTML → 17:24 全端点 000，进程 Responding=true
+但 socket 全挂）——与上午 4.5h 那次同一模式，间隔短得多。疑与管道跑完
+后的大对象驻留或 GC 相关，非本仓代码可修；local-down/up 即恢复。应对
+纪律固化：**任何请求 000/500 HTML 时先重启后端再排查接口**（今日实证
+两次节省的排查时间远超一次盲目重启）。
