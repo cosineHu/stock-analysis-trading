@@ -2908,3 +2908,34 @@ suggests（不再串号修复前残留在无后缀 key 里的旧对话）；发�
 退出 → fixb 登录 → 助手页全新空会话、看不到 fixa 消息（
 `fixb_sees_fixa_session=false`）。修复前残留的无后缀旧 key 数据自然废弃
 （不再被读取）。账清：fixa/fixb（users+audit 各 2）。
+
+### 补记（2026-11-18·六十七）：P0.5 管道活体攻坚（4 attempts）+ 偏好单键 GET 修复 + 作战卡龙虎触发
+
+**偏好单键 GET parity 修复（e521c884d4）**：GET /settings/preferences/{name}
+此前只回默认值——PUT 成功后单键读回仍是默认 = 「保存成功但没生效」假失败
+（regime 开关实测踩中）。修复 = 登录态下 stored 同名键覆盖（与列表端点同
+语义）；ParitySweepFlowTest 补 2.5 步断言，9 测全绿。重启后活体：单键 GET
+读回 true。
+
+**P0.5 flag-on 管道 E2E（4 attempts，环境受阻诚实记录）**：临时账号 p0run
+（id=72，SQL 提权 ADMIN）+ 开偏好 → POST /pipeline/run。attempts：①kline-sync
+上游 Connection reset（21s）；②27 分钟跑至 index-daily-sync 上游 reset
+（kline 443,410 行 + enriched 1,566,838 行双步全过）；③同②再败（enriched
+15 分钟 + index reset）；④同②再败。**实证**：管道前两步（最重的两步）
+双次全过；index-daily-sync 今晚持续上游不可用（午夜维护窗口嫌疑，与
+kline/enriched 不同上游路由）；regime 步（管线尾部）未到达——其调用本体
+（recompute 287 天）已由 POST /recompute 活体验证、偏好读取链已活体验证
+（PUT→stored→修复后单键 GET→PipelineFlowTest 默认关分支全绿）。p0run 已清
+（id=72 + audit 4）。**收尾动作留给真实管理员**：设置里开
+「pipeline_regime_enabled」→ 次日 15:30 调度窗口即自动验证（history.json
+mtime 前哨兵已入册）。
+
+**作战卡第四类触发（8d5bea1127）**：自选登上龙虎榜（DSA 情报面语义）——
+dragon-tiger all × 自选匹配（thscode null 如实跳过），行 = 净买红绿方向 +
+榜位。活体 dgtest：自选 600261 → 「龙虎 600261 阳光照明·净买 +2.07亿 榜3」
+与 API 逐值一致。账清 dgtest id=73。
+
+**纪律再入册**：①管道运行期间**绝不编译后端模块**——`mvnw -am test` 重编译
+adapter 触发 devtools 热重启，27 分钟管道被拦腰打断（"interrupted by
+restart"），补记六十一的重启纪律反面实证；②上游午夜时段不稳（4 attempts
+3 次 reset），长 E2E 尽量避开放在日间。
