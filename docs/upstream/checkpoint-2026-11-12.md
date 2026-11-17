@@ -2491,3 +2491,23 @@ LotExe normalize→validate fail-closed（qty/cost 正数、target/stop ≥0）
 编辑 qty 100→200 → 200股 + **created_at 保留（upsert 非重建）**→ 删除
 确认框文案核对 → 空态回归 + API [] → 校验护栏 qty=0/非法代码双双 400
 （fail-closed 活体）。截图 3 张。账清：DELETE users id=50 → lots 级联 0。
+
+### 补记（2026-11-17·五十一）：移动端异动雷达页——AbnormalTspController 双只读端点镜像
+
+parity 缺口继续收口：桌面 custom/abnormal 双 tab 移动独无。加强 =
+abnormal.ts（overview/intraday 协议镜像）+ AbnormalPage（/abnormal，
+Segmented 双 tab，options prop 形态——antd-mobile 5.x 无 Segmented.Item
+子组件，tsc 抓出两次试错）。**盘中异动**：单日强异动卡（连板红/涨停/
+炸板/翘板/跌停/60日新高琥珀/新低/放量紫七信号 chips 全映射 + 振幅/
+5日量比/换手三列）；**偏移异动**：交易所异动线贴近度（3d/10d/30d 窗口
+value/threshold 分数 + closeness 进度条 ≥1 触线满格红、临界黄）+
+triggered/edge/watch 三态徽章 + 板块规则标注。零后端改动、全只读。
+
+活体（abntest 临时账）：盘中 tab 100 只渲染（688004.SH 博汇科技 3连板
+涨停+60日新高+放量 振幅 15.56% 量比 5.30）；偏移 tab 触线 24/临界 55/
+观察 150 计数逐字对（API counts 同源）、3 窗口贴近度条 + 负值绿色 A 股
+语义；详情链接键盘路径跳转 /m/stock-detail?symbol=688004.SH 详情页完整
+渲染（行情/K线/加自选/加监控全在）。**bug 自抓**：Link to 带 /m 前缀
+（basename 已是 /m → /m/m/stock-detail 双前缀 404 面）——首渲染 aria
+树实证，改 /stock-detail 相对根路径修复（与 WatchlistPage 同写法）。
+截图 2 张。账清：DELETE users id=51 → 级联 0。

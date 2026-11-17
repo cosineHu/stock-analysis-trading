@@ -28,6 +28,7 @@ const LazyStockDetailPage = lazy(() => import('./pages/StockDetailPage'))
 const LazySyncPage = lazy(() => import('./pages/SyncPage'))
 const LazyAssistantPage = lazy(() => import('./pages/AssistantPage'))
 const LazyLotsPage = lazy(() => import('./pages/LotsPage'))
+const LazyAbnormalPage = lazy(() => import('./pages/AbnormalPage'))
 
 // 懒加载页统一 fallback：antd-mobile 已随壳（TabBar）进入口 chunk，
 // 这里复用 SpinLoading 不引入新依赖。
@@ -76,6 +77,7 @@ export default function App() {
         <Route path="sync" element={el(LazySyncPage)} />
         <Route path="assistant" element={el(LazyAssistantPage)} />
         <Route path="lots" element={el(LazyLotsPage)} />
+        <Route path="abnormal" element={el(LazyAbnormalPage)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
       <Route path="login" element={el(LazyLoginPage)} />

@@ -43,6 +43,7 @@ const TITLES: Record<string, string> = {
   '/sync': '数据同步',
   '/assistant': 'AI 助手',
   '/lots': '持仓台账',
+  '/abnormal': '异动雷达',
 }
 
 export default function MobileShell() {
