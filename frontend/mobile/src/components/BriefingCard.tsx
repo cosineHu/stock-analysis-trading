@@ -6,6 +6,7 @@ import { decisionApi } from '../api/decision'
 import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
 import { monitorApi } from '../api/monitor'
+import { recapApi } from '../api/recap'
 import { watchApi } from '../api/watch'
 import type { MarketOverview } from '../api/market'
 import { fmtPrice } from '../lib/format'
@@ -110,6 +111,18 @@ export default function BriefingCard({ data }: { data: MarketOverview }) {
     .at(-1)
   const todaySignals = (decisionQ.data?.signals ?? []).filter(s => s.trade_date === latestDate)
 
+  // 作战卡·自选登上龙虎榜（DSA 情报面语义：上榜=异动证据，净买额方向即行文案；
+  // thscode null 的转债/B股不匹配自选代码——如实跳过，不造代码）
+  const dragonQ = useQuery({
+    queryKey: ['briefing-dragon'],
+    queryFn: () => recapApi.dragonTiger(),
+    staleTime: 600_000,
+    retry: false,
+  })
+  const dragonHits = (dragonQ.data?.all.stock_items ?? []).filter(
+    it => it.thscode != null && watchSymbols.includes(it.thscode),
+  )
+
   // 情报面·AI 日报今日有无（只取最新一条比对日期）
   const dailyQ = useQuery({
     queryKey: ['briefing-daily'],
@@ -171,13 +184,14 @@ export default function BriefingCard({ data }: { data: MarketOverview }) {
         {(levelsQ.isPending || watchQ.isPending) && levelsQ.fetchStatus !== 'idle' && (
           <p className="py-1 text-[11px] text-slate-600">扫描中…</p>
         )}
-        {(levelsQ.data?.length ?? 0) + todayAlerts.length + todaySignals.length === 0 &&
+        {(levelsQ.data?.length ?? 0) + todayAlerts.length + todaySignals.length + dragonHits.length === 0 &&
         levelsQ.isFetched &&
-        alertsQ.isFetched ? (
+        alertsQ.isFetched &&
+        dragonQ.isFetched ? (
           <p className="py-1.5 text-[11px] text-slate-600">
             今日无触发
             {watchSymbols.length > 0
-              ? ` · 自选 ${Math.min(watchSymbols.length, LEVELS_SCAN_MAX)} 只均未贴近关键价位（±${NEAR_PCT}%）`
+              ? ` · 自选 ${Math.min(watchSymbols.length, LEVELS_SCAN_MAX)} 只均未贴近关键价位（±${NEAR_PCT}%）且未上榜`
               : ' · 自选为空'}
             {decisionQ.isFetched && (decisionQ.data?.signals ?? []).length === 0 ? ' · 暂无决策信号' : ''}
           </p>
@@ -197,6 +211,20 @@ export default function BriefingCard({ data }: { data: MarketOverview }) {
                   {r.dist >= 0 ? '+' : ''}{r.dist.toFixed(1)}%
                 </span>
                 <span className="ml-1 text-slate-600">{r.lv.label}</span>
+              </TriggerRow>
+            ))}
+            {dragonHits.slice(0, 3).map(it => (
+              <TriggerRow
+                key={`dg-${it.ticker}`}
+                badge="龙虎"
+                badgeCls="bg-orange-500/15 text-orange-400"
+                symbol={it.thscode ?? undefined}
+              >
+                <span className="font-mono">{it.ticker}</span> {it.name} · 净买{' '}
+                <span className={`font-mono ${it.net_value >= 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+                  {it.net_value >= 0 ? '+' : '−'}{(Math.abs(it.net_value) / 1e8).toFixed(2)}亿
+                </span>
+                <span className="ml-1 text-slate-600">榜{it.hot_rank ?? '—'}</span>
               </TriggerRow>
             ))}
             {todaySignals.slice(0, 3).map(s => (
