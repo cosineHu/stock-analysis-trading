@@ -2846,3 +2846,21 @@ action+评分+止损/目标+stop_backfilled 如实标注；本地无 AI 报告 �
 
 至此 M11 前三票全落地：决策环「周期位置（P1）→ 时段驾驶舱（P2）→ 今日
 简报+作战卡（P3）」闭合；剩 P0.5 管道步骤今晚调度窗口首跑观察。
+
+### 补记（2026-11-17·六十四）：M11 落地后回归轮（后端单测 + GUI 四页走查）
+
+今日 Java 改动（PreferenceWriteExe 迁移 + PostMarketPipeline regime 步骤）
+此前仅编译验证——补后端回归：app 模块 33 测全绿（PreferenceWriteExeTest
+28 + RegimeBuilderExeTest 5，迁移未破既有偏好写路径）；start 模块
+PipelineFlowTest 6 + PipelineSyncFlowTest 1 + DecisionSignalFlowTest 4
+全绿——**PipelineFlowTest 真实执行管道全链，regime-recompute 步骤（默认关
+分支）在真实执行中被覆盖**，补上了 P0.5「管道步骤未活体」的缺口大半
+（开关开启后的增量分支留真实管理员场景）。
+
+GUI 回归（rgui + 自选 600519/000001 种子）：首页四点（横幅/简报卡/触发行/
+时段磁贴）、/watch 两只渲染无错、/stock-detail 000001.SZ levels 区
+（8 压力 25 支撑，第二标的验证 levels 面非 600519 特化）、/regime 四区块
+（阶段卡/指标条/分布/时间线）全命中。截图 1 张。IAB 标签页死亡模式再现
+（连续两轮登录吞点击，关旧开新即愈）——处置成本已低于排查成本，照方抓药。
+
+账清：rgui id=68（users+audit 3+watch 级联显式核查 0）。回归零缺陷。
