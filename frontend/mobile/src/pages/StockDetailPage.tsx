@@ -1,9 +1,10 @@
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, Loader2, TriangleAlert } from 'lucide-react'
-import { SpinLoading } from 'antd-mobile'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronLeft, Loader2, Star, TriangleAlert } from 'lucide-react'
+import { SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { stockDetailApi, type StockDetail } from '../api/stockdetail'
+import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 
@@ -379,12 +380,50 @@ export default function StockDetailPage() {
     enabled: symbol !== '',
     refetchInterval: 60_000,
   })
+  // 加入自选 toggle（mobile-detail-actions 票）：桌面详情弹窗 ★ 的移动形态——
+  // 详情页头部直接可加/可移除，去掉「回自选再搜索」的绕路
+  const queryClient = useQueryClient()
+  const inListQ = useQuery({
+    queryKey: [...watchQK.entries, symbol],
+    queryFn: async () => {
+      const body = await watchApi.list()
+      return body.symbols.some(e => e.symbol === symbol)
+    },
+    enabled: symbol !== '',
+  })
+  const toggleMut = useMutation({
+    mutationFn: async (remove: boolean) =>
+      remove ? watchApi.remove(symbol) : watchApi.add(symbol),
+    onSuccess: (_d, remove) => {
+      void queryClient.invalidateQueries({ queryKey: watchQK.all })
+      Toast.show({ content: remove ? '已移出自选' : '已加入自选', duration: 1500 })
+    },
+    onError: e => Toast.show({ content: e instanceof Error ? e.message : '操作失败', duration: 2000 }),
+  })
 
   return (
     <div className="space-y-3">
-      <Link to="/watch" className="flex items-center gap-1 text-xs text-sky-400">
-        <ChevronLeft className="h-4 w-4" /> 返回自选
-      </Link>
+      <div className="flex items-center justify-between">
+        <Link to="/watch" className="flex items-center gap-1 text-xs text-sky-400">
+          <ChevronLeft className="h-4 w-4" /> 返回自选
+        </Link>
+        {symbol !== '' && (
+          <button
+            type="button"
+            aria-label={inListQ.data ? `移出自选 ${symbol}` : `加入自选 ${symbol}`}
+            disabled={toggleMut.isPending}
+            onClick={() => toggleMut.mutate(inListQ.data === true)}
+            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs active:bg-slate-800 disabled:opacity-50 ${
+              inListQ.data
+                ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                : 'border-slate-700 bg-slate-900/70 text-slate-300'
+            }`}
+          >
+            <Star size={14} fill={inListQ.data ? 'currentColor' : 'none'} />
+            {inListQ.data ? '已加自选' : '加入自选'}
+          </button>
+        )}
+      </div>
       {!symbol ? (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
           <TriangleAlert className="mr-1 inline h-3.5 w-3.5" />
