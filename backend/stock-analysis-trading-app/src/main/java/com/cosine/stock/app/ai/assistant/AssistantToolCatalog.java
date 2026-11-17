@@ -53,6 +53,10 @@ public final class AssistantToolCatalog {
                     "帮我看看今天的市场总览：涨跌家数、成交额、涨停家数，以及领涨领跌板块。"),
             suggest("index-check", "行情与大盘", "大盘指数现在什么位置",
                     "现在主要指数（上证/深证/创业板/科创50）的涨跌和成交额情况如何？"),
+            // M11-P4：情绪周期引导（get_market_regime 已落地，从「引导雷区」转正）
+            suggest("regime-phase", "行情与大盘", "市场处于情绪周期什么阶段",
+                    "现在市场处于情绪周期的哪个阶段（冰点/启动/主升/高潮/退潮/修复）？"
+                            + "连板梯队的高度、宽度和晋级率如何，该以什么姿态应对？"),
             suggest("stock-quote", "个股", "帮我看看这只股票",
                     "帮我查一下 600519.SH 的最新行情和近 20 个交易日的走势。"),
             suggest("stock-kline", "个股", "这只票最近走势",
@@ -137,6 +141,15 @@ public final class AssistantToolCatalog {
         map.put("check_data_coverage", schema("check_data_coverage",
                 "检查本地数据覆盖情况：enriched 分区范围、行数、标的数，以及是否落后于最近交易日。",
                 props(), List.of()));
+
+        // M11-P4：市场环境（情绪周期）工具——regime 数据面已 Java 主干轨落地
+        // （RegimeBuilderExe + /api/regime/*），从「未接入」清单迁入工具面。
+        map.put("get_market_regime", schema("get_market_regime",
+                "查市场环境与情绪周期：当前所处阶段（冰点/启动/主升/高潮/退潮/修复）、5 档环境状态、"
+                        + "连板梯队驱动指标（高度/宽度/晋级率/封板率）与阶段应对提示。"
+                        + "回答「市场处于什么阶段」「该防守还是进攻」「情绪周期位置」时优先用它。",
+                props("days", integer(60), "5 档状态分布回看交易日数，7-1000，缺省 60"),
+                List.of()));
 
         // ── 写操作（过确认闸门）──────────────────────────────────────
 

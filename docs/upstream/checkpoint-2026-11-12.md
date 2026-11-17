@@ -2864,3 +2864,32 @@ GUI 回归（rgui + 自选 600519/000001 种子）：首页四点（横幅/简�
 （连续两轮登录吞点击，关旧开新即愈）——处置成本已低于排查成本，照方抓药。
 
 账清：rgui id=68（users+audit 3+watch 级联显式核查 0）。回归零缺陷。
+
+### 补记（2026-11-17·六十五）：M11-P4（修正票）——助手工具面 +get_market_regime
+
+P4 原三候选探测后取舍：实验室战报面（mining/runs 空、lab/report 空壳、
+guardian 空）**无真实数据无法活体验收**不做；VT 研究工件重架构不做；DSA
+策略问股引导语若直接加违反「suggests 只列已实现工具能答的方向」纪律
+（AssistantToolCatalogTest 禁词表）。修正为**给助手工具面补
+get_market_regime 工具**——regime 数据面今日落地，而
+AssistantChatExe.systemPrompt 的「未接入」清单与 CatalogTest 禁词表里
+regime 还躺在「雷区」名单上，数据面与对话面脱节。改动五处：Catalog
+schema+SUGGESTS 一条（行情与大盘组）/Gateway 构造器+dispatch+合并实现
+（latest+states 一次给齐，days 7..1000 夹取）/Controller 注入/
+systemPrompt「未接入」清单翻转+工具使用指引/CatalogTest 禁词表移除
+regime+分派表清单同步（Gateway 构造传 null 序列加参）。
+
+**真 LLM 活体全通**（p4probe，deepseek-flash）：点「市场处于情绪周期
+什么阶段」快捷指令 → 工具调用痕迹「▣ get_market_regime · 4 个字段
+（0ms）」→ 回答与 API 逐值一致（修复/弱势/环境分 7/高度 3 板/晋级率
+18.18% pool 33/封板率 57.81%/完整度 1.0/跌停 83 vs 涨停 37/MA20 上
+17.26%/1.459 万亿/4 维分/60 日分布 38.3%…）+「EMA 平滑与单日状态分开看」
+口径正确 + 应对建议带「不构成投资建议」声明。suggests 前端 slice(0,6)
+截断（新指令排第 9 被截）→ 后端前移「行情与大盘」组 + 前端上限 6→8。
+单测 35（Catalog 16/Events 10/SessionStore 9）全绿。截图 1 张。
+
+**新缺陷记录（待独立票）**：AssistantPage 本地会话 localStorage key
+`assistant.mobile.sessions.v1` 不带 userId——同浏览器多账号登录会读到
+上一账号的本地会话（服务端 sessions 按 userId 子目录隔离正确，API 实锤
+p4probe sessions=0；串号仅限浏览器侧本地缓存）。修法方向：key 按登录态
+动态化或登录切换时清空。

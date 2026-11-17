@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ol>
  *   <li>写操作工具若漏登记进 {@code ACTION_META}，执行时<b>不会弹确认卡</b>——
  *       用户以为点了才执行，实际静默改了自选；</li>
- *   <li>{@code SUGGESTS} 若引导到本仓无数据面的能力（财报/板块轮动/regime），
+ *   <li>{@code SUGGESTS} 若引导到本仓无数据面的能力（财报/板块轮动/扩展数据表；
  *       用户点一下就撞「不支持」，比不提供该引导更糟。</li>
  * </ol>
  */
@@ -71,7 +71,9 @@ final class AssistantToolCatalogTest {
     /** 引导语只指向本仓有数据面的能力。 */
     @Test
     void suggestsAvoidUnsupportedDomains() {
-        List<String> forbidden = List.of("财报", "financials", "板块轮动", "regime", "扩展数据表");
+        // regime 已落地（M11：RegimeBuilderExe + get_market_regime 工具），从禁词表移除；
+        // 财报/板块轮动/扩展数据表仍无数据面，引导语继续禁止。
+        List<String> forbidden = List.of("财报", "financials", "板块轮动", "扩展数据表");
         for (Map<String, String> suggest : AssistantToolCatalog.SUGGESTS) {
             assertThat(suggest).containsKeys("id", "group", "label", "prompt");
             String prompt = suggest.get("prompt");
@@ -176,8 +178,8 @@ final class AssistantToolCatalogTest {
         List<String> dispatchable = Arrays.asList(
                 "get_stock_quote", "get_stock_daily", "get_market_overview", "get_indices",
                 "get_watchlist", "get_abnormal", "get_lots", "run_strategy",
-                "get_factor_values", "check_data_coverage", "add_to_watchlist",
-                "create_signal_strategy", "sync_data");
+                "get_factor_values", "check_data_coverage", "get_market_regime",
+                "add_to_watchlist", "create_signal_strategy", "sync_data");
         List<String> declared = AssistantToolCatalog.schemas().stream()
                 .map(ToolSchema::getName).toList();
         assertThat(declared).as("schema 与分派表必须一一对应（漏一个则模型调用即 500）")
@@ -191,7 +193,7 @@ final class AssistantToolCatalogTest {
         // 而 guarded() 会把异常收敛成 {ok:false, error}——正是要断言的语义。
         AssistantToolGateway gateway = new AssistantToolGateway("tester", 1L,
                 new DataProperties(),
-                null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         Map<String, Object> result = gateway.execute("nope_tool", Map.of());
         assertThat(result).containsEntry("ok", false);
         assertThat(String.valueOf(result.get("error"))).contains("未知工具");

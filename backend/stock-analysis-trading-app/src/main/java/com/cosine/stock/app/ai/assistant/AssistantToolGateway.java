@@ -9,6 +9,7 @@ import com.cosine.stock.app.monitor.AbnormalViewExe;
 import com.cosine.stock.app.monitor.LotExe;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
+import com.cosine.stock.app.regime.RegimeBuilderExe;
 import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
@@ -96,6 +97,7 @@ public class AssistantToolGateway {
     private final FactorPanelLoader factorPanelLoader;
     private final DataStatusQryExe dataStatusQryExe;
     private final PipelineJobRunner pipelineJobRunner;
+    private final RegimeBuilderExe regimeBuilderExe;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -111,7 +113,8 @@ public class AssistantToolGateway {
                                 WatchlistQuoteQryExe watchlistQuoteQryExe, WatchlistExe watchlistExe,
                                 AbnormalViewExe abnormalViewExe, LotExe lotExe,
                                 ScreenerRunExe screenerRunExe, FactorPanelLoader factorPanelLoader,
-                                DataStatusQryExe dataStatusQryExe, PipelineJobRunner pipelineJobRunner) {
+                                DataStatusQryExe dataStatusQryExe, PipelineJobRunner pipelineJobRunner,
+                                RegimeBuilderExe regimeBuilderExe) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -128,6 +131,7 @@ public class AssistantToolGateway {
         this.factorPanelLoader = factorPanelLoader;
         this.dataStatusQryExe = dataStatusQryExe;
         this.pipelineJobRunner = pipelineJobRunner;
+        this.regimeBuilderExe = regimeBuilderExe;
     }
 
     /**
@@ -169,6 +173,7 @@ public class AssistantToolGateway {
             case "run_strategy" -> runStrategy(args);
             case "get_factor_values" -> getFactorValues(args);
             case "check_data_coverage" -> checkDataCoverage();
+            case "get_market_regime" -> getMarketRegime(args);
             case "add_to_watchlist" -> addToWatchlist(args);
             case "create_signal_strategy" -> createSignalStrategy(args);
             case "sync_data" -> syncData();
@@ -347,6 +352,27 @@ public class AssistantToolGateway {
         LocalDate latest = factorPanelLoader.latestDate();
         status.put("panel_latest_date", latest == null ? null : latest.toString());
         return status;
+    }
+
+    /**
+     * M11-P4：市场环境（情绪周期）。合并 latest（当前阶段+当日梯队）与 states
+     * 分布（默认 60 日）——两个查询都是纯本地读，一次调用给齐「位置+驱动+分布」。
+     * row=null（尚未重算）如实透传，模型按系统提示词声明「数据不可用」。
+     */
+    private Object getMarketRegime(Map<String, Object> args) {
+        int days = 60;
+        Object rawDays = args.get("days");
+        if (rawDays instanceof Number n) {
+            days = Math.max(7, Math.min(1000, n.intValue()));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        Map<String, Object> latest = new LinkedHashMap<>(regimeBuilderExe.latestQuery());
+        out.put("latest", latest.get("row"));
+        Map<String, Object> states = new LinkedHashMap<>(regimeBuilderExe.statesQuery(days));
+        out.put("state_distribution", states.get("distribution"));
+        out.put("distribution_days", states.get("days"));
+        out.put("note", "phase=情绪周期阶段(EMA平滑+2日确认)；应对提示仅供研究参考，不构成投资建议");
+        return out;
     }
 
     // ── 写操作（已过确认闸门）─────────────────────────────────────────

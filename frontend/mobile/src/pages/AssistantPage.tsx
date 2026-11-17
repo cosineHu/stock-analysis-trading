@@ -251,7 +251,7 @@ export default function AssistantPage() {
       {/* 快捷指令（空会话） */}
       {session.messages.length === 0 && suggests.length > 0 && status?.configured && (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {suggests.slice(0, 6).map(s => (
+          {suggests.slice(0, 8).map(s => (
             <button
               key={s.id}
               onClick={() => void send(s.prompt)}
