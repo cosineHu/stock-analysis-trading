@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, Loader2, RadioTower, Star, TriangleAlert } from 'lucide-react'
 import { Button, Popup, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError, request } from '../api/client'
+import { levelsApi } from '../api/levels'
+import type { PriceLevel } from '../api/levels'
 import { stockDetailApi, type StockDetail } from '../api/stockdetail'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
@@ -72,6 +74,135 @@ const PHASE_CLS: Record<string, string> = {
   accelerating: 'bg-red-500/15 text-red-400',
   warming: 'bg-orange-500/15 text-orange-400',
   cooling: 'bg-emerald-500/15 text-emerald-400',
+}
+
+// ===== 关键价位（mobile-levels 票）=====
+// 桌面 custom/stock-analysis「个股分析」页 levels 面的移动形态（嵌入详情页，
+// 同桌面 PriceAlertDialog 挂详情的惯例）：上方压力/下方支撑由近及远两组 +
+// 枢轴 P 独立行 + 距现价百分比 + 类型徽章/强度。带状通道曲线（布林/Keltner/
+// ATR 日序列）留桌面图表；组内空（如 gap=0）如实不渲染。红涨绿跌口径：
+// 上方压力 rose、下方支撑 emerald（同快捷监控按钮）。
+const LEVEL_TYPE_LABEL: Record<string, string> = {
+  sr: '密集区', pivot: '枢轴', extreme: '前高前低', boll: '布林带',
+  keltner_s: 'Kelt短', keltner_m: 'Kelt中', keltner_l: 'Kelt长',
+  atr_stop: 'ATR', gap: '缺口', fib: '斐波那契', round: '整数关口',
+}
+const STRENGTH_LABEL: Record<string, string> = { strong: '强', medium: '中', weak: '弱' }
+const SIDE_VALUE_CLS: Record<string, string> = {
+  resistance: 'text-rose-300',
+  support: 'text-emerald-300',
+  neutral: 'text-slate-300',
+}
+
+function LevelRow({ lv, cur }: { lv: PriceLevel; cur: number | null }) {
+  const dist = cur != null && cur !== 0 ? (((lv.value - cur) / cur) * 100).toFixed(1) : null
+  return (
+    <div className="flex items-center justify-between py-1">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] leading-none text-slate-400">
+          {LEVEL_TYPE_LABEL[lv.type] ?? lv.type}
+        </span>
+        <span className="truncate text-[11px] text-slate-400">{lv.label}</span>
+        {lv.strength != null && (
+          <span className="shrink-0 text-[9px] text-slate-600">{STRENGTH_LABEL[lv.strength] ?? ''}</span>
+        )}
+      </div>
+      <div className="shrink-0 text-right">
+        <span className={`font-mono text-[12px] ${SIDE_VALUE_CLS[lv.side] ?? 'text-slate-300'}`}>
+          {fmtPrice(lv.value)}
+        </span>
+        {dist != null && (
+          <span className={`ml-2 font-mono text-[10px] ${Number(dist) >= 0 ? 'text-rose-400/70' : 'text-emerald-400/70'}`}>
+            {Number(dist) >= 0 ? '+' : ''}{dist}%
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const SIDE_PREVIEW = 5
+
+function LevelsSection({ symbol, quoteClose }: { symbol: string; quoteClose: number | null }) {
+  const [expanded, setExpanded] = useState(false)
+  const lvQ = useQuery({
+    queryKey: ['stock-levels', symbol],
+    queryFn: () => levelsApi.get(symbol),
+    staleTime: 600_000,
+  })
+  const d = lvQ.data
+  const cur = d?.close ?? quoteClose
+  const flat: PriceLevel[] = d ? Object.values(d.levels).flat() : []
+  const resistances = flat
+    .filter(l => l.side === 'resistance')
+    .sort((a, b) => a.value - b.value) // 由近及远（低→高）
+  const supports = flat
+    .filter(l => l.side === 'support')
+    .sort((a, b) => b.value - a.value) // 由近及远（高→低）
+  const neutrals = flat.filter(l => l.side === 'neutral')
+  const asOf = d?.dates?.length ? d.dates[d.dates.length - 1] : null
+  const show = (arr: PriceLevel[]) => (expanded ? arr : arr.slice(0, SIDE_PREVIEW))
+
+  return (
+    <SectionCard title={`关键价位 ${asOf ? `· 截至 ${asOf}` : ''}`}>
+      {lvQ.isPending && <p className="py-1 text-[11px] text-slate-500">计算中…</p>}
+      {lvQ.isError && (
+        <p className="rounded-lg bg-slate-800/40 px-3 py-2 text-[11px] text-slate-500">
+          关键价位加载失败：{errText(lvQ.error)}
+        </p>
+      )}
+      {lvQ.isSuccess && flat.length === 0 && (
+        <p className="rounded-lg bg-slate-800/40 px-3 py-2 text-[11px] text-slate-500">
+          {d?.summary || '暂无数据'}（该标的尚未同步日 K，拉取后自动点亮）
+        </p>
+      )}
+      {flat.length > 0 && (
+        <>
+          {neutrals.length > 0 && (
+            <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2 rounded-lg bg-slate-800/30 px-2 py-1">
+              {neutrals.map(lv => (
+                <span key={`${lv.type}-${lv.value}`} className="text-[11px] text-slate-400">
+                  {lv.label} <span className="font-mono text-slate-200">{fmtPrice(lv.value)}</span>
+                  {cur != null && cur !== 0 && (
+                    <span className="ml-1 font-mono text-[10px] text-slate-500">
+                      {lv.value >= cur ? '+' : ''}{(((lv.value - cur) / cur) * 100).toFixed(1)}%
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+          {resistances.length > 0 && (
+            <div className="border-t border-slate-800/60 pt-1.5">
+              <p className="mb-0.5 text-[10px] tracking-wider text-rose-400/80">上方压力 · 由近及远 {resistances.length} 条</p>
+              {show(resistances).map(lv => <LevelRow key={`${lv.type}-${lv.value}`} lv={lv} cur={cur} />)}
+            </div>
+          )}
+          {supports.length > 0 && (
+            <div className="border-t border-slate-800/60 pt-1.5">
+              <p className="mb-0.5 text-[10px] tracking-wider text-emerald-400/80">下方支撑 · 由近及远 {supports.length} 条</p>
+              {show(supports).map(lv => <LevelRow key={`${lv.type}-${lv.value}`} lv={lv} cur={cur} />)}
+            </div>
+          )}
+          {(resistances.length > SIDE_PREVIEW || supports.length > SIDE_PREVIEW) && (
+            <button
+              type="button"
+              onClick={() => setExpanded(v => !v)}
+              className="mt-1.5 w-full rounded-lg border border-slate-700 py-1 text-[10px] text-slate-500 active:bg-slate-800/60"
+            >
+              {expanded ? '收起' : `展开全部 ${resistances.length + supports.length + neutrals.length} 条`}
+            </button>
+          )}
+          {d?.summary && (
+            <details className="mt-1.5">
+              <summary className="cursor-pointer text-[10px] text-slate-600">口径摘要</summary>
+              <p className="mt-1 text-[10px] leading-relaxed text-slate-500">{d.summary}</p>
+            </details>
+          )}
+        </>
+      )}
+    </SectionCard>
+  )
 }
 
 function DetailBody({ d }: { d: StockDetail }) {
@@ -144,6 +275,9 @@ function DetailBody({ d }: { d: StockDetail }) {
           )}
         </div>
       </SectionCard>
+
+      {/* 关键价位（mobile-levels 票）：压力/支撑/枢轴/密集区，纯本地计算 */}
+      <LevelsSection symbol={d.symbol} quoteClose={q?.close ?? null} />
 
       {/* 所属概念热度（含题材相位：≥3 加速 / >0 升温 / ≤0 退潮） */}
       <SectionCard

@@ -2715,3 +2715,44 @@ parity 缺口：桌面 custom/etf 看板（§四十一）移动独无。加强 =
 国企红利ETF鹏扬 +9.99% 领涨；切涨幅升序后跌幅最大者居首（成长ETF易方达）
 ；搜索「300」筛出 15 只；成交额万亿格式化（1.58亿/255万）。截图 1 张。
 账清 id=62。
+
+### 补记（2026-11-17·六十）：移动端个股关键价位（levels 嵌详情）
+
+parity 缺口排查后选定：桌面 custom/stock-analysis「个股分析」页核心的
+GET /api/stock-analysis/levels（纯本地计算零外呼：kline 250 日 → 11 组价位
+密集区/枢轴/前高前低/布林/Keltner×3/ATR/缺口/斐波那契/整数关口 + 摘要叙事）
+移动独无。AI 报告归档本地恒空、source-packages 是桌面文件上传管理、
+industry-analysis 与 RPS 重叠度高——levels 数据必然真实、价值直接，且
+落点定在 StockDetailPage 嵌区块（同桌面 PriceAlertDialog 挂详情惯例），
+非独立页。
+
+实现 = levels.ts（裸投影无 COLA 信封，client 层自适应）+ LevelsSection：
+上方压力（value 升序）/下方支撑（降序）「由近及远」两组 + 枢轴 P 中性行 +
+type 徽章（桌面 LEVEL_GROUPS 中文同源）+ 强/中/弱 + 距现价百分比；
+series/dates 通道曲线留桌面（预热段 None 如实，移动不画曲线）。组内空
+（gap=0）不渲染该行；红涨绿跌口径：压力 rose / 支撑 emerald（同快捷监控
+按钮）。预览各 5 条 + 「展开全部 N 条」toggle。
+
+**活体（lvtest id=63）业务对数全中**：600519.SH 截至 2026-11-17（今日日K
+已由调度器自动补齐——daily/enriched latest=2026-11-17、5,546 标的，
+前日 failed 的 job 4884 无需手动补拉，**pending 拉取任务销账**）；枢轴 P
+1452.34 -0.4%、R1 1466.96 +0.6%、60日新高 1480.60 强 +1.6%、布林中轨
+1402.99 -3.8%、POC 1374.7 支撑强——逐值与 API payload 一致，压力 13/支撑
+25/中性 1 = 39 条与后端分组 count 和一致；排序由近及远双向验证；展开态
+R3/整数关口 1500-1600/ATR±2/布林上轨/Fib 全列与收起回归 5+5 均验；口径
+摘要与 API summary 逐字一致；空态走外层守卫（999999.SZ/510300.SH →
+「该标的无 enriched 行」如实卡不渲染主体；内层空态卡为防御分支，实际
+路径 detail available=false 拦截，如实记录）。截图 3 张。
+
+**GUI 环境观察入册**：①antd-mobile Form 的 Playwright locator click 在
+IAB 恒超时（登录按钮同象限），dom_cua ref 点与 CUA 坐标点均可用——登录
+走 CUA 坐标一键成功；②页面滚动在 TradingView K 线上会被图表吞 wheel
+（出十字线），cua/dom_cua scroll 命令均 30s 超时但**实际生效**（完成后
+超时报错可忽略，截图确认位移）；③details/summary 的开合需以快照+截图
+双核（dom_cua 双击 toggle 语义易误判）。
+
+账清：users id=63 DELETE + audit_logs 3 条（注册+登录×2，不在 V38 FK
+级联内，**补级联盲区观察**：audit_logs.user_id 是松引用）+ 文件侧无 63
+残留（custom_signals 仅真实用户 1/25）。数据库访问路径固化：PG 实际在
+127.0.0.1:55432（local-up.sh 注入 DB_URL，非 yaml 默认 5432）；无 psql，
+用 ~/.m2 postgresql-42.7.13.jar + JDK25 单文件源码跑 SQL。
