@@ -24,6 +24,7 @@ const MORE_PAGES: ReadonlyArray<{ path: string; title: string }> = [
   { path: '/lots', title: '持仓台账' },
   { path: '/abnormal', title: '异动雷达' },
   { path: '/recap', title: '复盘数据' },
+  { path: '/signals', title: '信号库' },
   { path: '/sync', title: '数据同步' },
   { path: '/concept-analysis', title: '概念·行业' },
   { path: '/limit-ladder', title: '连板梯队' },

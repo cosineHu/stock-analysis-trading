@@ -45,6 +45,7 @@ const TITLES: Record<string, string> = {
   '/lots': '持仓台账',
   '/abnormal': '异动雷达',
   '/recap': '复盘数据',
+  '/signals': '信号库',
 }
 
 export default function MobileShell() {
