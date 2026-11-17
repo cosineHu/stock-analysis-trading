@@ -5,6 +5,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   CalendarClock,
+  ChevronRight,
   Flame,
   RefreshCw,
   Tags,
@@ -13,6 +14,8 @@ import {
 import { SpinLoading } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { marketApi, type MarketOverview, type TopStock } from '../api/market'
+import { regimeApi } from '../api/regime'
+import type { MarketPhase } from '../api/regime'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 
 // 市场全景首页（mobile-capabilities 票，tab1）：GET /api/overview/market 单请求
@@ -264,20 +267,118 @@ const TILES = [
   { to: '/limit-ladder', label: '连板梯队', icon: ArrowUpRight },
 ]
 
+// M11-P2 时段驾驶舱：按本地时钟切交易时段，磁贴重排到当前时段最常用的面。
+// 本地钟近似（非交易日历，周末/节假日按盘后语义处理），页尾如实标注。
+type Session = 'pre' | 'intraday' | 'post'
+
+function currentSession(now = new Date()): Session {
+  const day = now.getDay()
+  if (day === 0 || day === 6) return 'post' // 周末按盘后（复盘/同步语义）
+  const minutes = now.getHours() * 60 + now.getMinutes()
+  if (minutes < 9 * 60 + 30) return 'pre'
+  if (minutes <= 15 * 60) return 'intraday'
+  return 'post'
+}
+
+const SESSION_TILES: Record<Session, { to: string; label: string; icon: typeof Tags }[]> = {
+  pre: [
+    { to: '/recap', label: '复盘数据', icon: CalendarClock },
+    { to: '/abnormal', label: '异动雷达', icon: Flame },
+    { to: '/limit-ladder', label: '连板梯队', icon: ArrowUpRight },
+    { to: '/sync', label: '数据同步', icon: RefreshCw },
+  ],
+  intraday: [
+    { to: '/abnormal', label: '异动雷达', icon: Flame },
+    { to: '/heatmap', label: '热力图', icon: Tags },
+    { to: '/limit-ladder', label: '连板梯队', icon: ArrowUpRight },
+    { to: '/concept-analysis', label: '概念·行业', icon: Tags },
+  ],
+  post: [
+    { to: '/sync', label: '数据同步', icon: RefreshCw },
+    { to: '/recap', label: '复盘数据', icon: CalendarClock },
+    { to: '/abnormal', label: '异动雷达', icon: Flame },
+    { to: '/regime', label: '市场环境', icon: Flame },
+  ],
+}
+
+const SESSION_LABEL: Record<Session, string> = {
+  pre: '盘前', intraday: '盘中', post: '盘后',
+}
+
 function EntryTiles() {
+  const session = currentSession()
+  const tiles = SESSION_TILES[session]
   return (
-    <div className="grid grid-cols-4 gap-2">
-      {TILES.map(t => (
-        <Link
-          key={t.to}
-          to={t.to}
-          className="flex flex-col items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/60 py-2.5 text-[11px] text-slate-300"
-        >
-          <t.icon className="h-5 w-5 text-sky-400" strokeWidth={1.8} />
-          {t.label}
-        </Link>
-      ))}
+    <div>
+      <div className="mb-1.5 flex items-center justify-between px-1">
+        <span className="text-[10px] tracking-wider text-slate-600">
+          {SESSION_LABEL[session]} · 按时段常用
+        </span>
+        <span className="text-[10px] text-slate-600">按本地时钟近似</span>
+      </div>
+      <div className="grid grid-cols-4 gap-2">
+        {tiles.map(t => (
+          <Link
+            key={t.to}
+            to={t.to}
+            className="flex flex-col items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/60 py-2.5 text-[11px] text-slate-300"
+          >
+            <t.icon className="h-5 w-5 text-sky-400" strokeWidth={1.8} />
+            {t.label}
+          </Link>
+        ))}
+      </div>
+      <div className="mt-2 grid grid-cols-4 gap-2">
+        {TILES.map(t => (
+          <Link
+            key={t.to}
+            to={t.to}
+            className="flex flex-col items-center gap-1 rounded-xl border border-slate-800/60 bg-slate-900/40 py-2 text-[10px] text-slate-500"
+          >
+            <t.icon className="h-4 w-4 text-slate-500" strokeWidth={1.8} />
+            {t.label}
+          </Link>
+        ))}
+      </div>
     </div>
+  )
+}
+
+// M11-P2 阶段横幅：首页常驻「市场处于情绪周期什么位置 + 该以什么姿态应对」
+// 一行（上游 MARKET_PHASE_GUIDE 应对文案同源）。数据取 /regime/latest
+// （10min stale）；无数据/加载失败静默不渲染——横幅是装饰性加速器，不打扰
+// 原有首页。点击进 /regime 详情。
+const BANNER_PHASE: Record<MarketPhase, { label: string; action: string; dot: string; text: string; bg: string; border: string }> = {
+  ice: { label: '冰点', action: '观望 · 跟踪率先异动股', dot: '#38bdf8', text: 'text-sky-300', bg: 'bg-sky-500/10', border: 'border-sky-500/30' },
+  ignite: { label: '启动', action: '试仓主线 · 快进快出', dot: '#f59e0b', text: 'text-amber-300', bg: 'bg-amber-500/10', border: 'border-amber-500/30' },
+  rally: { label: '主升', action: '持股 · 顺势而为', dot: '#ef4444', text: 'text-red-300', bg: 'bg-red-500/10', border: 'border-red-500/30' },
+  climax: { label: '高潮', action: '逐步兑现 · 不追高', dot: '#d946ef', text: 'text-fuchsia-300', bg: 'bg-fuchsia-500/10', border: 'border-fuchsia-500/30' },
+  ebb: { label: '退潮', action: '防守 · 不接力', dot: '#14b8a6', text: 'text-teal-300', bg: 'bg-teal-500/10', border: 'border-teal-500/30' },
+  repair: { label: '修复', action: '轻仓试错 · 控回撤', dot: '#94a3b8', text: 'text-slate-300', bg: 'bg-slate-500/10', border: 'border-slate-500/30' },
+}
+
+function PhaseBanner() {
+  const latestQ = useQuery({
+    queryKey: ['regime-latest'],
+    queryFn: regimeApi.latest,
+    staleTime: 600_000,
+    retry: false,
+  })
+  const row = latestQ.data?.row
+  if (!row) return null
+  const p = BANNER_PHASE[row.phase] ?? BANNER_PHASE.repair
+  return (
+    <Link
+      to="/regime"
+      className={`flex items-center justify-between rounded-xl border px-3 py-2 ${p.border} ${p.bg}`}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.dot }} />
+        <span className={`shrink-0 text-[13px] font-semibold ${p.text}`}>{p.label}</span>
+        <span className="truncate text-[11px] text-slate-400">{p.action}</span>
+      </div>
+      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+    </Link>
   )
 }
 
@@ -326,6 +427,7 @@ export default function MarketPage() {
         </button>
       </div>
       <IndexCards data={data} />
+      <PhaseBanner />
       <EmotionStrip data={data} />
       <BreadthCard data={data} />
       <DistributionCard data={data} />
