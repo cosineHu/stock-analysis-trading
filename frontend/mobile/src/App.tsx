@@ -33,6 +33,7 @@ const LazyRecapPage = lazy(() => import('./pages/RecapPage'))
 const LazySignalsPage = lazy(() => import('./pages/SignalsPage'))
 const LazyFactorsPage = lazy(() => import('./pages/FactorsPage'))
 const LazyRpsPage = lazy(() => import('./pages/RpsPage'))
+const LazyScreenerPage = lazy(() => import('./pages/ScreenerPage'))
 
 // 懒加载页统一 fallback：antd-mobile 已随壳（TabBar）进入口 chunk，
 // 这里复用 SpinLoading 不引入新依赖。
@@ -86,6 +87,7 @@ export default function App() {
         <Route path="signals" element={el(LazySignalsPage)} />
         <Route path="factors" element={el(LazyFactorsPage)} />
         <Route path="rps" element={el(LazyRpsPage)} />
+        <Route path="screener" element={el(LazyScreenerPage)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
       <Route path="login" element={el(LazyLoginPage)} />

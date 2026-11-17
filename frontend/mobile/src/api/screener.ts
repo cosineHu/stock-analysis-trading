@@ -1,0 +1,53 @@
+// 选股 API（mobile-screener 票）：ScreenerTspController 两个核心端点协议镜像
+// （桌面选股页的轻量移动形态）：
+//  - GET /api/screener/strategies → { presets }：25 个预设策略（含内置/自定义）；
+//  - POST /api/screener/run_preset → ScreenerResult（as_of/strategy/rows/total/
+//    elapsed_ms），用默认参数跑注册策略。
+// 契约注意：PresetCmd.pool 是 List<String> 而非字符串（传字符串会 400），
+// 不传即全市场；结果行 name 可能 null（instruments 面缺名）——UI 如实用代码，
+// change_pct/vol_ratio_5d 等均为比例（×100 展示）。
+import { apiGet, apiPost } from './client'
+
+export interface ScreenerPreset {
+  id: string
+  name: string
+  description: string
+  tags: string[]
+  source: string
+  asset_types: string[]
+  timeframes: string[]
+  version: string
+}
+
+export interface ScreenerRow {
+  symbol: string
+  date: string
+  name: string | null
+  close: number
+  change_pct: number | null
+  volume: number
+  amount: number
+  turnover_rate: number | null
+  vol_ratio_5d: number | null
+  consecutive_limit_ups: number
+  rsi_14: number | null
+  macd_hist: number | null
+  [k: string]: unknown   // 其余 ~40 个指标列原样保留（详情按需扩展）
+}
+
+export interface ScreenerResult {
+  as_of: string | null
+  strategy: string
+  rows: ScreenerRow[]
+  total: number
+  elapsed_ms: number
+}
+
+export const screenerApi = {
+  strategies: () => apiGet<{ presets: ScreenerPreset[] }>('/screener/strategies'),
+  runPreset: (strategyId: string, assetType?: string) =>
+    apiPost<ScreenerResult>('/screener/run_preset', {
+      strategy_id: strategyId,
+      ...(assetType ? { asset_type: assetType } : {}),
+    }),
+}

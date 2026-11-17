@@ -48,6 +48,7 @@ const TITLES: Record<string, string> = {
   '/signals': '信号库',
   '/factors': '因子库',
   '/rps': '板块轮动',
+  '/screener': '智能选股',
 }
 
 export default function MobileShell() {
