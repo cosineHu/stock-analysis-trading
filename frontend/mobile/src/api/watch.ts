@@ -201,6 +201,20 @@ export const watchApi = {
       `/watchlist/${encodeURIComponent(symbol)}/group`,
       { group_id: groupId },
     ),
+  /** POST /api/watchlist/import-codes：粘贴代码批量导入解析报告（mobile-import 票）——
+   *  多分隔符（空白/逗号/分号/顿号/半全角竖线）后端解析 + instruments 目录匹配；
+   *  两段式语义：本端点只解析报告，matched 代码由调用方 batchAdd 入库 */
+  importCodes: (text: string) =>
+    apiPost<{
+      provider: string
+      codes: string[]
+      candidates: { code: string; matched: boolean; already_in_watchlist: boolean; symbol?: string | null }[]
+      matched_count: number
+      unmatched_count: number
+    }>('/watchlist/import-codes', { text }),
+  /** POST /api/watchlist/batch：批量入库（体 {symbols}；解析确认后的入库段） */
+  batchAdd: (symbols: string[]) =>
+    apiPost<{ symbols: WatchlistEntry[]; added: number }>('/watchlist/batch', { symbols }),
   /** GET /api/watchlist/quotes → { quotes: Quote[] }（缓存命中子集；空集 200 不报错） */
   quotes: () => apiGet<{ quotes: Quote[] }>('/watchlist/quotes'),
 }

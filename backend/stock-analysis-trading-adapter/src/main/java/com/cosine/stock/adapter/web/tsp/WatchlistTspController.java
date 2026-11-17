@@ -100,7 +100,7 @@ public class WatchlistTspController {
             throw new BizException("WL-IMPORT-400", "请输入要导入的股票代码");
         }
         LinkedHashSet<String> codes = new LinkedHashSet<>();
-        for (String raw : text.split("[\\s,，;；、|]+")) {
+        for (String raw : text.split("[\\s,，;；、|｜]+")) {
             String token = raw.trim();
             if (!token.isEmpty()) {
                 codes.add(token);

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronRight, Flag, Folder, Plus, Search, X } from 'lucide-react'
-import { ActionSheet, Dialog, SpinLoading, Toast } from 'antd-mobile'
+import { ActionSheet, Button, Dialog, Popup, SpinLoading, TextArea, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/watch'
 import type { WatchlistEntry, WatchlistGroup } from '../api/watch'
@@ -142,6 +142,41 @@ export default function WatchlistPage() {
     }
   }
 
+  // 批量导入（mobile-import 票）：粘贴文本（任意分隔符）→ import-codes 解析
+  // + instruments 匹配 → 批量入库；matched/unmatched 计数如实 Toast。
+  const [importOpen, setImportOpen] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importPending, setImportPending] = useState(false)
+  const submitImport = async () => {
+    if (!importText.trim() || importPending) return
+    setImportPending(true)
+    try {
+      const r = await watchApi.importCodes(importText)
+      // 两段式（桌面同构）：import-codes 仅解析报告——matched 代码批量入库
+      // （POST /batch），unmatched 计数如实报告（不静默丢弃）
+      const matched = (r.candidates ?? [])
+        .filter(c => c.matched && !c.already_in_watchlist)
+        .map(c => c.code)
+      if (matched.length > 0) {
+        await watchApi.batchAdd(matched)
+      }
+      Toast.show({
+        content: `导入 ${matched.length} 只${r.unmatched_count > 0 ? ` · 未识别 ${r.unmatched_count}` : ''}${r.matched_count - matched.length > 0 ? ` · 已在自选 ${r.matched_count - matched.length}` : ''}`,
+        duration: 2200,
+      })
+      await queryClient.invalidateQueries({ queryKey: watchQK.all })
+      setImportOpen(false)
+      setImportText('')
+    } catch (err) {
+      Toast.show({
+        content: err instanceof ApiError ? err.message : '导入失败，请稍后重试',
+        position: 'top',
+      })
+    } finally {
+      setImportPending(false)
+    }
+  }
+
   // 标记持仓 toggle（布尔条目标记；「持仓」分区随之增减）
   const [flagPending, setFlagPending] = useState(false)
   const onTogglePosition = async (e: WatchlistEntry) => {
@@ -208,6 +243,13 @@ export default function WatchlistPage() {
             </button>
           )}
         </div>
+        <button
+          type="button"
+          onClick={() => setImportOpen(true)}
+          className="mt-2 w-full rounded-lg border border-dashed border-slate-700 py-2 text-xs text-slate-400 active:bg-slate-800/60"
+        >
+          批量导入（粘贴代码，任意分隔符）
+        </button>
         {debounced.length > 0 && (
           <div className="mt-2">
             {searchQ.isPending && (
@@ -397,6 +439,33 @@ export default function WatchlistPage() {
         onClose={() => setGroupSheet(null)}
         extra={groupSheet ? `将 ${groupSheet.entry.symbol} 加入分组` : ''}
       />
+
+      {/* 批量导入（粘贴代码） */}
+      <Popup
+        visible={importOpen}
+        onMaskClick={() => !importPending && setImportOpen(false)}
+        bodyStyle={{ background: '#0f172a', borderTopLeftRadius: 12, borderTopRightRadius: 12, padding: 16 }}
+      >
+        <div className="space-y-3 text-xs text-slate-300">
+          <h2 className="text-sm font-semibold text-slate-100">批量导入自选</h2>
+          <p className="text-[11px] text-slate-500">粘贴股票代码（空白 / 逗号 / 分号 / 顿号 / 竖线分隔均可），本地目录匹配后批量入库。</p>
+          <TextArea
+            value={importText}
+            onChange={setImportText}
+            placeholder={'600519.SH, 000001.SH / 300750.SZ｜601318.SH'}
+            rows={4}
+            className="rounded-lg border border-slate-800 bg-slate-900/70 text-[13px] text-slate-100"
+          />
+          <div className="flex gap-2">
+            <Button block color="primary" loading={importPending} onClick={() => void submitImport()}>
+              导入
+            </Button>
+            <Button block fill="outline" color="default" disabled={importPending} onClick={() => setImportOpen(false)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      </Popup>
     </div>
   )
 }

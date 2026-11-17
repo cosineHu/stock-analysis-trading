@@ -2428,3 +2428,21 @@ IAB webview 恢复后复验批（新 tab 策略贯彻）全部补证：
    Enter 合法可达性激活）。
 3. 复验批收官：移动端 6 块加强面全部 GUI 级活体闭环（同步/助手/规则
    管理/分组指派/加自选 toggle/快捷监控）。
+
+### 补记（2026-11-17·四十八）：移动端自选批量导入 + 后端全角竖线分隔符缺陷修复
+
+parity 缺口：桌面批量导入（CSV/截图/粘贴三通道）移动独无。加强 =
+watch.ts 增 importCodes（解析报告）+ batchAdd（入库段）+ WatchlistPage
+「批量导入」钮 → TextArea Popup（多分隔符粘贴）→ **两段式提交**（桌面
+同构：import-codes 仅解析报告，matched 代码 batchAdd 入库，unmatched
+如实计数）。后端连抓一个真缺陷：**全角「｜」不在分隔符正则**——文案
+承诺「竖线均可」但 split 正则只含半角 |（测试时 601318.SH｜688981.SH
+黏连成单 token unmatched 实证）。修 = 正则补 ｜（WatchlistTspController:103）。
+
+活体（新 tab + focus/Enter 键盘路径）：多分隔符 5 只粘贴 → 导入 →
+解析 5 全分（601318/688981 正确分开）→ matched 4 入库 → 「未分组 4」
+渲染含全角竖线分隔标的。验证数据已清。
+
+**经验补遗**：React 事件死不只长会话 tab——fresh tab 登录+数操作后
+也会偶发（本页 TextArea fill 后 pw/cua click 双失效）；focus+Enter
+键盘路径为稳定兜底（连续三轮实证）。
