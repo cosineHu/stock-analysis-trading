@@ -2511,3 +2511,29 @@ triggered/edge/watch 三态徽章 + 板块规则标注。零后端改动、全�
 （basename 已是 /m → /m/m/stock-detail 双前缀 404 面）——首渲染 aria
 树实证，改 /stock-detail 相对根路径修复（与 WatchlistPage 同写法）。
 截图 2 张。账清：DELETE users id=51 → 级联 0。
+
+### 补记（2026-11-17·五十二）：移动端复盘数据页——龙虎榜三面 + 竞价对标（两个真缺陷自抓）
+
+parity 缺口：桌面 custom/review 的龙虎榜/竞价对标移动独无（AI 流式复盘报
+告端点后端未移植，不在本页范围）。加强 = recap.ts（dragon-tiger /
+auction-benchmark 协议镜像）+ RecapPage（/recap）：龙虎榜 tab 内嵌
+全榜/机构/游资三段（全榜带热度 rank、游资按席位卡片分组「席位名 + 当日
+总买入 → 席位上榜股」）；竞价对标 tab（竞价涨幅大字 + 概念 tags +
+开盘占竞价/当日/次日三列）。零后端改动。
+
+**两个真缺陷（活体自抓，非环境）**：
+1. **渲染崩溃白屏**：真实 payload 里 3 行 `thscode: null`（航亚转债/
+   惠城转债/*ST皇庭B——转债/B股无 A 股代码，后端缺源如实 null），
+   `item.thscode.slice()` 直抛 TypeError 整页白屏。修 = Thscode 可空类型
+   + 无码降级（显示 ticker、无详情链接、无 rank 徽章，不造代码不硬跳）。
+   诊断法入册：**先量 payload（32KB/0.45s 排除数据量）+ Node 直跑渲染逻辑
+   复现异常**，比反复重开 tab 快得多（此前 3 次白屏全归因 webview 是误判）；
+   同 tab 切已验页（/m/lots 正常）排除环境因素。
+2. **React key 冲突**：同一股票多条上榜记录（4 只 dup，如北纬科技两条
+   net_value -0.88亿/0.32亿）→ `key={thscode}` 冲突导致行复用风险。修 =
+   索引组合 key。修复后两条记录各自独立渲染（金额分别正确）。
+
+活体（dntest 临时账）：全榜 61 股（rank/涨跌/净买额亿齐）、机构 38、
+游资 61 条（佛山系买 2.13亿→东山精密）；竞价 5 只（凯撒文化 +10.10%
+竞价涨幅、游戏Ⅲ/手机游戏 tags、次日「—」如实）；详情跳转
+/m/stock-detail?symbol=002425.SZ 单前缀正常。截图 3 张。账清 id=52。
