@@ -25,6 +25,7 @@ const MORE_PAGES: ReadonlyArray<{ path: string; title: string }> = [
   { path: '/abnormal', title: '异动雷达' },
   { path: '/recap', title: '复盘数据' },
   { path: '/signals', title: '信号库' },
+  { path: '/factors', title: '因子库' },
   { path: '/sync', title: '数据同步' },
   { path: '/concept-analysis', title: '概念·行业' },
   { path: '/limit-ladder', title: '连板梯队' },

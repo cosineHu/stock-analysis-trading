@@ -2563,3 +2563,27 @@ cross_up→上穿）→ 归档点击 → 计数变「0 在用 · 2 已归档」�
 纪律再次生效）；②信号落盘目录 = `.env` 的 APP_DATA_DIR（
 D:/MyCode/PycharmProjects/tick-stock-panel/data），不在项目树内——按
 userId 子目录清理测试残留（53/54 已删，真实用户 1/25 未动）。截图 3 张。
+
+### 补记（2026-11-17·五十四）：移动端因子库页 + 后端 /api/factors 卡死排查
+
+parity 缺口：桌面因子目录移动独无。加强 = factors.ts（GET /api/factors
+只读镜像）+ FactorsPage（/factors）：股票/ETF 段控 + 搜索（id/label 子串）+
+13 分组横向 chips + 「仅可用」开关 + 展开看公式/预热根数/单位/稳定性/PIT/
+无量纲/适用资产/依赖链；派生因子带「派生」徽标。**取舍**：公式校验
+（validate）与试算（trial/custom）留桌面——需即时编译反馈，移动端不适合。
+零后端改动。
+
+**零编造口径落地**：`available=false` 的因子**不隐藏**——黄色警示边 + 「缺列」
+徽标，展开后明示「缺输入列 pb_latest — 该因子当前无法计算（不隐藏，如实
+标注）」。隐藏会让人误以为库里没这个因子，而它其实是真实的、只是数据面
+缺列。活体：股票 79 项/15 缺列（财务 7 项全缺：pb_latest、roe_latest、
+gross_margin_latest…），ETF 70 项/6 缺列（财务面仅股票适用，差 9 项，
+与后端 asset_type 过滤语义逐一对上）。
+
+**后端卡死事件（环境级，非代码缺陷）**：首次 `GET /api/factors` 前，旧后端
+进程（已运行 4.5h、WorkingSet 3.8GB）对任何请求返回 000/500，2 分钟不复原
+（进程 Responding=true 但 socket 全挂）——判定为长跑进程内存耗尽的僵死，
+local-down + local-up 恢复后同一请求 **0.24s 正常返回**。经验：①长跑后端
+出现全端点 000（不是单端点 500）时先量 WorkingSet，接近上限即重启，别当
+接口 bug 查；②`GET /api/factors` 的 FactorCoverage 计算会遍历全部列覆盖，
+冷启动首个请求偏慢，但热态 0.2s 级。截图 3 张。账清 id=55。
