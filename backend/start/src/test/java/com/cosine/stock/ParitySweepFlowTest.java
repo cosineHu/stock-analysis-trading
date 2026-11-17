@@ -313,6 +313,15 @@ class ParitySweepFlowTest {
                 "{\"layout\":null}");
         assertThat(reset.get("body").get("dashboard_layout").isNull()).as("null = 恢复默认布局").isTrue();
 
+        // 2.5) 单键 GET 必须合并 stored 覆盖层（M11 实测踩中：PUT 成功但单键 GET
+        // 只回默认值 = 「保存成功但没生效」的假失败观感）
+        assertThat(Api.call(port, client, "PUT", "/api/settings/preferences/watchlist-groups-in-nav",
+                "{\"watchlist_groups_in_nav\":true}").get("status").asInt()).isEqualTo(200);
+        var single = Api.call(port, client, "GET", "/api/settings/preferences/watchlist_groups_in_nav");
+        assertThat(single.get("status").asInt()).isEqualTo(200);
+        assertThat(single.at("/body/watchlist_groups_in_nav").asBoolean())
+                .as("单键 GET 读回写入值而非默认 false").isTrue();
+
         // 3) 列配置：GET 形状 {columns}，未写入时不伪造空数组
         var cols = Api.call(port, client, "GET", "/api/settings/preferences/watchlist-columns");
         assertThat(cols.get("status").asInt()).isEqualTo(200);

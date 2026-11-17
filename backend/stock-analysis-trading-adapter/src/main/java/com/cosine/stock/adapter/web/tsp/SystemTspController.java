@@ -403,7 +403,9 @@ public class SystemTspController {
     }
 
     /** GET /api/settings/preferences/{name}：按名取单项（parity 清扫：PUT-only 路径的
-     *  合成 GET 也不再 404）；未知名 404 诚实。 */
+     *  合成 GET 也不再 404）；未知名 404 诚实。登录态下 stored 覆盖层参与合并——
+     *  与列表端点同语义（否则「PUT 成功但单键 GET 读回旧默认」的假失败，M11-P0.5
+     *  regime 开关实测踩中）。 */
     @GetMapping("/api/settings/preferences/{name}")
     public Map<String, Object> preferenceByName(@PathVariable String name) {
         Object value = preferenceDefaults().get(name);
@@ -412,6 +414,13 @@ public class SystemTspController {
         }
         if (value == null) {
             throw new BizException("PREF-404", "未知偏好项: " + name);
+        }
+        Long userId = userContext.currentUserIdOrNull();
+        if (userId != null) {
+            Object stored = preferenceWriteExe.read(userId, name).orElse(null);
+            if (stored != null) {
+                return Map.of(name, stored);
+            }
         }
         return Map.of(name, value);
     }
