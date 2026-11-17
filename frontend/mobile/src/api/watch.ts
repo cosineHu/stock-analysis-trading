@@ -215,6 +215,14 @@ export const watchApi = {
   /** POST /api/watchlist/batch：批量入库（体 {symbols}；解析确认后的入库段） */
   batchAdd: (symbols: string[]) =>
     apiPost<{ symbols: WatchlistEntry[]; added: number }>('/watchlist/batch', { symbols }),
+  /** POST /api/watchlist/groups：新建分组（mobile-groups-mgmt 票） */
+  createGroup: (name: string, color: string) =>
+    apiPost<{ groups: WatchlistGroup[]; group: WatchlistGroup }>('/watchlist/groups', { name, color }),
+  /** DELETE /api/watchlist/groups/{id}：删组（成员条目保留、归未分组——DeleteGroupOutcome.entries） */
+  deleteGroup: (id: string) =>
+    apiDelete<{ groups: WatchlistGroup[]; symbols: WatchlistEntry[] }>(
+      `/watchlist/groups/${encodeURIComponent(id)}`,
+    ),
   /** GET /api/watchlist/quotes → { quotes: Quote[] }（缓存命中子集；空集 200 不报错） */
   quotes: () => apiGet<{ quotes: Quote[] }>('/watchlist/quotes'),
 }

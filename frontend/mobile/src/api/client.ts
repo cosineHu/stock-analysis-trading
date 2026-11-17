@@ -182,3 +182,8 @@ export function apiPut<T>(path: string, body?: unknown, init?: RequestInit): Pro
     body: body === undefined ? init?.body : typeof body === 'string' ? body : JSON.stringify(body),
   })
 }
+
+/** DELETE 语义同 apiGet（无 body） */
+export function apiDelete<T>(path: string, init?: RequestInit): Promise<T> {
+  return request<T>(path, { ...init, method: 'DELETE' })
+}

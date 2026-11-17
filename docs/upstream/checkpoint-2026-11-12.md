@@ -2446,3 +2446,29 @@ watch.ts 增 importCodes（解析报告）+ batchAdd（入库段）+ WatchlistPa
 **经验补遗**：React 事件死不只长会话 tab——fresh tab 登录+数操作后
 也会偶发（本页 TextArea fill 后 pw/cua click 双失效）；focus+Enter
 键盘路径为稳定兜底（连续三轮实证）。
+
+### 补记（2026-11-17·四十九）：移动端分组 CRUD——新建 Popup（12 色点选）+ 折叠头删除行
+
+parity 缺口收尾：桌面可建/删自选分组，移动端只能指派（四十四）不能建删。
+加强 = watch.ts createGroup/deleteGroup + client.ts apiDelete；WatchlistPage
+「新建分组」钮 → 底部 Popup（名称 ≤20 字 + 12 色圆点点选，maxHeight 80vh
+防小视口溢出）→ POST /groups；分组分区折叠头下「删除此分组（成员归未分
+组）」红字行 → Dialog.confirm（文案即语义承诺）→ DELETE /groups/{id}——
+成员条目保留归未分组（DeleteGroupOutcome.entries，桌面同构）。重命名仍
+暂归桌面（低频操作，后端无独立 rename 端点前不造）。
+
+活体全链闭环（mobiletest 临时账）：601318.SH 入库 → 新建「波段观察」
+紫罗兰色 → 分区出现（色点/计数/删除行）→ API 指派入组 → 「波段观察 1
+均 -0.72%」徽标渲染 → 删除行 → 确认框文案逐字核对 → 确定 → 分区消失 +
+601318.SH 回归「未分组 1」+ API 复核 groups=[] / group_ids=[]。截图 6 张
+（form/created/popup_closed/member_avg/delete_confirm/deleted_back）。
+账清：DELETE users id=49 → 五表级联核查全 0（V38 FK 生效）。
+
+**根因新发现（全部历史「事件死」的统一解释）**：IAB 后台 tab 的 rAF 被
+节流 → antd-mobile Popup/ActionSheet/Dialog 的开/关入场动画冻结在中途帧
+（transform 卡在 translate(0,99.8%)）→ aria 树残留已关弹层 + Playwright
+locator actionability 检查永不满足 → click 超时。此前归因「长会话 webview
+崩」实为此因。工程对策固化：①弹层类操作用 dom_cua（ref 必须从最新
+get_visible_dom 提取——**蒙层也是 ref**，正则宽匹配会把 option 点成蒙层
+静默关面板，本轮实证）；②页面级按钮坐标点击（CUA，截图取坐标）稳定；
+③判定一律以 API 终态为准（aria 树不可信：动画冻结残留 + 快照滞后双坑）。

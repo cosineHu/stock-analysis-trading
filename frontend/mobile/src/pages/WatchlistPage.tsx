@@ -39,6 +39,12 @@ interface Section {
   entries: WatchlistEntry[]
 }
 
+const GROUP_COLOR_BG: Record<string, string> = {
+  sky: '#0ea5e9', blue: '#3b82f6', indigo: '#6366f1', violet: '#8b5cf6',
+  fuchsia: '#d946ef', rose: '#f43f5e', orange: '#f97316', amber: '#f59e0b',
+  lime: '#84cc16', emerald: '#10b981', teal: '#14b8a6', cyan: '#06b6d4',
+}
+
 const UNGROUPED_KEY = '__ungrouped'
 const POSITION_KEY = '__position'
 
@@ -177,6 +183,47 @@ export default function WatchlistPage() {
     }
   }
 
+  // 分组 CRUD（mobile-groups-mgmt 票）：新建（名称+12 色点选）/ 删除（成员
+  // 条目保留归未分组——DeleteGroupOutcome.entries 语义）。重命名暂归桌面。
+  const GROUP_COLORS = ['sky', 'blue', 'indigo', 'violet', 'fuchsia', 'rose',
+    'orange', 'amber', 'lime', 'emerald', 'teal', 'cyan'] as const
+  const [createOpen, setCreateOpen] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newColor, setNewColor] = useState<string>('sky')
+  const [createPending, setCreatePending] = useState(false)
+  const submitCreate = async () => {
+    if (!newName.trim() || createPending) return
+    setCreatePending(true)
+    try {
+      await watchApi.createGroup(newName.trim(), newColor)
+      await queryClient.invalidateQueries({ queryKey: watchQK.groups })
+      Toast.show({ content: `分组「${newName.trim()}」已创建` })
+      setCreateOpen(false)
+      setNewName('')
+    } catch (err) {
+      Toast.show({
+        content: err instanceof ApiError ? err.message : '创建失败，请稍后重试',
+        position: 'top',
+      })
+    } finally {
+      setCreatePending(false)
+    }
+  }
+  const onDeleteGroup = async (g: WatchlistGroup) => {
+    const ok = await Dialog.confirm({ content: `删除分组「${g.name}」？成员条目将保留并归入未分组。` })
+    if (!ok) return
+    try {
+      await watchApi.deleteGroup(g.id)
+      await queryClient.invalidateQueries({ queryKey: watchQK.all })
+      Toast.show({ content: '分组已删除' })
+    } catch (err) {
+      Toast.show({
+        content: err instanceof ApiError ? err.message : '删除失败，请稍后重试',
+        position: 'top',
+      })
+    }
+  }
+
   // 标记持仓 toggle（布尔条目标记；「持仓」分区随之增减）
   const [flagPending, setFlagPending] = useState(false)
   const onTogglePosition = async (e: WatchlistEntry) => {
@@ -249,6 +296,13 @@ export default function WatchlistPage() {
           className="mt-2 w-full rounded-lg border border-dashed border-slate-700 py-2 text-xs text-slate-400 active:bg-slate-800/60"
         >
           批量导入（粘贴代码，任意分隔符）
+        </button>
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          className="mt-2 w-full rounded-lg border border-dashed border-slate-700 py-2 text-xs text-slate-400 active:bg-slate-800/60"
+        >
+          新建分组
         </button>
         {debounced.length > 0 && (
           <div className="mt-2">
@@ -350,6 +404,20 @@ export default function WatchlistPage() {
                   {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                 </span>
               </button>
+              {open && sec.key !== UNGROUPED_KEY && sec.key !== '__position__' && (
+                <div className="border-t border-slate-800/80 px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const g = (groupsQ.data?.groups ?? []).find(x => String(x.id) === sec.key)
+                      if (g) void onDeleteGroup(g)
+                    }}
+                    className="text-[11px] text-rose-400/80 active:text-rose-400"
+                  >
+                    删除此分组（成员归未分组）
+                  </button>
+                </div>
+              )}
               {open && (
                 <div className="flex flex-col gap-1 border-t border-slate-800/80 p-2">
                   {sec.entries.length === 0 ? (
@@ -461,6 +529,53 @@ export default function WatchlistPage() {
               导入
             </Button>
             <Button block fill="outline" color="default" disabled={importPending} onClick={() => setImportOpen(false)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      </Popup>
+
+      {/* 新建分组 */}
+      <Popup
+        visible={createOpen}
+        onMaskClick={() => !createPending && setCreateOpen(false)}
+        bodyStyle={{
+          background: '#0f172a',
+          borderTopLeftRadius: 12,
+          borderTopRightRadius: 12,
+          padding: 16,
+          maxHeight: '80vh',
+          overflowY: 'auto',
+        }}
+      >
+        <div className="space-y-3 text-xs text-slate-300">
+          <h2 className="text-sm font-semibold text-slate-100">新建分组</h2>
+          <input
+            value={newName}
+            onChange={e => setNewName(e.target.value)}
+            placeholder="分组名称"
+            maxLength={20}
+            className="w-full rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500/60"
+          />
+          <div className="flex flex-wrap gap-2">
+            {GROUP_COLORS.map(c => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`颜色 ${c}`}
+                onClick={() => setNewColor(c)}
+                className={`h-6 w-6 rounded-full border-2 ${
+                  newColor === c ? 'border-slate-100' : 'border-transparent'
+                }`}
+                style={{ backgroundColor: GROUP_COLOR_BG[c] }}
+              />
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <Button block color="primary" loading={createPending} onClick={() => void submitCreate()}>
+              创建
+            </Button>
+            <Button block fill="outline" color="default" disabled={createPending} onClick={() => setCreateOpen(false)}>
               取消
             </Button>
           </div>
