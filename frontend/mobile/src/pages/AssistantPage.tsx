@@ -10,6 +10,9 @@ import {
   putAssistantSessions,
 } from '../api/assistant'
 import type { QuickSuggest } from '../api/assistant'
+import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
+import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
+import { Archive } from 'lucide-react'
 import { authApi } from '../api/auth'
 
 // AI 助手移动面（mobile-assistant 票）：桌面悬浮球抽屉的移动对话形态。
@@ -94,6 +97,7 @@ export default function AssistantPage() {
   const [sending, setSending] = useState(false)
   const [confirms, setConfirms] = useState<ConfirmCard[]>([])
   const [sendErr, setSendErr] = useState<string | null>(null)
+  const [snapshot, setSnapshot] = useState<SnapshotPrefill | null>(null)
   const streamAbort = useRef<AbortController | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
@@ -232,9 +236,25 @@ export default function AssistantPage() {
           </div>
         )}
         {session.messages.map(m => (
-          <Bubble key={m.id} own={m.role === 'user'}>
-            {m.content || (m.streaming ? '…' : '')}
-          </Bubble>
+          <div key={m.id}>
+            <Bubble own={m.role === 'user'}>
+              {m.content || (m.streaming ? '…' : '')}
+            </Bubble>
+            {m.role === 'assistant' && !m.streaming && m.content && (
+              <button
+                type="button"
+                onClick={() => setSnapshot({
+                  source: 'assistant',
+                  subject: '',
+                  title: session.title || '',
+                  conclusion: m.content,
+                })}
+                className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-600 active:text-slate-400"
+              >
+                <Archive className="h-3 w-3" /> 存为研究快照
+              </button>
+            )}
+          </div>
         ))}
         {session.footprints.length > 0 && (
           <div className="rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2">
@@ -261,6 +281,8 @@ export default function AssistantPage() {
         )}
         <div ref={bottomRef} />
       </div>
+
+      <SaveSnapshotDialog prefill={snapshot} onClose={() => setSnapshot(null)} />
 
       {/* 快捷指令（空会话） */}
       {session.messages.length === 0 && suggests.length > 0 && status?.configured && (

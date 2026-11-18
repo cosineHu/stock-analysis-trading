@@ -12,7 +12,9 @@
 // 布局：单列；列表行点击进入阅读视图（组件内两态切换，同桌面）；无桌面表格（移动单列卡片）。
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, FileText, RefreshCw } from 'lucide-react'
+import { Archive, ArrowLeft, FileText, RefreshCw } from 'lucide-react'
+import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
+import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { aiApi, aiQK, type ReportItem, type ReportProvenance } from '../api/ai'
 import { cnDateTimeFromUtc } from '../lib/format'
 
@@ -144,6 +146,7 @@ function ReportRow({ report, onOpen }: { report: ReportItem; onOpen: (id: string
 export default function DailyPage() {
   const [page, setPage] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [snapshot, setSnapshot] = useState<SnapshotPrefill | null>(null)
 
   const listQ = useQuery({
     queryKey: aiQK.reports(page, PAGE_SIZE),
@@ -167,6 +170,29 @@ export default function DailyPage() {
         >
           <ArrowLeft className="h-3.5 w-3.5" />返回列表
         </button>
+
+        {/* 存为研究快照（M12-P2.5：日报 → 快照一键固化；结论预填 = 正文剥 HTML 纯文本前 1500 字） */}
+        {detailQ.data != null && (
+          <button
+            type="button"
+            onClick={() => {
+              const d = detailQ.data!
+              const plain = new DOMParser()
+                .parseFromString(d.content_html, 'text/html')
+                .body.textContent?.replace(/\s+/g, ' ')
+                .trim() ?? ''
+              setSnapshot({
+                source: 'daily',
+                subject: `日报 ${d.trade_date}`,
+                title: d.title ?? '',
+                conclusion: plain.slice(0, 1500),
+              })
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-400 active:bg-slate-800"
+          >
+            <Archive className="h-3 w-3" /> 存为研究快照
+          </button>
+        )}
 
         {detailQ.isError ? (
           <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
@@ -206,6 +232,8 @@ export default function DailyPage() {
               className="break-words text-sm leading-relaxed text-slate-200 [&_table]:w-full [&_td]:border-b [&_td]:border-slate-800 [&_td]:px-1 [&_td]:py-1 [&_th]:border-b [&_th]:border-slate-800 [&_th]:px-1 [&_th]:py-1 [&_th]:text-left"
               dangerouslySetInnerHTML={{ __html: detail.content_html }}
             />
+
+            <SaveSnapshotDialog prefill={snapshot} onClose={() => setSnapshot(null)} />
 
             {/* 披露五元组页脚（§10.7 强制） */}
             <ProvenanceFooter provenance={detail.provenance} />

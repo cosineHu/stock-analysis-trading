@@ -3071,3 +3071,32 @@ audit 级联；其余 19 个历史 run 目录为真实数据未动）。
 如实投影，exploratory（219 根/1 折）是当前唯一可跑档；②mining run 索引表
 名是 `mining_runs`（非 mining_run_index——类名 MiningRunIndexRepository 与
 表名不一致）。
+
+### 补记（2026-11-18·七十三）：M12-P2.5 三源一键固化——P2 最后偏差收口 + 容器重建实战
+
+`SaveSnapshotDialog` 共享组件（底部抽屉表单：来源徽章锁定预填值——溯源诚实；
+subject 助手/研究源留空须用户填——同主题归版本序列由用户语义决定；结论预填
+可改）+ 三源接线：①AssistantPage 每条助手答案下「存为研究快照」（流式中/
+空内容不渲染）；②DailyPage 阅读视图存档按钮（结论预填 = content_html 剥
+HTML 纯文本前 1500 字，DOMParser 在浏览器侧执行）；③ResearchPage
+AssistantBlock 可选 onArchive（非流式且有正文才渲染）。
+
+**活体**：日报源全链（弹层预填「日报 2026-11-18」+ 正文纯文本 → 固化 →
+API 落库，m36 截图）；助手源全链（守卫拒空主题「主题与结论必填」如实 →
+填 600519.SH → 落库）。研究源代码接线同构 + vite build 过，无历史会话可
+活体（per-user 隔离，如实记录不做假会话）。
+
+**基建实战：pgvector 容器端口映射丢失**（宿主睡眠后 dockerd glitch：
+容器 running + PG 内部监听正常，但 docker-proxy 未 spawning——WSL 内
+127.0.0.1:55432 也不通，docker restart/服务重启均无效）。处置：数据在
+命名卷 pgvector_data → 容器安全重建（docker rm -f + run 同参同卷），一次
+恢复。判断链：Windows 探活 FAIL → WSL 内探活 FAIL（排除转发层）→
+docker-proxy 进程清单只有 redis（定位 dockerd glitch）→ inspect Mounts
+确认命名卷（允许重建）。入册：**宿主睡眠后 pgvector 端口映射丢失 = 重建
+容器（数据卷无损）；探活顺序 Windows→WSL→proxy 进程清单**。
+
+**工具坑入册**：①python 字符串前缀锚点 replace 会把 `const [a, b] =
+useState(...)` 劈成两行——锚点必须含行尾 RHS（本次伤 AssistantPage，
+vite dev 立即暴露）；②`cmd | head; echo $?` 量的是 head 退出码——tsc
+检查须 `> file 2>&1; echo $?`（此前数轮 tsc=0 全部失真，vite dev/build
+才是真实编译门，幸而此前各面均经 GUI 活体兜底）。

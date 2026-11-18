@@ -27,7 +27,9 @@
 // 会话中下拉禁用），页头徽标显示当前会话角色/密钥通道。
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Loader2, Plus, RefreshCw, ShieldCheck, Wrench } from 'lucide-react'
+import { Archive, Bot, Loader2, Plus, RefreshCw, ShieldCheck, Wrench } from 'lucide-react'
+import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
+import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { aiApi, aiQK, type ResearchSessionItem } from '../api/ai'
 
 const SESSION_LIMIT = 20
@@ -279,8 +281,8 @@ function ConfirmBanner({ calls }: { calls: Array<{ id: string; name: string }> }
   )
 }
 
-/** 助手消息块：思考折叠 + 工具卡 + 正文气泡（max-w-[85%]）+ 终态红字 */
-function AssistantBlock({ view, live }: { view: AssistantItem; live?: boolean }) {
+/** 助手消息块：思考折叠 + 工具卡 + 正文气泡（max-w-[85%]）+ 终态红字；非流式且有正文 → 存档按钮 */
+function AssistantBlock({ view, live, onArchive }: { view: AssistantItem; live?: boolean; onArchive?: (content: string) => void }) {
   return (
     <div className="max-w-[85%] space-y-1.5">
       {view.thinking.trim() && (
@@ -306,6 +308,15 @@ function AssistantBlock({ view, live }: { view: AssistantItem; live?: boolean })
           {view.error}
         </div>
       )}
+      {onArchive && !live && view.content.trim() && (
+        <button
+          type="button"
+          onClick={() => onArchive(view.content)}
+          className="flex items-center gap-1 text-[10px] text-slate-600 active:text-slate-400"
+        >
+          <Archive className="h-3 w-3" /> 存为研究快照
+        </button>
+      )}
     </div>
   )
 }
@@ -329,6 +340,11 @@ export default function ResearchPage() {
   const [reconnecting, setReconnecting] = useState(false)
   const [confirmCalls, setConfirmCalls] = useState<Array<{ id: string; name: string }> | null>(null)
   const [footerTokens, setFooterTokens] = useState<number | null>(null)
+  const [snapshot, setSnapshot] = useState<SnapshotPrefill | null>(null)
+
+  /** 当前会话标题（listQ 内查找；新会话/未找到 → 空串——快照标题可留空） */
+  const sessionTitle = () =>
+    listQ.data?.items.find(x => x.id === sessionIdRef.current)?.title ?? ''
 
   // 流式期可变态走 ref（SSE 回调内同步读写，避免闭包旧值）；live 镜像到 state 驱动渲染。
   // streamGenRef = 流世代号：closeStream/新开连接各 +1，过期回调（世代不匹配）一律丢弃。
@@ -717,9 +733,18 @@ export default function ResearchPage() {
                 <div className="flex items-center gap-1 text-[10px] text-slate-500">
                   <Bot className="h-3 w-3" />研究 Agent
                 </div>
-                <AssistantBlock view={it.view} />
+                <AssistantBlock
+                  view={it.view}
+                  onArchive={content => setSnapshot({
+                    source: 'research',
+                    subject: '',
+                    title: sessionTitle() || '',
+                    conclusion: content,
+                  })}
+                />
               </div>
             ))}
+            <SaveSnapshotDialog prefill={snapshot} onClose={() => setSnapshot(null)} />
             {/* 流式中的助手消息（发起即建占位，text_delta 增量追加） */}
             {streaming && live != null && (
               <div className="space-y-1">
