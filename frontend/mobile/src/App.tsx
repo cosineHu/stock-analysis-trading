@@ -38,6 +38,7 @@ const LazyPaperPage = lazy(() => import('./pages/PaperPage'))
 const LazyEtfPage = lazy(() => import('./pages/EtfPage'))
 const LazyRegimePage = lazy(() => import('./pages/RegimePage'))
 const LazyArtifactsPage = lazy(() => import('./pages/ArtifactsPage'))
+const LazyLabPage = lazy(() => import('./pages/LabPage'))
 
 // 懒加载页统一 fallback：antd-mobile 已随壳（TabBar）进入口 chunk，
 // 这里复用 SpinLoading 不引入新依赖。
@@ -96,6 +97,7 @@ export default function App() {
         <Route path="etf" element={el(LazyEtfPage)} />
         <Route path="regime" element={el(LazyRegimePage)} />
         <Route path="artifacts" element={el(LazyArtifactsPage)} />
+        <Route path="lab" element={el(LazyLabPage)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
       <Route path="login" element={el(LazyLoginPage)} />

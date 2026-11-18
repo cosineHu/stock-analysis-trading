@@ -3045,3 +3045,29 @@ ArtifactsPage subject 视图（≥2 版自动挂载）：A/B 版本下拉（默�
 · 600519.SH 1450 压力` 删除高亮（m34 截图）。环境变化箭头分支（phase 变）
 当前 regime 恒 repair/weak 不可活体产出——代码路径 typechecked，如实记录
 （诚实边界：环境数据是什么就验什么，不造假环境）。m12diff(id=78) 全清。
+
+### 补记（2026-11-18·七十二）：M12-P4 实验室战报移动面——先探后做，探测一次过
+
+**探测步（半小时级，按设计先行）**：python 3.11.5 + pandas/duckdb/pyarrow
+全在 → sidecar worker 脚本空载跑通（stdin JSON 协议）→ m12lab 账号发
+exploratory 最小 run（ma_golden_cross × 2 因子，2025-09-08~2026-11-17 全
+区间 287 根——balanced 需 786 根 fail-closed 400 被拒后按 availability 面
+如实改档）。**一次 succeeded**：12.6s / 3 候选 / 2 有效折 / confidence low
+（sidecar 在本机全活，M11-P4「数据为空不做」的前提已消失——数据可自生成）。
+
+**移动面落地**（`/lab` + 我的页「实验室战报」入口，只读镜像）：run 列表
+（状态八态徽章/区间/预算档/候选数）→ 战报详情（summary 四格 + 候选卡
+OOS 收益/夏普/回撤/笔数 + 有效折与最差折夏普 + 已晋级策略如实标注）。
+红线（VT 方法论纪律）：confidence=low 原样呈现不美化、OOS=样本外历史验证
+非未来收益、不构成荐股、不做一键晋级（晋级面留桌面）。发起新 run 不在此票
+（桌面已有）。
+
+活体：战报详情与 /result API 逐值一致（-26.7%/-2.25/-41.5%/155 全对，
+m35 截图）。测试账号 m12lab(id=79) 全清（mining_runs 行 + run 工件目录 +
+audit 级联；其余 19 个历史 run 目录为真实数据未动）。
+
+坑入册：①balanced/strict 折需求（786/1164 根）远超本仓 enriched 覆盖
+（287 根）——availability 面 `eligible:false` + suggested_start:null 是
+如实投影，exploratory（219 根/1 折）是当前唯一可跑档；②mining run 索引表
+名是 `mining_runs`（非 mining_run_index——类名 MiningRunIndexRepository 与
+表名不一致）。
