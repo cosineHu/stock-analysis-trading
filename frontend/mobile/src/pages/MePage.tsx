@@ -39,6 +39,7 @@ const MORE_PAGES: ReadonlyArray<{ path: string; title: string }> = [
   { path: '/heatmap', title: '热力图' },
   { path: '/events', title: '事件日历' },
   { path: '/research', title: 'Agent 对话' },
+  { path: '/artifacts', title: '研究档案' },
   { path: '/track', title: '策略观察' },
   { path: '/settings', title: '设置' },
 ]

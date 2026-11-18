@@ -2998,3 +2998,33 @@ market_indicators 面（ReportsRegimeTspController）与 regime_history 无关�
 AnalysisStrategy 6/AssistantApi 12/ParitySweep 9 全绿（27 start 测）。
 临时账号 m12test(id=75)/m12gui(id=76) 全清（+audit 级联，服务端 assistant
 session 零残留）。
+
+### 补记（2026-11-18·七十）：M12-P2 研究工件 MVP——VT "research that outlives the chat" 落地
+
+`ResearchArtifactStore`（app/research；AssistantSessionStore 同模式：
+per-user `user_data/artifacts/{userId}/artifacts.json`、原子写、损坏降级空、
+单用户 200 条裁尾）+ `/api/research-artifacts` 四端点（列表 subject 分组 /
+版本序列 version 降序 / 创建 / 全史导出 markdown）。**版本化快照语义**：
+同 subject append-only（无删改端点——「当时真的这么想」的留痕价值），
+context（phase/state/watch_count/as_of_date）由**服务端**取当下真实值填充
+（页面不采集环境，防伪造快照时刻）；missing evidence 保持可见（不造
+「完整」假象）；半条证据（缺 kind/ref）丢弃——不造证据。record camelCase
+组件显式 `@JsonProperty` snake 契约键（AGENTS 工程约定回归锚有单测）。
+
+移动端「研究档案」页（/artifacts + 我的页入口）：subject 列表 → 版本
+时间线（最新在前）→ 快照卡（vN 徽章 + 来源四值 research/assistant/daily/
+manual + 结论全文 + 证据徽章行 + 环境 chips + missing 琥珀警示）；新建
+表单（原生 input + antd TextArea）+ 导出全史链接。
+
+**活体证据链**：API 侧 v1 创建 context 自动冻结 repair/weak/2026-11-17
+（真实 regime 环境）+ missing 如实 + v2 版本自增 + 分组摘要；GUI 侧 m33
+截图（版本时间线两版全要素渲染）+ 表单创建 v3 即时刷新（submit → POST →
+invalidate → 列表 v3·3 版）。偏差如实入册：三源页面一键预填（自动带出
+末条助手结论/日报 core 段）留后续票——MVP 表单固化 + 来源溯源徽章。
+
+测试：ResearchArtifactStore 4（版本序列/snake 契约键/per-user 隔离+损坏
+降级/容量裁尾+导出四段）+ FlowTest 4（创建→版本→摘要/校验 fail-closed/
+导出 markdown/隔离）。m12art(id=77) 全清（audit 级联 + artifacts 文件删）。
+
+坑入册：Git Bash curl -d 中文走 GBK（Invalid UTF-8 middle byte 0xd7）——
+非 ASCII JSON 体一律文件化 `--data-binary @file` 或 python urllib UTF-8。
