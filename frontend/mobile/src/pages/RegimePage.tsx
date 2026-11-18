@@ -4,6 +4,7 @@ import { PullToRefresh, SpinLoading } from 'antd-mobile'
 import { ChevronDown, ChevronUp, Compass } from 'lucide-react'
 import { regimeApi } from '../api/regime'
 import type { MarketPhase, RegimeRow, RegimeSegment, RegimeState } from '../api/regime'
+import Markdown from '../components/Markdown'
 import { analysisStrategyApi } from '../api/strategies'
 import type { AnalysisStrategyRef } from '../api/strategies'
 
@@ -154,9 +155,10 @@ function StrategyCard({ row, phaseDot }: { row: AnalysisStrategyRef; phaseDot: s
           )}
           {detailQ.data && (
             <>
-              <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-slate-300">
-                {detailQ.data.instructions}
-              </pre>
+              {/* DSA yaml 原文即 markdown（##/**）——结构化渲染（原裸 pre 渲染同款裸文本问题） */}
+              <div className="text-[11px] leading-relaxed text-slate-300">
+                <Markdown>{detailQ.data.instructions}</Markdown>
+              </div>
               {row.aliases.length > 0 && (
                 <p className="mt-1.5 text-[9px] text-slate-600">别名：{row.aliases.join(' · ')}</p>
               )}

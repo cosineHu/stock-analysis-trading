@@ -28,6 +28,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, Bot, Loader2, Plus, RefreshCw, ShieldCheck, Wrench } from 'lucide-react'
+import Markdown from '../components/Markdown'
 import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
 import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { aiApi, aiQK, type ResearchSessionItem } from '../api/ai'
@@ -296,8 +297,8 @@ function AssistantBlock({ view, live, onArchive }: { view: AssistantItem; live?:
       {view.tools.map(t => <ToolCallCard key={t.id} tool={t} />)}
       <div className="break-words rounded-xl rounded-tl-sm border border-slate-800 bg-slate-900/60 px-3 py-2.5 text-sm leading-relaxed text-slate-100">
         {view.content.trim() ? (
-          // 移动端无 markdown 依赖（归主线）：正文以纯文本保形渲染（见汇报偏离注）
-          <span className="whitespace-pre-wrap">{view.content}</span>
+          // 研究产出为 markdown——结构化渲染（原「无 markdown 依赖」偏离由用户反馈收口）
+          <Markdown>{view.content}</Markdown>
         ) : live ? null : (
           <span className="text-slate-500">（无文本产出）</span>
         )}

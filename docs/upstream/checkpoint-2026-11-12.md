@@ -3142,3 +3142,22 @@ VT「research that outlives the chat」闭环完整：研究 → 存档 → 对�
 m12arch(id=82) 全清。工具坑：heredoc 多行锚点 + `\n` 转义跨 bash/python
 两层后落库成真实换行（未结束的字符串文字编译错）——**Java 源码插入含
 `\n` 字面量的行一律 Edit 工具直改**，python 脚本只做无转义短锚点替换。
+
+### 补记（2026-11-18·七十六）：AI 产出 markdown 渲染修复——用户反馈直驱
+
+**缺陷**（用户从 m37 截图直指）：助手回答的 `**粗体**`/`| 表格 |`/列表以
+纯文本裸渲染。同源裸渲染共三处：AssistantPage 消息、ResearchPage 正文
+（文件头明注「无 markdown 依赖（归主线）」——本次用户反馈即主线批准）、
+RegimePage 策略卡 instructions（DSA yaml 原文含 ##/**）。
+
+**修复**：`react-markdown 10.1.0 + remark-gfm 4.0.1`（用户反馈=依赖归
+主线批准；node_modules 系 pnpm 布局，npm add 会撞 `.pnpm` 目录报
+"Cannot read properties of null"——**装包一律 pnpm**）+ 共享
+`components/Markdown.tsx`（样式走 tailwind 任意变体选择器，DailyPage
+content_html 同款模式；流式增量未闭合标记保形降级）。三页接线：助手
+消息（用户消息仍纯文本）、研究正文、策略卡 instructions。
+
+**功能测试（GUI 活体）**：问「两票价格对比用表格列出」→ 渲染 DOM 实证
+`tables:1 / strongs:2 / rawStars:false`（真表格+粗体，m38 截图，与 m37
+裸文本对照鲜明）；策略卡 `headings:5 / rawHash:false`（## 渲染成真标题，
+m39）。双真实门（tsc 真退出码 + vite build）全绿。m12md(id=83) 全清。

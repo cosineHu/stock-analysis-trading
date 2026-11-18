@@ -10,6 +10,7 @@ import {
   putAssistantSessions,
 } from '../api/assistant'
 import type { QuickSuggest } from '../api/assistant'
+import Markdown from '../components/Markdown'
 import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
 import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { Archive } from 'lucide-react'
@@ -238,7 +239,12 @@ export default function AssistantPage() {
         {session.messages.map(m => (
           <div key={m.id}>
             <Bubble own={m.role === 'user'}>
-              {m.content || (m.streaming ? '…' : '')}
+              {m.role === 'assistant' && m.content ? (
+                // AI 产出为 markdown（**粗体**/表格/列表）——结构化渲染；流式增量未闭合标记保形降级
+                <Markdown>{m.content}</Markdown>
+              ) : (
+                m.content || (m.streaming ? '…' : '')
+              )}
             </Bubble>
             {m.role === 'assistant' && !m.streaming && m.content && (
               <button
