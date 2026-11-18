@@ -179,6 +179,7 @@ final class AssistantToolCatalogTest {
                 "get_stock_quote", "get_stock_daily", "get_market_overview", "get_indices",
                 "get_watchlist", "get_abnormal", "get_lots", "run_strategy",
                 "get_factor_values", "check_data_coverage", "get_market_regime",
+                "get_regime_history",
                 "list_strategies", "get_strategy_detail", "search_research_artifacts",
                 "add_to_watchlist", "create_signal_strategy", "sync_data");
         List<String> declared = AssistantToolCatalog.schemas().stream()

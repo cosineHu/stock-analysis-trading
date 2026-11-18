@@ -155,6 +155,15 @@ public final class AssistantToolCatalog {
                 props("days", integer(60), "5 档状态分布回看交易日数，7-1000，缺省 60"),
                 List.of()));
 
+        // M13-P3：环境历史时序（时光机）——时间维问题的数据面。与 get_market_regime
+        // （当前态）互补：「最近 N 天有几天冰点」「上月初和现在差在哪」用它。
+        map.put("get_regime_history", schema("get_regime_history",
+                "查市场环境历史时序：最近 N 个交易日逐日紧凑行（日期/阶段/状态/综合分/涨停跌停/涨跌家数/成交额）。"
+                        + "回答「最近 30 天有几天冰点」「月初和现在环境差在哪」「上一轮主升是什么时候结束」等"
+                        + "跨日时间维问题时用它；只看当前阶段用 get_market_regime。",
+                props("days", integer(30), "回看交易日数，1-250，缺省 30"),
+                List.of()));
+
         // M12-P1：分析策略框架（DSA strategies/*.yaml 15 套，StrategyLibrary）。
         // 与 run_strategy（选股，产出标的清单）不同：这里是「怎么看」的分析
         // 框架（instructions 方法论全文），不荐股。

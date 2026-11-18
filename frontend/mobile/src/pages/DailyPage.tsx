@@ -12,7 +12,8 @@
 // 布局：单列；列表行点击进入阅读视图（组件内两态切换，同桌面）；无桌面表格（移动单列卡片）。
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, ArrowLeft, FileText, RefreshCw } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Archive, ArrowLeft, FileText, LineChart, RefreshCw } from 'lucide-react'
 import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
 import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { aiApi, aiQK, type ReportItem, type ReportProvenance } from '../api/ai'
@@ -163,6 +164,7 @@ export default function DailyPage() {
     const detail = detailQ.data
     return (
       <div className="space-y-3">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={() => setSelectedId(null)}
@@ -170,6 +172,16 @@ export default function DailyPage() {
         >
           <ArrowLeft className="h-3.5 w-3.5" />返回列表
         </button>
+        {/* P4 时间锚（M13）：读这份结论时一跳回它当天的市场环境（环境页定位高亮） */}
+        {detailQ.data?.trade_date && (
+          <Link
+            to={`/regime?date=${detailQ.data.trade_date}`}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-700 px-2.5 text-xs text-slate-400 active:bg-slate-800"
+          >
+            <LineChart className="h-3.5 w-3.5" />{detailQ.data.trade_date} 环境
+          </Link>
+        )}
+      </div>
 
         {/* 存为研究快照（M12-P2.5：日报 → 快照一键固化；结论预填 = 正文剥 HTML 纯文本前 1500 字） */}
         {detailQ.data != null && (

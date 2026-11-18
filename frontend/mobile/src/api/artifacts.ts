@@ -50,6 +50,30 @@ export interface ArtifactDraft {
   missing: string[]
 }
 
+/** 判断对账（M13-P2）：GET /api/retrospect 载荷——只并置事实不评对错 */
+export interface RetrospectPayload {
+  symbol: string
+  since: string
+  until: string
+  anchor: { date: string; close: number } | null
+  facts: {
+    days: number
+    first_date?: string
+    last_date?: string
+    last_close?: number
+    change_pct?: number
+    high?: number
+    low?: number
+    max_drawdown_pct?: number
+    volume_first3_avg?: number | null
+    volume_last3_avg?: number | null
+    note?: string
+  }
+  regime_at_anchor: { date: string; phase: string; state: string; score: number } | null
+  regime_latest: { date: string; phase: string; state: string; score: number } | null
+  disclaimer: string
+}
+
 export const artifactApi = {
   list: () =>
     apiGet<{ subjects: ArtifactSubjectRow[]; total: number }>('/research-artifacts'),
@@ -62,4 +86,9 @@ export const artifactApi = {
   /** 全史导出（浏览器直接下载 text/markdown；cookie 同源自动携带） */
   exportUrl: (subject: string) =>
     `/api/research-artifacts/${encodeURIComponent(subject)}/export`,
+  /** 事后走势（M13-P2）：since=首个快照日（判断发出锚）；facts 只算事实不评对错 */
+  retrospect: (symbol: string, since: string) =>
+    apiGet<RetrospectPayload>(
+      `/retrospect?symbol=${encodeURIComponent(symbol)}&since=${since}`,
+    ),
 }

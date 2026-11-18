@@ -315,6 +315,8 @@ public class AssistantChatExe {
         sb.append("- 问「今天市场怎么样」用 get_market_overview；问个股用 get_stock_quote / get_stock_daily。\n");
         sb.append("- 问「市场处于什么阶段/情绪周期/该防守还是进攻」用 get_market_regime；"
                 + "阶段应对提示仅供研究参考，必须随答声明不构成投资建议。\n");
+        sb.append("- 问「最近 N 天有几天冰点/阶段怎么演变/月初和现在差在哪」用 get_regime_history"
+                + "（环境历史逐日时序，跨日时间维问题）；只看当下才用 get_market_regime。\n");
         sb.append("- 问「现在适合什么分析策略/框架」先 get_market_regime 看阶段，再 "
                 + "list_strategies（可带 regime 标签过滤）挑框架、get_strategy_detail 取方法论全文；"
                 + "分析框架只讲思路，绝不据此生成标的清单（不荐股）。\n");

@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { PullToRefresh, SpinLoading } from 'antd-mobile'
-import { ChevronDown, ChevronUp, Compass } from 'lucide-react'
+import { ChevronDown, ChevronUp, Compass, History, X } from 'lucide-react'
 import { regimeApi } from '../api/regime'
 import type { MarketPhase, RegimeRow, RegimeSegment, RegimeState } from '../api/regime'
 import Markdown from '../components/Markdown'
@@ -170,7 +171,198 @@ function StrategyCard({ row, phaseDot }: { row: AnalysisStrategyRef; phaseDot: s
   )
 }
 
+/**
+ * 环境时光机（M13-P1）：287 天环境时序的消费面——后端 /api/regime/history
+ * 已在（本票零后端改动）。段控 30/60/120 → 逐日紧凑行（倒序，最新在上）→
+ * 点行「回到那一天」展开当日全景 + 与今日对比。diff 只并置数值增减（箭头
+ * 中性着色，不语义化好坏——评价留给用户，M13 红线：不评对错）。
+ * anchorDate = P4 时间锚（日报/快照 ?date= 跳转），选中即定位高亮。
+ */
+const DIFF_KEYS: { key: keyof RegimeRow; label: string; fmt?: 'pct' | 'amount' }[] = [
+  { key: 'score', label: '综合分' },
+  { key: 'limit_up', label: '涨停' },
+  { key: 'limit_down', label: '跌停' },
+  { key: 'up_count', label: '上涨' },
+  { key: 'down_count', label: '下跌' },
+  { key: 'total_amount', label: '成交额', fmt: 'amount' },
+  { key: 'above_ma20_pct', label: '站上MA20', fmt: 'pct' },
+]
+
+function diffValue(key: keyof RegimeRow, fmt: 'pct' | 'amount' | undefined, v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  if (fmt === 'pct') return fmtPctNum(v)
+  if (fmt === 'amount') return fmtAmount(v)
+  return fmtInt(v)
+}
+
+function HistorySection({ today, anchorDate }: { today: RegimeRow | null; anchorDate: string | null }) {
+  const [limit, setLimit] = useState(30)
+  const [selected, setSelected] = useState<string | null>(anchorDate)
+  const histQ = useQuery({
+    queryKey: ['regime-history', limit],
+    queryFn: () => regimeApi.history(limit),
+    staleTime: 300_000,
+  })
+  // P4 锚点变化（同页再次跳转）→ 跟随定位
+  useEffect(() => {
+    if (anchorDate) setSelected(anchorDate)
+  }, [anchorDate])
+
+  const rowsDesc = useMemo(() => [...(histQ.data?.rows ?? [])].reverse(), [histQ.data])
+  const selRow = useMemo(
+    () => histQ.data?.rows.find(r => r.date === selected) ?? null,
+    [histQ.data, selected],
+  )
+
+  return (
+    <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <h2 className="flex items-center gap-1.5 text-[13px] font-medium text-slate-300">
+          <History className="h-3.5 w-3.5" /> 环境历史 · 回到那一天
+        </h2>
+        <div className="flex gap-1">
+          {[30, 60, 120].map(n => (
+            <button
+              key={n}
+              type="button"
+              onClick={() => { setLimit(n); setSelected(null) }}
+              className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                limit === n
+                  ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                  : 'border-slate-700 text-slate-500 active:bg-slate-800'
+              }`}
+            >
+              {n}天
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {histQ.isPending && <p className="py-3 text-center text-[11px] text-slate-600">加载历史…</p>}
+      {histQ.isError && (
+        <p className="text-[11px] text-rose-400/80">{histQ.error?.message ?? '加载失败'}</p>
+      )}
+
+      {/* 选中日全景 + 与今日对比（today=latest 缺席时只显当日不显 diff） */}
+      {selRow && (
+        <div className="mb-2 rounded-lg border border-sky-500/30 bg-sky-500/5 p-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ background: (PHASE_STYLE[selRow.phase] ?? PHASE_STYLE.repair).dot }}
+              />
+              <span className={`text-[13px] font-medium ${(PHASE_STYLE[selRow.phase] ?? PHASE_STYLE.repair).text}`}>
+                {(PHASE_GUIDE[selRow.phase] ?? PHASE_GUIDE.repair).label}
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">{selRow.date}</span>
+            </div>
+            <button type="button" onClick={() => setSelected(null)} className="text-slate-500 active:text-slate-300">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+            <GridCell label="综合分" value={fmtInt(selRow.score)} />
+            <GridCell label="涨停" value={fmtInt(selRow.limit_up)} tone="text-red-400" />
+            <GridCell label="跌停" value={fmtInt(selRow.limit_down)} tone="text-emerald-400" />
+            <GridCell label="成交" value={fmtAmount(selRow.total_amount)} />
+          </div>
+          {today && today.date !== selRow.date && (
+            <div className="mt-2 border-t border-slate-800/60 pt-2">
+              <p className="mb-1 text-[10px] text-slate-500">
+                与今日（{today.date} · {(PHASE_GUIDE[today.phase] ?? PHASE_GUIDE.repair).label}）对比
+                ——数值并置非对错评判
+              </p>
+              <div className="space-y-0.5">
+                {DIFF_KEYS.map(({ key, label, fmt }) => {
+                  const a = Number(selRow[key])
+                  const b = Number(today[key])
+                  const okA = a != null && !Number.isNaN(a)
+                  const okB = b != null && !Number.isNaN(b)
+                  const delta = okA && okB ? a - b : null
+                  return (
+                    <div key={String(key)} className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500">{label}</span>
+                      <span className="flex items-center gap-1.5 font-mono">
+                        <span className="text-slate-200">{diffValue(key, fmt, a)}</span>
+                        {delta != null && delta !== 0 && (
+                          <span className={delta > 0 ? 'text-amber-300' : 'text-sky-300'}>
+                            {delta > 0 ? '▲' : '▼'}
+                          </span>
+                        )}
+                        <span className="w-20 text-right text-slate-500">
+                          {delta == null ? '今日缺料' : diffValue(key, fmt, b)}
+                        </span>
+                      </span>
+                    </div>
+                  )
+                })}
+                {today.phase !== selRow.phase && (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-500">阶段</span>
+                    <span className="font-mono text-slate-300">
+                      {(PHASE_GUIDE[selRow.phase] ?? PHASE_GUIDE.repair).label} →{' '}
+                      {(PHASE_GUIDE[today.phase] ?? PHASE_GUIDE.repair).label}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {selected != null && !selRow && histQ.isSuccess && (
+        <p className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-300/90">
+          锚定日期 {selected} 不在最近 {limit} 天窗口内——可切 120 天窗口查看
+        </p>
+      )}
+
+      {/* 逐日紧凑行（倒序） */}
+      <div className="max-h-72 space-y-0.5 overflow-y-auto">
+        {rowsDesc.map(r => {
+          const st2 = PHASE_STYLE[r.phase] ?? PHASE_STYLE.repair
+          const isSel = r.date === selected
+          const isToday = today != null && r.date === today.date
+          return (
+            <button
+              key={r.date}
+              type="button"
+              onClick={() => setSelected(isSel ? null : r.date)}
+              className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left ${
+                isSel ? 'bg-sky-500/10 ring-1 ring-sky-500/40' : 'active:bg-slate-800/60'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: st2.dot }} />
+                <span className="font-mono text-[11px] text-slate-400">{r.date.slice(5)}</span>
+                <span className={`text-[11px] ${st2.text}`}>{(PHASE_GUIDE[r.phase] ?? PHASE_GUIDE.repair).label}</span>
+                {isToday && (
+                  <span className="rounded border border-slate-600 px-1 text-[9px] leading-none text-slate-400">今</span>
+                )}
+              </span>
+              <span className="flex shrink-0 items-center gap-2 font-mono text-[10px] text-slate-500">
+                <span>{fmtInt(r.score)}分</span>
+                <span className="text-red-400/80">涨{fmtInt(r.limit_up)}</span>
+                <span className="text-emerald-400/80">跌{fmtInt(r.limit_down)}</span>
+              </span>
+            </button>
+          )
+        })}
+        {histQ.isSuccess && rowsDesc.length === 0 && (
+          <p className="py-3 text-center text-[11px] text-slate-600">窗口内无环境数据</p>
+        )}
+      </div>
+      <p className="mt-1.5 text-[9px] leading-relaxed text-slate-600">
+        逐日环境为盘后管道产物（enriched 聚合）；对比仅并置当时与今日的数值，不构成投资建议。
+      </p>
+    </section>
+  )
+}
+
 export default function RegimePage() {
+  const [searchParams] = useSearchParams()
+  // P4 时间锚：日报/快照 ?date= 跳转定位（同页再跳时依赖 HistorySection 的 effect 跟随）
+  const anchorDate = searchParams.get('date')
   const latestQ = useQuery({ queryKey: ['regime-latest'], queryFn: regimeApi.latest, staleTime: 600_000 })
   const statesQ = useQuery({ queryKey: ['regime-states'], queryFn: () => regimeApi.states(60), staleTime: 600_000 })
   const phasesQ = useQuery({ queryKey: ['regime-phases'], queryFn: regimeApi.phases, staleTime: 600_000 })
@@ -369,6 +561,9 @@ export default function RegimePage() {
                 )}
               </section>
             )}
+
+            {/* 环境时光机（M13-P1）：历史区 + 回到那一天 + 与今日对比；anchorDate 供 P4 跳转定位 */}
+            <HistorySection today={row} anchorDate={anchorDate} />
 
             <p className="px-1 text-[10px] leading-relaxed text-slate-600">
               数据面：enriched 分区逐日聚合（零外呼）。主线识别依赖 concept/industry

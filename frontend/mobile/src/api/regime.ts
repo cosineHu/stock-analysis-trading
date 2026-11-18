@@ -82,6 +82,16 @@ export const regimeApi = {
     apiGet<{ distribution: RegimeStateDist[]; days: number }>(`/regime/states?days=${days}`),
   phases: () =>
     apiGet<{ segments: RegimeSegment[]; total: number }>('/regime/phases'),
+  /**
+   * 历史环境时序（M13-P1 时光机数据面）：升序 rows（RegimeRow 同形）。
+   * limit 仅「最近 N 天」模式（1-1000 服务端钳制）；range 模式传 start/end。
+   */
+  history: (limit = 60) =>
+    apiGet<{ rows: RegimeRow[]; total: number }>(`/regime/history?limit=${limit}`),
+  historyRange: (start: string, end: string) =>
+    apiGet<{ rows: RegimeRow[]; total: number }>(
+      `/regime/history?start=${start}&end=${end}`,
+    ),
   coverage: () =>
     apiGet<{ rows: number; earliest_date: string | null; latest_date: string | null }>(
       '/regime/coverage',

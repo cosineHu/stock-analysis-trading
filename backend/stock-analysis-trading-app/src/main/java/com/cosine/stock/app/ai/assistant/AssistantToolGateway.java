@@ -181,6 +181,7 @@ public class AssistantToolGateway {
             case "get_factor_values" -> getFactorValues(args);
             case "check_data_coverage" -> checkDataCoverage();
             case "get_market_regime" -> getMarketRegime(args);
+            case "get_regime_history" -> getRegimeHistory(args);
             case "list_strategies" -> listStrategies(args);
             case "get_strategy_detail" -> getStrategyDetail(args);
             case "search_research_artifacts" -> searchResearchArtifacts(args);
@@ -382,6 +383,37 @@ public class AssistantToolGateway {
         out.put("state_distribution", states.get("distribution"));
         out.put("distribution_days", states.get("days"));
         out.put("note", "phase=情绪周期阶段(EMA平滑+2日确认)；应对提示仅供研究参考，不构成投资建议");
+        return out;
+    }
+
+    /**
+     * M13-P3：环境历史时序（时光机）——最近 N 日逐日紧凑行。全字段行按
+     * 上下文预算做紧凑投影（日期/阶段/状态/综合分/涨停跌停/涨跌家数/成交额）；
+     * 升序时序（末行=最新）。供「最近 N 天有几天冰点」「月初和现在差在哪」
+     * 等跨日时间维问题。
+     */
+    private Object getRegimeHistory(Map<String, Object> args) {
+        int days = 30;
+        Object rawDays = args.get("days");
+        if (rawDays instanceof Number n) {
+            days = Math.max(1, Math.min(250, n.intValue()));
+        }
+        Map<String, Object> raw = regimeBuilderExe.historyQuery(null, null, days);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) raw.get("rows");
+        List<Map<String, Object>> compact = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            for (String k : new String[] {"date", "phase", "state", "score", "limit_up",
+                    "limit_down", "up_count", "down_count", "total_amount"}) {
+                c.put(k, r.get(k));
+            }
+            compact.add(c);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("days_returned", compact.size());
+        out.put("rows", compact);
+        out.put("note", "升序时序（末行=最新）；phase=情绪周期阶段；仅供研究参考，不构成投资建议");
         return out;
     }
 
