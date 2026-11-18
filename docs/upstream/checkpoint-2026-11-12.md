@@ -3288,3 +3288,38 @@ dev server 用**构建产物** `/m/assets/ResearchPage-*.js` 托管的（`vite p
 `performance.getEntriesByType('resource')` 里出现 `/m/assets/*.js` 即构建产物，
 出现 `/src/pages/*.tsx` 才是 dev。另：`npx vite` 在 Windows 只监听 `[::1]`，
 `127.0.0.1` 连不上（curl 000），必须用 `localhost`。
+
+### 补记（2026-11-18·八十）：挂起确认的持久恢复——HITL 闭环最后一环（刷新不丢决策入口）
+
+**缺口**（七十九的收尾）：确认横幅接真后仍只活在**内存**里——
+`confirm_required` 是 SSE 事件不落库，用户刷新页面/切走再回来，决策入口
+就永久丢失，只剩一句「（无文本产出）」的空轮和一条不知道要按的挂起动作。
+后端 `PendingConfirm` 虽在注册表（随运行时 TTL 存活），却没有读面。
+
+**补法三段（如实投影，不造状态）**：①registry 加 `peekPendingConfirm()`
+（只读不取走——取走仅在决策端点，取走=已裁决）；②`ResearchSessionExe
+.pendingConfirm(userId, sessionId)` 投影（requireOwned 先行；运行时缺席
+（重启/TTL 过期）/无挂起/已取走 → 如实 null；args 走 argsJson+2KB 截断
+同口径）；③控制器 detail 挂 `pending_confirm` 键（`reply_id`+`tool_calls`
+[id/name/args]）。前端 `selectSession` 载入 detail 时若 `pending_confirm`
+非空 → `setConfirmCalls` 重建横幅（横幅已独立于流式块，轮次终态后仍常驻）。
+
+**验证（GUI 活体全链，m42）**：ask-tools=get_indicators 发起轮 → 确认
+横幅出现 → **刷新页面**（内存全丢）→ 从下拉重选该会话 → 横幅从 detail
+如实重建（streaming=false 不假流式）→ 点「确认执行」→ t2 工具「完成」
+绿徽章 → 真实表格答案（1435.26→1457.70、量能 59.55→50.95 亿、价升量缩）、
+tokens 10880。模型还主动披露「turnover_rate 均为 null、11-13 未返回
+change_pct，无法据此判断」——missing evidence visible 在恢复链路上同样
+成立。`ResearchSessionFlowTest` +1 例（9/9 绿）：detail 恒有 pending_confirm
+键、无挂起时如实 null——**键必须在**，缺键会把「可能有挂起」误判成
+「一定没有」。双真实编译门 tsc/vite 全绿。
+
+**功能测试轮（移动端 22 面全过、零错误态）**：上轮八面（市场/自选/档案/
+lab/环境/助手/因子/轮动）+ 本轮十四面（日报·午盘披露完整 LOW/事件/热力
+图/概念·393 标签 5569 行/ETF·781 只/模拟盘空态引导/信号空态/选股·25 预设/
+跟踪空态/持仓空态/异动/复盘·龙虎榜 75 股机构 45 游资 76/知识库/设置推送）。
+全部真实数据（当日 2026-11-17 龙虎榜、ETF 772 只已有行情）。三空态面
+（模拟盘/信号/跟踪）引导文案均指向桌面端入口，如实不假装可用。
+
+**测试账号**：m12recov(id=89) 全清（3 消息/1 会话/2 usage/3 audit）。
+后端已恢复常规启动（ask-tools 留作配置缝，缺省空=全放行，代码零残留）。

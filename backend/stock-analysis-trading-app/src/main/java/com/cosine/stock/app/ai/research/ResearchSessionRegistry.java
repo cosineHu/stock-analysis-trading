@@ -111,6 +111,11 @@ public class ResearchSessionRegistry {
             this.pendingConfirm = pending;
         }
 
+        /** 只读查看挂起确认（不取走——取走仅在决策端点 confirmAndResume，取走=已裁决）。 */
+        public synchronized PendingConfirm peekPendingConfirm() {
+            return pendingConfirm;
+        }
+
         /** 按 replyId 原子取走挂起确认（不存在 / replyId 不匹配 → null，调用方如实 404）。 */
         public synchronized PendingConfirm takePendingConfirm(String replyId) {
             PendingConfirm p = pendingConfirm;

@@ -1,5 +1,7 @@
 package com.cosine.stock;
 
+import com.cosine.stock.infrastructure.storage.agent.AgentSessionRepository;
+import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
@@ -10,6 +12,7 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -77,6 +80,12 @@ class ResearchSessionFlowTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    AgentSessionRepository sessions;
+
+    @Autowired
+    UserRepository users;
 
     static HttpClient alice;
 
@@ -152,6 +161,22 @@ class ResearchSessionFlowTest {
         assertThat(list.get("status").asInt()).isEqualTo(200);
         assertThat(list.at("/body/items").isArray()).isTrue();
         assertThat(list.at("/body/total").asInt()).isZero();
+    }
+
+    @Test
+    @Order(7)
+    void detailExposesPendingConfirmSlotHonestlyNull() throws Exception {
+        // 挂起确认投影（补记七十九）：confirm_required 是 SSE 事件不落库，detail 面
+        // 必须恒有 pending_confirm 键——无运行时/无挂起时如实 null（前端据此重建
+        // 决策横幅；缺键会把「可能有挂起」误判成「一定没有」）。无 LLM 流程直接
+        // 落一行会话（绕过 create 的 fail-closed），挂起面本就属进程内注册表。
+        var aliceRow = users.findByUsername("rsalice").orElseThrow();
+        sessions.insert("pctdetail01", aliceRow.getId(), "挂起投影形状", "system", "neutral");
+        JsonNode detail = Api.call(port, alice, "GET", "/api/ai/research/sessions/pctdetail01");
+        assertThat(detail.get("status").asInt()).isEqualTo(200);
+        assertThat(detail.at("/body/session/title").asText()).isEqualTo("挂起投影形状");
+        assertThat(detail.get("body").has("pending_confirm")).isTrue();
+        assertThat(detail.at("/body/pending_confirm").isNull()).isTrue();
     }
 
     @Test

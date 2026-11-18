@@ -141,6 +141,12 @@ public class ResearchTspController {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("session", sessionPayload(detail.session()));
         resp.put("messages", messages);
+        // 挂起确认（HITL 决策入口恢复，补记七十九）：confirm_required 是 SSE 事件
+        // 不落库，刷新后前端靠这里如实重建决策横幅；无挂起/运行时缺席 → null
+        ResearchSessionExe.PendingConfirmView pending = sessions.pendingConfirm(userId, id);
+        resp.put("pending_confirm", pending == null ? null : Map.of(
+                "reply_id", String.valueOf(pending.replyId()),
+                "tool_calls", pending.toolCalls()));
         return resp;
     }
 

@@ -103,6 +103,14 @@ export interface HistoryMessage {
 export interface ResearchSessionDetail {
   session: ResearchSessionItem
   messages: HistoryMessage[]
+  /**
+   * 挂起确认（HITL 决策入口恢复）：confirm_required 是 SSE 事件不落库，刷新后
+   * 靠这里如实重建决策横幅；无挂起/运行时缺席（重启/TTL 过期）/已裁决 → null
+   */
+  pending_confirm: {
+    reply_id: string
+    tool_calls: Array<{ id: string; name: string; args?: string | null }>
+  } | null
 }
 
 // ===== 事件影响分析（POST /api/events/{id}/analyze，EventController#analyze 投影） =====

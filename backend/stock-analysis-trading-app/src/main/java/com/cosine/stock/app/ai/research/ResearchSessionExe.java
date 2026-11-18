@@ -256,6 +256,40 @@ public class ResearchSessionExe {
     public record SessionDetail(SessionSummary session, List<MessageView> messages) {
     }
 
+    /**
+     * 挂起确认投影（detail 面恢复 HITL 决策入口，补记七十九）：confirm_required 是
+     * SSE 事件不落库——刷新/断线后前端无从得知有决策挂起，只剩「（无文本产出）」
+     * 的空轮。从进程内注册表<b>如实</b>投影：运行时缺席（重启/TTL 过期）或无挂起
+     * 或已被取走（=已裁决）→ null。
+     */
+    public record PendingConfirmView(String replyId, List<Map<String, Object>> toolCalls) {
+    }
+
+    /** 只读查看当前挂起确认（不取走——取走仅在决策端点，语义见
+     * {@link ResearchSessionRegistry.SessionRuntime#peekPendingConfirm}）。 */
+    public PendingConfirmView pendingConfirm(long userId, String sessionId) {
+        requireOwned(userId, sessionId);
+        ResearchSessionRegistry.SessionRuntime runtime = registry.get(sessionId);
+        if (runtime == null) {
+            return null;
+        }
+        ResearchSessionRegistry.SessionRuntime.PendingConfirm pending = runtime.peekPendingConfirm();
+        if (pending == null) {
+            return null;
+        }
+        List<Map<String, Object>> calls = new ArrayList<>();
+        for (ToolUseBlock toolUse : pending.toolCalls()) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("id", toolUse.getId());
+            c.put("name", toolUse.getName());
+            String args = argsJson(toolUse.getInput());
+            c.put("args", args.length() <= MAX_TOOL_ARGS_CHARS ? args
+                    : args.substring(0, MAX_TOOL_ARGS_CHARS) + "...[截断]");
+            calls.add(c);
+        }
+        return new PendingConfirmView(pending.replyId(), calls);
+    }
+
     private static final ObjectMapper TOOL_CALLS_JSON =
             new ObjectMapper();
 

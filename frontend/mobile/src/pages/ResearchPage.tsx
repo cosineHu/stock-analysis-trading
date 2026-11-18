@@ -673,6 +673,15 @@ export default function ResearchPage() {
           }))
       const lastAssistant = [...d.messages].reverse().find(m => m.role === 'assistant')
       setFooterTokens(lastAssistant?.total_tokens ?? null)
+      // 挂起确认恢复（HITL 决策入口，补记七十九）：confirm_required 是 SSE 事件
+      // 不落库，刷新/断线回来后靠 detail 的 pending_confirm 重建横幅——否则用户
+      // 只看到「（无文本产出）」的空轮，不知道有个待裁决的工具调用
+      if (d.pending_confirm) {
+        setConfirmCalls({
+          replyId: d.pending_confirm.reply_id,
+          calls: d.pending_confirm.tool_calls.map(c => ({ id: c.id, name: c.name })),
+        })
+      }
     } catch (err) {
       if (sessionIdRef.current !== id) return
       setDetailError(errText(err))
