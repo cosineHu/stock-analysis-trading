@@ -19,7 +19,9 @@ import io.agentscope.extensions.model.openai.OpenAIChatModel;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -168,7 +170,8 @@ public class ResearchAgentFactory {
         // 零成功工具轮）。名单改由 toolkit 动态全量枚举（自研 + MCP 注册后统一
         // 收口），未来新工具注册即放行不再复发同型坑；也不再逐 wrapper 重拉
         // listTools（省每源一次网络往返）。
-        PermissionContextState permissions = buildPermissionContext(toolkit);
+        PermissionContextState permissions = buildPermissionContext(toolkit,
+                env.getProperty("app.ai.research.ask-tools", ""));
         List<McpClientWrapper> wrappers = new ArrayList<>(reg.wrappers());
         wrappers.addAll(vibeReg.wrappers());
         ReActAgent agent = ReActAgent.builder()
@@ -188,8 +191,30 @@ public class ResearchAgentFactory {
      * 断言「注册即放行」不变量。
      */
     static PermissionContextState buildPermissionContext(Toolkit toolkit) {
+        return buildPermissionContext(toolkit, "");
+    }
+
+    /**
+     * 同上，但把 {@code askTools}（逗号分隔工具名）排除出 ALLOW 名单——这些工具
+     * 回落引擎缺省决策 ASK，即真实走人工确认（HITL）路径。用途：①为确认回传
+     * 链路（前端横幅 → POST confirm → 续轮重放）提供活体验证入口；②未来加入
+     * 写性质工具时按需逐工具收审批，不必改代码。缺省空串＝全放行（现行为零变化）。
+     */
+    static PermissionContextState buildPermissionContext(Toolkit toolkit, String askTools) {
+        Set<String> ask = new HashSet<>();
+        if (askTools != null && !askTools.isBlank()) {
+            for (String raw : askTools.split(",")) {
+                String name = raw.trim();
+                if (!name.isEmpty()) {
+                    ask.add(name);
+                }
+            }
+        }
         PermissionContextState.Builder permBuilder = PermissionContextState.builder();
         for (String name : toolkit.getToolNames()) {
+            if (ask.contains(name)) {
+                continue;   // 不登记 ALLOW → 引擎缺省 ASK（需人工确认）
+            }
             permBuilder.addAllowRule(name,
                     new PermissionRule(name, null, PermissionBehavior.ALLOW, "policy"));
         }

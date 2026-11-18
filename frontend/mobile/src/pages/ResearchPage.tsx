@@ -8,8 +8,9 @@
 //                           SSE 不透传参数增量，args 仅历史回放有）；
 //   run_backtest          → 累计 tool_result_delta 解析 JSON：succeeded 且有 run_id →
 //                           紧凑指标卡（移动端无回测路由，不做深链，见文件尾偏离注）；
-//   confirm_required      → HITL 确认/拒绝按钮（点击仅置本地态——续轮 POST 会被轮次互斥
-//                           AGENT-STATE 拒绝，与桌面一致）；
+//   confirm_required      → HITL 确认/拒绝按钮：裁决真实回传 POST /sessions/{id}/confirm
+//                           （后端重放挂起 ToolUseBlock 续轮），随后以返回 turn 重开
+//                           SSE。原「点击仅置本地态」的空载实现 2026-11-18 收口；
 //   done / error          → 终态：done 记 tokens 页脚并落助手消息；error 红字落流。
 //
 // **SSE 断线语义（对齐桌面 / 后端泵 SseBufferPump——research/mining 共用单一 wire 契约面，实测对齐）**：泵按内部
@@ -245,9 +246,33 @@ function ToolCallCard({ tool }: { tool: ToolView }) {
   )
 }
 
-/** HITL 确认（管道空载时同桌面：点击仅置本地态，不发起续轮） */
-function ConfirmBanner({ calls }: { calls: Array<{ id: string; name: string }> }) {
+/**
+ * HITL 确认横幅：把 agent 挂起的工具调用裁决真实回传后端
+ * （POST /sessions/{id}/confirm → 续轮重放挂起 ToolUseBlock → 新轮事件沿
+ * 同一 SSE 缓冲追加）。此前是「点击仅置本地态」的空载实现——按钮点了没
+ * 反应，用户只能看着轮次停在待确认（2026-11-18 收口）。裁决后由父组件
+ * 重开事件流，本组件置 loading 防重复提交。
+ */
+function ConfirmBanner({ calls, onDecide }: {
+  calls: Array<{ id: string; name: string }>
+  onDecide: (approve: boolean) => Promise<void>
+}) {
   const [decision, setDecision] = useState<'confirmed' | 'rejected' | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const decide = async (approve: boolean) => {
+    if (submitting) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      await onDecide(approve)
+      setDecision(approve ? 'confirmed' : 'rejected')
+    } catch (e) {
+      setError(errText(e))
+    } finally {
+      setSubmitting(false)
+    }
+  }
   return (
     <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2">
       <div className="text-[11px] font-medium text-amber-300">待人工确认的工具调用（HITL）</div>
@@ -260,24 +285,27 @@ function ConfirmBanner({ calls }: { calls: Array<{ id: string; name: string }> }
         <div className="mt-1.5 flex gap-1.5">
           <button
             type="button"
-            onClick={() => setDecision('confirmed')}
-            className="inline-flex h-6 items-center rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 text-[11px] text-emerald-300 cursor-pointer"
+            disabled={submitting}
+            onClick={() => void decide(true)}
+            className="inline-flex h-6 items-center rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 text-[11px] text-emerald-300 cursor-pointer disabled:opacity-50"
           >
-            确认执行
+            {submitting ? '提交中…' : '确认执行'}
           </button>
           <button
             type="button"
-            onClick={() => setDecision('rejected')}
-            className="inline-flex h-6 items-center rounded-md border border-rose-500/40 bg-rose-500/10 px-2 text-[11px] text-rose-300 cursor-pointer"
+            disabled={submitting}
+            onClick={() => void decide(false)}
+            className="inline-flex h-6 items-center rounded-md border border-rose-500/40 bg-rose-500/10 px-2 text-[11px] text-rose-300 cursor-pointer disabled:opacity-50"
           >
             拒绝
           </button>
         </div>
       ) : (
         <div className="mt-1.5 text-[11px] text-slate-400">
-          {decision === 'confirmed' ? '已确认（本地标记）' : '已拒绝（本地标记）'}
+          {decision === 'confirmed' ? '已确认，继续执行中…' : '已拒绝，agent 将据此继续'}
         </div>
       )}
+      {error && <div className="mt-1 text-[10px] text-rose-400">{error}（可刷新会话回看结果）</div>}
     </div>
   )
 }
@@ -339,7 +367,11 @@ export default function ResearchPage() {
   const [streaming, setStreaming] = useState(false)
   const [live, setLive] = useState<AssistantView | null>(null)
   const [reconnecting, setReconnecting] = useState(false)
-  const [confirmCalls, setConfirmCalls] = useState<Array<{ id: string; name: string }> | null>(null)
+  // HITL 待确认：reply_id（决策回传的凭据）+ 挂起调用清单（徽章展示）
+  const [confirmCalls, setConfirmCalls] = useState<{
+    replyId: string
+    calls: Array<{ id: string; name: string }>
+  } | null>(null)
   const [footerTokens, setFooterTokens] = useState<number | null>(null)
   const [snapshot, setSnapshot] = useState<SnapshotPrefill | null>(null)
 
@@ -388,7 +420,9 @@ export default function ResearchPage() {
     setLive(null)
     setStreaming(false)
     setReconnecting(false)
-    setConfirmCalls(null)
+    // confirmCalls 不清：confirm_required 之后服务端以 done 收尾本轮，此时待确认
+    // 横幅恰恰必须留在屏幕上等人工裁决（清掉＝用户永远看不到可点的卡）。
+    // 真实清理点在决策提交后（decide）与切会话（closeStream/send 起头）。
     esRef.current?.close()
     esRef.current = null
   }
@@ -434,13 +468,15 @@ export default function ResearchPage() {
         break
       }
       case 'confirm_required': {
+        const replyId = typeof payload.reply_id === 'string' ? payload.reply_id : ''
         const calls = Array.isArray(payload.tool_calls)
           ? (payload.tool_calls as unknown[])
               .filter((c): c is Record<string, unknown> => c != null && typeof c === 'object')
               .map(c => ({ id: String(c.id ?? ''), name: String(c.name ?? '') }))
               .filter(c => c.id !== '' || c.name !== '')
           : []
-        if (calls.length > 0) setConfirmCalls(calls)
+        // 无 reply_id 无法回传决策（后端按 replyId 原子取走挂起项）——不渲染死按钮
+        if (calls.length > 0 && replyId) setConfirmCalls({ replyId, calls })
         break
       }
       case 'done': {
@@ -578,6 +614,28 @@ export default function ResearchPage() {
       setLive(null)
       setStreaming(false)
     }
+  }
+
+  /**
+   * HITL 决策回传：POST confirm → 后端以新轮次重放挂起 ToolUseBlock 并继续执行，
+   * 事件沿同一 SSE 缓冲追加。前端收起确认横幅、清空本轮累积器（新轮从零重建），
+   * 以返回 turn 重开事件流——否则新轮增量会拼到旧轮气泡里。
+   */
+  const decide = async (approve: boolean) => {
+    const pending = confirmCalls
+    const sid = sessionIdRef.current
+    if (!pending || !sid) return
+    setConfirmCalls(null)
+    const genBefore = streamGenRef.current
+    const started = await aiApi.confirmAction(sid, pending.replyId, approve)
+    if (genBefore !== streamGenRef.current) return // 等待期间切换会话：放弃本地渲染
+    liveRef.current = emptyLive()
+    setLive(emptyLive())
+    setStreaming(true)
+    setFooterTokens(null)
+    turnRef.current = started.turn
+    openEvents(started.id, started.turn)
+    void queryClient.invalidateQueries({ queryKey: aiQK.root })
   }
 
   const selectSession = async (id: string) => {
@@ -758,12 +816,20 @@ export default function ResearchPage() {
                   <Bot className="h-3 w-3" />研究 Agent
                 </div>
                 <AssistantBlock view={{ ...live, totalTokens: null, error: null }} live />
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  {reconnecting ? '连接中断，重试中…' : '研究 Agent 正在处理…'}
-                </div>
-                {confirmCalls != null && <ConfirmBanner calls={confirmCalls} />}
+                {/* 待确认时服务端本轮已收尾（等人工裁决），不该再显示「处理中」的假进度 */}
+                {confirmCalls == null && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {reconnecting ? '连接中断，重试中…' : '研究 Agent 正在处理…'}
+                  </div>
+                )}
               </div>
+            )}
+            {/* 待确认横幅独立于流式块：confirm_required 后服务端本轮即以 done 收尾
+                （streaming=false、live 清空），横幅若挂流式块内会随轮次结束一起消失
+                ——2026-11-18 GUI 实证：轮次结束显示「（无文本产出）」而确认卡不见。 */}
+            {confirmCalls != null && (
+              <ConfirmBanner calls={confirmCalls.calls} onDecide={decide} />
             )}
             <div ref={bottomRef} />
           </div>

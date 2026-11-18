@@ -137,6 +137,15 @@ export const aiApi = {
   /** 续轮：{message} → 同上（角色随会话固定，续轮不带 role_id） */
   continueSession: (id: string, message: string) =>
     apiPost<SessionStarted>(`/api/ai/research/sessions/${id}/messages`, { message }),
+  /**
+   * HITL 确认回传（checkpoint §十九）：{reply_id, approve} → 续轮发起
+   * {ok,id,role_id,turn}。后端把挂起的 ToolUseBlock 随决策重放进历史——已批准
+   * 的调用执行、未批准的拒绝，新轮事件沿同一 SSE 缓冲追加（**须以返回 turn
+   * 重开流**）。未知会话/运行时缺席/replyId 不匹配 → 404；并发轮次 → 400。
+   */
+  confirmAction: (id: string, replyId: string, approve: boolean) =>
+    apiPost<{ ok: boolean; id: string; role_id: string | null; turn: number }>(
+      `/api/ai/research/sessions/${id}/confirm`, { reply_id: replyId, approve }),
   sessions: (limit = 20) => apiGet<ResearchSessionList>(`/api/ai/research/sessions?limit=${limit}`),
   session: (id: string) => apiGet<ResearchSessionDetail>(`/api/ai/research/sessions/${id}`),
 

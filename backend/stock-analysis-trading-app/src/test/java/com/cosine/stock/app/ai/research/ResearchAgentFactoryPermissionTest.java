@@ -50,4 +50,30 @@ class ResearchAgentFactoryPermissionTest {
         PermissionContextState context = ResearchAgentFactory.buildPermissionContext(toolkit);
         assertThat(context.getAllowRules()).doesNotContainKey("no_such_tool");
     }
+
+    /**
+     * ask-tools 缝（HITL 活体验证入口）：被点名的工具排除出 ALLOW → 回落引擎
+     * 缺省 ASK，其余照常放行。这是确认回传链路的可复现激活方式（否则修复后
+     * 全放行，ASK 路径无法活体验证）。
+     */
+    @Test
+    void askToolsKeepNamedToolsOutOfAllowList() {
+        Toolkit toolkit = selfBuiltToolkit();
+        PermissionContextState context = ResearchAgentFactory.buildPermissionContext(
+                toolkit, " get_indicators , run_backtest ");
+        assertThat(context.getAllowRules()).doesNotContainKey("get_indicators");
+        assertThat(context.getAllowRules()).doesNotContainKey("run_backtest");
+        assertThat(context.getAllowRules()).containsKey("correlation_analysis");
+        assertThat(toolkit.getToolNames()).hasSize(7);
+    }
+
+    @Test
+    void blankAskToolsIsFullyPermissive() {
+        Toolkit toolkit = selfBuiltToolkit();
+        for (String blank : new String[] {"", "   ", null, " , ,"}) {
+            assertThat(ResearchAgentFactory.buildPermissionContext(toolkit, blank).getAllowRules())
+                    .as("ask-tools=%s 应等同缺省全放行", String.valueOf(blank))
+                    .hasSize(7);
+        }
+    }
 }

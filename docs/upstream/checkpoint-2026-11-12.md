@@ -3238,3 +3238,53 @@ ref:"get_indicators·SUCCESS"}]`、`context` 服务端填充。三源存档至�
 API 探针注意：`GET /api/research-artifacts` 才是 subjects 列表，
 `/subjects` 会被当成 subject 名回 `{"subject":"subjects","versions":[]}`
 （形状正确但语义错——**先断言响应键再读值**的老纪律再次生效）。
+
+### 补记（2026-11-18·七十九）：移动端 HITL 确认链路接真——从「点不动的死按钮」到确认→续轮→结果闭环
+
+**缺口**（M6 遗留、本次顺带收口）：研究页确认横幅自 M6 起就是「点击仅置
+本地态」——按钮点了横幅变「已确认（本地标记）」，后端什么也没发生。后端
+`POST /sessions/{id}/confirm` 与 `confirmResume` 续轮重放**早已完整实现**
+（checkpoint §十九），前端从未接线，是纯前端空载。用户撞上时看到的是
+「轮次停在待确认，怎么点都没反应」。
+
+**为什么之前在移动端看不到这张卡**：`confirmCalls` 只渲染在
+`streaming && live != null` 分支**内部**，而 `finishTurn` 又无条件
+`setConfirmCalls(null)`。可 `confirm_required` 之后服务端**立即以 done
+收尾本轮**（streaming→false、live→null）——横幅随整个流式块一起消失，
+清理点再把状态抹掉。**GUI 实证**：轮次显示「（无文本产出）」+ tokens
+10326，确认卡一次都没出现过。修法三处（缺一不可）：
+① 横幅移出流式块，独立常驻渲染；② `finishTurn` 不再清 `confirmCalls`
+（真清理点改到 decide/closeStream/send 起头）；③ 待确认时隐藏「正在处理…」
+的假进度（本轮已收尾，不该显示 spinner）。
+
+**接线**：`ai.confirmAction(id, replyId, approve)` → POST confirm 取返回
+`turn` → 清空本轮累积器 → `openEvents(sid, turn)` 重开流（否则续轮增量会
+拼进旧轮气泡）。`confirm_required` 载荷的 `reply_id` 此前被丢弃（没它无法
+回传，后端按 replyId 原子取走挂起项）——现随 calls 一起存 state；无
+reply_id 时**不渲染死按钮**（做不到就不假装能做）。
+
+**ask-tools 配置缝**（`app.ai.research.ask-tools`，逗号分隔，缺省空＝全放行）：
+修复七十八之后全工具放行，ASK 路径**无法自然复现**，HITL 链路就成了不可
+验证的死代码。该缝把点名工具排除出 ALLOW 名单→回落引擎缺省 ASK，既能
+为确认链路提供活体入口，也能在未来加入写性质工具时按需逐工具收审批。
+缺省空串零行为变化（回归 `blankAskToolsIsFullyPermissive` 锁四种空白形态）。
+
+**验证（API + GUI 双路，both approve & reject）**：
+- **确认路径**（API 预演 + GUI 全链）：t1 `confirm_required`（挂起
+  get_indicators）→ 点在「确认执行」→ t2 工具 `SUCCESS` → 真实答案
+  （1435.26→1457.70、量能 5.95→5.09 亿、缩量温和上行）、tokens 10634。
+  m41 截图：t1「运行中/无文本产出」+ t2「完成」绿徽章 + 正文同屏。
+- **拒绝路径**：模型收到 `Permission denied by user`，回「为避免编造数字，
+  我不对…作任何结论」+ 两条继续方式——零编造纪律在 HITL 分支下的正确表现
+  （310 字符，对比确认路径 167 字符）。
+- 回归 `ResearchAgentFactoryPermissionTest` 4 例（ask-tools 排除/空白全放行）
+  全绿；双真实编译门 `tsc_exit=0` + `vite_exit=0`。
+
+**移动端 dev server 坑（本轮最大时间黑洞）**：3011 端口跑的是 **vendor
+前端**（`external/tick-stock-panel/frontend`，`vite --port 3011`），移动端
+自己的 dev server 根本没起。之前几轮 GUI 验证看到的移动端页面，是 vendor
+dev server 用**构建产物** `/m/assets/ResearchPage-*.js` 托管的（`vite preview`
+语义）——所以改源码后热更新**不生效**，改了也看不到。判据：
+`performance.getEntriesByType('resource')` 里出现 `/m/assets/*.js` 即构建产物，
+出现 `/src/pages/*.tsx` 才是 dev。另：`npx vite` 在 Windows 只监听 `[::1]`，
+`127.0.0.1` 连不上（curl 000），必须用 `localhost`。
