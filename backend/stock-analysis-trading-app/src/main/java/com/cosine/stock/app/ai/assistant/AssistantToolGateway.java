@@ -12,6 +12,7 @@ import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
 import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
+import com.cosine.stock.app.strategy.StrategyLibrary;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.watchlist.WatchlistExe;
 import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
@@ -98,6 +99,7 @@ public class AssistantToolGateway {
     private final DataStatusQryExe dataStatusQryExe;
     private final PipelineJobRunner pipelineJobRunner;
     private final RegimeBuilderExe regimeBuilderExe;
+    private final StrategyLibrary strategyLibrary;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -114,7 +116,7 @@ public class AssistantToolGateway {
                                 AbnormalViewExe abnormalViewExe, LotExe lotExe,
                                 ScreenerRunExe screenerRunExe, FactorPanelLoader factorPanelLoader,
                                 DataStatusQryExe dataStatusQryExe, PipelineJobRunner pipelineJobRunner,
-                                RegimeBuilderExe regimeBuilderExe) {
+                                RegimeBuilderExe regimeBuilderExe, StrategyLibrary strategyLibrary) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -132,6 +134,7 @@ public class AssistantToolGateway {
         this.dataStatusQryExe = dataStatusQryExe;
         this.pipelineJobRunner = pipelineJobRunner;
         this.regimeBuilderExe = regimeBuilderExe;
+        this.strategyLibrary = strategyLibrary;
     }
 
     /**
@@ -174,6 +177,8 @@ public class AssistantToolGateway {
             case "get_factor_values" -> getFactorValues(args);
             case "check_data_coverage" -> checkDataCoverage();
             case "get_market_regime" -> getMarketRegime(args);
+            case "list_strategies" -> listStrategies(args);
+            case "get_strategy_detail" -> getStrategyDetail(args);
             case "add_to_watchlist" -> addToWatchlist(args);
             case "create_signal_strategy" -> createSignalStrategy(args);
             case "sync_data" -> syncData();
@@ -373,6 +378,59 @@ public class AssistantToolGateway {
         out.put("distribution_days", states.get("days"));
         out.put("note", "phase=情绪周期阶段(EMA平滑+2日确认)；应对提示仅供研究参考，不构成投资建议");
         return out;
+    }
+
+    /**
+     * M12-P1：分析策略框架列表（DSA strategies/*.yaml 15 套，StrategyLibrary）。
+     * 可选 regime 标签过滤（trending_up/trending_down/sideways/volatile/
+     * sector_hot）；轻量行（无 instructions 全文，详情用 get_strategy_detail）。
+     */
+    private Object listStrategies(Map<String, Object> args) {
+        String regime = text(args.get("regime"), null);
+        List<Map<String, Object>> rows = strategyLibrary.all().stream()
+                .filter(a -> regime == null || regime.isBlank()
+                        || a.marketRegimes().contains(regime))
+                .map(a -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("name", a.name());
+                    row.put("display_name", a.displayName());
+                    row.put("description", a.description());
+                    row.put("category", a.category());
+                    row.put("aliases", a.aliases());
+                    row.put("market_regimes", a.marketRegimes());
+                    return row;
+                })
+                .toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("strategies", rows);
+        out.put("total", rows.size());
+        out.put("note", "分析框架只提供分析思路，不构成标的推荐");
+        return out;
+    }
+
+    /** M12-P1：单套分析框架详情（instructions 全文 + 交易理念编号；未知名如实 found:false）。 */
+    private Object getStrategyDetail(Map<String, Object> args) {
+        String name = text(args.get("name"), null);
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("name 必填（策略英文名或中文别名）");
+        }
+        return strategyLibrary.byNameOrAlias(name)
+                .<Object>map(a -> {
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("found", true);
+                    out.put("name", a.name());
+                    out.put("display_name", a.displayName());
+                    out.put("description", a.description());
+                    out.put("category", a.category());
+                    out.put("aliases", a.aliases());
+                    out.put("market_regimes", a.marketRegimes());
+                    out.put("core_rules", a.coreRules());
+                    out.put("instructions", a.instructions());
+                    out.put("note", "分析框架仅供研究参考，不构成投资建议、不荐股");
+                    return out;
+                })
+                .orElseGet(() -> Map.of("found", false, "name", name,
+                        "note", "无此名称/别名的分析策略框架，可用 list_strategies 查看全部"));
     }
 
     // ── 写操作（已过确认闸门）─────────────────────────────────────────

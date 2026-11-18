@@ -7,6 +7,7 @@
 // 为 null；ladder_completeness 高度<3 为 null；top_mainlines 恒空（主线识别
 // 依赖 concept/industry rank 面，本部署未接入——REGIME-ML-001，不渲染主线区）。
 import { apiGet } from './client'
+import type { AnalysisStrategyRef } from './strategies'
 
 /** 5 档环境状态（strong/lean_strong/range/lean_weak/weak） */
 export type RegimeState = 'strong' | 'lean_strong' | 'range' | 'lean_weak' | 'weak'
@@ -75,7 +76,8 @@ export interface RegimeSegment {
 }
 
 export const regimeApi = {
-  latest: () => apiGet<{ row: RegimeRow | null }>('/regime/latest'),
+  // M12-P1：suggested_strategies = 当前阶段→DSA 分析框架路由（轻量行，详情走 analysisStrategyApi.detail）
+  latest: () => apiGet<{ row: RegimeRow | null; suggested_strategies?: AnalysisStrategyRef[] }>('/regime/latest'),
   states: (days = 60) =>
     apiGet<{ distribution: RegimeStateDist[]; days: number }>(`/regime/states?days=${days}`),
   phases: () =>

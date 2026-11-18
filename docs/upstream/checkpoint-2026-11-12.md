@@ -2965,3 +2965,36 @@ P0.5 组合级验证闭环——至此 **P0.5/P1/P2/P3/P4 全部完成并活体�
 僵死第 6 次自愈成功；②tickflow index 路由午夜~清晨持续 reset、上午恢复
 ——长 E2E 排期再次印证日间原则；③临时账号 audit 12 条（多次触发）随
 级联清理。p0run 已清（id=74）。
+
+### 补记（2026-11-18·六十九）：M12-P1 周期→策略路由——DSA 15 框架断头接通 + 真 LLM 三工具全链路
+
+M12 设计纪要（f076d790f4）：M11 后三上游之魂余量 = 框架可复用 + 依据可回溯。
+P1 落地把 M11 的周期位置投资变现：六阶段↔DSA market_regimes 五标签确定性
+映射（rally→trending_up/climax→volatile/ignite→sector_hot/ebb·ice→
+trending_down/repair→sideways，**映射表为本仓设计非上游原生**，设计稿§P1
+偏差入册）。`RegimeStrategyRouter`（app/regime，null/未知 phase 不猜如实空表）
++ `/api/analysis-strategies`（DSA 分析框架库只读 REST 面，与 /api/strategies
+交易策略目录**两个域**）+ `/api/regime/latest` 载荷附 `suggested_strategies`
+（键恒在——前端按 length 判空）+ 环境页「当前阶段适配框架」区块（卡片展开
+instructions 全文，详情端点按需拉取）+ 助手 list_strategies/
+get_strategy_detail 两工具 + suggests「现在适合什么分析框架」（slice 8→11）。
+
+**活体证据链**：①/latest repair→box_oscillation+shrink_pullback 与映射逐值
+一致（GUI 侧同值）；②环境页区块 2 套卡片渲染+展开箱体震荡全文（m31 截图）；
+③**真 LLM 全链路**：快捷指令发问 → 工具足迹 get_market_regime(4 字段) +
+list_strategies(3 字段) + get_strategy_detail(10 字段)×4 → 回答与 API 逐值
+一致（repair/weak/综合分 7/框架=缩量回踩+箱体震荡，扩展引用 emotion_cycle/
+bottom_volume 属 LLM 自主行为）+ 免责与不荐股口径收尾（m32 截图）。
+
+**实测坑三则入册**：①SQL 直插 users 的账号 login 200 但 session 不粘
+（register 端点路径的账号正常——v2 用户体系只有 register 全量建联），
+GUI 测试账号一律走 register；②devtools 热重启使 SESSION cookie 作废 +
+python `d.get('row')` 探针把 401 错误体误读成空数据——API 探针第一步必须
+断言响应形状（keys 无 error/status 字段）；③/api/regime/coverage 是
+market_indicators 面（ReportsRegimeTspController）与 regime_history 无关，
+同名前缀两个域。
+
+测试：RegimeStrategyRouter 4 + AssistantToolCatalog 16 + FlowTest
+AnalysisStrategy 6/AssistantApi 12/ParitySweep 9 全绿（27 start 测）。
+临时账号 m12test(id=75)/m12gui(id=76) 全清（+audit 级联，服务端 assistant
+session 零残留）。

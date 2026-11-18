@@ -179,6 +179,7 @@ final class AssistantToolCatalogTest {
                 "get_stock_quote", "get_stock_daily", "get_market_overview", "get_indices",
                 "get_watchlist", "get_abnormal", "get_lots", "run_strategy",
                 "get_factor_values", "check_data_coverage", "get_market_regime",
+                "list_strategies", "get_strategy_detail",
                 "add_to_watchlist", "create_signal_strategy", "sync_data");
         List<String> declared = AssistantToolCatalog.schemas().stream()
                 .map(ToolSchema::getName).toList();
@@ -193,7 +194,8 @@ final class AssistantToolCatalogTest {
         // 而 guarded() 会把异常收敛成 {ok:false, error}——正是要断言的语义。
         AssistantToolGateway gateway = new AssistantToolGateway("tester", 1L,
                 new DataProperties(),
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null);
         Map<String, Object> result = gateway.execute("nope_tool", Map.of());
         assertThat(result).containsEntry("ok", false);
         assertThat(String.valueOf(result.get("error"))).contains("未知工具");

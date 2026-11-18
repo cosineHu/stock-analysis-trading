@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
+import com.cosine.stock.app.regime.RegimeStrategyRouter;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -9,6 +10,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -24,15 +27,31 @@ import java.util.Map;
 public class RegimeTspController {
 
     private final RegimeBuilderExe regimeBuilderExe;
+    private final RegimeStrategyRouter regimeStrategyRouter;
 
-    public RegimeTspController(RegimeBuilderExe regimeBuilderExe) {
+    public RegimeTspController(RegimeBuilderExe regimeBuilderExe,
+                               RegimeStrategyRouter regimeStrategyRouter) {
         this.regimeBuilderExe = regimeBuilderExe;
+        this.regimeStrategyRouter = regimeStrategyRouter;
     }
 
-    /** GET /latest：最新一日环境（轻量；空历史 {row:null} 上游同形）。 */
+    /**
+     * GET /latest：最新一日环境（轻量；空历史 {row:null} 上游同形）。
+     * M12-P1：载荷附加 {@code suggested_strategies}——当前阶段经
+     * RegimeStrategyRouter 确定性映射到 DSA 分析框架（market_regimes 标签
+     * 命中；轻量行无 instructions 全文，详情走 /api/analysis-strategies/{name}）。
+     * row=null（空历史）/未知 phase → 空表（不猜）。
+     */
     @GetMapping("/latest")
     public Map<String, Object> latest() {
-        return regimeBuilderExe.latestQuery();
+        Map<String, Object> out = new LinkedHashMap<>(regimeBuilderExe.latestQuery());
+        String phase = null;
+        if (out.get("row") instanceof Map<?, ?> row && row.get("phase") != null) {
+            phase = String.valueOf(row.get("phase"));
+        }
+        out.put("suggested_strategies", phase == null
+                ? List.of() : regimeStrategyRouter.suggestRows(phase));
+        return out;
     }
 
     /** GET /history：历史环境时序。limit 仅在「最近 N 天」模式（未传 start/end）生效。 */

@@ -69,6 +69,10 @@ public final class AssistantToolCatalog {
                     "我的持仓（批次）今天表现如何？"),
             suggest("screener-run", "策略与信号", "帮我跑个选股",
                     "用 低估值 策略跑一遍选股，看看今天选出哪些股票。"),
+            // M12-P1：策略问股（DSA 分析框架语义——先看周期位置再路由框架）
+            suggest("strategy-ask", "策略与信号", "现在适合什么分析框架",
+                    "结合当前市场情绪周期阶段，帮我看看现在适合参考哪些分析策略框架，"
+                            + "并给出框架的核心思路（只讲分析思路，不推荐具体标的）。"),
             suggest("data-coverage", "数据与扩展", "数据齐不齐",
                     "帮我检查一下本地数据覆盖情况，有没有缺数据或落后太多。")
     );
@@ -150,6 +154,22 @@ public final class AssistantToolCatalog {
                         + "回答「市场处于什么阶段」「该防守还是进攻」「情绪周期位置」时优先用它。",
                 props("days", integer(60), "5 档状态分布回看交易日数，7-1000，缺省 60"),
                 List.of()));
+
+        // M12-P1：分析策略框架（DSA strategies/*.yaml 15 套，StrategyLibrary）。
+        // 与 run_strategy（选股，产出标的清单）不同：这里是「怎么看」的分析
+        // 框架（instructions 方法论全文），不荐股。
+        map.put("list_strategies", schema("list_strategies",
+                "列出内置分析策略框架（多头趋势/缩量回踩/缠论/龙头/情绪周期等），每套含适用行情标签。"
+                        + "与 get_market_regime 配合使用：先看当前阶段，再按 regime 标签过滤挑框架。",
+                props("regime", string("trending_up"),
+                        "可选：按行情标签过滤（trending_up/trending_down/sideways/volatile/sector_hot）"),
+                List.of()));
+
+        map.put("get_strategy_detail", schema("get_strategy_detail",
+                "取单个分析策略框架的完整方法论（分析框架 instructions 全文 + 七条交易理念编号）。"
+                        + "name 支持英文名或中文别名（如 bull_trend / 趋势 / 龙头）。",
+                props("name", string("bull_trend"), "策略英文名或中文别名"),
+                List.of("name")));
 
         // ── 写操作（过确认闸门）──────────────────────────────────────
 

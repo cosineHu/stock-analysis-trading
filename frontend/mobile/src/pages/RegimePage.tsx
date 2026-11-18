@@ -1,7 +1,11 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { PullToRefresh, SpinLoading } from 'antd-mobile'
+import { ChevronDown, ChevronUp, Compass } from 'lucide-react'
 import { regimeApi } from '../api/regime'
 import type { MarketPhase, RegimeRow, RegimeSegment, RegimeState } from '../api/regime'
+import { analysisStrategyApi } from '../api/strategies'
+import type { AnalysisStrategyRef } from '../api/strategies'
 
 // 市场环境页（M11-P1 票）：桌面 Regime 页核心能力的移动形态——回答「市场处于
 // 情绪周期什么位置、现在该以什么姿态应对」。设计语言吸收上游 MARKET_PHASE_GUIDE
@@ -116,6 +120,54 @@ function MetricBar({ row, m }: { row: RegimeRow; m: (typeof METRICS)[number] }) 
   )
 }
 
+/** 策略框架卡：行 = 轻量元数据；展开才取 instructions 全文（analysis-strategies/{name}） */
+function StrategyCard({ row, phaseDot }: { row: AnalysisStrategyRef; phaseDot: string }) {
+  const [open, setOpen] = useState(false)
+  const detailQ = useQuery({
+    queryKey: ['analysis-strategy', row.name],
+    queryFn: () => analysisStrategyApi.detail(row.name),
+    enabled: open,
+    staleTime: 600_000,
+  })
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-800/30">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        className="w-full p-2.5 text-left active:bg-slate-800/60"
+      >
+        <div className="flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: phaseDot }} />
+          <span className="text-[12px] font-medium text-slate-200">{row.display_name}</span>
+          <span className="rounded bg-slate-800 px-1 py-0.5 text-[9px] text-slate-500">{row.category}</span>
+          <span className="ml-auto text-slate-600">
+            {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </span>
+        </div>
+        <p className="mt-1 line-clamp-2 text-[10px] leading-relaxed text-slate-500">{row.description}</p>
+      </button>
+      {open && (
+        <div className="border-t border-slate-800/60 px-2.5 py-2">
+          {detailQ.isPending && <p className="text-[10px] text-slate-600">加载方法论…</p>}
+          {detailQ.isError && (
+            <p className="text-[10px] text-rose-400/80">{detailQ.error?.message ?? '加载失败'}</p>
+          )}
+          {detailQ.data && (
+            <>
+              <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-slate-300">
+                {detailQ.data.instructions}
+              </pre>
+              {row.aliases.length > 0 && (
+                <p className="mt-1.5 text-[9px] text-slate-600">别名：{row.aliases.join(' · ')}</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function RegimePage() {
   const latestQ = useQuery({ queryKey: ['regime-latest'], queryFn: regimeApi.latest, staleTime: 600_000 })
   const statesQ = useQuery({ queryKey: ['regime-states'], queryFn: () => regimeApi.states(60), staleTime: 600_000 })
@@ -178,6 +230,30 @@ export default function RegimePage() {
                 阶段判定含 EMA 平滑与 2 日确认；应对提示为周期语义说明，非投资建议。
               </p>
             </section>
+
+            {/* 当前阶段适配框架（M12-P1：周期→DSA 分析框架路由；列表来自 latest 载荷，
+                详情点开才取。红线：分析框架只讲思路，不荐股——页脚免责同上游口径） */}
+            {(latestQ.data?.suggested_strategies ?? []).length > 0 && (
+              <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <h2 className="mb-0.5 flex items-center gap-1.5 text-[13px] font-medium text-slate-300">
+                  <Compass className="h-3.5 w-3.5" /> 当前阶段适配框架
+                  <span className="text-[10px] font-normal text-slate-600">
+                    {latestQ.data?.suggested_strategies?.length} 套
+                  </span>
+                </h2>
+                <p className="mb-2 text-[10px] text-slate-600">
+                  按情绪周期阶段路由的分析方法论（DSA 策略库原文），点卡片展开全文
+                </p>
+                <div className="space-y-1.5">
+                  {(latestQ.data?.suggested_strategies ?? []).map(row => (
+                    <StrategyCard key={row.name} row={row} phaseDot={st.dot} />
+                  ))}
+                </div>
+                <p className="mt-1.5 text-[9px] leading-relaxed text-slate-600">
+                  分析框架仅供研究参考，非投资建议、不构成标的推荐（不荐股）。
+                </p>
+              </section>
+            )}
 
             {/* 当日情绪网格 */}
             <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">

@@ -17,6 +17,7 @@ import com.cosine.stock.app.monitor.AbnormalViewExe;
 import com.cosine.stock.app.monitor.LotExe;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
+import com.cosine.stock.app.strategy.StrategyLibrary;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
@@ -122,6 +123,7 @@ public class AssistantTspController {
     private final DataStatusQryExe dataStatusQryExe;
     private final PipelineJobRunner pipelineJobRunner;
     private final RegimeBuilderExe regimeBuilderExe;
+    private final StrategyLibrary strategyLibrary;
     private final DataProperties dataProperties;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
@@ -148,6 +150,7 @@ public class AssistantTspController {
                                   DataStatusQryExe dataStatusQryExe,
                                   PipelineJobRunner pipelineJobRunner,
                                   RegimeBuilderExe regimeBuilderExe,
+                                  StrategyLibrary strategyLibrary,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -171,6 +174,7 @@ public class AssistantTspController {
         this.dataStatusQryExe = dataStatusQryExe;
         this.pipelineJobRunner = pipelineJobRunner;
         this.regimeBuilderExe = regimeBuilderExe;
+        this.strategyLibrary = strategyLibrary;
         this.dataProperties = dataProperties;
     }
 
@@ -238,7 +242,8 @@ public class AssistantTspController {
         AssistantToolGateway gateway = new AssistantToolGateway(username, userId, dataProperties,
                 snapshotCache, snapshotFetchExe, klineDailyQryExe, overviewQryExe, indexQuoteQryExe,
                 watchlistQuoteQryExe, watchlistExe, abnormalViewExe, lotExe, screenerRunExe,
-                factorPanelLoader, dataStatusQryExe, pipelineJobRunner, regimeBuilderExe);
+                factorPanelLoader, dataStatusQryExe, pipelineJobRunner, regimeBuilderExe,
+                strategyLibrary);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 
