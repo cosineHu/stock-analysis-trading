@@ -159,22 +159,16 @@ public class ResearchAgentFactory {
             log.info("research agent for {}: vibe-trading MCP not attached (failed={})",
                     ownerUsername, vibeReg.failed());
         }
-        // spec Q4：MCP 只读工具显式 ALLOW——不挂 permissionContext 时 MCP 工具默认
-        // require-approval（会话内挂起无最终文本，实测 2026-09-10）。逐工具 ALLOW 规则
-        // 名单来自各 wrapper listTools（fuyao 55 工具全量 + VT 动态发现）。
-        PermissionContextState.Builder permBuilder = PermissionContextState.builder();
-        for (var wrapper : reg.wrappers()) {
-            for (var tool : wrapper.listTools().block(Duration.ofSeconds(30))) {
-                permBuilder.addAllowRule(tool.name(),
-                        new PermissionRule(tool.name(), null, PermissionBehavior.ALLOW, "policy"));
-            }
-        }
-        for (var wrapper : vibeReg.wrappers()) {
-            for (var tool : wrapper.listTools().block(Duration.ofSeconds(30))) {
-                permBuilder.addAllowRule(tool.name(),
-                        new PermissionRule(tool.name(), null, PermissionBehavior.ALLOW, "policy"));
-            }
-        }
+        // spec Q4 只读工具面显式 ALLOW，且名单必须覆盖 <b>全部</b> toolkit 工具：
+        // 挂 permissionContext 后，凡未命中 ALLOW 规则的工具走引擎缺省决策 ASK
+        // （PermissionEngine.defaultDecisionAsk，2.0.2 起即如此）→ RequireUserConfirmEvent
+        // → 会话无最终文本终态。8ba68ec397 只放行了 MCP 面（两 wrapper listTools），
+        // 自研 7 工具漏网——09-10 起所有带工具调用的研究轮全部 confirm_required
+        // 空文本终态（2026-11-18 活体复现确诊：get_indicators 闸门实证 + DB 全史
+        // 零成功工具轮）。名单改由 toolkit 动态全量枚举（自研 + MCP 注册后统一
+        // 收口），未来新工具注册即放行不再复发同型坑；也不再逐 wrapper 重拉
+        // listTools（省每源一次网络往返）。
+        PermissionContextState permissions = buildPermissionContext(toolkit);
         List<McpClientWrapper> wrappers = new ArrayList<>(reg.wrappers());
         wrappers.addAll(vibeReg.wrappers());
         ReActAgent agent = ReActAgent.builder()
@@ -182,10 +176,24 @@ public class ResearchAgentFactory {
                 .sysPrompt(sysPrompt)
                 .model(model())
                 .toolkit(toolkit)
-                .permissionContext(permBuilder.build())
+                .permissionContext(permissions)
                 .maxIters(maxIters)
                 .build();
         return new Built(agent, List.copyOf(wrappers), reg.keySource());
+    }
+
+    /**
+     * 全 toolkit 工具逐个 ALLOW（研究工具面按 spec Q4 只读/受控薄入口设计；
+     * 自研 {@link ResearchTools} 与 MCP 注册面统一收口）。包私有供回归测试
+     * 断言「注册即放行」不变量。
+     */
+    static PermissionContextState buildPermissionContext(Toolkit toolkit) {
+        PermissionContextState.Builder permBuilder = PermissionContextState.builder();
+        for (String name : toolkit.getToolNames()) {
+            permBuilder.addAllowRule(name,
+                    new PermissionRule(name, null, PermissionBehavior.ALLOW, "policy"));
+        }
+        return permBuilder.build();
     }
 
     private static String blankToEmpty(String s) {

@@ -3176,3 +3176,65 @@ ResearchPage 渲染层（Markdown 组件），SSE/agent 管道零触碰。**延�
 **修复轮回归快扫（markdown 渲染 d9129f04af 之后）**：助手表格渲染
 （tables:1/strongs:2/rawStars:false）、策略卡标题渲染（headings:5/
 rawHash:false）、首页简报卡/环境页适配框架/lab 空态四面全过。
+
+### 补记（2026-11-18·七十八）：研究会话「卡死」真根因确诊——自研 7 工具漏出 ALLOW 名单（补记七十七定性翻案）
+
+**七十七的「环境侧 LLM 挂起」定性是错的，真实是代码缺陷**（用户「会话
+卡死复现频繁」直驱立案）。建反馈环（既有 `scripts/dev/e2e-research.mjs`
+即坯子：register→创建会话→SSE 到终态→断言事件链）**首跑即红**，且红法
+极精确：
+
+```
+[FAIL] SSE 事件链 — 缺 text_delta,tool_result
+       （见 thinking_delta,tool_call,confirm_required,done）
+```
+
+agent 走了 `tool_call(get_indicators)` → **`confirm_required`** → `done`。
+工具调用被**权限闸门**拦下，模型拿不到结果，只好收尾 → `finalText()` 兜底
+「（无文本产出）」正好 **7 字符**——与七十七「assistant 消息仅 7 字符落库」
+一字不差。不是挂起，是**空转终态**；所谓「tokens 冻结」是轮次早已结束、
+页面等一个永不再来的事件。
+
+**根因**（jar 内证 + 提交史对齐）：`PermissionEngine.defaultDecisionAsk`
+——挂了 permissionContext 后，**凡未命中 ALLOW 规则的工具一律缺省 ASK**
+（2.0.2 与 2.0.5 同此语义，非升级引入）。8ba68ec397（M8 修 MCP 挂起）加
+了 permissionContext 且只把**两路 MCP wrapper 的 listTools** 逐个 ALLOW，
+**自研 ResearchTools ×7 从未入列**（那 7 个工具此前因不挂 context 而直接
+执行，8ba68ec 挂上 context 后集体变成待审批）。时间线严丝合缝：09-10 11:46
+M6 冒烟工具链成功（无 context 时代）→ 09-10 16:56 两例 MCP 挂起 → 8ba68ec
+修 MCP 面 → **此后全史零成功工具轮**（DB 实证：`agent_sessions` 自 09-10
+后再无有效轮；09-10 19:16 唯一成功轮是**纯文本无工具**，恰好绕过闸门）。
+今日活体复现 1:1 同型（7 字符 + tokens 10359 + 工具无 state）。
+
+**修复**：`ResearchAgentFactory.buildPermissionContext(toolkit)`——ALLOW 名单
+改由 **`toolkit.getToolNames()` 动态全量枚举**（自研 + MCP 注册后统一收口），
+不再逐 wrapper 重拉 listTools（省每源一次网络往返）。**为什么不改成
+DONT_ASK**：那会把写性质工具面也放开；研究工具面按 spec Q4 本就是「只读/
+受控薄入口」，逐个 ALLOW 是正确语义，错的是名单覆盖面。动态枚举的收益是
+**未来新工具注册即放行**，同型坑不再复发。
+
+**验证（三层）**：①回归测试 `ResearchAgentFactoryPermissionTest` 2 例——
+「注册即放行」不变量（真实 ResearchTools ×7 逐个断言有 ALLOW 规则 + 未注册
+工具无规则），与 ResearchToolsTest 9 例合计 11 绿；②反馈环 **红→绿**：
+`PASS 12 / SKIP 0 / FAIL 0 → EXIT 0`，542 事件帧、`text_delta/tool_call/
+tool_result/done` 全见、tokens 21483；③DB 终态：assistant **723 字符**真表格
+回答（对比修复前 7 字符）、`tool_calls` 含 `args` 与 `state:"SUCCESS"`。
+
+**GUI 活体（移动端，m40）**：`/m/research` 真轮全链——工具卡
+`get_indicators 完成`（绿色徽章）→ 5 行行情表格（11-11..11-17，
+1402.30→1457.70）→ 三句话总结（+3.95%，1450 压力位、量能回落）→
+`本轮 tokens: 21628`。模型还主动披露「turnover_rate 字段为空，未做换手率
+判断」——missing evidence visible 的活体样例。**上轮遗留的研究源存档活体
+缺口同时补齐**：点「存为研究快照」→ 抽屉显示`来源：研究`+「自动携带 1 条
+证据」→ 固化 → API 终态 `source:research`、`evidence:[{kind:tool,
+ref:"get_indicators·SUCCESS"}]`、`context` 服务端填充。三源存档至此全部
+活体闭环。
+
+**GUI 自动化坑（复现入册）**：移动端 antd-mobile 的 `getByRole(button).click()`
+恒 3000ms 超时、`dom_cua.click()` 对 submit 按钮也无效果、`fill()` 写不进
+受控 textarea（React 值未更新）；可用路径 = `playwright.evaluate` 内
+`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set` +
+`dispatchEvent(new Event('input',{bubbles:true}))` 写值，再 `.click()` 真按钮。
+API 探针注意：`GET /api/research-artifacts` 才是 subjects 列表，
+`/subjects` 会被当成 subject 名回 `{"subject":"subjects","versions":[]}`
+（形状正确但语义错——**先断言响应键再读值**的老纪律再次生效）。
