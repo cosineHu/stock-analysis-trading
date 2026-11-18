@@ -1,9 +1,33 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { SpinLoading, TextArea } from 'antd-mobile'
-import { ArrowLeft, Download, FileArchive, Plus } from 'lucide-react'
+import { ArrowLeft, Download, FileArchive, GitCompare, Plus } from 'lucide-react'
 import { artifactApi } from '../api/artifacts'
 import type { ArtifactDraft, ArtifactSubjectRow, ResearchArtifact } from '../api/artifacts'
+
+// 版本对比（M12-P3）：回答「什么变了」——结论变而环境未变=判断漂移，
+// 环境变=局面变了，两者性质的复盘不同。纯前端（数据面 P2 已给齐）。
+
+/** 证据集合 diff（按 kind+ref 键；A=旧版，B=新版） */
+function diffEvidence(a: ResearchArtifact, b: ResearchArtifact) {
+  const key = (e: { kind: string; ref: string }) => `${e.kind}|${e.ref}`
+  const aKeys = new Set(a.evidence.map(key))
+  const bKeys = new Set(b.evidence.map(key))
+  return {
+    added: b.evidence.filter(e => !aKeys.has(key(e))),
+    removed: a.evidence.filter(e => !bKeys.has(key(e))),
+  }
+}
+
+/** 两版结论是否实质一致（trim 后全等——不做模糊 diff，诚实二值） */
+function conclusionChanged(a: ResearchArtifact, b: ResearchArtifact): boolean {
+  return a.conclusion.trim() !== b.conclusion.trim()
+}
+
+/** 环境是否变化（phase 或 state 任一变） */
+function envChanged(a: ResearchArtifact, b: ResearchArtifact): boolean {
+  return a.context.phase !== b.context.phase || a.context.state !== b.context.state
+}
 import { ApiError } from '../api/client'
 
 // 研究档案页（M12-P2 票）：VT "research that outlives the chat" 的移动形态。
@@ -172,6 +196,104 @@ function CreateForm({ onDone }: { onDone: () => void }) {
   )
 }
 
+/** 版本对比区（≥2 版时渲染）：A/B 下拉 + 三段 diff + 性质判定行 */
+function CompareSection({ versions }: { versions: ResearchArtifact[] }) {
+  // versions 已 version 降序；默认 A=最旧，B=最新
+  const oldest = versions[versions.length - 1]!
+  const latest = versions[0]!
+  const [aId, setAId] = useState(oldest.id)
+  const [bId, setBId] = useState(latest.id)
+  const a = versions.find(v => v.id === aId) ?? oldest
+  const b = versions.find(v => v.id === bId) ?? latest
+  const evDiff = useMemo(() => diffEvidence(a, b), [a, b])
+  const cChanged = conclusionChanged(a, b)
+  const eChanged = envChanged(a, b)
+
+  return (
+    <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <h2 className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-slate-300">
+        <GitCompare className="h-3.5 w-3.5" /> 版本对比 · 什么变了
+      </h2>
+      <div className="mb-2 flex items-center gap-1.5">
+        <select
+          value={aId}
+          onChange={e => setAId(e.target.value)}
+          className="flex-1 rounded border border-slate-800 bg-slate-800/40 px-1.5 py-1 text-[11px] text-slate-300"
+        >
+          {versions.map(v => (
+            <option key={v.id} value={v.id}>A · v{v.version}</option>
+          ))}
+        </select>
+        <span className="text-slate-600">→</span>
+        <select
+          value={bId}
+          onChange={e => setBId(e.target.value)}
+          className="flex-1 rounded border border-slate-800 bg-slate-800/40 px-1.5 py-1 text-[11px] text-slate-300"
+        >
+          {versions.map(v => (
+            <option key={v.id} value={v.id}>B · v{v.version}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* 性质判定：判断漂移（结论变环境未变）/ 局面变化（环境变） */}
+      <div className="mb-2 flex flex-wrap gap-1.5 text-[10px]">
+        {cChanged && !eChanged && (
+          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-400">
+            判断漂移 · 环境未变结论变
+          </span>
+        )}
+        {eChanged && (
+          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-400">
+            局面变化 · 环境 {a.context.phase ?? '—'}/{a.context.state ?? '—'} →{' '}
+            {b.context.phase ?? '—'}/{b.context.state ?? '—'}
+          </span>
+        )}
+        {!cChanged && !eChanged && (
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-500">
+            两版一致 · 无漂移
+          </span>
+        )}
+        {cChanged && eChanged && (
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
+            环境与结论都变了（局面驱动）
+          </span>
+        )}
+      </div>
+
+      {/* ① 结论对照（A 上 B 下——420px 并排过窄，堆叠标注） */}
+      <p className="mb-1 text-[10px] tracking-wider text-slate-500">结论对照</p>
+      <div className="mb-1 rounded-lg bg-slate-800/30 p-2">
+        <p className="mb-0.5 text-[9px] text-slate-500">A · v{a.version}{a.title ? ` · ${a.title}` : ''}</p>
+        <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-400">{a.conclusion}</p>
+      </div>
+      <div className="rounded-lg bg-slate-800/30 p-2">
+        <p className="mb-0.5 text-[9px] text-slate-500">B · v{b.version}{b.title ? ` · ${b.title}` : ''}</p>
+        <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200">{b.conclusion}</p>
+      </div>
+
+      {/* ② 证据增删（增绿删红） */}
+      <p className="mb-1 mt-2 text-[10px] tracking-wider text-slate-500">证据增删</p>
+      {evDiff.added.length === 0 && evDiff.removed.length === 0 ? (
+        <p className="text-[10px] text-slate-600">证据面一致</p>
+      ) : (
+        <div className="space-y-0.5">
+          {evDiff.added.map((e, i) => (
+            <p key={`a${i}`} className="text-[10px] text-emerald-400">
+              + {e.kind} · {e.ref}
+            </p>
+          ))}
+          {evDiff.removed.map((e, i) => (
+            <p key={`r${i}`} className="text-[10px] text-rose-400/80">
+              − {e.kind} · {e.ref}
+            </p>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export default function ArtifactsPage() {
   const [openSubject, setOpenSubject] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -219,6 +341,9 @@ export default function ArtifactsPage() {
           <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
             {errText(versionsQ.error)}
           </p>
+        )}
+        {(versionsQ.data?.versions ?? []).length >= 2 && (
+          <CompareSection versions={versionsQ.data!.versions} />
         )}
         <div className="space-y-2">
           {(versionsQ.data?.versions ?? []).map(a => <VersionCard key={a.id} a={a} />)}
