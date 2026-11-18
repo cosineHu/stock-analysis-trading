@@ -68,6 +68,9 @@ public class IndexDailySyncExe {
         this.systemKeys = systemKeys;
     }
 
+    /** 分块重试退避（毫秒）——测试缝：单测置 {0,0} 免真睡。 */
+    static long[] CHUNK_RETRY_BACKOFF_MS = {5_000, 15_000};
+
     /** 指数标的目录同步（SH/SZ/BJ × index）；返回入库数（全空仅 WARN 不抛）。 */
     public int syncInstruments() {
         String apiKey = resolveApiKey();
@@ -139,17 +142,53 @@ public class IndexDailySyncExe {
                 .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
 
         int total = 0;
+        int chunks = (symbols.size() + BATCH_SIZE - 1) / BATCH_SIZE;
+        int failedChunks = 0;
         for (int i = 0; i < symbols.size(); i += BATCH_SIZE) {
             List<String> chunk = symbols.subList(i, Math.min(i + BATCH_SIZE, symbols.size()));
             // 区间模式 count 上限 10000（上游 tickflow_provider.get_daily 同值）
-            var raw = client.dailyBatch(apiKey, chunk, 10000, startMs, endMs);
-            List<KlineRow> rows = normalizer.normalize(raw);
-            if (rows.isEmpty()) {
+            // 分块容错（31cc994f76 同型）：tickflow 连接级 reset（status=-1）实测
+            // 可整夜连续出现并 10 次拖垮整步——每块自带 2 次退避重试（5s/15s），
+            // 重试耗尽仍失败 → WARN 跳过该块继续后续块；全部块失败 → 仍抛
+            // （fail-closed：不假成功，宁可步失败进 error_summary）。
+            List<KlineRow> rows = null;
+            RuntimeException lastFailure = null;
+            for (int attempt = 0; attempt <= 2; attempt++) {
+                try {
+                    rows = normalizer.normalize(
+                            client.dailyBatch(apiKey, chunk, 10000, startMs, endMs));
+                    lastFailure = null;
+                    break;
+                } catch (RuntimeException e) {
+                    lastFailure = e;
+                    if (attempt < 2) {
+                        log.warn("index daily chunk {}/{} 上游失败，退避重试({}): {}",
+                                i / BATCH_SIZE + 1, chunks, attempt + 1, e.getMessage());
+                        try {
+                            Thread.sleep(CHUNK_RETRY_BACKOFF_MS[attempt]);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException("index daily sync interrupted", ie);
+                        }
+                    }
+                }
+            }
+            if (lastFailure != null) {
+                failedChunks++;
+                log.warn("index daily chunk {}/{} 重试耗尽仍失败，跳过该块: {}",
+                        i / BATCH_SIZE + 1, chunks, lastFailure.getMessage());
+                continue;
+            }
+            if (rows == null || rows.isEmpty()) {
                 continue;
             }
             total += indexKline.upsert(rows);
             log.info("index daily synced: {}/{} chunks, +{} rows",
-                    i / BATCH_SIZE + 1, (symbols.size() + BATCH_SIZE - 1) / BATCH_SIZE, rows.size());
+                    i / BATCH_SIZE + 1, chunks, rows.size());
+        }
+        if (failedChunks == chunks) {
+            throw new IllegalStateException(
+                    "index daily sync failed: all " + chunks + " chunks failed (upstream unreachable)");
         }
         return total;
     }

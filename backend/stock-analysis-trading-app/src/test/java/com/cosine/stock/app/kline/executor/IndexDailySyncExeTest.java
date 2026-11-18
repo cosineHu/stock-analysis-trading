@@ -27,7 +27,7 @@ class IndexDailySyncExeTest {
     java.nio.file.Path dir;
 
     /** 桩客户端：instruments/daily 返回脚本化形状；hasCapability 可控。 */
-    private static final class StubClient extends TickFlowClient {
+    private static class StubClient extends TickFlowClient {
         final Map<String, List<Map<String, Object>>> instrumentsByExchange;
         final Map<String, Object> dailyData;
         final boolean capable;
@@ -137,5 +137,105 @@ class IndexDailySyncExeTest {
         // 幂等锚：重复 upsert 行数守恒（两行不翻倍——(symbol,date) 去重）
         assertThat(rig.indexKline().readDaily("000001.SH", LocalDate.of(2025, 12, 1),
                 LocalDate.of(2026, 12, 31))).hasSize(2);
+    }
+
+    /** 分块容错（M11-P0.5 实测驱动）：单块 reset 重试耗尽 → 跳过该块继续，其余块照常入库。 */
+    @Test
+    void chunkResetSkipsChunkAndContinuesRemaining() {
+        // 101 只 → 2 块；首块（前 100 只）调用恒抛，尾块返回 000001.SH 行情
+        List<Map<String, Object>> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 101; i++) {
+            many.add(Map.of("symbol", String.format("%06d.BJ", 800000 + i), "name", "idx" + i,
+                    "code", String.format("%06d", 800000 + i), "exchange", "BJ"));
+        }
+        Map<String, Object> tail = Map.of("800100.BJ", Map.of(
+                "timestamp", List.of(1767225600000L),
+                "open", List.of(10.0), "high", List.of(10.5),
+                "low", List.of(9.9), "close", List.of(10.2),
+                "volume", List.of(1000), "amount", List.of(10200.0)));
+        IndexDailySyncExe.CHUNK_RETRY_BACKOFF_MS = new long[] {0, 0};
+        try {
+            Rig rig = rig(new ThrowingThenDataStubClient(tail));
+            rig.indexInstruments().upsert(many.stream()
+                    .map(m -> new ParquetInstrumentsRepository.InstrumentRow(
+                            String.valueOf(m.get("symbol")), String.valueOf(m.get("name")),
+                            String.valueOf(m.get("code")), "BJ", "index"))
+                    .toList());
+            int rows = rig.exe().syncDaily(30);
+            assertThat(rows).as("尾块成功入库（首块跳过不拖垮整步）").isEqualTo(1);
+        } finally {
+            IndexDailySyncExe.CHUNK_RETRY_BACKOFF_MS = new long[] {5_000, 15_000};
+        }
+    }
+
+    /** 全部块失败 → fail-closed 抛出（不假成功——宁可进 error_summary）。 */
+    @Test
+    void allChunksFailThrowsFailClosed() {
+        List<Map<String, Object>> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 101; i++) {
+            many.add(Map.of("symbol", String.format("%06d.BJ", 800000 + i), "name", "idx" + i,
+                    "code", String.format("%06d", 800000 + i), "exchange", "BJ"));
+        }
+        IndexDailySyncExe.CHUNK_RETRY_BACKOFF_MS = new long[] {0, 0};
+        try {
+            Rig rig = rig(new AlwaysThrowingStubClient());
+            rig.indexInstruments().upsert(many.stream()
+                    .map(m -> new ParquetInstrumentsRepository.InstrumentRow(
+                            String.valueOf(m.get("symbol")), String.valueOf(m.get("name")),
+                            String.valueOf(m.get("code")), "BJ", "index"))
+                    .toList());
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> rig.exe().syncDaily(30))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("all 2 chunks failed");
+        } finally {
+            IndexDailySyncExe.CHUNK_RETRY_BACKOFF_MS = new long[] {5_000, 15_000};
+        }
+    }
+
+    /** 首块抛 / 尾块成功的桩（按调用次序切换脚本）。 */
+    private static final class ThrowingThenDataStubClient extends StubClient {
+        private int calls = 0;
+
+        ThrowingThenDataStubClient(Map<String, List<Map<String, Object>>> instrumentsByExchange,
+                                   Map<String, Object> dailyData, boolean capable) {
+            super(instrumentsByExchange, dailyData, capable);
+        }
+
+        ThrowingThenDataStubClient(Map<String, Object> dailyData) {
+            super(Map.of(), dailyData, true);
+        }
+
+        @Override
+        public com.fasterxml.jackson.databind.JsonNode dailyBatch(String apiKey,
+                                                                  List<String> symbols,
+                                                                  int count,
+                                                                  Long startMs, Long endMs) {
+            // 首块恒抛（reset 形态）；其余块返回「该块实际请求的标的」数据——
+            // 桩按 chunk 过滤，避免首块重试拿到尾块标的的假命中
+            if (symbols.contains("800100.BJ")) {
+                return new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(dailyData);
+            }
+            if (calls++ == 0) {
+                throw com.cosine.stock.infrastructure.provider.tickflow.TickFlowException
+                        .upstream(-1, "Connection reset");
+            }
+            return new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(Map.of());
+        }
+    }
+
+    /** 恒抛桩（连接级 reset 形态）。 */
+    private static final class AlwaysThrowingStubClient extends StubClient {
+        AlwaysThrowingStubClient() {
+            super(Map.of(), Map.of(), true);
+        }
+
+        @Override
+        public com.fasterxml.jackson.databind.JsonNode dailyBatch(String apiKey,
+                                                                  List<String> symbols,
+                                                                  int count,
+                                                                  Long startMs, Long endMs) {
+            throw com.cosine.stock.infrastructure.provider.tickflow.TickFlowException
+                    .upstream(-1, "Connection reset");
+        }
     }
 }

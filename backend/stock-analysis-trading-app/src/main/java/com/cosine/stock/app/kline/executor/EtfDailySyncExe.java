@@ -118,14 +118,49 @@ public class EtfDailySyncExe {
                 .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
 
         int total = 0;
+        int chunks = (symbols.size() + BATCH_SIZE - 1) / BATCH_SIZE;
+        int failedChunks = 0;
         for (int i = 0; i < symbols.size(); i += BATCH_SIZE) {
             List<String> chunk = symbols.subList(i, Math.min(i + BATCH_SIZE, symbols.size()));
-            var raw = client.dailyBatch(apiKey, chunk, 10000, startMs, endMs);
-            List<KlineRow> rows = normalizer.normalize(raw);
-            if (rows.isEmpty()) {
+            // 分块容错（IndexDailySyncExe 同型）：每块 2 次退避重试，耗尽仍失败
+            // → WARN 跳过该块；全部块失败 → 仍抛（fail-closed）。退避时长走
+            // IndexDailySyncExe.CHUNK_RETRY_BACKOFF_MS（同缝同值）。
+            List<KlineRow> rows = null;
+            RuntimeException lastFailure = null;
+            for (int attempt = 0; attempt <= 2; attempt++) {
+                try {
+                    rows = normalizer.normalize(
+                            client.dailyBatch(apiKey, chunk, 10000, startMs, endMs));
+                    lastFailure = null;
+                    break;
+                } catch (RuntimeException e) {
+                    lastFailure = e;
+                    if (attempt < 2) {
+                        log.warn("ETF daily chunk {}/{} 上游失败，退避重试({}): {}",
+                                i / BATCH_SIZE + 1, chunks, attempt + 1, e.getMessage());
+                        try {
+                            Thread.sleep(IndexDailySyncExe.CHUNK_RETRY_BACKOFF_MS[attempt]);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException("ETF daily sync interrupted", ie);
+                        }
+                    }
+                }
+            }
+            if (lastFailure != null) {
+                failedChunks++;
+                log.warn("ETF daily chunk {}/{} 重试耗尽仍失败，跳过该块: {}",
+                        i / BATCH_SIZE + 1, chunks, lastFailure.getMessage());
+                continue;
+            }
+            if (rows == null || rows.isEmpty()) {
                 continue;
             }
             total += etfKline.upsert(rows);
+        }
+        if (failedChunks == chunks) {
+            throw new IllegalStateException(
+                    "ETF daily sync failed: all " + chunks + " chunks failed (upstream unreachable)");
         }
         log.info("ETF daily synced: {} symbols, +{} rows", symbols.size(), total);
         return total;

@@ -2939,3 +2939,29 @@ dragon-tiger all × 自选匹配（thscode null 如实跳过），行 = 净买�
 adapter 触发 devtools 热重启，27 分钟管道被拦腰打断（"interrupted by
 restart"），补记六十一的重启纪律反面实证；②上游午夜时段不稳（4 attempts
 3 次 reset），长 E2E 尽量避开放在日间。
+
+### 补记（2026-11-18·六十八）：P0.5 闭环——index/ETF 分块容错修复 + flag-on 管道 E2E 全过
+
+六十七的 4 attempts + 看护守护又 6 attempts（跨 8.5 小时）全部精确卡死
+**同一步** index-daily-sync（tickflow 连接级 reset，kline/enriched 每次都
+过）——排除了时段抖动假设，定性为**代码缺陷**：该步（及同构 EtfDailySyncExe）
+无分块容错，单块 reset 拖垮整步且无重试。修复（补记六十一 adjustment
+逐符号容错同型）：每块自带 2 次退避重试（5s/15s，测试缝
+CHUNK_RETRY_BACKOFF_MS 可注入），耗尽仍失败 WARN 跳过该块继续；全部块
+失败 → fail-closed 抛出（不假成功）。单测 +2（单块 reset 跳过续跑 /
+全块失败抛出），IndexDailySync 6 + EtfDailySync 4 全绿。
+
+**flag-on 管道 E2E 全过（第八次尝试，修复后首次）**：p0run（id=74 临时
+ADMIN）+ pipeline_regime_enabled=true → POST /pipeline/run → **succeeded**
+（全 9 步）。关键日志链：`index daily chunk 1/4 上游失败，退避` →
+`index daily synced: 1/4..4/4 chunks, +2200/+1672 rows`（容错实战生效）
+→ `etf daily sync: 132597 rows` → **`post-market regime recompute:
+computed 2 phase days`（增量窗口 regime_batch_days=3 的日历近似）** →
+`regime_history/history.json mtime 前进`（2026-11-17 19:54:41 →
+2026-11-18 09:11:03，rows 287/last 2026-11-17/phase repair 一致）。
+P0.5 组合级验证闭环——至此 **P0.5/P1/P2/P3/P4 全部完成并活体验证**。
+
+观察入册：①看护守护（僵死自愈+会话刷新+错峰重试）跨夜运行有效，后端
+僵死第 6 次自愈成功；②tickflow index 路由午夜~清晨持续 reset、上午恢复
+——长 E2E 排期再次印证日间原则；③临时账号 audit 12 条（多次触发）随
+级联清理。p0run 已清（id=74）。
