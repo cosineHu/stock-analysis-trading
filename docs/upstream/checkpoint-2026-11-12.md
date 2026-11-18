@@ -3161,3 +3161,18 @@ content_html 同款模式；流式增量未闭合标记保形降级）。三页�
 `tables:1 / strongs:2 / rawStars:false`（真表格+粗体，m38 截图，与 m37
 裸文本对照鲜明）；策略卡 `headings:5 / rawHash:false`（## 渲染成真标题，
 m39）。双真实门（tsc 真退出码 + vite build）全绿。m12md(id=83) 全清。
+
+### 补记（2026-11-18·七十七）：研究源存档活体二度受阻（环境侧）+ 修复轮回归快扫
+
+**研究源存档活体第二次尝试受阻**：真实研究会话一轮（m12md，600519.SH
+走势问题）服务端卡死——get_indicators 调用后 tokens 冻结 5+ 分钟、assistant
+消息仅 7 字符落库（user 消息正常）、刷新后会话回放空。判定为**环境侧**
+（研究 agent LLM 调用挂起；vibe-trading MCP 8899 不可达降级为常态如实
+warn，但本轮连内置工具链都没走完）。非本轮改动回归：今日只动了
+ResearchPage 渲染层（Markdown 组件），SSE/agent 管道零触碰。**延期如实
+入册**：研究源存档接线与助手源同构（助手源已全链活体 ×3），待研究会话
+轮正常完成后自然补上。m12md(id=84) 全清（含卡死会话文件）。
+
+**修复轮回归快扫（markdown 渲染 d9129f04af 之后）**：助手表格渲染
+（tables:1/strongs:2/rawStars:false）、策略卡标题渲染（headings:5/
+rawHash:false）、首页简报卡/环境页适配框架/lab 空态四面全过。
