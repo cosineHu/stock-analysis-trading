@@ -22,6 +22,10 @@ export interface SnapshotPrefill {
   subject: string
   title: string
   conclusion: string
+  /** 自动采集的证据条（工具足迹/披露五元组——固化时刻一并冻结，空=无） */
+  evidence?: { kind: string; ref: string }[]
+  /** 自动探测的缺失证据（如日报五元组缺项——missing evidence visible） */
+  missing?: string[]
 }
 
 export function errText(e: unknown): string {
@@ -70,8 +74,8 @@ export default function SaveSnapshotDialog({
         title: title.trim(),
         source: prefill.source,
         conclusion: conclusion.trim(),
-        evidence: [],
-        missing: [],
+        evidence: prefill.evidence ?? [],
+        missing: prefill.missing ?? [],
       })
       setDone(true)
       setTimeout(onClose, 900)
@@ -132,7 +136,10 @@ export default function SaveSnapshotDialog({
               {submitting ? '固化中…' : '固化快照'}
             </button>
             <p className="mt-1.5 text-[9px] leading-relaxed text-slate-600">
-              环境快照由服务端在固化时刻自动采集；快照不可删改；来源随预填锁定（溯源诚实）。
+              环境快照由服务端在固化时刻自动采集
+              {(prefill.evidence?.length ?? 0) > 0 && `；自动携带 ${prefill.evidence!.length} 条证据`}
+              {(prefill.missing?.length ?? 0) > 0 && `；${prefill.missing!.length} 项缺失证据如实记录`}
+              ；快照不可删改；来源随预填锁定（溯源诚实）。
             </p>
           </>
         )}

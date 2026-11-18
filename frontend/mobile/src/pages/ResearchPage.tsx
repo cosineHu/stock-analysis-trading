@@ -740,6 +740,11 @@ export default function ResearchPage() {
                     subject: '',
                     title: sessionTitle() || '',
                     conclusion: content,
+                    // 证据自动采集：本轮工具轨迹（有名字的）→ 证据条，cap 8
+                    evidence: it.view.tools
+                      .filter(t => t.name)
+                      .slice(-8)
+                      .map(t => ({ kind: 'tool', ref: `${t.name}${t.state ? '·' + t.state : ''}`.slice(0, 80) })),
                   })}
                 />
               </div>

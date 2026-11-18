@@ -186,6 +186,27 @@ export default function DailyPage() {
                 subject: `日报 ${d.trade_date}`,
                 title: d.title ?? '',
                 conclusion: plain.slice(0, 1500),
+                // 证据自动采集：披露五元组 → 证据条 + 缺项 → missing（VT missing evidence visible）
+                evidence: (() => {
+                  const p = d.provenance
+                  if (!p) return []
+                  const cov = p.data_coverage != null ? `${(p.data_coverage * 100).toFixed(0)}%` : '缺失'
+                  return [{
+                    kind: 'provenance',
+                    ref: `覆盖率${cov} · 置信${p.confidence ?? '缺失'} · ${p.model ?? '模型缺失'}`.slice(0, 80),
+                  }]
+                })(),
+                missing: (() => {
+                  const p = d.provenance
+                  if (!p) return ['披露五元组整体缺失']
+                  const miss: string[] = []
+                  if (p.data_coverage == null) miss.push('数据覆盖率缺失')
+                  if (p.confidence == null) miss.push('置信度缺失')
+                  if (p.generated_at == null) miss.push('生成时间缺失')
+                  if (p.model == null) miss.push('模型标识缺失')
+                  if (p.risk_notice == null) miss.push('风险提示缺失')
+                  return miss.slice(0, 10)
+                })(),
               })
             }}
             className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-400 active:bg-slate-800"

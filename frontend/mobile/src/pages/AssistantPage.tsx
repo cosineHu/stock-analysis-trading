@@ -248,6 +248,11 @@ export default function AssistantPage() {
                   subject: '',
                   title: session.title || '',
                   conclusion: m.content,
+                  // 证据自动采集：本轮工具足迹（成功调用）→ 证据条，cap 8（VT 依据可回溯）
+                  evidence: session.footprints
+                    .filter(f => f.ok !== false && f.name !== 'notice' && f.name)
+                    .slice(-8)
+                    .map(f => ({ kind: 'tool', ref: `${f.name} ${f.summary}`.slice(0, 80) })),
                 })}
                 className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-600 active:text-slate-400"
               >

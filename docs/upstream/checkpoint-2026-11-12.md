@@ -3100,3 +3100,21 @@ useState(...)` 劈成两行——锚点必须含行尾 RHS（本次伤 Assistant
 vite dev 立即暴露）；②`cmd | head; echo $?` 量的是 head 退出码——tsc
 检查须 `> file 2>&1; echo $?`（此前数轮 tsc=0 全部失真，vite dev/build
 才是真实编译门，幸而此前各面均经 GUI 活体兜底）。
+
+### 补记（2026-11-18·七十四）：三源存档自动带证据链 + M11/M12 面回归快扫
+
+**移动端加强（VT 依据可回溯的自动化）**：`SnapshotPrefill` 扩展
+`evidence`/`missing` 两字段（服务端上限证据 20 条/missing 10 条不动）：
+①助手源——本轮工具足迹（成功调用，滤 notice，cap 8）→ `tool` 证据条
+（`get_stock_quote 1 个字段（0ms）` 形态）；②日报源——披露五元组 →
+`provenance` 证据条（覆盖率/置信/模型）+ **缺项自动进 missing[]**
+（覆盖率缺失/置信度缺失/生成时间缺失/模型标识缺失/风险提示缺失——
+missing evidence visible 从纪律变默认行为）；③研究源——工具轨迹 →
+`tool` 证据条。弹层页脚动态提示「自动携带 N 条证据；N 项缺失证据如实
+记录」。真实门：tsc（修正后取真实退出码）+ vite build 双绿。
+
+**功能测试轮（GUI 活体）**：助手存档带证据全链（提问→答案→存档→固化→
+档案页快照卡渲染 `tool · get_stock_quote` 证据徽章）；日报存档 provenance
+证据提示 + 披露完整→无 missing 提示（正确）；M11/M12 面回归快扫三面全过
+（/regime 适配框架区块 / 首页决策简报+作战卡 / /lab 空态如实）。
+m12qa(id=81) 全清（assistant/artifacts 文件随删）。
