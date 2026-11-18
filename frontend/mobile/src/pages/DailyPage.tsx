@@ -112,17 +112,28 @@ function ProvenanceFooter({ provenance }: { provenance: ReportProvenance }) {
   )
 }
 
+/** 报告行（外层 div 化：行内含「当日环境」Link——button 不能嵌交互元素）。
+ *  P4 时间锚（M13）：列表条目即可一跳回当天环境，不必先进阅读视图。 */
 function ReportRow({ report, onOpen }: { report: ReportItem; onOpen: (id: string) => void }) {
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={() => onOpen(report.id)}
+      onKeyDown={e => { if (e.key === 'Enter') onOpen(report.id) }}
       className="w-full rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-left transition-colors active:bg-slate-800/60 cursor-pointer"
     >
       <div className="flex items-center gap-2">
         <PeriodBadge period={report.period} label={report.period_label} />
         <span className="font-mono text-[11px] text-slate-400">{report.trade_date}</span>
         <span className="ml-auto flex items-center gap-2 text-[10px]">
+          <Link
+            to={`/regime?date=${report.trade_date}`}
+            onClick={e => e.stopPropagation()}
+            className="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-slate-400 active:bg-slate-700"
+          >
+            <LineChart className="h-3 w-3" /> 环境
+          </Link>
           <ConfidenceBadge confidence={report.provenance?.confidence ?? null} />
           {report.provenance?.complete ? (
             <span className="text-emerald-400">披露完整</span>
@@ -138,7 +149,7 @@ function ReportRow({ report, onOpen }: { report: ReportItem; onOpen: (id: string
         <span className="truncate font-mono">{report.provenance?.model ?? '（缺失）'}</span>
         <span className="ml-auto shrink-0">生成 {fmtIso(report.provenance?.generated_at ?? null)}</span>
       </div>
-    </button>
+    </div>
   )
 }
 

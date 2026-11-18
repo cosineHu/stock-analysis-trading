@@ -3381,3 +3381,53 @@ start 后自愈；后端进程被连坐杀掉一次，重新拉起即恢复。
 （PG 级联 + user_data/artifacts/90 + assistant_sessions 文件目录；**顺带
 发现 87 号 artifacts 文件目录上轮漏删**——per-user 文件存储不在 PG 级联
 里，清理纪律补全：测试账号清理必须双清 PG + data/user_data 文件）。
+
+### 补记（2026-11-18·八十二）：M13-P4 偏差收口——日报列表行环境锚补齐
+
+**偏差**：设计验收表写「**日报条目**/快照版本点锚跳环境页」，八十一落地
+的是**阅读视图头部**锚（当时理由：ReportRow 是 `<button>`，HTML 不允许
+button 内嵌交互元素，Link 没处放）。严格对照验收表，列表条目级锚缺失
+——用户必须先进阅读视图才能跳，多一步。
+
+**收口**：ReportRow 外层 `<button>` → `<div role="button" tabIndex={0}>`
+（键盘 Enter 保留）+ 行内日期旁挂 `<Link to="/regime?date=…">` +
+`onClick stopPropagation`（防误开阅读视图）。活体：19 条列表行全带锚；
+点第 2 行锚 → 跳 `/m/regime?date=…` 正确定位且 `inReadingView=false`
+（stopPropagation 实证生效）；历史日期不在时序（如今天 11-18）仍走
+「不在窗口内」如实路径。
+
+**教训（小但典型）**：「容器元素不能嵌交互元素」的正确解法是**换容器**
+（div role=button）而不是降级功能（砍掉锚）——前者保住键盘可达性
+（tabIndex+onKeyDown），后者是拿约束当借口。
+
+**账号插曲**：复测时 m13rev 登录失败排查一轮——是上轮收尾已把 90 清了
+（预期行为），换新账号 m13row 即通。测试账号生命周期：清完即不存在，
+复测须重新注册。
+
+**环境故障纪实（21:12-21:55，WSL dockerd 循环崩溃——全 reactor 补跑四连败根因）**：
+补跑 start 模块四连败，层层剥洋葱后定性为 **Windows/WSL 环境级故障**，非本仓问题：
+① 首败：jstack 取证 main 线程 RUNNABLE 但卡在 docker-java socket read（Testcontainers
+等 daemon 响应头无读超时），测试容器 Exit 137——daemon 抖动连坐；② 二败：0.004s 即败，
+surefire 报告拿到真因 `ContainerFetchException → Previous attempts to find a Docker
+environment failed. Will not retry`（Testcontainers 首次探测失败即 JVM 内熔断，同 JVM
+不重试）；③ 三败：`DOCKER_HOST tcp://192.168.31.78:2375 is not listening`——
+`~/.testcontainers.properties` 的 docker.host 指向 WSL mirrored 网络 IP 的 2375，
+dockerd 日志自称 `API listen on [::]:2375` 但 Windows 四通道（::1/localhost/LAN IP/127）
+全死——**mirrored 端口镜像层挂了**；④ `wsl --shutdown` 重置网络栈后双通道短暂恢复，
+start 模块三分钟内 67 errors 照旧——journalctl 实锤 **docker.service 20 分钟重启 9 次**
+（21:12 有外部 SIGTERM terminated 记录，之后 systemd Restart 循环拉起），dockerd 每次
+重启 Windows 侧 2375 随之失联。**已试手段**：续保活 / docker start / 杀残留 JVM /
+清 ryuk / wsl --shutdown——均只救得了一时。定性：宿主 Windows/WSL 层故障
+（dockerd 循环崩原因未定位——无 panic/OOM 记录，dmesg 干净，疑 mirrored 网络服务
+或系统级问题），留待环境恢复窗口（次日开机）观察；期间主后端 PG 连接连坐不稳。
+
+**为什么本轮回归证据链依然成立**：偏差收口（列表行锚）是**纯前端改动**
+（DailyPage.tsx 单文件 + 补记文档），后端代码与今日 17:04 全 reactor
+BUILD SUCCESS（8 模块、start 439 测零失败）时**零变化**；tsc 门全绿 +
+GUI 活体（19 行锚/stopPropagation/跳转定位）在 daemon 抖动窗口前完成。
+全 reactor 补跑在环境恢复窗口重试（清单：① wsl 正常后 `docker info` 三连
+稳定；② Testcontainers 单类探测通过；③ 再 `-pl start test`；④ 全 reactor）。
+**经验入册**：Testcontainers「首探失败即熔断」意味着 daemon 抖动窗口内重跑
+毫无意义——先 `curl http://<docker.host>/version` 通道探活，通了再跑；
+surefire 报告（target/surefire-reports/*.txt）是取真因的唯一面（stdout 过滤
+日志不载栈）。
