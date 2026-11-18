@@ -153,6 +153,33 @@ public class ResearchArtifactStore {
                 .toList();
     }
 
+    /**
+     * 检索（助手 {@code search_research_artifacts} 工具消费，M12-P2.6）：
+     * subject/title/conclusion 任一包含关键词（忽略大小写）即命中；两关键词
+     * 同时给则取交集。createdAt 降序，limit 夹取 1..20（缺省 8）——工具面
+     * 上下文预算有限，不给全量。
+     */
+    public List<Artifact> search(long userId, String subjectKeyword,
+                                 String textKeyword, int limit) {
+        String subj = subjectKeyword == null ? "" : subjectKeyword.trim().toLowerCase(java.util.Locale.ROOT);
+        String text = textKeyword == null ? "" : textKeyword.trim().toLowerCase(java.util.Locale.ROOT);
+        int capped = Math.max(1, Math.min(20, limit));
+        return load(userId).stream()
+                .filter(a -> subj.isEmpty()
+                        || a.subject().toLowerCase(java.util.Locale.ROOT).contains(subj))
+                .filter(a -> {
+                    if (text.isEmpty()) {
+                        return true;
+                    }
+                    String haystack = (a.title() + "\n" + a.conclusion())
+                            .toLowerCase(java.util.Locale.ROOT);
+                    return haystack.contains(text);
+                })
+                .sorted(Comparator.comparingLong(Artifact::createdAt).reversed())
+                .limit(capped)
+                .toList();
+    }
+
     /** subject 分组摘要（列表页：最新版本号 + 条数 + 最近更新时间，倒序）。 */
     public List<Map<String, Object>> subjects(long userId) {
         Map<String, List<Artifact>> bySubject = new LinkedHashMap<>();

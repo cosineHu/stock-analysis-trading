@@ -318,6 +318,8 @@ public class AssistantChatExe {
         sb.append("- 问「现在适合什么分析策略/框架」先 get_market_regime 看阶段，再 "
                 + "list_strategies（可带 regime 标签过滤）挑框架、get_strategy_detail 取方法论全文；"
                 + "分析框架只讲思路，绝不据此生成标的清单（不荐股）。\n");
+        sb.append("- 用户问「我之前对 XX 怎么判断/上次说过什么」用 search_research_artifacts 查研究档案；"
+                + "查无档案时如实说「没有相关快照」，绝不编造历史判断。\n");
         sb.append("- 代码统一用 600519.SH 形态；用户只给 6 位数字时自行补 .SH / .SZ 后缀（6 开头→.SH，"
                 + "0/3 开头→.SZ，8/4 开头→.BJ）。\n");
         sb.append("- 需要多步时逐步调用，每步只取必要数据，不要把全市场数据一次拉进上下文。\n\n");

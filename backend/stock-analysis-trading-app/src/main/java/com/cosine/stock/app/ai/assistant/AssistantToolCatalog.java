@@ -171,6 +171,15 @@ public final class AssistantToolCatalog {
                 props("name", string("bull_trend"), "策略英文名或中文别名"),
                 List.of("name")));
 
+        // M12-P2.6：查研究档案（VT 闭环——存档可被对话取回）
+        map.put("search_research_artifacts", schema("search_research_artifacts",
+                "查当前用户的研究档案（历史判断快照）：按主题关键词或正文关键词检索，"
+                        + "返回快照的结论/证据/环境快照。用户问「我之前对 XX 怎么判断」「上次说过什么」时用它。",
+                merge(props("subject", string("600519.SH"), "主题关键词（标的代码或主题词，可选）"),
+                        props("keyword", string("止损"), "正文/标题关键词（可选）"),
+                        props("limit", integer(8), "条数上限，1-20，缺省 8")),
+                List.of()));
+
         // ── 写操作（过确认闸门）──────────────────────────────────────
 
         map.put("add_to_watchlist", schema("add_to_watchlist",

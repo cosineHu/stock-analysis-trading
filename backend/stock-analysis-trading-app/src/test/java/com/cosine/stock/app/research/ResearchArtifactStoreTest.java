@@ -86,6 +86,19 @@ class ResearchArtifactStoreTest {
     }
 
     @Test
+    void searchFiltersBySubjectAndTextWithLimit() {
+        ResearchArtifactStore s = store();
+        s.add(1L, draft("600519.SH", "修复初期防守为主"));
+        s.add(1L, draft("600519.SH", "试仓一半止损 1440"));
+        s.add(1L, draft("000001.SZ", "修复期箱体操作"));
+        assertThat(s.search(1L, "600519", null, 20)).hasSize(2);
+        assertThat(s.search(1L, "600519", "止损", 20)).hasSize(1);
+        assertThat(s.search(1L, null, "修复", 20)).hasSize(2);   // 跨 subject：000001「修复期箱体」+ 600519「修复初期」，第三版不含
+        assertThat(s.search(1L, null, null, 1)).hasSize(1);
+        assertThat(s.search(2L, "600519", null, 20)).isEmpty();
+    }
+
+    @Test
     void capacityTrimsOldestAndExportCarriesFullHistory() {
         ResearchArtifactStore s = store();
         for (int i = 0; i < ResearchArtifactStore.MAX_ARTIFACTS + 10; i++) {

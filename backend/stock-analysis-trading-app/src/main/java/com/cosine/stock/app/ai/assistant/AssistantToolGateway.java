@@ -12,6 +12,7 @@ import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
 import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
+import com.cosine.stock.app.research.ResearchArtifactStore;
 import com.cosine.stock.app.strategy.StrategyLibrary;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.watchlist.WatchlistExe;
@@ -100,6 +101,7 @@ public class AssistantToolGateway {
     private final PipelineJobRunner pipelineJobRunner;
     private final RegimeBuilderExe regimeBuilderExe;
     private final StrategyLibrary strategyLibrary;
+    private final ResearchArtifactStore artifactStore;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -116,7 +118,8 @@ public class AssistantToolGateway {
                                 AbnormalViewExe abnormalViewExe, LotExe lotExe,
                                 ScreenerRunExe screenerRunExe, FactorPanelLoader factorPanelLoader,
                                 DataStatusQryExe dataStatusQryExe, PipelineJobRunner pipelineJobRunner,
-                                RegimeBuilderExe regimeBuilderExe, StrategyLibrary strategyLibrary) {
+                                RegimeBuilderExe regimeBuilderExe, StrategyLibrary strategyLibrary,
+                                ResearchArtifactStore artifactStore) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -135,6 +138,7 @@ public class AssistantToolGateway {
         this.pipelineJobRunner = pipelineJobRunner;
         this.regimeBuilderExe = regimeBuilderExe;
         this.strategyLibrary = strategyLibrary;
+        this.artifactStore = artifactStore;
     }
 
     /**
@@ -179,6 +183,7 @@ public class AssistantToolGateway {
             case "get_market_regime" -> getMarketRegime(args);
             case "list_strategies" -> listStrategies(args);
             case "get_strategy_detail" -> getStrategyDetail(args);
+            case "search_research_artifacts" -> searchResearchArtifacts(args);
             case "add_to_watchlist" -> addToWatchlist(args);
             case "create_signal_strategy" -> createSignalStrategy(args);
             case "sync_data" -> syncData();
@@ -431,6 +436,44 @@ public class AssistantToolGateway {
                 })
                 .orElseGet(() -> Map.of("found", false, "name", name,
                         "note", "无此名称/别名的分析策略框架，可用 list_strategies 查看全部"));
+    }
+
+    /**
+     * M12-P2.6：检索研究档案（只读——档案 append-only，工具只查不改）。
+     * 返回快照行（id/subject/version/title/source/conclusion 截 600 字/
+     * evidence/missing/context/created_at）。零命中如实空表（模型按「无档案」
+     * 回答，不编造历史判断）。
+     */
+    private Object searchResearchArtifacts(Map<String, Object> args) {
+        String subject = text(args.get("subject"), null);
+        String keyword = text(args.get("keyword"), null);
+        int limit = 8;
+        if (args.get("limit") instanceof Number n) {
+            limit = Math.max(1, Math.min(20, n.intValue()));
+        }
+        List<Map<String, Object>> rows = artifactStore.search(ownerUserId, subject, keyword, limit)
+                .stream()
+                .map(a -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", a.id());
+                    row.put("subject", a.subject());
+                    row.put("version", a.version());
+                    row.put("title", a.title());
+                    row.put("source", a.source());
+                    row.put("conclusion", a.conclusion().length() > 600
+                            ? a.conclusion().substring(0, 600) + "…" : a.conclusion());
+                    row.put("evidence", a.evidence());
+                    row.put("missing", a.missing());
+                    row.put("context", a.context());
+                    row.put("created_at", a.createdAt());
+                    return row;
+                })
+                .toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("matches", rows);
+        out.put("total", rows.size());
+        out.put("note", "研究档案为用户手动/一键固化的历史判断快照，仅供回顾，不构成投资建议");
+        return out;
     }
 
     // ── 写操作（已过确认闸门）─────────────────────────────────────────

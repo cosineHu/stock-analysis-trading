@@ -17,6 +17,7 @@ import com.cosine.stock.app.monitor.AbnormalViewExe;
 import com.cosine.stock.app.monitor.LotExe;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
+import com.cosine.stock.app.research.ResearchArtifactStore;
 import com.cosine.stock.app.strategy.StrategyLibrary;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
@@ -124,6 +125,7 @@ public class AssistantTspController {
     private final PipelineJobRunner pipelineJobRunner;
     private final RegimeBuilderExe regimeBuilderExe;
     private final StrategyLibrary strategyLibrary;
+    private final ResearchArtifactStore artifactStore;
     private final DataProperties dataProperties;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
@@ -151,6 +153,7 @@ public class AssistantTspController {
                                   PipelineJobRunner pipelineJobRunner,
                                   RegimeBuilderExe regimeBuilderExe,
                                   StrategyLibrary strategyLibrary,
+                                  ResearchArtifactStore artifactStore,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -175,6 +178,7 @@ public class AssistantTspController {
         this.pipelineJobRunner = pipelineJobRunner;
         this.regimeBuilderExe = regimeBuilderExe;
         this.strategyLibrary = strategyLibrary;
+        this.artifactStore = artifactStore;
         this.dataProperties = dataProperties;
     }
 
@@ -243,7 +247,7 @@ public class AssistantTspController {
                 snapshotCache, snapshotFetchExe, klineDailyQryExe, overviewQryExe, indexQuoteQryExe,
                 watchlistQuoteQryExe, watchlistExe, abnormalViewExe, lotExe, screenerRunExe,
                 factorPanelLoader, dataStatusQryExe, pipelineJobRunner, regimeBuilderExe,
-                strategyLibrary);
+                strategyLibrary, artifactStore);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 

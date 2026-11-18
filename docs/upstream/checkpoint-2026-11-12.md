@@ -3118,3 +3118,27 @@ missing evidence visible 从纪律变默认行为）；③研究源——工具�
 证据提示 + 披露完整→无 missing 提示（正确）；M11/M12 面回归快扫三面全过
 （/regime 适配框架区块 / 首页决策简报+作战卡 / /lab 空态如实）。
 m12qa(id=81) 全清（assistant/artifacts 文件随删）。
+
+### 补记（2026-11-18·七十五）：助手查研究档案——「存档→对话→取回」VT 闭环收官
+
+`search_research_artifacts` 工具（M12-P2.6）：`ResearchArtifactStore.search`
+（subject/title/conclusion 任一包含关键词，两关键词取交集；createdAt 降序
+limit 1..20 缺省 8——工具上下文预算有限不给全量）+ catalog schema +
+gateway 只读实现（结论截 600 字；**零命中如实空表**——模型按「无档案」
+回答，不编造历史判断）+ systemPrompt 指引行（「查无档案如实说，绝不编造
+历史判断」）。store 单测 +1（subject/文本/交集/limit 夹取/用户隔离 5 断言），
+catalog dispatch 表 +1（16 测）。
+
+**GUI 活体（本票之魂）**：建档「修复期首判 v1」（止损 1440/目标 1480/
+轻仓试错）→ 问「我之前对 600519.SH 怎么判断的？止损位多少」→ 工具足迹
+`search_research_artifacts ×2`（LLM 自校正二查）+ `get_stock_quote`（主动
+对照现价）→ **回答与档案逐值一致**（1440/1480/修复期弱环境/自选 0 只）
+且纪律推演超预期：现价 1442.66 距止损仅 +0.19%、盘中已下破过 1440 →
+「按你原快照的纪律，这是需要触发出场复核的状态」+ 诚实声明「档案没有
+记录你实际是否建仓」「环境若变 1440 可能不再匹配」（m37 截图）。
+VT「research that outlives the chat」闭环完整：研究 → 存档 → 对话取回 →
+驱动当下纪律复核。
+
+m12arch(id=82) 全清。工具坑：heredoc 多行锚点 + `\n` 转义跨 bash/python
+两层后落库成真实换行（未结束的字符串文字编译错）——**Java 源码插入含
+`\n` 字面量的行一律 Edit 工具直改**，python 脚本只做无转义短锚点替换。
