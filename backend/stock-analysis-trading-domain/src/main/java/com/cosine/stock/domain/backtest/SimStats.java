@@ -26,6 +26,13 @@ import java.util.Map;
  *                         sell_limit_down/pending_exit 等，键名与 TSP 一致）
  * @param mcMaxddP50       蒙卡最大回撤中位场景（逐笔收益自助重抽样；样本 &lt; 3 时 null）
  * @param mcMaxddP95       蒙卡 95% 置信最坏场景（= 分布 5 分位，更负）
+ * @param exitReasonStats  按退出原因分解（M16-P1 交易细分诊断；无成交空表）
+ * @param maxConsecutiveLoss 最大连亏笔数（pnl_pct&lt;0 按退出日时序；无成交 0）
+ * @param periodReturns    月度收益表（逐日净值差分月度复利；portfolio=账户净值、
+ *                         independent=样本收益曲线，语义随 mode）
+ * @param drawdownSegments 回撤区间列表（峰谷/恢复日/深度；未恢复段 recovery=null）
+ * @param benchmark        基准族指标（M16-P2；仅 portfolio 模式填充，独立模式 null
+ *                         ——样本收益曲线上算 beta 是臆造精度）
  */
 public record SimStats(
         String mode,
@@ -62,10 +69,39 @@ public record SimStats(
         Long pendingExitPositions,
         List<Integer> marketMatrixShape,
         Map<String, Long> execution,
-        List<ReturnBin> returnDistribution) {
+        List<ReturnBin> returnDistribution,
+        List<ExitReasonStat> exitReasonStats,
+        Long maxConsecutiveLoss,
+        List<PeriodReturn> periodReturns,
+        List<DrawdownSegment> drawdownSegments,
+        BenchmarkMetrics benchmark) {
 
     /** 收益分布直方格（independent 路径 include_return_distribution 开启时产出）。 */
     public record ReturnBin(String range, long count, double ratio) {
+    }
+
+    /** 退出原因分解行（M16-P1）：reason ∈ {@link ExitReasons} 七值。 */
+    public record ExitReasonStat(String reason, long count, Double winRate,
+                                 Double totalPnlAmount, Double avgPnlPct) {
+    }
+
+    /** 月度收益行：period 形如 2026-01；return_pct 月内复利（4 位取整）。 */
+    public record PeriodReturn(String period, Double returnPct) {
+    }
+
+    /** 回撤区间行：recoveryDate=null 表示期末仍未恢复（如实，不补假恢复日）。 */
+    public record DrawdownSegment(String peakDate, String troughDate, String recoveryDate,
+                                  Double depthPct) {
+    }
+
+    /**
+     * 基准族指标（M16-P2）：benchmarkReturn/excessReturn 为区间口径；
+     * beta/trackingError/informationRatio 为逐日收益口径年化（252）。
+     * 对齐日数 &lt; 20 → 五项全 null，coverageDays 如实。
+     */
+    public record BenchmarkMetrics(Double benchmarkReturn, Double excessReturn, Double beta,
+                                   Double trackingError, Double informationRatio,
+                                   int coverageDays) {
     }
 
     /** 缺省 null 的构建器——三套 stats dict 形态各异，避免 35 参位错。 */
@@ -109,6 +145,11 @@ public record SimStats(
         private List<Integer> marketMatrixShape;
         private Map<String, Long> execution;
         private List<ReturnBin> returnDistribution;
+        private List<ExitReasonStat> exitReasonStats;
+        private Long maxConsecutiveLoss;
+        private List<PeriodReturn> periodReturns;
+        private List<DrawdownSegment> drawdownSegments;
+        private BenchmarkMetrics benchmark;
 
         public Builder mode(String mode) {
             this.mode = mode;
@@ -281,6 +322,31 @@ public record SimStats(
             return this;
         }
 
+        public Builder exitReasonStats(List<ExitReasonStat> exitReasonStats) {
+            this.exitReasonStats = exitReasonStats;
+            return this;
+        }
+
+        public Builder maxConsecutiveLoss(Long maxConsecutiveLoss) {
+            this.maxConsecutiveLoss = maxConsecutiveLoss;
+            return this;
+        }
+
+        public Builder periodReturns(List<PeriodReturn> periodReturns) {
+            this.periodReturns = periodReturns;
+            return this;
+        }
+
+        public Builder drawdownSegments(List<DrawdownSegment> drawdownSegments) {
+            this.drawdownSegments = drawdownSegments;
+            return this;
+        }
+
+        public Builder benchmark(BenchmarkMetrics benchmark) {
+            this.benchmark = benchmark;
+            return this;
+        }
+
         public SimStats build() {
             return new SimStats(mode, fullKind, error, nCandidates, nTrades, nDays,
                     avgDailyCandidates, avgReturn, medianReturn, winRate, profitFactor,
@@ -288,7 +354,8 @@ public record SimStats(
                     sharpe, sortino, calmar, avgPnl, avgWin, avgLoss, medianPnl,
                     avgHoldingDays, finalEquity, initialCapital, avgExposure, maxExposure,
                     mcMaxddP50, mcMaxddP95, pendingExitPositions, marketMatrixShape,
-                    execution, returnDistribution);
+                    execution, returnDistribution, exitReasonStats, maxConsecutiveLoss,
+                    periodReturns, drawdownSegments, benchmark);
         }
     }
 }

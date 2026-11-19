@@ -391,7 +391,7 @@ function RuleEditorPopup({ open, rule, onClose, onSaved }: {
     setBusy(true)
     setErr(null)
     try {
-      const body: MonitorRule = {
+      const body: Omit<MonitorRule, 'id'> & { id?: string } = {
         ...(isEdit && rule ? rule : {}),
         name: name.trim(),
         type,
@@ -771,10 +771,12 @@ function LadderTestButtons({ rule }: { rule: MonitorRule }) {
       <Dialog
         visible={confirming}
         content="强制触发会走真实发布链（落库 + 推送 + 外推）。确认执行？"
-        cancelText="取消"
-        confirmText="确认触发"
-        onCancel={() => setConfirming(false)}
-        onConfirm={() => void runTrigger()}
+        closeOnAction
+        onClose={() => setConfirming(false)}
+        actions={[
+          { key: 'cancel', text: '取消' },
+          { key: 'confirm', text: '确认触发', danger: true, onClick: () => void runTrigger() },
+        ]}
       />
     </div>
   )
@@ -785,6 +787,7 @@ function RuleDetailPopup({ rule, onClose, onToggled, onDeleted, onEdit }: {
   onClose: () => void
   onToggled: (rule: MonitorRule) => Promise<void>
   onDeleted: (rule: MonitorRule) => Promise<void>
+  onEdit: (rule: MonitorRule) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [opErr, setOpErr] = useState<string | null>(null)

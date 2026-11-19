@@ -3,7 +3,7 @@ import { Button, List, SpinLoading, Toast } from 'antd-mobile'
 import { useState } from 'react'
 import { ApiError } from '../api/client'
 import { notifyApi } from '../api/notify'
-import type { NotifyRoute } from '../api/notify'
+import type { NotifyRoutePut } from '../api/notify'
 import { pushApi, subscribeBrowserPush } from '../api/push'
 
 // /m/settings（票 08 填实 + M15-P3 告警触达区）：Web Push 订阅闭环——VAPID
@@ -55,7 +55,7 @@ function MonitorRouteCard() {
   const [editing, setEditing] = useState(false)
 
   // 表单初值跟随既有行（未开始编辑时只读展示）
-  const draft: NotifyRoute = {
+  const draft: NotifyRoutePut = {
     event_type: MONITOR_EVENT,
     channel_ids: channelIds ?? existing?.channel_ids ?? [],
     throttle_sec: throttle !== '' ? Number(throttle) : existing?.throttle_sec ?? 0,

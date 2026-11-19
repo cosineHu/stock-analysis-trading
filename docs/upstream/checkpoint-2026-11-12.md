@@ -3672,3 +3672,69 @@ Popup 的开关一律组件级条件渲染，不做 visible 常驻绑定。
 
 **遗留**：ladder 测试面的真命中预览需盘中封板数据窗口补验（条件渲染与
 API 链路已验）；CI 权威门补跑（额度恢复既定）。
+
+### 补记（2026-11-19·八十七）：M16 四票落地——验证的深化
+
+**设计**：docs/m16-verification-deepening-design.md。公理：M13 判断可复盘 →
+M14 验证可存续 → M15 监控可闭环 → M16 **验证可深化**——回测有分解、有对照；
+信号命中可批量对账；统计如实呈现、永不自动校准。
+
+**P1 交易细分诊断（VT 吸收件2，零引擎改动）**：新 `ExitReasons` 常量类收口七值
+（原为 javadoc 约定 + 引擎 7 处字面量，12 处替换语义零变更）；新
+`StatsDiagnostics` 四项纯装配层计算——`exitReasonStats`（笔数/胜率/累计盈亏/均值）、
+`maxConsecutiveLoss`（退出日时序单遍）、`periodReturns`（逐日净值差分月度复利）、
+`drawdownSegments`（峰谷/恢复日/深度，未恢复段 recovery=null 如实）。
+两项前置改动：曲线收集去 `includeCurves()` 门控（诊断需日期化净值，对外暴露
+仍由 SimResult 门控）；portfolio 路径诊断在 Run 态直接算（`calcPortfolioStatsFromValues`
+只见无日期净值）。payload 四键 snake_case 投影；`StatsDiagnosticsTest` 8 用例。
+
+**P2 基准族接线（VT 吸收件3；勘误后纯装配层）**：`benchmark_curve` 从恒空改为
+真读 `kline_index_daily`（`@Qualifier("parquetIndexKlineRepository")`）——**对齐上游
+口径用 000001.SH 上证指数**（strategy.py:77 BENCHMARK_SYMBOL），曲线给收盘原值
+不归一化（vendor 图副轴画点位，close≠value 时取 close）。新 `BenchmarkMetrics`：
+对齐日剔除缺口（不插值）、<20 日全 null、完全跟踪时 TED/IR 双 null（0.0 会被
+误读为「精确跟踪」）。指标仅 portfolio 路径（independent 样本曲线有缺口，算 beta
+是臆造精度）。过时注释（「本地无指数日K数据面」）改写。`BenchmarkMetricsTest` 5 用例。
+
+**P3 选股命中回灌统计（DSA 吸收件1 红线安全形态）**：V41 `screener_hit_evals`
+（user/strategy/as_of/symbol/horizon/base_close/eval_status/eval JSONB/settled_at +
+UNIQUE 幂等）；`ScreenerHitEvalExe` seed（screener_runs 快照展开，幂等插入）→
+settle（视野日 enriched 前复权收 → 前向收益 + 指数同窗超额 → hit=ret>0；no_base
+终态）→ stats（策略×视野 n/hit_rate/avg_excess）；盘后管道双步
+`screener-hit-seed`/`screener-hit-settle`；端点 GET `/api/screener/hit-stats` +
+POST `/hit-stats/settle`。**红线**：无权重/评分/校准列，统计只呈现。
+FlowTest 6 用例。
+
+**踩坑（JG）**：JSONB 存在运算符 `?` 被 JdbcTemplate 当占位符（"未设定参数值 2"）
+→ 一律用 `jsonb_exists()` 函数形式；install 未跑导致 start 模块测试读旧 jar
+（V41 表不存在）→ 改 infra 后必须 `install`。
+
+**P4 移动呈现 + 助手**：`screenerApi.hitStats/settleHitStats` + 类型；
+ScreenerPage 命中统计卡（策略分组/视野行/立即结算/免责行固定）；BacktestPage
+`BenchmarkBlock`（基准收益/超额/Beta/信息比率/对齐日数，缺失显示 —，不足标
+「样本不足」）+ `DiagnosticsBlock`（退出原因分解/最大连亏/回撤区间前 3 段/月度
+近 4 期）；RunDetail 复用两卡；助手工具 `get_signal_stats`（catalog schema +
+gateway case/method + controller 注入 + systemPrompt 引导行 + dispatchable 补名）。
+
+**前端构建修复（M15 遗留 4 处，`npm run build` 才暴露——`npx tsc --noEmit` 不覆盖同
+配置）**：AlertsPage `Dialog` 用了不存在的 `cancelText/confirmText`（改 `actions`）、
+`RuleDetailPopup` 缺 `onEdit` 类型声明、`SaveRule` 参 `id` 必填致新建失败
+（改 `Omit<MonitorRule,'id'> & {id?: string}`，api 层同步放宽）、RegimePage `diffValue`
+未用 `key` 参数、SettingsPage draft 误用 `NotifyRoute`（应 `NotifyRoutePut`）。
+**规程**：前端验收必须跑 `npm run build`（tsc -b），`tsc --noEmit` 覆盖不全。
+
+**环境故障（2026-11-19，登记未修）**：WSL NAT 模式下 dockerd 反复崩溃
+（本次会话 4 次：2375 监听丢失/进程存活但端口不监听），且 testcontainers 创建的
+容器 `HostConfig.PortBindings` 出现 `HostIp:"invalid IP"` → 端口映射不建立 →
+infra 模块 53 个持久化测试 + app 模块 6 个（ValuationRefreshExeTest）报
+`Could not open JDBC Connection`。**排除项**：手工 `docker run -p 55433:5432`
+绑定正常且 Windows 可达（`HostIp:""`）；`docker.host` 指向的
+172.23.22.136 亦可显式 bind——故非 IP 本身问题，疑 testcontainers 2.x 在
+远程 dockerd + NAT 下的 HostIp 生成缺陷。**当期收口**：域模块 13/13 绿、
+start 模块 M16 FlowTest 6/6 绿、app 模块 701 tests **0 Failures**（仅 6 环境
+Errors）、前端 `npm run build` 全绿——M16 代码面无回归。**待办**：环境修复另票
+（候选：testcontainers `withCreateContainerCmdModifier` 强制 `bindIp(null)`，
+本次试过但被 dockerd 崩溃打断未验完；或回 mirrored + Hyper-V 防火墙栈）。
+
+**遗留**：CI 权威门补跑（额度恢复既定）；上证族指数数据面 2026-09-04 起断档 +
+09-05→10-18 全表无分区（数据源域，M16 只登记，指标已对缺口免疫）。

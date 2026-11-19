@@ -7,18 +7,22 @@ import com.cosine.stock.app.strategy.CustomSignalLibrary;
 import com.cosine.stock.app.strategy.StrategyConfigExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.backtest.BacktestEngine;
+import com.cosine.stock.domain.backtest.BenchmarkMetrics;
 import com.cosine.stock.domain.backtest.CustomSignalLookup;
 import com.cosine.stock.domain.backtest.MatcherConfig;
+import com.cosine.stock.domain.backtest.NumericCompat;
 import com.cosine.stock.domain.backtest.SimResult;
 import com.cosine.stock.domain.backtest.SimStats;
 import com.cosine.stock.domain.backtest.StrategyBacktestService;
 import com.cosine.stock.domain.backtest.TradeRecord;
+import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.storage.backtest.BacktestRunRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 
 import com.fasterxml.jackson.core.JacksonException;
@@ -39,6 +43,7 @@ import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 /**
@@ -56,8 +61,10 @@ import org.springframework.stereotype.Component;
  * {@link BacktestMarketView#LOOKBACK_DAYS} 分区预热指标。
  *
  * <p>结果装配：StrategyBacktestResult 契约形状（api-contract §2.8，TSP dataclass
- * 字段名 snake_case 逐字段对齐）；benchmark_curve 本地无指数日K数据面 → 恒空表
- * （TSP _build_benchmark_curve fail-open 同款）；factor_attribution 恒 null（因子
+ * 字段名 snake_case 逐字段对齐）；benchmark_curve 读 {@code kline_index_daily}
+ * 真数据（M16-P2 接线：此前「本地无指数日K数据面」的恒空注释已过时——数据面自
+ * checkpoint §三十三在盘，只是装配层未接）；指数无数据/断档 → 空表 fail-open
+ * （上游 _build_benchmark_curve 同语义）；factor_attribution 恒 null（因子
  * 快照归因归因子平台票接线）。
  */
 @Component
@@ -71,6 +78,15 @@ public class BacktestJobExe {
     /** start 缺省回看自然日（TSP FACTOR_DEFAULT_DAYS）。 */
     public static final int DEFAULT_DAYS = 180;
 
+    /**
+     * 基准指数（M16-P2）：对齐上游 {@code BENCHMARK_SYMBOL}（strategy.py:77
+     * 000001.SH 上证指数；vendor 图例「同期上证指数」同源）。
+     */
+    public static final String BENCHMARK_SYMBOL = "000001.SH";
+
+    /** 基准指数展示名（上游 _build_benchmark_curve 字面量同值）。 */
+    private static final String BENCHMARK_NAME = "上证指数";
+
     private final BacktestJobRegistry registry;
     private final BacktestMarketView marketView;
     private final BacktestQuotaService quota;
@@ -81,6 +97,7 @@ public class BacktestJobExe {
     private final com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary;
     private final StrategyConfigExe configExe;
     private final BacktestRunRepository runStore;
+    private final ParquetKlineRepository indexKline;
     private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
     /** 虚拟线程执行器（任务自身 CPU 密集但以 IO 等待/长循环为主；上限由配额闸约束）。 */
     private final ExecutorService executor;
@@ -90,7 +107,9 @@ public class BacktestJobExe {
                           ParquetMinuteKlineRepository minuteRepo, TickFlowClient tickFlow,
                           CompositeStrategyStore compositeStore,
                           CustomSignalLibrary signalLibrary, StrategyConfigExe configExe,
-                          BacktestRunRepository runStore) {
+                          BacktestRunRepository runStore,
+                          @Qualifier("parquetIndexKlineRepository")
+                          ParquetKlineRepository indexKline) {
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
@@ -101,6 +120,7 @@ public class BacktestJobExe {
         this.signalLibrary = signalLibrary;
         this.configExe = configExe;
         this.runStore = runStore;
+        this.indexKline = indexKline;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-run-", 0).factory();
         this.executor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -553,13 +573,17 @@ public class BacktestJobExe {
                                                        SimResult sim, BuiltinStrategy strategy,
                                                        long elapsedMs) {
         String runId = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        List<Map<String, Object>> benchmarkCurve = benchmarkCurve(window);
+        SimStats stats = withBenchmarkMetrics(sim, benchmarkCurve, params);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("run_id", runId);
         payload.put("config", configPayload(params, window, matcher));
-        payload.put("stats", statsPayload(sim.stats()));
+        payload.put("stats", statsPayload(stats));
         payload.put("equity_curve", equityPayload(sim.equityCurve()));
         payload.put("drawdown_curve", drawdownPayload(sim.drawdownCurve()));
-        payload.put("benchmark_curve", List.of()); // 本地无指数日K数据面（TSP fail-open 空表同款）
+        // M16-P2 基准对照曲线：kline_index_daily 真读（window ∩ 指数覆盖；指数
+        // 无数据/断档 → 空表 fail-open，与上游 _build_benchmark_curve 同语义）
+        payload.put("benchmark_curve", benchmarkCurve);
         payload.put("trades", tradesPayload(sim.trades()));
         payload.put("per_symbol_stats", perSymbolPayload(sim.perSymbolStats()));
         payload.put("strategy_info", strategy == null ? Map.of() : strategyInfo(strategy, params, matcher));
@@ -567,6 +591,92 @@ public class BacktestJobExe {
         payload.put("elapsed_ms", (double) elapsedMs);
         payload.put("error", null);
         return payload;
+    }
+
+    /**
+     * 基准对照曲线（M16-P2）：对齐上游 {@code _build_benchmark_curve}——窗口内
+     * 逐日指数收盘原值（<b>不归一化</b>：vendor 图以副轴画指数点位，见
+     * StrategyNavChart.tsx:145-151 用 {@code close ?? value}），null/非正收盘剔除。
+     * 读表异常/无数据 → 空表（fail-open，绝不造数）。
+     */
+    private List<Map<String, Object>> benchmarkCurve(ResolvedWindow window) {
+        try {
+            List<KlineRow> rows = indexKline.readDaily(BENCHMARK_SYMBOL,
+                    window.start(), window.end());
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (KlineRow row : rows) {
+                double close = row.close();
+                if (!Double.isFinite(close) || close <= 0) {
+                    continue;
+                }
+                double rounded = NumericCompat.pyRound(close, 4);
+                Map<String, Object> point = new LinkedHashMap<>();
+                point.put("date", row.date().toString());
+                point.put("value", rounded);
+                point.put("close", rounded);
+                point.put("name", BENCHMARK_NAME);
+                point.put("symbol", BENCHMARK_SYMBOL);
+                out.add(point);
+            }
+            return out;
+        } catch (RuntimeException e) {
+            log.warn("benchmark curve load failed for {}: {}", BENCHMARK_SYMBOL, e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 基准族指标（M16-P2）：仅 portfolio 路径（有逐日账户净值）计算；independent
+     * 路径（mode=full，样本收益曲线有交易日缺口）指标不填——臆造精度即造数。
+     */
+    private SimStats withBenchmarkMetrics(SimResult sim, List<Map<String, Object>> benchmarkCurve,
+                                          BacktestRequests.StrategyParams params) {
+        SimStats stats = sim.stats();
+        boolean portfolioPath = !"full".equalsIgnoreCase(params.mode());
+        if (!portfolioPath || benchmarkCurve.isEmpty()
+                || sim.equityCurve().size() < BenchmarkMetrics.MIN_ALIGN_DAYS) {
+            return stats;
+        }
+        Map<String, Double> benchByDate = new LinkedHashMap<>();
+        for (Map<String, Object> point : benchmarkCurve) {
+            Object close = point.get("close");
+            if (close instanceof Number num) {
+                benchByDate.put((String) point.get("date"), num.doubleValue());
+            }
+        }
+        List<String> dates = new ArrayList<>(sim.equityCurve().size());
+        List<Double> values = new ArrayList<>(sim.equityCurve().size());
+        for (SimResult.EquityPoint point : sim.equityCurve()) {
+            dates.add(point.date());
+            values.add(point.value());
+        }
+        SimStats.BenchmarkMetrics metrics =
+                BenchmarkMetrics.compute(dates, values, benchByDate);
+        return SimStats.builder()
+                .mode(stats.mode()).fullKind(stats.fullKind()).error(stats.error())
+                .nCandidates(stats.nCandidates()).nTrades(stats.nTrades())
+                .nDays(stats.nDays()).avgDailyCandidates(stats.avgDailyCandidates())
+                .avgReturn(stats.avgReturn()).medianReturn(stats.medianReturn())
+                .winRate(stats.winRate()).profitFactor(stats.profitFactor())
+                .best(stats.best()).worst(stats.worst()).avgDuration(stats.avgDuration())
+                .totalReturn(stats.totalReturn()).annualReturn(stats.annualReturn())
+                .maxDrawdown(stats.maxDrawdown()).sharpe(stats.sharpe()).sortino(stats.sortino())
+                .calmar(stats.calmar()).avgPnl(stats.avgPnl()).avgWin(stats.avgWin())
+                .avgLoss(stats.avgLoss()).medianPnl(stats.medianPnl())
+                .avgHoldingDays(stats.avgHoldingDays()).finalEquity(stats.finalEquity())
+                .initialCapital(stats.initialCapital()).avgExposure(stats.avgExposure())
+                .maxExposure(stats.maxExposure())
+                .mcMaxdd(stats.mcMaxddP50(), stats.mcMaxddP95())
+                .pendingExitPositions(stats.pendingExitPositions())
+                .marketMatrixShape(stats.marketMatrixShape())
+                .execution(stats.execution())
+                .returnDistribution(stats.returnDistribution())
+                .exitReasonStats(stats.exitReasonStats())
+                .maxConsecutiveLoss(stats.maxConsecutiveLoss())
+                .periodReturns(stats.periodReturns())
+                .drawdownSegments(stats.drawdownSegments())
+                .benchmark(metrics)
+                .build();
     }
 
     private Map<String, Object> configPayload(BacktestRequests.StrategyParams params,
@@ -646,6 +756,40 @@ public class BacktestJobExe {
         out.put("return_distribution", s.returnDistribution() == null ? null
                 : s.returnDistribution().stream().map(b -> Map.of(
                         "range", b.range(), "count", b.count(), "ratio", b.ratio())).toList());
+        // M16-P1 交易细分诊断（VT 吸收件2）：四扩展投影（snake_case 逐键）
+        out.put("exit_reason_stats", s.exitReasonStats() == null ? null
+                : s.exitReasonStats().stream().map(r -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("reason", r.reason());
+                    row.put("count", r.count());
+                    row.put("win_rate", r.winRate());
+                    row.put("total_pnl_amount", r.totalPnlAmount());
+                    row.put("avg_pnl_pct", r.avgPnlPct());
+                    return row;
+                }).toList());
+        out.put("max_consecutive_loss", s.maxConsecutiveLoss());
+        out.put("period_returns", s.periodReturns() == null ? null
+                : s.periodReturns().stream().map(p -> Map.of(
+                        "period", p.period(), "return_pct", p.returnPct())).toList());
+        out.put("drawdown_segments", s.drawdownSegments() == null ? null
+                : s.drawdownSegments().stream().map(d -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("peak_date", d.peakDate());
+                    row.put("trough_date", d.troughDate());
+                    row.put("recovery_date", d.recoveryDate());
+                    row.put("depth_pct", d.depthPct());
+                    return row;
+                }).toList());
+        // M16-P2 基准族指标（null 保留：客户端据此如实显示「样本不足/不适用」）
+        SimStats.BenchmarkMetrics bm = s.benchmark();
+        Map<String, Object> bench = new LinkedHashMap<>();
+        bench.put("benchmark_return", bm == null ? null : bm.benchmarkReturn());
+        bench.put("excess_return", bm == null ? null : bm.excessReturn());
+        bench.put("beta", bm == null ? null : bm.beta());
+        bench.put("tracking_error", bm == null ? null : bm.trackingError());
+        bench.put("information_ratio", bm == null ? null : bm.informationRatio());
+        bench.put("benchmark_coverage_days", bm == null ? null : bm.coverageDays());
+        out.put("benchmark_metrics", bench);
         return out;
     }
 

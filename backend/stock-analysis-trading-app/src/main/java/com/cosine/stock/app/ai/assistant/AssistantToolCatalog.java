@@ -201,6 +201,18 @@ public final class AssistantToolCatalog {
                                 "可选过滤：SUCCEEDED / FAILED / CANCELLED，缺省不过滤")),
                 List.of()));
 
+        // M16-P4：选股命中回灌统计（V41）——「验证可深化」的对答面。
+        // 用户问「XX 策略历史命中率怎么样」「选股信号准不准」时用它；只读、
+        // 仅本人数据。红线：统计只呈现事实，不含任何策略优劣评价或荐股语义。
+        map.put("get_signal_stats", schema("get_signal_stats",
+                "查当前用户选股策略的历史命中统计（信号到期回灌：1/3/5/10 交易日前向"
+                        + "收益 > 0 记命中）。每行含策略/视野/样本数 n/命中率/平均超额。"
+                        + "回答「XX 策略历史命中率怎么样」「我的选股信号准不准」时用它；"
+                        + "样本数少时如实说明样本不足，不做策略优劣判断。",
+                props("strategy_id", string("ma_cross"),
+                        "可选：限定单个策略 id（缺省汇总全部策略）"),
+                List.of()));
+
         // ── 写操作（过确认闸门）──────────────────────────────────────
 
         map.put("add_to_watchlist", schema("add_to_watchlist",

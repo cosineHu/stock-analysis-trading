@@ -10,6 +10,7 @@ import com.cosine.stock.app.kline.executor.IndexDailySyncExe;
 import com.cosine.stock.app.market.executor.MarketIndicatorsExe;
 import com.cosine.stock.app.notify.executor.SystemEventBridge;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
+import com.cosine.stock.app.screener.ScreenerHitEvalExe;
 import com.cosine.stock.app.setting.executor.PreferenceWriteExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.config.RealtimeProperties;
@@ -60,6 +61,7 @@ public class PostMarketPipeline implements MarketPipeline {
     private final EtfEnrichedUpdateExe etfEnrichedUpdate;
     private final RegimeBuilderExe regimeBuilder;
     private final PreferenceWriteExe preferenceWrite;
+    private final ScreenerHitEvalExe screenerHitEval;
 
     public PostMarketPipeline(DailyKlineSyncExe dailyKlineSync, AdjustmentSyncExe adjustmentSync,
                               EnrichedUpdateExe enrichedUpdate, MarketIndicatorsExe marketIndicators,
@@ -71,7 +73,8 @@ public class PostMarketPipeline implements MarketPipeline {
             ParquetInstrumentsRepository etfInstrumentsRepository,
             IndexDailySyncExe indexDailySync, EtfDailySyncExe etfDailySync,
             EtfAdjFactorSyncExe etfAdjFactorSync, EtfEnrichedUpdateExe etfEnrichedUpdate,
-            RegimeBuilderExe regimeBuilder, PreferenceWriteExe preferenceWrite) {
+            RegimeBuilderExe regimeBuilder, PreferenceWriteExe preferenceWrite,
+            ScreenerHitEvalExe screenerHitEval) {
         this.dailyKlineSync = dailyKlineSync;
         this.adjustmentSync = adjustmentSync;
         this.enrichedUpdate = enrichedUpdate;
@@ -88,6 +91,7 @@ public class PostMarketPipeline implements MarketPipeline {
         this.etfEnrichedUpdate = etfEnrichedUpdate;
         this.regimeBuilder = regimeBuilder;
         this.preferenceWrite = preferenceWrite;
+        this.screenerHitEval = screenerHitEval;
     }
 
     @Override
@@ -150,6 +154,13 @@ public class PostMarketPipeline implements MarketPipeline {
         int etfEnrichedRows = step("etf-enriched-update", () -> etfEnrichedUpdate.sync(etfSymbols));
         log.info("post-market etf enriched update: {} rows for {} symbols",
                 etfEnrichedRows, etfSymbols.size());
+
+        // M16-P3 选股命中回灌结算：先 seed 命中清单（screener_runs 快照展开），
+        // 再把 pending 推进到 done/no_base。置于 kline 全链之后（前向收益需要最新
+        // enriched 分区）。红线：只统计不校准——本步不写任何权重/评分。
+        int seeded = step("screener-hit-seed", () -> screenerHitEval.seed(null, null));
+        int settledHits = step("screener-hit-settle", () -> screenerHitEval.settle(null, null));
+        log.info("post-market screener hit eval: {} seeded, {} settled", seeded, settledHits);
 
         // 票 M2-05：市场级派生指标（§10.1 四件）——依赖当日 enriched 分区，置于其后；
         // 计算域 = enriched 分区内全部标的。温度权重经配置链随执行用户即时解析

@@ -12,6 +12,7 @@ import com.cosine.stock.app.pipeline.PipelineJobRunner;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
 import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
+import com.cosine.stock.app.screener.ScreenerHitEvalExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.research.ResearchArtifactStore;
 import com.cosine.stock.app.strategy.StrategyLibrary;
@@ -104,6 +105,7 @@ public class AssistantToolGateway {
     private final StrategyLibrary strategyLibrary;
     private final ResearchArtifactStore artifactStore;
     private final BacktestRunsExe backtestRunsExe;
+    private final ScreenerHitEvalExe hitEvalExe;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -121,7 +123,8 @@ public class AssistantToolGateway {
                                 ScreenerRunExe screenerRunExe, FactorPanelLoader factorPanelLoader,
                                 DataStatusQryExe dataStatusQryExe, PipelineJobRunner pipelineJobRunner,
                                 RegimeBuilderExe regimeBuilderExe, StrategyLibrary strategyLibrary,
-                                ResearchArtifactStore artifactStore, BacktestRunsExe backtestRunsExe) {
+                                ResearchArtifactStore artifactStore, BacktestRunsExe backtestRunsExe,
+                                ScreenerHitEvalExe hitEvalExe) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -142,6 +145,7 @@ public class AssistantToolGateway {
         this.strategyLibrary = strategyLibrary;
         this.artifactStore = artifactStore;
         this.backtestRunsExe = backtestRunsExe;
+        this.hitEvalExe = hitEvalExe;
     }
 
     /**
@@ -189,6 +193,7 @@ public class AssistantToolGateway {
             case "get_strategy_detail" -> getStrategyDetail(args);
             case "search_research_artifacts" -> searchResearchArtifacts(args);
             case "get_backtest_runs" -> getBacktestRuns(args);
+            case "get_signal_stats" -> getSignalStats(args);
             case "add_to_watchlist" -> addToWatchlist(args);
             case "create_signal_strategy" -> createSignalStrategy(args);
             case "sync_data" -> syncData();
@@ -441,6 +446,22 @@ public class AssistantToolGateway {
         out.put("runs", runs);
         out.put("note", "倒序（首行=最新）；SUCCEEDED 行含收益/回撤/夏普指标；"
                 + "历史模拟回测不构成投资建议");
+        return out;
+    }
+
+    /**
+     * M16-P4：选股命中回灌统计（V41 screener_hit_evals 读面，ScreenerHitEvalExe
+     * 同源）。只呈现事实——不含策略优劣评价，无自动校准/加权面（荐股红线）。
+     */
+    private Object getSignalStats(Map<String, Object> args) {
+        String strategyId = text(args.get("strategy_id"), null);
+        if (strategyId != null && strategyId.isBlank()) {
+            strategyId = null;
+        }
+        Map<String, Object> stats = hitEvalExe.stats(ownerUserId, strategyId);
+        Map<String, Object> out = new LinkedHashMap<>(stats);
+        out.put("note", "命中 = 信号日后 N 个交易日方向收益 > 0；n 为已结算样本数，"
+                + "样本少时不足以判断策略优劣；统计不构成投资建议");
         return out;
     }
 

@@ -85,6 +85,22 @@ public class ScreenerRunRepository {
                 userId, Date.valueOf(asOf));
     }
 
+    /** 全体用户在某数据日的运行（盘后管道全量结算；含 userId 供逐行归属）。 */
+    public List<ScreenerRunRow> forDayAllUsers(LocalDate asOf) {
+        return jdbc.query("""
+                SELECT id, user_id, strategy_key, params::text AS params, as_of,
+                       row_count, result_snapshot::text AS snapshot, created_at
+                FROM screener_runs
+                WHERE as_of = ?
+                ORDER BY user_id ASC, created_at ASC, id ASC
+                """, (rs, i) -> new ScreenerRunRow(
+                        rs.getLong("id"), rs.getLong("user_id"), rs.getString("strategy_key"),
+                        rs.getString("params"), rs.getDate("as_of").toLocalDate(),
+                        rs.getInt("row_count"), rs.getString("snapshot"),
+                        rs.getTimestamp("created_at").toInstant()),
+                Date.valueOf(asOf));
+    }
+
     /**
      * 可见缓存日 = 该用户全部运行的 <b>max(as_of)（交易日序）</b>——历史回跑
      * （对过去日补 run）不翻转缓存日（票07 评审；非「最近插入行的 as_of」）。
@@ -96,5 +112,27 @@ public class ScreenerRunRepository {
                 .filter(Objects::nonNull)   // MAX 空集 → 单行 NULL
                 .findFirst()
                 .map(Date::toLocalDate);
+    }
+
+    /**
+     * 该用户出现过的数据日（去重、倒序，封顶 {@code limit} 日）——M16-P3 回灌
+     * 结算的扫描面：只回看有运行记录的日子，不做全表 distinct。
+     */
+    public List<LocalDate> recentAsOfDays(long userId, int limit) {
+        return jdbc.query("""
+                SELECT DISTINCT as_of FROM screener_runs
+                 WHERE user_id = ?
+                 ORDER BY as_of DESC
+                 LIMIT ?
+                """, (rs, i) -> rs.getDate("as_of").toLocalDate(), userId, limit);
+    }
+
+    /** 全体用户出现过的数据日（盘后管道全量结算面；与 {@link #recentAsOfDays} 同形）。 */
+    public List<LocalDate> recentAsOfDaysAllUsers(int limit) {
+        return jdbc.query("""
+                SELECT DISTINCT as_of FROM screener_runs
+                 ORDER BY as_of DESC
+                 LIMIT ?
+                """, (rs, i) -> rs.getDate("as_of").toLocalDate(), limit);
     }
 }

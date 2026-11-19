@@ -196,12 +196,12 @@ public final class BacktestEngine {
                     exitSignalDate = pos.pendingExitSignalDate != null
                             ? pos.pendingExitSignalDate : dateText;
                 } else if (matrix.exit(future, assetId)) {
-                    reason = "signal";
+                    reason = ExitReasons.SIGNAL;
                     exitSignalDate = signalDate(matrix.exitSignalTime(future, assetId), dateText, matrix);
                 } else if (config.maxHoldDays() != null && pos.holdDays >= config.maxHoldDays()) {
-                    reason = "max_hold";
+                    reason = ExitReasons.MAX_HOLD;
                 } else if (futurePos == futureTimes.size() - 1) {
-                    reason = "end";
+                    reason = ExitReasons.END;
                 }
                 if (reason != null && tryCloseIndependent(matrix, config, minuteCache, pos,
                         future, assetId, reason, null, exitSignalDate, trades, execution,
@@ -220,7 +220,7 @@ public final class BacktestEngine {
             if (!closed && !futureTimes.isEmpty()) {
                 int lastTime = futureTimes.get(futureTimes.size() - 1);
                 tryCloseIndependent(matrix, config, minuteCache, pos, lastTime, assetId,
-                        pos.pendingExitReason != null ? pos.pendingExitReason : "end", null,
+                        pos.pendingExitReason != null ? pos.pendingExitReason : ExitReasons.END, null,
                         matrix.timestampLabel(lastTime), trades, execution, buyCostPct,
                         sellCostPct, true);
             }
@@ -239,10 +239,10 @@ public final class BacktestEngine {
                                         String reason, Double overridePrice, String signalDate,
                                         List<TradeRecord> trades, Map<String, Long> execution,
                                         double buyCostPct, double sellCostPct, boolean force) {
-        String signalId = "signal".equals(reason)
+        String signalId = ExitReasons.SIGNAL.equals(reason)
                 ? matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)) : null;
         boolean minuteTrigger = config.exitFill() == MatcherConfig.FillPolicy.SIGNAL_NEXT_MINUTE
-                && "signal".equals(reason);
+                && ExitReasons.SIGNAL.equals(reason);
         if (!force && minuteTrigger && overridePrice == null) {
             if (pos.pendingExitNextOpen) {
                 // 次日开盘续卖（上游不验价，交由 _can_sell 拦无效价）
@@ -298,7 +298,7 @@ public final class BacktestEngine {
                 NumericCompat.pyRound(pnlAmount, 2), NumericCompat.pyRound(pos.entryScore, 2),
                 LocalDate.parse(pos.entrySignalDate), LocalDate.parse(signalDate),
                 pos.blockedExitDays, pos.entrySignalId,
-                "signal".equals(reason)
+                ExitReasons.SIGNAL.equals(reason)
                         ? (pos.pendingExitSignalId != null ? pos.pendingExitSignalId : signalId)
                         : null));
         return true;
@@ -350,12 +350,12 @@ public final class BacktestEngine {
             double dd = peak > 0 ? (equity - peak) / peak : 0.0;
             double equityValue = NumericCompat.pyRound(equity, 4);
             equityValues.add(equityValue);
-            if (options.includeCurves()) {
-                equityCurve.add(new SimResult.EquityPoint(entry.getKey(), equityValue, null,
-                        values.length, null));
-                drawdownCurve.add(new SimResult.DatedValue(entry.getKey(),
-                        NumericCompat.pyRound(dd, 4)));
-            }
+            // 曲线无条件收集（M16-P1 细分诊断需要日期化净值）——对外暴露仍由
+            // SimResult 构造处的 includeCurves 门控，payload 形状不变
+            equityCurve.add(new SimResult.EquityPoint(entry.getKey(), equityValue, null,
+                    values.length, null));
+            drawdownCurve.add(new SimResult.DatedValue(entry.getKey(),
+                    NumericCompat.pyRound(dd, 4)));
         }
 
         double[] values = toArray(equityValues);
@@ -403,6 +403,11 @@ public final class BacktestEngine {
             builder.returnDistribution(returnDistribution(pnls));
         }
         builder.mcMaxdd(mcP50, mcP95);
+        // M16-P1 交易细分诊断：trades/曲线已就绪，装配层追加（零撮合改动）
+        builder.exitReasonStats(StatsDiagnostics.exitReasonStats(trades))
+                .maxConsecutiveLoss(StatsDiagnostics.maxConsecutiveLoss(trades))
+                .periodReturns(StatsDiagnostics.periodReturns(equityCurve))
+                .drawdownSegments(StatsDiagnostics.drawdownSegments(equityCurve));
         SimStats stats = builder.build();
         return new SimResult(
                 options.includeCurves() ? equityCurve : List.of(),
@@ -474,9 +479,9 @@ public final class BacktestEngine {
                     double openPrice = matrix.open(timeId, assetId);
                     double highPrice = matrix.high(timeId, assetId);
                     if (Double.isFinite(openPrice) && openPrice >= takeProfit) {
-                        run.trySell(timeId, assetId, "take_profit", dateText, soldToday, openPrice);
+                        run.trySell(timeId, assetId, ExitReasons.TAKE_PROFIT, dateText, soldToday, openPrice);
                     } else if (Double.isFinite(highPrice) && highPrice >= takeProfit) {
-                        run.trySell(timeId, assetId, "take_profit", dateText, soldToday, takeProfit);
+                        run.trySell(timeId, assetId, ExitReasons.TAKE_PROFIT, dateText, soldToday, takeProfit);
                     }
                 }
             }
@@ -494,15 +499,15 @@ public final class BacktestEngine {
                     signalDate = pos.pendingExitSignalDate != null
                             ? pos.pendingExitSignalDate : dateText;
                 } else if (matrix.exit(timeId, assetId)) {
-                    reason = "signal";
+                    reason = ExitReasons.SIGNAL;
                     signalDate = signalDate(matrix.exitSignalTime(timeId, assetId), dateText, matrix);
                 } else if (config.maxHoldDays() != null && pos.holdDays >= config.maxHoldDays()) {
-                    reason = "max_hold";
+                    reason = ExitReasons.MAX_HOLD;
                 } else if (timeId == timeCount - 1 && options.liquidateAtEnd()) {
                     // 末日强平（TSP 报表口径）：liquidateAtEnd=false（注册跟踪增量
                     // 口径，票09）时末日按连续持仓 interior 日处理，未平仓走
                     // SimResult.openPositions（不产生 end 强平逐笔与强平费用）
-                    reason = "end";
+                    reason = ExitReasons.END;
                 }
                 if (!reason.isEmpty()) {
                     run.trySell(timeId, assetId, reason, signalDate, soldToday, null);
@@ -541,12 +546,12 @@ public final class BacktestEngine {
             double exposureValue = NumericCompat.pyRound(exposure, 4);
             run.equityValues.add(equityValue);
             run.exposureValues.add(exposureValue);
-            if (options.includeCurves()) {
-                run.equityCurve.add(new SimResult.EquityPoint(dateText, equityValue,
-                        NumericCompat.pyRound(run.cash, 2), run.positions.size(), exposureValue));
-                run.drawdownCurve.add(new SimResult.DatedValue(dateText,
-                        NumericCompat.pyRound(drawdown, 4)));
-            }
+            // 曲线无条件收集（M16-P1 细分诊断需要日期化净值）——对外暴露仍由
+            // SimResult 构造处的 includeCurves 门控，payload 形状不变
+            run.equityCurve.add(new SimResult.EquityPoint(dateText, equityValue,
+                    NumericCompat.pyRound(run.cash, 2), run.positions.size(), exposureValue));
+            run.drawdownCurve.add(new SimResult.DatedValue(dateText,
+                    NumericCompat.pyRound(drawdown, 4)));
         }
 
         SimStats stats = run.calcStats();
@@ -778,10 +783,10 @@ public final class BacktestEngine {
          * 其余受阻挂单（首阻记 pending_exit、逐日计 blocked）。 */
         private boolean trySell(int timeId, int assetId, String reason, String signalDate,
                                 Set<Integer> soldToday, Double overridePrice) {
-            String signalId = "signal".equals(reason)
+            String signalId = ExitReasons.SIGNAL.equals(reason)
                     ? matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)) : null;
             boolean minuteTrigger = config.exitFill() == MatcherConfig.FillPolicy.SIGNAL_NEXT_MINUTE
-                    && "signal".equals(reason);
+                    && ExitReasons.SIGNAL.equals(reason);
             if (minuteTrigger && overridePrice == null) {
                 Position pos = positions.get(assetId);
                 if (pos.pendingExitNextOpen) {
@@ -831,7 +836,7 @@ public final class BacktestEngine {
                     NumericCompat.pyRound(pnlAmount, 2), NumericCompat.pyRound(pos.entryScore, 2),
                     LocalDate.parse(pos.entrySignalDate), LocalDate.parse(signalDate),
                     pos.blockedExitDays, pos.entrySignalId,
-                    "signal".equals(reason)
+                    ExitReasons.SIGNAL.equals(reason)
                             ? (pos.pendingExitSignalId != null ? pos.pendingExitSignalId
                             : matrix.exitSignalId(matrix.exitSignalCode(timeId, assetId)))
                             : null));
@@ -864,6 +869,12 @@ public final class BacktestEngine {
                     .pendingExitPositions(pendingExitCount)
                     .marketMatrixShape(List.of(matrix.timeCount(), matrix.assetCount()))
                     .execution(execution)
+                    // M16-P1 细分诊断：calcPortfolioStatsFromValues 只见无日期净值
+                    // 列表，四项在 Run 态（有 trades/日期化曲线）直接计算
+                    .exitReasonStats(StatsDiagnostics.exitReasonStats(trades))
+                    .maxConsecutiveLoss(StatsDiagnostics.maxConsecutiveLoss(trades))
+                    .periodReturns(StatsDiagnostics.periodReturns(equityCurve))
+                    .drawdownSegments(StatsDiagnostics.drawdownSegments(equityCurve))
                     .build();
         }
     }
@@ -1420,8 +1431,8 @@ public final class BacktestEngine {
                     top = line;
                 }
             }
-            String reason = top[1] == 0.0 ? "stop_loss"
-                    : top[1] == 1.0 ? "trailing_stop" : "trailing_take_profit";
+            String reason = top[1] == 0.0 ? ExitReasons.STOP_LOSS
+                    : top[1] == 1.0 ? ExitReasons.TRAILING_STOP : ExitReasons.TRAILING_TAKE_PROFIT;
             double stopPrice = top[0];
             if (Double.isFinite(openPrice) && openPrice <= stopPrice) {
                 return new RiskExit(reason, openPrice);
@@ -1433,10 +1444,10 @@ public final class BacktestEngine {
         if (config.takeProfitPct() != null) {
             double takeProfit = entryPrice * (1 + Math.abs(config.takeProfitPct()));
             if (Double.isFinite(openPrice) && openPrice >= takeProfit) {
-                return new RiskExit("take_profit", openPrice);
+                return new RiskExit(ExitReasons.TAKE_PROFIT, openPrice);
             }
             if (Double.isFinite(highPrice) && highPrice >= takeProfit) {
-                return new RiskExit("take_profit", takeProfit);
+                return new RiskExit(ExitReasons.TAKE_PROFIT, takeProfit);
             }
         }
         return null;

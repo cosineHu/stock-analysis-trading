@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.backtest.BacktestRunsExe;
+import com.cosine.stock.app.screener.ScreenerHitEvalExe;
 import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.ai.assistant.AssistantChatExe;
 import com.cosine.stock.app.ai.assistant.AssistantEvents;
@@ -128,6 +129,7 @@ public class AssistantTspController {
     private final StrategyLibrary strategyLibrary;
     private final ResearchArtifactStore artifactStore;
     private final BacktestRunsExe backtestRunsExe;
+    private final ScreenerHitEvalExe hitEvalExe;
     private final DataProperties dataProperties;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
@@ -157,6 +159,7 @@ public class AssistantTspController {
                                   StrategyLibrary strategyLibrary,
                                   ResearchArtifactStore artifactStore,
                                   BacktestRunsExe backtestRunsExe,
+                                  ScreenerHitEvalExe hitEvalExe,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -183,6 +186,7 @@ public class AssistantTspController {
         this.strategyLibrary = strategyLibrary;
         this.artifactStore = artifactStore;
         this.backtestRunsExe = backtestRunsExe;
+        this.hitEvalExe = hitEvalExe;
         this.dataProperties = dataProperties;
     }
 
@@ -251,7 +255,7 @@ public class AssistantTspController {
                 snapshotCache, snapshotFetchExe, klineDailyQryExe, overviewQryExe, indexQuoteQryExe,
                 watchlistQuoteQryExe, watchlistExe, abnormalViewExe, lotExe, screenerRunExe,
                 factorPanelLoader, dataStatusQryExe, pipelineJobRunner, regimeBuilderExe,
-                strategyLibrary, artifactStore, backtestRunsExe);
+                strategyLibrary, artifactStore, backtestRunsExe, hitEvalExe);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 

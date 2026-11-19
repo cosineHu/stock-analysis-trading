@@ -71,6 +71,130 @@ function stat(metrics: Record<string, unknown> | null, key: string): unknown {
   return metrics?.[key]
 }
 
+// ── M16-P1/P2 细分诊断与基准族（结果卡扩展） ──────────────────────
+
+const EXIT_REASON_LABEL: Record<string, string> = {
+  signal: '信号卖出',
+  stop_loss: '止损',
+  take_profit: '止盈',
+  trailing_stop: '移动止损',
+  trailing_take_profit: '移动止盈',
+  max_hold: '到期',
+  end: '期末平仓',
+}
+
+interface ExitRow {
+  reason: string
+  count: number
+  win_rate: number | null
+  total_pnl_amount: number | null
+  avg_pnl_pct: number | null
+}
+
+interface SegmentRow {
+  peak_date: string
+  trough_date: string
+  recovery_date: string | null
+  depth_pct: number | null
+}
+
+interface BenchMetrics {
+  benchmark_return: number | null
+  excess_return: number | null
+  beta: number | null
+  tracking_error: number | null
+  information_ratio: number | null
+  benchmark_coverage_days: number | null
+}
+
+/** 基准族指标块：缺失（null）一律显示 —，不补 0（样本不足如实）。 */
+function BenchmarkBlock({ stats }: { stats: Record<string, unknown> }) {
+  const bm = stats.benchmark_metrics as BenchMetrics | undefined
+  if (!bm) return null
+  const coverage = bm.benchmark_coverage_days
+  const insufficient = bm.beta == null && bm.benchmark_return == null
+  return (
+    <div className="mt-2 border-t border-slate-800 pt-2">
+      <p className="mb-1 text-[10px] text-slate-400">
+        基准对照（上证指数）
+        {coverage != null && <span className="ml-1 text-slate-600">· 对齐 {coverage} 日</span>}
+        {insufficient && <span className="ml-1 text-amber-500">· 样本不足/未覆盖</span>}
+      </p>
+      <div className="grid grid-cols-4 gap-1.5">
+        <Cell label="基准收益" value={fmtPct(bm.benchmark_return)} />
+        <Cell label="超额" value={fmtPct(bm.excess_return)} />
+        <Cell label="Beta" value={fmtNum(bm.beta)} />
+        <Cell label="信息比率" value={fmtNum(bm.information_ratio)} />
+      </div>
+    </div>
+  )
+}
+
+/** 交易细分诊断块：退出原因分解 + 最大连亏 + 回撤区间。 */
+function DiagnosticsBlock({ stats }: { stats: Record<string, unknown> }) {
+  const exits = (stats.exit_reason_stats as ExitRow[] | undefined) ?? []
+  const maxLoss = stats.max_consecutive_loss as number | null | undefined
+  const segments = (stats.drawdown_segments as SegmentRow[] | undefined) ?? []
+  const periods = (stats.period_returns as { period: string; return_pct: number }[] | undefined) ?? []
+  if (exits.length === 0 && segments.length === 0) return null
+  return (
+    <div className="mt-2 space-y-2 border-t border-slate-800 pt-2">
+      {exits.length > 0 && (
+        <div>
+          <p className="mb-1 text-[10px] text-slate-400">
+            退出原因分解
+            {maxLoss != null && (
+              <span className="ml-1 text-slate-600">· 最大连亏 {maxLoss} 笔</span>
+            )}
+          </p>
+          <ul className="space-y-0.5">
+            {exits.map(e => (
+              <li key={e.reason} className="flex items-center justify-between text-[10px] text-slate-500">
+                <span>{EXIT_REASON_LABEL[e.reason] ?? e.reason}</span>
+                <span className="font-mono text-slate-400">
+                  {e.count} 笔 · 胜率 {e.win_rate != null ? `${(e.win_rate * 100).toFixed(0)}%` : '—'}
+                  {' · '}盈亏 {e.total_pnl_amount != null ? e.total_pnl_amount.toFixed(0) : '—'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {segments.length > 0 && (
+        <div>
+          <p className="mb-1 text-[10px] text-slate-400">回撤区间（前 3 段）</p>
+          <ul className="space-y-0.5">
+            {segments.slice(0, 3).map(s => (
+              <li key={`${s.peak_date}-${s.trough_date}`} className="text-[10px] text-slate-500">
+                <span className="font-mono">{s.peak_date} → {s.trough_date}</span>
+                <span className="ml-1 text-rose-400">
+                  {s.depth_pct != null ? `${(s.depth_pct * 100).toFixed(1)}%` : '—'}
+                </span>
+                <span className="ml-1 text-slate-600">
+                  {s.recovery_date ? `恢复 ${s.recovery_date}` : '期末未恢复'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {periods.length > 0 && (
+        <p className="text-[10px] text-slate-500">
+          月度：
+          {periods.slice(-4).map((p, i) => (
+            <span key={p.period} className={i > 0 ? 'ml-1.5' : 'ml-1'}>
+              <span className="text-slate-600">{p.period} </span>
+              <span className={p.return_pct > 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                {p.return_pct > 0 ? '+' : ''}{(p.return_pct * 100).toFixed(1)}%
+              </span>
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
+  )
+}
+
 type Phase =
   | { kind: 'idle' }
   | { kind: 'running'; progress: { day: number; total: number; date: string; equity: number } | null }
@@ -240,6 +364,8 @@ function LaunchCard() {
             <Cell label="笔数" value={String(stat(phase.payload.stats, 'n_trades') ?? '—')} />
             <Cell label="交易天数" value={String(stat(phase.payload.stats, 'n_days') ?? '—')} />
           </div>
+          <BenchmarkBlock stats={phase.payload.stats} />
+          <DiagnosticsBlock stats={phase.payload.stats} />
           <p className="mt-2 text-[9px] text-slate-600">
             完整曲线/逐笔明细见桌面端；本次运行已入历史留痕（列表下方）。
           </p>
@@ -314,16 +440,24 @@ function RunDetail({ runKey, onBack }: { runKey: string; onBack: () => void }) {
         </p>
       )}
       {d.status === 'SUCCEEDED' && (
-        <div className="mb-3 grid grid-cols-4 gap-1.5">
-          <Cell label="总收益" value={fmtPct(stat(d.metrics, 'total_return'))} />
-          <Cell label="年化" value={fmtPct(stat(d.metrics, 'annual_return'))} />
-          <Cell label="最大回撤" value={fmtPct(stat(d.metrics, 'max_drawdown'))} />
-          <Cell label="夏普" value={fmtNum(stat(d.metrics, 'sharpe'))} />
-          <Cell label="胜率" value={fmtPct(stat(d.metrics, 'win_rate'))} />
-          <Cell label="盈亏比" value={fmtNum(stat(d.metrics, 'profit_factor'))} />
-          <Cell label="笔数" value={String(stat(d.metrics, 'n_trades') ?? '—')} />
-          <Cell label="期末净值" value={fmtNum(stat(d.metrics, 'final_equity'), 0)} />
-        </div>
+        <>
+          <div className="mb-3 grid grid-cols-4 gap-1.5">
+            <Cell label="总收益" value={fmtPct(stat(d.metrics, 'total_return'))} />
+            <Cell label="年化" value={fmtPct(stat(d.metrics, 'annual_return'))} />
+            <Cell label="最大回撤" value={fmtPct(stat(d.metrics, 'max_drawdown'))} />
+            <Cell label="夏普" value={fmtNum(stat(d.metrics, 'sharpe'))} />
+            <Cell label="胜率" value={fmtPct(stat(d.metrics, 'win_rate'))} />
+            <Cell label="盈亏比" value={fmtNum(stat(d.metrics, 'profit_factor'))} />
+            <Cell label="笔数" value={String(stat(d.metrics, 'n_trades') ?? '—')} />
+            <Cell label="期末净值" value={fmtNum(stat(d.metrics, 'final_equity'), 0)} />
+          </div>
+          {d.metrics && (
+            <>
+              <BenchmarkBlock stats={d.metrics} />
+              <DiagnosticsBlock stats={d.metrics} />
+            </>
+          )}
+        </>
       )}
       <p className="mb-2 text-[9px] leading-relaxed text-slate-600">
         参数摘要：matching {String(d.request.matching ?? '—')} · 初始资金{' '}

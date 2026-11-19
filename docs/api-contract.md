@@ -453,6 +453,25 @@ interface ScreenerCachedSummary {
 }
 ```
 - `GET /api/screener/cached-result/{strategyId}` — Query: `ext_columns?: string` → `ScreenerCachedResult` [M2]
+- `GET /api/screener/hit-stats` — Query: `strategy_id?: string` → `{ stats: HitStatRow[]; horizons: number[]; latest_settled_at: string | null; disclaimer: string }` [M16]
+  命中回灌统计（V41 `screener_hit_evals`）：选股命中标的到期后按 1/3/5/10 交易日前向
+  收益回灌，hit = 前向收益 > 0。**只呈现事实**——不含策略优劣评价，无自动校准/加权面
+  （荐股红线）。`n` 为已结算样本数，样本少时前端须如实说明。
+```ts
+interface HitStatRow {
+  strategy_key: string
+  horizon: number          // 1 | 3 | 5 | 10
+  n: number                // 已结算样本数（如实）
+  hits: number
+  misses: number
+  hit_rate: number | null  // hits / n
+  avg_ret_pct: number | null       // 前向收益均值（%）
+  avg_excess_pct: number | null    // 同期上证超额均值（%）；指数缺分区时 null
+}
+```
+- `POST /api/screener/hit-stats/settle` — Query: `as_of?: string` → `{ seeded: number; settled: number }` [M16]
+  手动结算（seed 命中清单 → 推进 pending）。盘后管道步 `screener-hit-seed` /
+  `screener-hit-settle` 亦自动执行。幂等：已 done 行不重算（前向收益固化即事实）。
 ```ts
 interface ScreenerCachedResult {
   result: ScreenerResult | null
@@ -813,6 +832,26 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
   - `error` → data `{ message?: string }`（后端主动推送的错误/取消）；无 data = 连接断开（前端有界重连，上限 5 次）
   - 预检：前端先 `fetch(url, {headers:{Accept:'text/event-stream'}})` 探测 4xx detail
 - `POST /api/backtest/strategy/cancel` — 体 `{ qs: string }`（原样传回 stream 的查询串；后端按参数 hash 定位任务）[M4]
+- `done` 负载 stats 追加键（M16-P1/P2，snake_case）：
+```ts
+interface BacktestStatsExt {
+  exit_reason_stats?: { reason: string; count: number; win_rate: number | null
+                        total_pnl_amount: number | null; avg_pnl_pct: number | null }[]
+  max_consecutive_loss?: number | null
+  period_returns?: { period: string; return_pct: number }[]      // period 形如 2026-01
+  drawdown_segments?: { peak_date: string; trough_date: string
+                        recovery_date: string | null; depth_pct: number | null }[]
+  benchmark_metrics?: {                                          // 仅 portfolio 路径
+    benchmark_return: number | null; excess_return: number | null
+    beta: number | null; tracking_error: number | null
+    information_ratio: number | null
+    benchmark_coverage_days: number | null                       // 对齐日数（如实）
+  }
+}
+```
+  `benchmark_curve` 自 M16-P2 起为真数据（`kline_index_daily` 000001.SH，收盘原值
+  不归一化，对齐上游 `_build_benchmark_curve`）。指数无数据/断档 → 空表 fail-open。
+  `benchmark_metrics` 对齐日 < 20 时各指标 null、`benchmark_coverage_days` 如实。
 
 #### 因子
 - `GET /api/backtest/factor/columns` → `{ columns: { id: string; label: string; group: string; desc: string }[] }` [M4]

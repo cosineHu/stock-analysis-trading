@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Play, Search, Sparkles } from 'lucide-react'
+import { Play, Search, Sparkles, Target } from 'lucide-react'
 import { PullToRefresh, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { screenerApi } from '../api/screener'
-import type { ScreenerPreset, ScreenerResult, ScreenerRow } from '../api/screener'
+import type { HitStatRow, ScreenerPreset, ScreenerResult, ScreenerRow } from '../api/screener'
 import { fmtPrice, pctTone } from '../lib/format'
 
 // 选股页（mobile-screener 票）：桌面选股页核心能力的移动形态。
@@ -15,6 +15,109 @@ import { fmtPrice, pctTone } from '../lib/format'
 // 不做的部分：conditions 自定义构建器（重表单，留桌面）——同因子/信号取舍。
 // 口径：change_pct/vol_ratio_5d 等为比例/倍数；name 可能 null（后端缺源如
 // 实 null），此时显示代码不造假名（ADR-0003）。
+//
+// M16-P3 命中统计卡：GET /api/screener/hit-stats（策略 × 视野的 n/hit_rate/
+// avg_excess）+ 手动结算按钮。红线：只呈现事实，不构成策略优劣评价、无自动
+// 校准/加权面（免责行固定显示后端 disclaimer 原文）。
+
+// ── M16-P3 命中统计卡 ──────────────────────────────────────────────
+
+function HitStatsCard() {
+  const queryClient = useQueryClient()
+  const statsQ = useQuery({
+    queryKey: ['screener-hit-stats'],
+    queryFn: () => screenerApi.hitStats(),
+    staleTime: 60_000,
+  })
+  const [settling, setSettling] = useState(false)
+
+  const settle = async () => {
+    setSettling(true)
+    try {
+      const res = await screenerApi.settleHitStats()
+      Toast.show({
+        icon: 'success',
+        content: `结算完成：新增 ${res.seeded} 条，推进 ${res.settled} 条`,
+      })
+      await queryClient.invalidateQueries({ queryKey: ['screener-hit-stats'] })
+    } catch (e) {
+      Toast.show({
+        icon: 'fail',
+        content: e instanceof ApiError ? e.message : e instanceof Error ? e.message : '结算失败',
+      })
+    } finally {
+      setSettling(false)
+    }
+  }
+
+  const stats = statsQ.data?.stats ?? []
+  const grouped = useMemo(() => {
+    const map = new Map<string, HitStatRow[]>()
+    for (const row of stats) {
+      const list = map.get(row.strategy_key) ?? []
+      list.push(row)
+      map.set(row.strategy_key, list)
+    }
+    return [...map.entries()]
+  }, [stats])
+
+  return (
+    <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <div className="flex items-center justify-between">
+        <p className="flex items-center gap-1 text-sm font-medium text-slate-200">
+          <Target size={13} /> 命中统计
+        </p>
+        <button
+          type="button"
+          disabled={settling}
+          onClick={() => void settle()}
+          className="rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-400 disabled:opacity-50"
+        >
+          {settling ? '结算中…' : '立即结算'}
+        </button>
+      </div>
+      {statsQ.isPending && (
+        <div className="grid place-items-center py-4">
+          <SpinLoading color="primary" style={{ width: 18, height: 18 }} />
+        </div>
+      )}
+      {statsQ.isSuccess && stats.length === 0 && (
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+          尚无结算记录。跑过选股后，命中标的会在 1/3/5/10 个交易日到期时自动回灌
+          （前向收益 &gt; 0 记命中）；盘后管道亦会自动结算。
+        </p>
+      )}
+      {grouped.map(([strategy, rows]) => (
+        <div key={strategy} className="mt-2.5 border-t border-slate-800 pt-2 first:border-0">
+          <p className="font-mono text-[11px] text-slate-300">{strategy}</p>
+          <ul className="mt-1 space-y-0.5">
+            {rows.map(row => (
+              <li key={row.horizon} className="flex items-center justify-between text-[10px] text-slate-500">
+                <span>{row.horizon} 日</span>
+                <span className="font-mono">
+                  n={row.n} · {row.hit_rate != null ? `命中 ${(row.hit_rate * 100).toFixed(1)}%` : '命中 —'}
+                  {row.avg_excess_pct != null && (
+                    <span className={row.avg_excess_pct > 0 ? ' text-emerald-400' : ' text-rose-400'}>
+                      {' '}超额 {row.avg_excess_pct > 0 ? '+' : ''}{row.avg_excess_pct.toFixed(2)}%
+                    </span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {statsQ.data && (
+        <p className="mt-2.5 border-t border-slate-800 pt-2 text-[9px] leading-relaxed text-slate-600">
+          {statsQ.data.disclaimer}
+          {statsQ.data.latest_settled_at && (
+            <> · 上次结算 {new Date(statsQ.data.latest_settled_at).toLocaleString('zh-CN')}</>
+          )}
+        </p>
+      )}
+    </section>
+  )
+}
 
 const ASSET_LABEL: Record<string, string> = { stock: '股票', etf: 'ETF' }
 
@@ -143,6 +246,8 @@ export default function ScreenerPage() {
           )}
         </section>
       )}
+
+      <HitStatsCard />
 
       <p className="mb-2 px-1 text-[11px] text-slate-500">预设策略 {visible.length} 个 · 点「运行」按默认参数选股</p>
       {presetsQ.isPending && <div className="grid place-items-center py-16"><SpinLoading color="primary" /></div>}

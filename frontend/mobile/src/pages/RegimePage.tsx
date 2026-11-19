@@ -188,7 +188,7 @@ const DIFF_KEYS: { key: keyof RegimeRow; label: string; fmt?: 'pct' | 'amount' }
   { key: 'above_ma20_pct', label: '站上MA20', fmt: 'pct' },
 ]
 
-function diffValue(key: keyof RegimeRow, fmt: 'pct' | 'amount' | undefined, v: number | null | undefined): string {
+function diffValue(fmt: 'pct' | 'amount' | undefined, v: number | null | undefined): string {
   if (v == null || Number.isNaN(v)) return '—'
   if (fmt === 'pct') return fmtPctNum(v)
   if (fmt === 'amount') return fmtAmount(v)
@@ -284,14 +284,14 @@ function HistorySection({ today, anchorDate }: { today: RegimeRow | null; anchor
                     <div key={String(key)} className="flex items-center justify-between text-[11px]">
                       <span className="text-slate-500">{label}</span>
                       <span className="flex items-center gap-1.5 font-mono">
-                        <span className="text-slate-200">{diffValue(key, fmt, a)}</span>
+                        <span className="text-slate-200">{diffValue(fmt, a)}</span>
                         {delta != null && delta !== 0 && (
                           <span className={delta > 0 ? 'text-amber-300' : 'text-sky-300'}>
                             {delta > 0 ? '▲' : '▼'}
                           </span>
                         )}
                         <span className="w-20 text-right text-slate-500">
-                          {delta == null ? '今日缺料' : diffValue(key, fmt, b)}
+                          {delta == null ? '今日缺料' : diffValue(fmt, b)}
                         </span>
                       </span>
                     </div>

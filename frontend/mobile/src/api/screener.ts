@@ -50,4 +50,30 @@ export const screenerApi = {
       strategy_id: strategyId,
       ...(assetType ? { asset_type: assetType } : {}),
     }),
+  // M16-P3 命中回灌统计（DSA 吸收件1 的红线安全形态：只统计不校准）
+  hitStats: (strategyId?: string) =>
+    apiGet<HitStatsResponse>(
+      `/screener/hit-stats${strategyId ? `?strategy_id=${encodeURIComponent(strategyId)}` : ''}`,
+    ),
+  settleHitStats: () =>
+    apiPost<{ seeded: number; settled: number }>('/screener/hit-stats/settle', {}),
+}
+
+/** 命中统计行：n 如实（样本不足时前端直说，不修饰）。 */
+export interface HitStatRow {
+  strategy_key: string
+  horizon: number
+  n: number
+  hits: number
+  misses: number
+  hit_rate: number | null
+  avg_ret_pct: number | null
+  avg_excess_pct: number | null
+}
+
+export interface HitStatsResponse {
+  stats: HitStatRow[]
+  horizons: number[]
+  latest_settled_at: string | null
+  disclaimer: string
 }

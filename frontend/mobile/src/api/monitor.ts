@@ -203,8 +203,9 @@ export interface LadderTestResult {
 export const monitorApi = {
   /** GET /api/monitor-rules → {rules}（仅本人，created_at 倒序） */
   listRules: () => apiGet<{ rules: MonitorRule[] }>('/monitor-rules'),
-  /** 全量 upsert（POST 即保存；新建与编辑同一入口，M15-P1） */
-  saveRule: (rule: MonitorRule) =>
+  /** 全量 upsert（POST 即保存；新建与编辑同一入口，M15-P1）。
+   *  参类型放宽 id 可选——新建规则后端分配 id，前端不带。 */
+  saveRule: (rule: Omit<MonitorRule, 'id'> & { id?: string }) =>
     request<{ ok: boolean; rule: MonitorRule }>('/monitor-rules', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

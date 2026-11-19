@@ -3,12 +3,14 @@ package com.cosine.stock.adapter.web.tsp;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.app.screener.ScreenerFields;
+import com.cosine.stock.app.screener.ScreenerHitEvalExe;
 import com.cosine.stock.app.screener.ScreenerMarketQryExe;
 import com.cosine.stock.app.screener.ScreenerQueryExe;
 import com.cosine.stock.app.screener.ScreenerRunAllExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.screener.ScreenerRunExe.ScreenerRunResult;
 import com.cosine.stock.app.screener.ScreenerStage1Exe;
+import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
@@ -60,19 +62,25 @@ public class ScreenerTspController {
     private final ScreenerMarketQryExe marketQryExe;
     private final StrategyRegistry registry;
     private final CompositeStrategyStore compositeStore;
+    private final ScreenerHitEvalExe hitEvalExe;
+    private final UserContextResolver users;
 
     public ScreenerTspController(ScreenerRunExe runExe,
                                  ScreenerRunAllExe runAllExe,
                                  ScreenerQueryExe queryExe,
                                  ScreenerMarketQryExe marketQryExe,
                                  StrategyRegistry registry,
-                                 CompositeStrategyStore compositeStore) {
+                                 CompositeStrategyStore compositeStore,
+                                 ScreenerHitEvalExe hitEvalExe,
+                                 UserContextResolver users) {
         this.runExe = runExe;
         this.runAllExe = runAllExe;
         this.queryExe = queryExe;
         this.marketQryExe = marketQryExe;
         this.registry = registry;
         this.compositeStore = compositeStore;
+        this.hitEvalExe = hitEvalExe;
+        this.users = users;
     }
 
     // --------------------------------------------------------------- 目录
@@ -308,6 +316,32 @@ public class ScreenerTspController {
     }
 
     // --------------------------------------------------------------- 总览
+
+    // --------------------------------------------------------------- 命中回灌（M16-P3）
+
+    /**
+     * GET /hit-stats：选股命中回灌统计（策略 × 视野的 n/hit_rate/avg_excess）。
+     * <b>只呈现事实</b>——统计不构成策略优劣评价，无自动校准/加权面（红线）。
+     */
+    @GetMapping("/hit-stats")
+    public Map<String, Object> hitStats(@RequestParam(required = false) String strategy_id) {
+        return hitEvalExe.stats(users.currentUserId(), strategy_id);
+    }
+
+    /**
+     * POST /hit-stats/settle：手动触发结算（先 seed 命中清单到 evals 表，再推进
+     * pending → done/no_base）。盘后管道步亦自动执行；本端点供移动端「立即结算」。
+     */
+    @PostMapping("/hit-stats/settle")
+    public Map<String, Object> settleHitStats(@RequestParam(required = false) LocalDate as_of) {
+        long userId = users.currentUserId();
+        int seeded = hitEvalExe.seed(userId, as_of);
+        int settled = hitEvalExe.settle(userId, as_of);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("seeded", seeded);
+        body.put("settled", settled);
+        return body;
+    }
 
     /** GET /market-snapshot：enriched 最新交易日（或 as_of）全标的一行一档。 */
     @GetMapping("/market-snapshot")
