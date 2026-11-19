@@ -166,32 +166,58 @@ export default function ConceptPage() {
     return <MembersDrill configId={config.id} field={field} value={drill} onBack={() => setDrill(null)} />
   }
 
-  // [M22] 涨停热度段（开盘啦题材库形态的吸收）：独立渲染分支——ext 表逻辑
+  // [M26-P1 修] 段控/搜索条对所有段共享——此前 limit_heat 分支整页 return，
+  // 段控不渲染，点进涨停热度后用户被困（只能退出页面重进才能切回概念/行业）。
+  // 段控三段通用；搜索条两态共用（keyword 过滤语义一致）；「获取数据」只属于
+  // ext 表段（limit_heat 无 preset 面），留在 ext 分支内。
+  const segTabs = (
+    <div className="flex rounded-lg border border-slate-800 bg-slate-900/60 p-0.5">
+      {SEGMENTS.map(s => (
+        <button
+          key={s.key}
+          onClick={() => {
+            setSeg(s.key)
+            setDrill(null)
+          }}
+          className={`rounded-md px-3 py-1 text-xs transition-colors ${
+            seg === s.key ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400'
+          }`}
+        >
+          {s.label}
+        </button>
+      ))}
+    </div>
+  )
+
+  const searchBar = (
+    <div className="min-w-0 flex-1">
+      <SearchBar
+        value={keyword}
+        onChange={setKeyword}
+        placeholder="搜索标签"
+        clearable
+        style={{ '--background': '#0f172a', '--border-radius': '8px' } as React.CSSProperties}
+      />
+    </div>
+  )
+
+  // [M22] 涨停热度段（开盘啦题材库形态的吸收）：列表独立渲染分支——ext 表逻辑
   // （configs/rows/dimField）与本段无关，skip 避免空转请求
   if (seg === 'limit_heat') {
-    return <LimitHeatList keyword={keyword} />
+    return (
+      <div className="space-y-3">
+        {segTabs}
+        <div className="flex items-center gap-2">{searchBar}</div>
+        <LimitHeatList keyword={keyword} />
+      </div>
+    )
   }
 
   return (
     <div className="space-y-3">
       {/* 段控 + 刷新 */}
       <div className="flex items-center gap-2">
-        <div className="flex rounded-lg border border-slate-800 bg-slate-900/60 p-0.5">
-          {SEGMENTS.map(s => (
-            <button
-              key={s.key}
-              onClick={() => {
-                setSeg(s.key)
-                setDrill(null)
-              }}
-              className={`rounded-md px-3 py-1 text-xs transition-colors ${
-                seg === s.key ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400'
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
+        {segTabs}
         <button
           onClick={() => rowsQ.refetch()}
           className="ml-auto flex items-center gap-1 text-xs text-slate-400"
@@ -202,15 +228,7 @@ export default function ConceptPage() {
 
       {/* 搜索 + 获取数据 */}
       <div className="flex items-center gap-2">
-        <div className="flex-1">
-          <SearchBar
-            value={keyword}
-            onChange={setKeyword}
-            placeholder="搜索标签"
-            clearable
-            style={{ '--background': '#0f172a', '--border-radius': '8px' } as React.CSSProperties}
-          />
-        </div>
+        {searchBar}
         <button
           onClick={fetchPreset}
           disabled={fetching}

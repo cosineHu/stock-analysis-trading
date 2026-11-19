@@ -4129,3 +4129,34 @@ LadderPage 晋级率行可展开晋级/断板名单（点进个股）；StockDet
 比记录更广（不止 test，package 同样中招）。
 
 **m25probe 验毕即删。**
+
+## 补记一百（2026-11-20）：M26 段控锁死修复 + 竞价对标 HTTP 契约
+
+### 缺陷（M22 起潜伏）：ConceptPage 涨停热度段把用户困住
+
+`seg === 'limit_heat'` 分支整页 `return <LimitHeatList>`，段控（概念/行业/涨停热度）
+不渲染——点进涨停热度后**无法切回**概念/行业，只能退出页面重进。M24 GUI 走查
+测了段内列表没测段间切换，漏网。修：段控/搜索条抽成共享 JSX，limit_heat 分支
+渲染 `段控 + 搜索 + LimitHeatList`；「获取数据」按钮留在 ext 分支（limit_heat
+无 preset 面，本就不该有）。
+
+**GUI 活体（420×900）**：涨停热度段段控在 → 一键切回概念段；段内搜索「芯片」
+过滤出 3 题材（芯片概念/存储芯片/汽车芯片）。145 题材 Top3 与 M23 记录一致
+（芯片10/股权转让8/先进封装7）。
+
+### MarketRecapAuctionBenchmarkFlowTest（新建 5 例）
+
+竞价对标（`GET /api/market-recap/auction-benchmark`）此前只有 Exe 内联桩单测，
+WireMock 全栈取数链、三条收益 enrich 的 HTTP 形状零覆盖。对偶龙虎榜 FlowTest：
+- 全栈主路径：state=ok、trade_date 取 payload date、auction_pct/tags 透传、
+  三条收益精确手算（开 11 收 12 / 前收 11 → 1/11）、缺数行三值 null（裸 NaN
+  不直出）、最近交易日无次日 → d1_pct null（覆盖「有/无次日」双分支）
+- 显式历史日直查（d1_pct 有值分支）；1002 非交易日回退 state=fallback_prev +
+  requested_date 保留；空上游回退耗尽 → no_data；非法 date 400 + 未登录 401
+
+**踩坑重申**：默认查询目标日 = **最近分区**（`partitionDatesDesc` 降序序列在
+`resolveTarget` 里被升序化后取尾），种子锚点必须落在最近分区——首跑 state=
+fallback_prev 即此因（第一跳打不到 stub，404 caller error 被正确回退到第二跳，
+反而暴露了锚点错位）。
+
+**m26probe 验毕即删。** CI 权威门照旧下月统一补跑。
