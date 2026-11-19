@@ -5,6 +5,8 @@ import { ChevronLeft, Download, RefreshCw, TriangleAlert } from 'lucide-react'
 import { SearchBar, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { extDataApi, type ExtConfig, type ExtRow } from '../api/extdata'
+import { ladderApi } from '../api/ladder'
+import { aggregateLimitHeat, limitUpSetOf } from '../lib/conceptHeat'
 
 // 概念/行业分析页（mobile-capabilities 票，桌面 /concept-analysis 移动化）：
 //   段控 概念(ext_gn_ths)/行业(ext_hy_ths) → 全量行 columns 投影轻量拉取 →
@@ -27,6 +29,7 @@ function errText(e: unknown): string {
 const SEGMENTS = [
   { key: 'ext_gn_ths', label: '概念' },
   { key: 'ext_hy_ths', label: '行业' },
+  { key: 'limit_heat', label: '涨停热度' },
 ] as const
 
 function dimFieldOf(config: ExtConfig): string {
@@ -163,6 +166,12 @@ export default function ConceptPage() {
     return <MembersDrill configId={config.id} field={field} value={drill} onBack={() => setDrill(null)} />
   }
 
+  // [M22] 涨停热度段（开盘啦题材库形态的吸收）：独立渲染分支——ext 表逻辑
+  // （configs/rows/dimField）与本段无关，skip 避免空转请求
+  if (seg === 'limit_heat') {
+    return <LimitHeatList keyword={keyword} />
+  }
+
   return (
     <div className="space-y-3">
       {/* 段控 + 刷新 */}
@@ -261,6 +270,104 @@ export default function ConceptPage() {
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+// [M22] 涨停热度段（开盘啦题材库完整页形态的吸收——M17 首页热榜的完整化）：
+// 概念涨停数全列表 + 排名跃升标记（较昨日上升/下降 N 位）。数据面零后端改动：
+// limit-ladder 今日 + 日历昨日两请求 × ext_gn_ths 概念映射（symbol+概念两列投影）。
+// 跃升依赖昨日面：ladder(日历昨日) 空（历史官方池缺席时 tiers 空且本地 bars 回退
+// 不保证）→ 跃升整列降级如实缺（ADR-0003）。点行跳概念钻取（?keyword= 复用
+// ext 维度成员端点——涨停热度是计数视角、成员面归 ext 既有钻取，不重复建设）。
+function LimitHeatList({ keyword }: { keyword: string }) {
+  const todayQ = useQuery({
+    queryKey: ['ladder', 'heat-today'],
+    queryFn: () => ladderApi.ladder(),
+    staleTime: 60_000,
+  })
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const prevMonthLastDay = new Date(y, now.getMonth(), 0).getDate()
+  const dayNum = now.getDate() - 1 < 1 ? prevMonthLastDay : now.getDate() - 1
+  const yesterday = `${y}-${m}-${String(dayNum).padStart(2, '0')}`
+  const prevQ = useQuery({
+    queryKey: ['ladder', 'heat-prev', yesterday],
+    queryFn: () => ladderApi.ladder(yesterday),
+    staleTime: 10 * 60_000,
+  })
+  const configsQ = useQuery({ queryKey: ['extdata', 'configs'], queryFn: extDataApi.configs })
+  const config = configsQ.data?.items.find(c => c.id === 'ext_gn_ths')
+  const field = config?.fields.find(f => f.name.includes('所属') || f.label.includes('所属'))?.name
+  const rowsQ = useQuery({
+    queryKey: ['extdata', 'rows', 'ext_gn_ths', 'symbol', field],
+    queryFn: () => extDataApi.rows('ext_gn_ths', { columns: `symbol,${field}` }),
+    enabled: field != null,
+    staleTime: 5 * 60_000,
+  })
+
+  const rows = useMemo(() => {
+    if (field == null || !rowsQ.data) return []
+    const todaySet = limitUpSetOf(todayQ.data?.tiers ?? [])
+    const prevSet = limitUpSetOf(prevQ.data?.tiers ?? [])
+    return aggregateLimitHeat(rowsQ.data.rows, row => row[field] ?? null, todaySet, prevSet)
+  }, [todayQ.data, prevQ.data, rowsQ.data, field])
+
+  const filtered = keyword ? rows.filter(r => r.label.includes(keyword)) : rows
+
+  if (todayQ.isPending || rowsQ.isPending) {
+    return <div className="flex justify-center py-12"><SpinLoading color="default" /></div>
+  }
+  if (rowsQ.isError) {
+    return (
+      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+        <TriangleAlert className="mr-1 inline h-3.5 w-3.5" />
+        概念映射加载失败：{errText(rowsQ.error)}
+      </div>
+    )
+  }
+  return (
+    <div>
+      <p className="text-[11px] leading-relaxed text-slate-500">
+        {rows.length} 个题材有今日涨停 · 排名跃升 = 较昨日位次变化
+        {prevQ.data == null && '（昨日面缺席，跃升列降级）'}
+      </p>
+      <div className="divide-y divide-slate-800/60 rounded-xl border border-slate-800 bg-slate-900/60">
+        {filtered.slice(0, 100).map((r, i) => (
+          <div key={r.label} className="flex items-center gap-2 px-3 py-2 text-xs">
+            <span className={`w-6 shrink-0 text-right font-mono ${i < 3 ? 'text-red-400' : 'text-slate-500'}`}>
+              {i + 1}.
+            </span>
+            <Link
+              to={`/concept-analysis?keyword=${encodeURIComponent(r.label)}`}
+              className="min-w-0 truncate text-slate-100"
+            >
+              {r.label}
+            </Link>
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">
+              {r.delta != null && r.delta !== 0 && (
+                <span className={`font-mono text-[10px] ${r.delta > 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+                  {Math.abs(r.delta)}{r.delta > 0 ? '↑' : '↓'}
+                </span>
+              )}
+              <span className="rounded border border-red-500/40 px-1.5 py-0.5 text-[10px] text-red-400">
+                {r.count}个涨停
+              </span>
+            </span>
+          </div>
+        ))}
+        {filtered.length === 0 && (
+          <div className="px-3 py-6 text-center text-xs text-slate-500">
+            {keyword ? '无匹配题材' : '今日暂无题材涨停（或概念映射未同步）'}
+          </div>
+        )}
+        {filtered.length > 100 && (
+          <div className="px-3 py-2 text-center text-[11px] text-slate-500">
+            仅显示前 100 个，共 {filtered.length} 个——请用搜索缩小范围
+          </div>
+        )}
+      </div>
     </div>
   )
 }
