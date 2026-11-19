@@ -7,7 +7,7 @@ import { ApiError, request } from '../api/client'
 import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
 import { stockDetailApi, type StockDetail } from '../api/stockdetail'
-import { decisionApi } from '../api/decision'
+import { decisionApi, type DecisionSignal } from '../api/decision'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
@@ -697,6 +697,35 @@ const ACTION_TONE: Record<string, string> = {
   watch: 'bg-slate-800 text-slate-400',
 }
 
+/** [M25-P3] 四价触达明细行：从最宽视野回退取第一个有 four_price 的块。 */
+function TouchRow({ signal }: { signal: DecisionSignal }) {
+  const block = [signal.eval_10d, signal.eval_5d, signal.eval_3d, signal.eval_1d]
+    .map(e => e?.four_price)
+    .find(Boolean)
+  if (block == null) return null
+  const TOUCH_LABEL: Record<string, string> = {
+    stop_then_target: '止损先触',
+    target_then_stop: '目标先触',
+    same_day: '同日双触',
+    stop: '仅触止损',
+    target1: '仅触目标1',
+    target2: '仅触目标2',
+  }
+  return (
+    <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[10px]">
+      <span className={block.entry_touched ? 'text-sky-400' : 'text-slate-600'}>
+        {block.entry_touched ? '介入价已触' : '介入价未触'}
+      </span>
+      {block.stop_hit && <span className="text-emerald-400">止损触 D{block.stop_day}</span>}
+      {block.target1_hit && <span className="text-red-400">目标1 D{block.target1_day}</span>}
+      {block.target2_hit && <span className="text-red-400">目标2 D{block.target2_day}</span>}
+      {block.first_touch != null && (
+        <span className="text-slate-500">· {TOUCH_LABEL[block.first_touch] ?? block.first_touch}</span>
+      )}
+    </div>
+  )
+}
+
 function DecisionSignalsSection({ symbol }: { symbol: string }) {
   const q = useQuery({
     queryKey: ['decision-signals', symbol],
@@ -705,7 +734,12 @@ function DecisionSignalsSection({ symbol }: { symbol: string }) {
   })
   const mine = (q.data?.signals ?? []).filter(s => s.symbol === symbol)
   const fp = q.data?.stats?.four_price as
-    | { sample: number; target1_touch_rate: number | null; stop_touch_rate: number | null }
+    | {
+        sample: number
+        target1_touch_rate: number | null
+        stop_touch_rate: number | null
+        stop_first_ratio: number | null
+      }
     | undefined
   return (
     <SectionCard title="AI 决策信号">
@@ -737,13 +771,18 @@ function DecisionSignalsSection({ symbol }: { symbol: string }) {
                   {s.eval_status}
                 </span>
               </div>
+              {/* [M25-P3] 四价触达明细：AI 给的价位最后到底有没有到——这是
+                  信号面唯一可核的事实。多视野里取最大窗口（10d > 5d > 3d > 1d），
+                  触达只会越扫越多，窗口越宽越完整。 */}
+              <TouchRow signal={s} />
             </div>
           ))}
           {fp != null && fp.sample > 0 && (
-            <p className="border-t border-slate-800 pt-1.5 text-[10px] text-slate-600">
+            <p className="border-t border-slate-800 pt-1.5 text-[10px] leading-relaxed text-slate-600">
               全局四价触达（纯计数，不构成任何建议）：样本 {fp.sample}
               {fp.target1_touch_rate != null && ` · 目标1 触达 ${(fp.target1_touch_rate * 100).toFixed(1)}%`}
               {fp.stop_touch_rate != null && ` · 止损触达 ${(fp.stop_touch_rate * 100).toFixed(1)}%`}
+              {fp.stop_first_ratio != null && ` · 止损先行 ${(fp.stop_first_ratio * 100).toFixed(1)}%`}
             </p>
           )}
         </div>

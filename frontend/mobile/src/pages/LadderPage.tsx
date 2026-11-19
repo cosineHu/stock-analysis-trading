@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { RefreshCw, TriangleAlert } from 'lucide-react'
+import { ChevronDown, RefreshCw, TriangleAlert } from 'lucide-react'
 import { SpinLoading } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { ladderApi, type LimitLadderStock } from '../api/ladder'
@@ -67,6 +67,8 @@ function StockRow({ s }: { s: LimitLadderStock }) {
 
 export default function LadderPage() {
   const [direction, setDirection] = useState<'up' | 'down'>('up')
+  // [M25-P3] 晋级率行展开的层（null = 全收起）
+  const [expandedPromo, setExpandedPromo] = useState<number | null>(null)
 
   const ladderQuery = useQuery({
     queryKey: ['ladder', direction],
@@ -136,30 +138,82 @@ export default function LadderPage() {
         // [M21-P2] 连板晋级率（M17 后端 promotion 块）：纯 enriched 本地口径，
         // 与下方 tiers 官方矩阵独立（口径可能微小出入）。rate=null = 昨日该层
         // 0 样本（不冒充 0%）；空数组（昨日分区缺）整卡不渲染。
+        // [M25-P3] 每行可展开晋级/断板名单（M25-P1 后端成员明细）：断板名单是
+        // 复盘最关键的一列——tiers 只列今日在板的，看不出昨日谁掉队。
         <div className="mb-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
           <p className="mb-1.5 text-[13px] font-medium text-slate-300">连板晋级率</p>
           <div className="space-y-1">
-            {result!.promotion!.map(r => (
-              <div key={r.from} className="flex items-center gap-2 text-[11px]">
-                <span className="w-14 shrink-0 text-slate-400">
-                  {r.from}板→{r.from + 1}板
-                </span>
-                <span className="font-mono text-slate-500">
-                  昨 {r.yesterday} → 今 {r.today}
-                </span>
-                <span
-                  className={`ml-auto font-mono font-medium ${
-                    r.rate == null ? 'text-slate-600' : r.rate >= 0.3 ? 'text-red-400' : 'text-slate-300'
-                  }`}
-                >
-                  {r.rate == null ? '样本 0' : `${(r.rate * 100).toFixed(1)}%`}
-                </span>
-              </div>
-            ))}
+            {result!.promotion!.map(r => {
+              const promoted = r.promoted ?? []
+              const broken = r.broken ?? []
+              const hasMembers = promoted.length > 0 || broken.length > 0
+              const open = expandedPromo === r.from
+              return (
+                <div key={r.from}>
+                  <button
+                    type="button"
+                    disabled={!hasMembers}
+                    onClick={() => setExpandedPromo(open ? null : r.from)}
+                    className="flex w-full items-center gap-2 text-[11px] disabled:opacity-100"
+                  >
+                    <span className="w-14 shrink-0 text-left text-slate-400">
+                      {r.from}板→{r.from + 1}板
+                    </span>
+                    <span className="font-mono text-slate-500">
+                      昨 {r.yesterday} → 今 {r.today}
+                    </span>
+                    {hasMembers && (
+                      <ChevronDown
+                        className={`h-3 w-3 shrink-0 text-slate-600 transition-transform ${open ? 'rotate-180' : ''}`}
+                      />
+                    )}
+                    <span
+                      className={`ml-auto font-mono font-medium ${
+                        r.rate == null ? 'text-slate-600' : r.rate >= 0.3 ? 'text-red-400' : 'text-slate-300'
+                      }`}
+                    >
+                      {r.rate == null ? '样本 0' : `${(r.rate * 100).toFixed(1)}%`}
+                    </span>
+                  </button>
+                  {open && (
+                    <div className="mt-1 space-y-1 rounded-lg bg-slate-950/50 p-2">
+                      {promoted.length > 0 && (
+                        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                          <span className="text-[9px] text-red-400">晋级</span>
+                          {promoted.map(m => (
+                            <Link
+                              key={m.symbol}
+                              to={`/stock-detail?symbol=${encodeURIComponent(m.symbol)}`}
+                              className="rounded bg-red-500/10 px-1.5 py-0.5 text-[10px] text-red-300"
+                            >
+                              {m.name ?? m.symbol}
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                      {broken.length > 0 && (
+                        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                          <span className="text-[9px] text-slate-500">断板</span>
+                          {broken.map(m => (
+                            <Link
+                              key={m.symbol}
+                              to={`/stock-detail?symbol=${encodeURIComponent(m.symbol)}`}
+                              className="rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-400"
+                            >
+                              {m.name ?? m.symbol}
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
           <p className="mt-1.5 text-[9px] leading-relaxed text-slate-600">
             口径：本地 enriched 严格连续涨停计数（与上方官方矩阵独立）；晋级 = 昨日
-            N 板股今日再板
+            N 板股今日再板。断板名单是复盘关键列——tiers 只列今日在板的
           </p>
         </div>
       )}

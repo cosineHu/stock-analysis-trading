@@ -4055,3 +4055,77 @@ tab 页与高频非 tab 页——**零产品级 bug**；空态/引导/降级语�
 完成重操作、移动端如实空态引导）。观察项一条：模拟盘建户仅桌面（记录不改）。
 
 **diag_m24 验毕即删。** CI 权威门照旧下月统一补跑。
+
+## 补记九十九（2026-11-20）：M25 契约补齐——挖出并修复 M18 遗留的线上 500 缺陷
+
+M24 收官后扫描「M17/M18/M19 新后端面 × 测试覆盖」，发现三面均只有 app 层单测、
+FlowTest 契约层零断言（单测绕过 JSONB 序列化 / SQL / HTTP 三层）。补测试的第一个
+动作就撞出一个真 bug——**这也正是缺 FlowTest 的代价**。
+
+### 缺陷：`GET /api/decision-signals` 对任何非 buy 信号 500（M18 起潜伏）
+
+根因链：`HorizonEval.fourPrice` 为 null 时被 Jackson 写成 `"four_price": null` →
+JSONB 里是**字面量 null 而非 SQL NULL** → `-> 'four_price'` 提取后 `IS NOT NULL`
+判真 → Jackson 读回 Java null → `fourPriceStats()` 遍历 NPE → 列表接口 500。
+watch/hold/sell 信号的 four_price 恒 null，只要有 eval 回填就写该键。本部署 AI
+报告稀疏故此前未撞上；补 FlowTest（用 watch 做对照）首例即复现。
+
+修三层：①源头 `four_price` 组件级 `@JsonInclude(NON_NULL)`（**不能用 record 级**——
+会连 `hit: null` 一起吞，破坏 watch 无方向契约）；②查询 `jsonb_typeof(v.fp)='object'`
+替代 `IS NOT NULL`（清历史存量，无需迁移）；③聚合端过滤空/损坏块兜底。
+
+### 缺陷：promotion 丢掉「高位板集体断板」
+
+原 `maxFrom = 今日最高板-1`：昨日 5 板今日**全断**（今日最高仅首板）→ 返回空数组，
+退潮期最关键的信号被静默吞掉。改为 `max(max(昨), max(今)-1)`；今日无连板但昨日有
+→ 逐层 `today=0/rate=0.0`（「全断」是事实不是缺数据）；仅昨日侧无基准才空数组。
+
+### promotion 增成员明细（promoted/broken）
+
+断板名单是复盘关键列——tiers 只列今日在板的（涨停池+炸板池），昨日涨停今日中断
+的标的在本地模式下完全不可见。行级加 `promoted`/`broken`（symbol 升序，name 由
+`instruments.namesBySymbol` 一次批量回填，缺名 null 不造名）。切分依据严格连续口径
+（今日 N+1 板 ⊆ 昨日 N 板，故「今日不是 N+1 板」即断板，无中间态）。
+
+### 测试
+
+- `ScreenerLadderAssemblerTest` 13 例（+3）：全断不丢层 / 晋级断板切分 / nameOf 解析
+- `DecisionSignalFlowTest` 5 例（+1）：四价触达契约（跳空未覆盖 / 目标偏移 / watch
+  键缺 / 统计三率）——**此例即 500 缺陷的回归防护**
+- `ScreenerApiFlowTest` 20 例（+1）：promotion 六键 / 分母 0 → null / 无基准 → []
+- `MarketRecapDragonTigerFlowTest` 新建 5 例：龙虎榜行级三字段全栈（WireMock fuyao →
+  SYSTEM 池 key），三形态（3连板 / 昨2连板断板 / 3天2板）+ 1002 回退 state 标注 +
+  空上游 no_data + 400/401
+
+### 移动呈现
+
+LadderPage 晋级率行可展开晋级/断板名单（点进个股）；StockDetailPage 信号卡增四价
+触达明细行（介入价是否触、止损/目标触达日、首触顺序），全局统计补 `stop_first_ratio`；
+`api/decision.ts` 补全 EvalBlock/FourPriceBlock/FourPriceStats/ActionStat 类型（原
+`Record<string, unknown>` 等于类型面无覆盖）。
+
+**口径与红线**：断板/晋级是纯事实切分；未触达项目**键缺**不写 false；全断 rate=0.0
+是事实值；四价统计纯呈现不回流 Beta 权重（荐股红线同 M18）。CI 权威门照旧下月补跑。
+
+### 活体验证（重启后端 8080 + dev server 3012）
+
+- `GET /api/screener/limit-ladder`（as_of 2026-11-19）：promotion 四行俱全——
+  `1板→2板 昨35→今2 5.7%`（晋级 京蓝科技/华升股份，断板 33 只）/ `2板→3板 昨7→今3 42.9%`
+  （晋级 真视通/全筑股份/盛剑科技，断板 双环科技/泰嘉股份/卡莱特/华胜天成）/
+  `3板→4板 昨0→今0 样本0` / **`4板→5板 昨1→今0 0.0%`（断板 华东重机）**——最后这行
+  正是原实现（maxFrom=今日最高板-1=4-1=3）会完全丢弃的场景。
+- `GET /api/decision-signals`：`stats.four_price` 块正常输出（此前 NPE 500），
+  sample=0 → 三率 null 如实。
+- GUI（420×900 移动视口）：晋级率卡四行渲染正确，DOM 点击展开后箭头旋转 +
+  「断板 华东重机」/「晋级 真视通 全筑股份 盛剑科技」名单渲染；**晋级名单与下方
+  3 板层真封行逐字一致，断板名单与梯队内 -9.9% 左右的非涨停行对应**——跨段自洽。
+- 龙虎榜页（?tab=dragon）行级连板徽标 25 处命中，六形态齐全（3天2板/昨2连板/
+  昨4连板/首板/昨日首板/2连板），与 M17 手工核对记录一致。
+- 个股详情页决策信号段空态正常（「AI 报告产出后自动出现」），无回归。
+
+**踩坑记录**：fat jar 里的内嵌 infra jar 是旧版——`-pl start package`（无 `-am`）
+不自带 reactor 上游产物，须先 `install` 上游模块再 `-pl start -am package`，
+否则运行时跑的是 `~/.m2` 里的旧 jar。AGENTS.md 的「Maven 两阶段」条目适用面
+比记录更广（不止 test，package 同样中招）。
+
+**m25probe 验毕即删。**

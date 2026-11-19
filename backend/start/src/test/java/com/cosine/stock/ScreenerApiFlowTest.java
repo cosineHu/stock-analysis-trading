@@ -540,6 +540,60 @@ class ScreenerApiFlowTest {
                 .get("status").asInt()).isEqualTo(400);
     }
 
+    /**
+     * [M25-P1] promotion 契约：连板晋级率块 + promoted/broken 成员明细。
+     * 种子语义——600001 在 DAYS[33]/[34]/[35]（0 基）分别 1/2/3 板，000001 仅末日
+     * 首板。故 LAST 日：昨日 2 板×1 → 今日 3 板×1（rate=1.0，晋级名单=600001）；
+     * 昨日首板层 0 只（rate=null，分母缺不冒充 0%）。DAY34 日前一日全无连板 →
+     * 无基准，promotion 空数组（不造 100%）。
+     */
+    @Test
+    @Order(81)
+    void limitLadderPromotionRowsContract() throws Exception {
+        JsonNode resp = callGet("/api/screener/limit-ladder");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        JsonNode promo = resp.at("/body/promotion");
+        assertThat(promo.isArray()).isTrue();
+        // maxFrom = max(昨日最高 2, 今日最高 3 - 1) = 2 → 两层
+        assertThat(promo.size()).isEqualTo(2);
+        // 每行四计数键 + 两名单键俱在（前端零判断）
+        for (JsonNode row : promo) {
+            assertThat(row.has("from")).isTrue();
+            assertThat(row.has("yesterday")).isTrue();
+            assertThat(row.has("today")).isTrue();
+            assertThat(row.has("rate")).isTrue();
+            assertThat(row.has("promoted")).isTrue();
+            assertThat(row.has("broken")).isTrue();
+        }
+
+        // from=1：昨日首板 0 只 → yesterday=0、rate=null（分母缺不冒充 0%）
+        assertThat(promo.get(0).get("from").asInt()).isEqualTo(1);
+        assertThat(promo.get(0).get("yesterday").asInt()).isZero();
+        assertThat(promo.get(0).get("today").asInt()).isZero();
+        assertThat(promo.get(0).get("rate").isNull()).isTrue();
+        assertThat(promo.get(0).get("promoted").size()).isZero();
+        assertThat(promo.get(0).get("broken").size()).isZero();
+
+        // from=2：昨 1 → 今 1，rate=1.0，晋级名单即 600001；无断板
+        JsonNode second = promo.get(1);
+        assertThat(second.get("from").asInt()).isEqualTo(2);
+        assertThat(second.get("yesterday").asInt()).isEqualTo(1);
+        assertThat(second.get("today").asInt()).isEqualTo(1);
+        assertThat(second.get("rate").asDouble()).isEqualTo(1.0);
+        assertThat(second.at("/promoted/0/symbol").asText()).isEqualTo(LIMIT_STREAK_3);
+        assertThat(second.at("/promoted/0").has("name")).isTrue();
+        assertThat(second.get("broken").size()).isZero();
+
+        // 历史日无昨日基准（前一日无任何连板）→ 空数组，不造数
+        JsonNode day34 = callGet("/api/screener/limit-ladder?as_of=" + DAY34);
+        assertThat(day34.at("/body/promotion").isArray()).isTrue();
+        assertThat(day34.at("/body/promotion").size()).isZero();
+
+        // direction=down（跌停梯队）同样透出 promotion 块（本地口径与方向无关）
+        JsonNode down = callGet("/api/screener/limit-ladder?direction=down");
+        assertThat(down.at("/body/promotion").isArray()).isTrue();
+    }
+
     // --------------------------------------------- 缓存一致性 / today_ever 并集
 
     @Test

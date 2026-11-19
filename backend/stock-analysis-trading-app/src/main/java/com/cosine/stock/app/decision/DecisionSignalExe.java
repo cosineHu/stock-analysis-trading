@@ -368,6 +368,9 @@ public class DecisionSignalExe {
      */
     private Map<String, Object> fourPriceStats() {
         List<Map<String, Object>> blocks = repository.collectFourPrice();
+        // [M25-P1] 防「空块/损坏块」把统计打 500：存储层已按 jsonb_typeof='object'
+        // 过滤，这里再滤一次空 Map（Jackson 读 null/损坏 → Map.of() 的降级产物）。
+        blocks = blocks.stream().filter(b -> b != null && !b.isEmpty()).toList();
         int sample = blocks.size();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sample", sample);

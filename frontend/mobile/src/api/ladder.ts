@@ -42,6 +42,16 @@ export interface PromotionRow {
   yesterday: number
   today: number
   rate: number | null
+  /** [M25-P1] 该层昨日成员中今日晋级 N+1 板的（symbol 升序；name 后端批量回填，缺名 null） */
+  promoted?: PromotionMember[]
+  /** [M25-P1] 该层昨日成员中未晋级的（断板名单，symbol 升序） */
+  broken?: PromotionMember[]
+}
+
+/** 晋级率行的成员（[M25-P1]） */
+export interface PromotionMember {
+  symbol: string
+  name: string | null
 }
 
 export const ladderApi = {

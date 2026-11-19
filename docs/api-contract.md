@@ -513,13 +513,19 @@ interface LimitLadderResult {
   sealed_counts?: { real: number; fake: number; pending: number }
   sealed_counts_up?: { real: number; fake: number; pending: number }
   sealed_counts_down?: { real: number; fake: number; pending: number }
-  promotion?: PromotionRow[]   // [M17-P2] 连板晋级率：纯 enriched 本地口径（与 tiers 官方池口径独立，可能微小出入）；昨日分区缺 → []（非 null）
+  promotion?: PromotionRow[]   // [M17-P2/M25-P1] 连板晋级率：纯 enriched 本地口径（与 tiers 官方池口径独立，可能微小出入）；昨日侧无基准 → []（非 null）
 }
 interface PromotionRow {
   from: number                 // 昨日连板层（1=首板）
   yesterday: number            // 昨日 from 板数
   today: number                // 今日 from+1 板数
   rate: number | null          // today/yesterday 三位小数；yesterday=0 → null（分母缺不冒充 0%）
+  promoted: PromotionMember[]  // [M25-P1] 该层昨日成员中今日晋级 from+1 板的（symbol 升序）
+  broken: PromotionMember[]    // [M25-P1] 该层昨日成员中未晋级的断板名单（symbol 升序）
+}
+interface PromotionMember {
+  symbol: string
+  name: string | null          // 后端批量回填真名；标的维表缺名 → null（不造名）
 }
 interface LimitLadderStock {
   symbol: string; name?: string | null; close?: number | null; change_pct?: number | null

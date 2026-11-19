@@ -256,8 +256,57 @@ class DecisionSignalFlowTest {
         assertThat(watchStat.get("weight").asDouble()).isEqualTo(1.0);
     }
 
-    private static JsonNode entryOf(JsonNode listResp, String symbol) {
-        for (JsonNode s : listResp.at("/body/signals")) {
+    /**
+     * [M25-P1] 四价触达契约（M18-P1/P2 的 HTTP 面锚定）：
+     * <ul>
+     *   <li>行级：buy 且三价在盘 → eval_Nd 带 four_price；watch → 键缺如实；</li>
+     *   <li>判定：跳空高开越过 entry（low &gt; entry）→ entry_touched=false（区间
+     *       覆盖语义，不猜回落）；target1 首发命中日 = 相对基准的交易日均偏移；</li>
+     *   <li>统计：sample 为四价块总数，target1/stop 触达率与 stop 先行占比纯计数。</li>
+     * </ul>
+     * 种子（6 交易日单调上行）：BUY_SYM 11→16、WATCH_SYM 8.5→11，high=close+0.1、
+     * low=close-0.2。rpt-good（entry 11 / 回填止损 10.67 / target1 13 / target2 14）
+     * 三日窗口内 stop 与 entry 均未触、target1 于偏移 2 命中；rpt-clamp（entry 12 /
+     * 回填止损 11.64 / target1 15）首日 low 8.8 即破止损、entry 从未被覆盖。
+     */
+    @Test
+    @Order(5)
+    void fourPriceTouchContract() throws Exception {
+        JsonNode list = Api.call(port, alice, "GET", "/api/decision-signals?limit=50");
+        JsonNode buyRow = byReportInSignals(list, "rpt-good");
+        JsonNode watchRow = byReportInSignals(list, "rpt-watch");
+
+        // 1 日窗口：low 11.8 > entry 11 → 跳空未覆盖，entry_touched=false 如实
+        JsonNode fp1 = buyRow.at("/eval_1d/four_price");
+        assertThat(fp1.isObject()).isTrue();
+        assertThat(fp1.get("entry_touched").asBoolean()).isFalse();
+        assertThat(fp1.has("stop_hit")).isFalse();      // 未触达 → 键缺不造 false
+        assertThat(fp1.has("first_touch")).isFalse();
+
+        // 3 日窗口：high 13.1 ≥ target1 13 → 偏移 2 命中；target2 缺价 → 键缺
+        JsonNode fp3 = buyRow.at("/eval_3d/four_price");
+        assertThat(fp3.get("target1_hit").asBoolean()).isTrue();
+        assertThat(fp3.get("target1_day").asInt()).isEqualTo(2);
+        assertThat(fp3.has("target2_hit")).isFalse();    // target_2 未给 → 键缺不造 false
+        assertThat(fp3.get("first_touch").asText()).isEqualTo("target1");
+        assertThat(fp3.get("entry_touched").asBoolean()).isFalse();
+
+        // watch 无方向 → four_price 整键缺（不造 false）
+        assertThat(watchRow.at("/eval_1d").has("four_price")).isFalse();
+
+        // 统计块：6 个四价块（两条 buy 各 1/3/5 日视野）
+        JsonNode fpStats = list.at("/body/stats/four_price");
+        assertThat(fpStats.get("sample").asInt()).isEqualTo(6);
+        assertThat(fpStats.get("target1_touch_rate").asDouble()).isCloseTo(2 / 6.0, offset(1e-3));
+        assertThat(fpStats.get("stop_touch_rate").asDouble()).isCloseTo(3 / 6.0, offset(1e-3));
+        // rpt-clamp 的 3 个 stop 块均为「单边 stop」→ 先行占比 100%
+        assertThat(fpStats.get("stop_first_ratio").asDouble()).isEqualTo(1.0);
+        // 纯计数呈现，不回流 Beta 权重（权重仍由 hit/miss 计数决定）
+        assertThat(statOf(list.at("/body/stats"), "buy").get("weight").asDouble())
+                .isStrictlyBetween(1.0, 1.21);
+    }
+
+    private static JsonNode entryOf(JsonNode listResp, String symbol) {        for (JsonNode s : listResp.at("/body/signals")) {
             if (symbol.equals(s.get("symbol").asText())) {
                 return s;
             }

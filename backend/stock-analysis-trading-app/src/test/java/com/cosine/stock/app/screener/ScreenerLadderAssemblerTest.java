@@ -234,8 +234,61 @@ class ScreenerLadderAssemblerTest {
         assertThat(rows.get(1).get("from")).isEqualTo(2);
         assertThat(rows.get(1).get("yesterday")).isEqualTo(0);
         assertThat(rows.get(1).get("rate")).isNull();
-        // 任一侧空 → 空数组（非 null，前端零判断）
+        // 昨日侧空 → 无基准，空数组（非 null，前端零判断）
         assertThat(ScreenerLadderAssembler.promotionRows(Map.of(), today)).isEmpty();
-        assertThat(ScreenerLadderAssembler.promotionRows(prev, Map.of())).isEmpty();
+        // [M25-P1] 今日侧空但昨日有 → 「全断」事实（today=0/rate=0.0），不再是空数组
+        List<Map<String, Object>> allBroken = ScreenerLadderAssembler.promotionRows(prev, Map.of());
+        assertThat(allBroken).hasSize(1);
+        assertThat(allBroken.get(0).get("from")).isEqualTo(1);
+        assertThat(allBroken.get(0).get("yesterday")).isEqualTo(1);
+        assertThat(allBroken.get(0).get("today")).isEqualTo(0);
+        assertThat(allBroken.get(0).get("rate")).isEqualTo(0.0);
+    }
+
+    /** [M25-P1] 高位板集体断板：昨日 5 板今日全断、今日最高仅首板 → 行不丢。 */
+    @Test
+    void promotionKeepsHighRungWhenAllBroken() {
+        Map<String, Long> prev = Map.of("600001.SH", 5L, "600002.SH", 4L, "000001.SZ", 1L);
+        // 今日仅一个首板（连板数 1 → 不进 todayConsec）
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.promotionRows(prev, Map.of());
+        assertThat(rows).hasSize(5);   // maxFrom = 昨日最高 5
+        Map<String, Object> top = rows.get(4);
+        assertThat(top.get("from")).isEqualTo(5);
+        assertThat(top.get("yesterday")).isEqualTo(1);
+        assertThat(top.get("today")).isEqualTo(0);
+        assertThat(top.get("rate")).isEqualTo(0.0);
+        assertThat((List<?>) top.get("promoted")).isEmpty();
+        assertThat((List<?>) top.get("broken")).hasSize(1);
+    }
+
+    /** [M25-P1] promoted/broken 成员名单：严格连续口径切分 + symbol 升序 + nameOf 解析。 */
+    @Test
+    void promotionSplitsPromotedAndBrokenMembers() {
+        Map<String, Long> prev = Map.of(
+                "600003.SH", 1L, "600001.SH", 1L, "000002.SZ", 1L,   // 首板三只
+                "600009.SH", 2L);                                    // 2 板一只
+        Map<String, Long> today = Map.of(
+                "600003.SH", 2L,      // 晋级
+                "600009.SH", 3L);     // 晋级
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.promotionRows(
+                prev, today, s -> s.equals("600003.SH") ? "晋级股" : null);
+        assertThat(rows).hasSize(2);   // 昨日最高 2 板 → from=1,2
+        Map<String, Object> from1 = rows.get(0);
+        assertThat(from1.get("yesterday")).isEqualTo(3);
+        assertThat(from1.get("today")).isEqualTo(1);
+        List<?> promoted = (List<?>) from1.get("promoted");
+        assertThat(promoted).hasSize(1);
+        assertThat(((Map<?, ?>) promoted.get(0)).get("symbol")).isEqualTo("600003.SH");
+        assertThat(((Map<?, ?>) promoted.get(0)).get("name")).isEqualTo("晋级股");
+        List<?> broken = (List<?>) from1.get("broken");
+        assertThat(broken).hasSize(2);
+        // 升序：000002.SZ 先于 600001.SH
+        assertThat(((Map<?, ?>) broken.get(0)).get("symbol")).isEqualTo("000002.SZ");
+        assertThat(((Map<?, ?>) broken.get(1)).get("symbol")).isEqualTo("600001.SH");
+        assertThat(((Map<?, ?>) broken.get(0)).get("name")).isNull();   // nameOf 未命中 → null 不造名
+        // from=2：昨 1 → 今 1，全晋级
+        Map<String, Object> from2 = rows.get(1);
+        assertThat(((List<?>) from2.get("promoted"))).hasSize(1);
+        assertThat(((List<?>) from2.get("broken"))).isEmpty();
     }
 }

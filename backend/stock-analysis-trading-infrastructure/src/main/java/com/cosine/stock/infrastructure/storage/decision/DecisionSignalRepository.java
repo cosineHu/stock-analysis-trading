@@ -1,5 +1,6 @@
 package com.cosine.stock.infrastructure.storage.decision;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -55,12 +56,20 @@ public class DecisionSignalRepository {
      * 键集见 Exe fourPriceBlock——entry_touched/stop_hit/stop_day/target1_hit/
      * target1_day/target2_hit/target2_day/first_touch）。缺价不造 false：缺 = 键缺，
      * false 是事实。旧数据无该键 → 读回 null（兼容）。
+     *
+     * <p>[M25-P1 修] {@code four_price} 组件级 {@code @JsonInclude(NON_NULL)}：不加时
+     * null 会被序列化成 {@code "four_price": null} —— JSONB 里的<b>字面量 null</b>
+     * 不是 SQL NULL，统计端 {@code ->} 提取得 JSON null 后 Jackson 读回 Java null →
+     * 聚合 NPE → {@code GET /api/decision-signals} 500（非 buy 信号恒触发）。契约是
+     * 「缺 = 键缺」，省略 null 键才是正确形态。<b>只作用于该组件</b>——record 级
+     * NON_NULL 会连 {@code hit: null}（watch 无方向的事实值）一起吞掉，破坏既有契约。
      */
     public record HorizonEval(
             Double close,
             @JsonProperty("ret_pct") Double retPct,
             Boolean hit,
-            @JsonProperty("four_price") Map<String, Object> fourPrice) {
+            @JsonProperty("four_price")
+            @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, Object> fourPrice) {
 
         /** 旧三参形态（无四价块）——既有调用点零改动。 */
         public HorizonEval(Double close, Double retPct, Boolean hit) {
@@ -177,7 +186,16 @@ public class DecisionSignalRepository {
                 rs.getInt("hits"), rs.getInt("misses")));
     }
 
-    /** done/partial 行的四价触达块收集（eval 四视野 LATERAL 展开，同 tallyByAction 模式）。 */
+    /**
+     * done/partial 行的四价触达块收集（eval 四视野 LATERAL 展开，同 tallyByAction 模式）。
+     *
+     * <p>[M25-P1 修] 判空必须用 {@code jsonb_typeof(v.fp) = 'object'} 而非
+     * {@code v.fp IS NOT NULL}：序列化写入的 {@code "four_price": null} 在 JSONB 里
+     * 是<b>字面量 null</b>（JSONB 的 null 不是 SQL NULL），{@code ->} 提取后仍通过
+     * {@code IS NOT NULL}，随后 Jackson 反序列化成 Java {@code null} → 聚合端 NPE →
+     * {@code GET /api/decision-signals} 500。非 buy 信号（watch/hold/sell）恒走这条
+     * 路径，是真实会触发面。
+     */
     public List<Map<String, Object>> collectFourPrice() {
         return jdbc.query("""
                 SELECT v.fp::text AS fp
@@ -188,11 +206,12 @@ public class DecisionSignalRepository {
                 CROSS JOIN LATERAL (
                     SELECT h.json::jsonb -> 'four_price' AS fp WHERE h.json IS NOT NULL
                 ) AS v
-                WHERE eval_status IN ('partial', 'done') AND v.fp IS NOT NULL
+                WHERE eval_status IN ('partial', 'done') AND jsonb_typeof(v.fp) = 'object'
                 """, (rs, i) -> {
             try {
-                return objectMapper.readValue(rs.getString("fp"),
+                Map<String, Object> parsed = objectMapper.readValue(rs.getString("fp"),
                         new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+                return parsed == null ? Map.of() : parsed;   // 双保险：损坏/空块不阻断统计
             } catch (Exception e) {
                 return Map.of();
             }

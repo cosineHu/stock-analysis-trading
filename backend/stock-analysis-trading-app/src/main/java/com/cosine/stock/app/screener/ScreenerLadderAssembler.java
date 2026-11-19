@@ -275,20 +275,37 @@ public final class ScreenerLadderAssembler {
     }
 
     /**
-     * 连板晋级率行（M17-P2）：from=1..max-1，yesterday=昨日连板数==from 计数、
-     * today=今日连板数==from+1 计数、rate=today/yesterday 三位小数（yesterday=0 →
-     * null；连板定义保证今日 N+1 板 ⊆ 昨日 N 板，两映射同源自洽）。任一侧空 →
-     * 空数组（非 null——前端零判断空态，缺口不静默）。
+     * 连板晋级率行（M17-P2，[M25-P1] 补成员明细）：from=1..max，yesterday=昨日
+     * 连板数==from 计数、today=今日连板数==from+1 计数、rate=today/yesterday 三位
+     * 小数（yesterday=0 → null；连板定义保证今日 N+1 板 ⊆ 昨日 N 板，两映射同源自洽）。
+     *
+     * <p><b>层级上界取两侧最大值</b>（M25 修）：`max(昨日最高板, 今日最高板-1)`。
+     * 原实现只看今日最高板-1——昨日 5 板股今日<b>全部断板</b>（今日最高仅首板）时
+     * 返回空数组，「高位板集体断板」这一最关键的退潮信号被静默吞掉。今日无任何连板
+     * （{@code todayConsec} 空）而昨日有 → 逐层 today=0 / rate=0.0，是「全断」事实
+     * 而非缺数据；昨日侧空（无基准）才返回空数组。
+     *
+     * <p>行级新增 {@code promoted}/{@code broken}：该层昨日成员中今日晋级 N+1 板的
+     * 名单、与未晋级的名单（symbol 升序，{@code name} 由调用方回填或经 nameOf 解析）。
+     * 一个标的昨日 N 板今日再封板必为 N+1 板（严格连续口径），故今日无该 symbol
+     * 即断板——不存在「今日 N 板」的中间态。
      *
      * @param prevConsec  前一交易日 symbol→连板数（仅 &gt;0 行）
      * @param todayConsec 今日 symbol→连板数（仅 &gt;1 行；from+1 侧只有连板有意义）
      */
     public static List<Map<String, Object>> promotionRows(Map<String, Long> prevConsec,
                                                           Map<String, Long> todayConsec) {
-        if (prevConsec.isEmpty() || todayConsec.isEmpty()) {
-            return List.of();
+        return promotionRows(prevConsec, todayConsec, null);
+    }
+
+    /** 同上，{@code nameOf} 为空则 name 恒 null（调用方另行批量回填）。 */
+    public static List<Map<String, Object>> promotionRows(Map<String, Long> prevConsec,
+                                                          Map<String, Long> todayConsec,
+                                                          java.util.function.Function<String, String> nameOf) {
+        if (prevConsec.isEmpty()) {
+            return List.of();   // 无昨日基准 → 晋级率无定义（不造 100% / 0%）
         }
-        Map<Integer, Integer> prevByBoards = new TreeMap<>();
+        TreeMap<Integer, Integer> prevByBoards = new TreeMap<>();
         for (Long boards : prevConsec.values()) {
             prevByBoards.merge(boards.intValue(), 1, Integer::sum);
         }
@@ -296,7 +313,8 @@ public final class ScreenerLadderAssembler {
         for (Long boards : todayConsec.values()) {
             todayByBoards.merge(boards.intValue(), 1, Integer::sum);
         }
-        int maxFrom = todayByBoards.lastKey() - 1;
+        int maxFrom = Math.max(prevByBoards.lastKey(),
+                todayByBoards.isEmpty() ? 0 : todayByBoards.lastKey() - 1);
         List<Map<String, Object>> out = new ArrayList<>();
         for (int from = 1; from <= maxFrom; from++) {
             int yesterday = prevByBoards.getOrDefault(from, 0);
@@ -307,7 +325,36 @@ public final class ScreenerLadderAssembler {
             row.put("today", today);
             row.put("rate", yesterday == 0 ? null
                     : Math.round(today * 1000.0 / yesterday) / 1000.0);
+            row.put("promoted", levelMembers(prevConsec, todayConsec, from, true, nameOf));
+            row.put("broken", levelMembers(prevConsec, todayConsec, from, false, nameOf));
             out.add(row);
+        }
+        return out;
+    }
+
+    /** 某层昨日成员按「今日是否晋级 N+1 板」切分（symbol 升序）。 */
+    private static List<Map<String, Object>> levelMembers(Map<String, Long> prevConsec,
+                                                          Map<String, Long> todayConsec,
+                                                          int from, boolean promoted,
+                                                          java.util.function.Function<String, String> nameOf) {
+        List<String> symbols = new ArrayList<>();
+        for (Map.Entry<String, Long> e : prevConsec.entrySet()) {
+            if (e.getValue() != from) {
+                continue;
+            }
+            Long now = todayConsec.get(e.getKey());
+            boolean advanced = now != null && now == from + 1L;
+            if (advanced == promoted) {
+                symbols.add(e.getKey());
+            }
+        }
+        Collections.sort(symbols);
+        List<Map<String, Object>> out = new ArrayList<>(symbols.size());
+        for (String symbol : symbols) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("symbol", symbol);
+            m.put("name", nameOf == null ? null : nameOf.apply(symbol));
+            out.add(m);
         }
         return out;
     }

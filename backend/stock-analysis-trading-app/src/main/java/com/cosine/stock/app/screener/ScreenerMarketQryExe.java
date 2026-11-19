@@ -207,9 +207,11 @@ public class ScreenerMarketQryExe {
     }
 
     /**
-     * 连板晋级率行（M17-P2）：聚合委托 {@link ScreenerLadderAssembler#promotionRows}
-     * （纯静态可测）。昨日映射直接复用 {@link #prevConsecUps}（官方/本地两模式原本
-     * 只在 official 模式读——本块恒读，多一次分区直读，本地 parquet 开销可忽略）。
+     * 连板晋级率行（M17-P2 / [M25-P1] 成员明细）：聚合委托
+     * {@link ScreenerLadderAssembler#promotionRows}（纯静态可测）。昨日映射直接复用
+     * {@link #prevConsecUps}（官方/本地两模式原本只在 official 模式读——本块恒读，
+     * 多一次分区直读，本地 parquet 开销可忽略）。成员名单的 name 一次批量回填
+     * （与 tiers 的 name 兜底同源；维表缺名 → 保留 symbol 不造名）。
      */
     private List<Map<String, Object>> promotionRows(LocalDate day, Map<String, StrategyBar> bars) {
         if (day == null || bars.isEmpty()) {
@@ -226,7 +228,32 @@ public class ScreenerMarketQryExe {
                 today.put(e.getKey(), up);
             }
         }
-        return ScreenerLadderAssembler.promotionRows(prev, today);
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.promotionRows(prev, today);
+        if (rows.isEmpty()) {
+            return rows;
+        }
+        List<String> symbols = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            for (String side : new String[]{"promoted", "broken"}) {
+                for (Object o : (List<?>) row.get(side)) {
+                    symbols.add(String.valueOf(((Map<?, ?>) o).get("symbol")));
+                }
+            }
+        }
+        if (symbols.isEmpty()) {
+            return rows;
+        }
+        Map<String, String> names = instruments.namesBySymbol(symbols);
+        for (Map<String, Object> row : rows) {
+            for (String side : new String[]{"promoted", "broken"}) {
+                for (Object o : (List<?>) row.get(side)) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> m = (Map<String, Object>) o;
+                    m.put("name", names.get(String.valueOf(m.get("symbol"))));
+                }
+            }
+        }
+        return rows;
     }
 
     /** sealed_age：数据就绪时间距现在的秒数（仅当日查询给出；非当日/缺失 → null，
