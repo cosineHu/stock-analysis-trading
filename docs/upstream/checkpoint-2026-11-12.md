@@ -3598,3 +3598,23 @@ preparation timed out，与页面无关——DOM 快照一切正常）。本票 
 
 **遗留**：CI 权威门补跑（下月额度恢复，既定决定）；optimize-robust/
 walkforward 不入史（二期视移动端消费再定）。
+
+### 补记（2026-11-19·八十五）：上游三仓例行巡检 + TSP sponsor 同步
+
+**TSP +1 commit**（`362fd69b17` update sponsor md）：README 赞助商 banner 更新
++ 两张图——**零功能变化**，subtree pull 照常吸收（squash `5f785edee2` +
+merge `d00e93b142`），vendor 树 VERSION 仍 v0.3.37（sponsor 提交未动版本号），
+无 lock 更新必要。
+
+**Tier C 巡检**（弱参考上游，理念级依赖）：
+- **DSA**（dsa/main 尖端 `3acb2c5b58`，11-18 22:16）：PR 级迭代——置信度校准
+  防护（#2557「无历史置信度时避免校准」与本仓 mining 战报 confidence=low
+  原样呈现同哲学，无需代码吸收）、bot 凭据缺省修正、盘中回测起点修正、
+  批量历史计数性能。均为 DSA 自身管线迭代，A 股推送域本仓已吸收收口。
+- **VT**（main 尖端 `ebc849b375`，11-18 19:06）：台湾市场回测适配
+  （execution bands / BOC 汇率接口兼容 / 11-18 修复公告）——地域扩展向，
+  与本仓 A 股域无关；方法论（time travel / review your calls / evidence
+  harness）M11-M13 已成体系吸收。
+
+**结论**：三仓无本仓必须吸收的功能面；同步动作 = TSP vendor 树跟随 +
+本段巡检留痕。上游参考层（VT 方法论/DSA 纪律）处于「已消化」稳态。
