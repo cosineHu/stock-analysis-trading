@@ -1629,6 +1629,15 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `GET /api/decision-signals` | DecisionSignalTspController |
 | `POST /api/decision-signals/evaluate` | DecisionSignalTspController |
 
+**[M18-P1/P2] 四价触达族**：`eval_1d/3d/5d/10d` JSONB 新增可选键 `four_price`
+（buy 且 entry/stop/target_1 三价齐在盘才有；sell/watch 与缺价 → 键缺如实，不造
+false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`stop_hit`/`stop_day`、
+`target1_hit`/`target1_day`、`target2_hit`/`target2_day`（day=首触日相对基准日的
+交易日偏移）、`first_touch`(`stop_then_target`/`target_then_stop`/`same_day`/单边
+`stop`/`target1`/`target2`；同日双触记 same_day 不猜日内序)。stats 新增
+`four_price` 块：`sample/target1_touch_rate/stop_touch_rate/stop_first_ratio`
+（纯计数呈现不回流 Beta 权重；sample=0 → rates null 不造 0%）。
+
 ### /api/definitions（7）
 
 | 条目 | 控制器 |

@@ -3838,3 +3838,33 @@ code=0，当日 87 条真数据）。真缺口收敛一处：**行内连板状�
 （as_of:null）而 dragon-tiger 500——半启动态比起不来更隐蔽。
 
 **diag_m17 验毕即删。** CI 权威门照旧下月额度恢复统一补跑。
+
+## 补记九十一（2026-11-19）：M18 决策信号四价触达族 + DSA guardrail 结案
+
+**M18 双候选侦查定稿**（设计纪要 docs/m18-four-price-touch.md）：
+- 「DSA 评分-动作口径一致性 guardrail」**确认已在位**（V34 全量落地）：
+  scale 五档带（decision-scale-v1）+ 无资金流确认买入夹分 [45,59] + 止损占位
+  回填 stop_backfilled + 大盘上下文护栏（温度计 <45 结构化判 + 文本标记副判，
+  「观望」标记剔除防语义污染）+ guardrail_reason 留痕——无需再做，结案。
+- 「四价触达型 hit 判定」实施（V33 四价列长期闲置 → 激活）：
+
+**P1**：`HorizonEval` 加 `four_price` JSONB 块（零迁移）；`evaluateOne` 方向
+hit 写入处对 buy 且 entry/stop/target_1 三价齐在盘的信号加扫四价触达——
+entry_touched 用**区间覆盖语义**（low≤entry≤high，跳空越过=价格从未到过→false
+如实）、stop/targetN=low≤stop / high≥targetN 带 first_touch 先后序（stop 先于
+target=风控先于盈利的关键区分；同日双触记 same_day 不猜日内序；缺价→键缺不造
+false）。sell 方向四价语义未侦查不移植（不臆造）。
+
+**P2**：stats 加 `four_price` 聚合块（collectFourPrice LATERAL 展开同
+tallyByAction 模式）——target1/stop 触达率 + stop_first_ratio，纯计数呈现
+**不回流 Beta 权重**（荐股红线）。
+
+**测试**：DecisionSignalExeTest 新建 6/6（stop 先行/target 先行/same_day/
+单边缺参不造 false/无触达键缺/区间覆盖边界）；DecisionSignalFlowTest 4/4
+（旧数据无 four_price 键读回兼容隐式验证）。活体：signals 0 行（reports 22
+行是大盘三时段日报，个股分析报告经 AiReportStore→ReportScheduler 抽取链——
+信号面数据流上游稀疏）→ stats.four_price `{sample:0, rates:null}` 如实空态，
+不造 0%。测试中抓到一处自用例语义错误：跳空高开（low>entry）按区间覆盖语义
+**确实未触达** entry——修测试不修代码（false 是事实）。
+
+**diag_m18 验毕即删。** CI 权威门照旧下月额度恢复统一补跑。

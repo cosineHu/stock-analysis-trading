@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -49,11 +50,22 @@ public class DecisionSignalRepository {
      * 单视野评估值（落 JSONB 的形态；hit=null = watch 无方向不参与统计）。
      * 线格式键 snake_case（@JsonProperty 显式——Jackson3 record 组件按 accessor 名
      * 序列化的驼峰坑第 N 例，见 AGENTS.md 工程约定）。
+     *
+     * <p>[M18-P1] {@code four_price} = 四价触达块（buy 且 stop/target_1 在盘才有；
+     * 键集见 Exe fourPriceBlock——entry_touched/stop_hit/stop_day/target1_hit/
+     * target1_day/target2_hit/target2_day/first_touch）。缺价不造 false：缺 = 键缺，
+     * false 是事实。旧数据无该键 → 读回 null（兼容）。
      */
     public record HorizonEval(
             Double close,
             @JsonProperty("ret_pct") Double retPct,
-            Boolean hit) {
+            Boolean hit,
+            @JsonProperty("four_price") Map<String, Object> fourPrice) {
+
+        /** 旧三参形态（无四价块）——既有调用点零改动。 */
+        public HorizonEval(Double close, Double retPct, Boolean hit) {
+            this(close, retPct, hit, null);
+        }
     }
 
     public void insert(String reportId, String symbol, LocalDate tradeDate, String period,
@@ -163,6 +175,28 @@ public class DecisionSignalRepository {
                 GROUP BY action
                 """, (rs, i) -> new ActionTally(rs.getString("action"),
                 rs.getInt("hits"), rs.getInt("misses")));
+    }
+
+    /** done/partial 行的四价触达块收集（eval 四视野 LATERAL 展开，同 tallyByAction 模式）。 */
+    public List<Map<String, Object>> collectFourPrice() {
+        return jdbc.query("""
+                SELECT v.fp::text AS fp
+                FROM decision_signals,
+                     LATERAL (VALUES
+                        (eval_1d::text), (eval_3d::text), (eval_5d::text), (eval_10d::text)
+                     ) AS h(json)
+                CROSS JOIN LATERAL (
+                    SELECT h.json::jsonb -> 'four_price' AS fp WHERE h.json IS NOT NULL
+                ) AS v
+                WHERE eval_status IN ('partial', 'done') AND v.fp IS NOT NULL
+                """, (rs, i) -> {
+            try {
+                return objectMapper.readValue(rs.getString("fp"),
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+            } catch (Exception e) {
+                return Map.of();
+            }
+        });
     }
 
     private static SignalRow row(ResultSet rs) throws SQLException {

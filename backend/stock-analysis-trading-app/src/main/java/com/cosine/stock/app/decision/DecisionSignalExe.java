@@ -2,6 +2,7 @@ package com.cosine.stock.app.decision;
 
 import com.cosine.stock.app.ai.AnalysisReport;
 import com.cosine.stock.app.market.executor.MarketIndicatorsQryExe;
+import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.infrastructure.storage.decision.DecisionSignalRepository;
 import com.cosine.stock.infrastructure.storage.decision.DecisionSignalRepository.ActionTally;
 import com.cosine.stock.infrastructure.storage.decision.DecisionSignalRepository.HorizonEval;
@@ -302,18 +303,23 @@ public class DecisionSignalExe {
                 continue;
             }
             LocalDate targetDate = datesAsc.get(targetIdx);
-            Double close = closeOf(row.symbol(), targetDate);
-            if (close == null) {
+            EnrichedRow bar = barOf(row.symbol(), targetDate);
+            if (bar == null) {
                 continue;   // 该标的视野日无行情（停牌），视野留空不造值
             }
-            double retPct = (close - baseClose) / baseClose * 100;
+            double retPct = (bar.close() - baseClose) / baseClose * 100;
             Boolean hit = switch (row.action()) {
                 case "buy" -> retPct > 0;
                 case "sell" -> retPct < 0;
                 default -> null;   // watch 无方向，不参与统计
             };
+            // [M18-P1] 四价触达扫描：buy 且 stop/target_1 在盘才启用（sell 四价语义
+            // 未侦查不移植）；缺任一价 → 键缺如实（不造 false）
+            Map<String, Object> fp = fourPriceEligible(row)
+                    ? fourPriceBlock(row, datesAsc, baseIdx, targetIdx)
+                    : null;
             repository.updateEval(row.id(), horizon,
-                    new HorizonEval(close, round4(retPct), hit),
+                    new HorizonEval(bar.close(), round4(retPct), hit, fp),
                     statusAfterFill(filled + 1));
             progress = true;
             filled++;
@@ -350,6 +356,45 @@ public class DecisionSignalExe {
         out.put("prior_beta", BETA_BETA);
         out.put("weight_floor", WEIGHT_FLOOR);
         out.put("weight_ceil", WEIGHT_CEIL);
+        out.put("four_price", fourPriceStats());
+        return out;
+    }
+
+    /**
+     * 四价触达统计（[M18-P2]）：done/partial 行 eval 四视野的 four_price 块聚合——
+     * target1 触达率 / stop 触达率 / stop 先行占比 + 样本数。<b>纯计数呈现，不回流
+     * Beta 权重</b>（荐股红线：事实统计不校准，V34 夹分护栏语义不受影响）。
+     * sample=0（含信号面空转）→ rates 全 null 如实，不造 0%。
+     */
+    private Map<String, Object> fourPriceStats() {
+        List<Map<String, Object>> blocks = repository.collectFourPrice();
+        int sample = blocks.size();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sample", sample);
+        if (sample == 0) {
+            out.put("target1_touch_rate", null);
+            out.put("stop_touch_rate", null);
+            out.put("stop_first_ratio", null);
+            return out;
+        }
+        int t1 = 0;
+        int stop = 0;
+        int stopFirst = 0;
+        for (Map<String, Object> b : blocks) {
+            if (Boolean.TRUE.equals(b.get("target1_hit"))) {
+                t1++;
+            }
+            if (Boolean.TRUE.equals(b.get("stop_hit"))) {
+                stop++;
+                Object ft = b.get("first_touch");
+                if ("stop".equals(ft) || "stop_then_target".equals(ft)) {
+                    stopFirst++;
+                }
+            }
+        }
+        out.put("target1_touch_rate", round4((double) t1 / sample));
+        out.put("stop_touch_rate", round4((double) stop / sample));
+        out.put("stop_first_ratio", stop == 0 ? null : round4((double) stopFirst / stop));
         return out;
     }
 
@@ -403,6 +448,114 @@ public class DecisionSignalExe {
                 .findFirst()
                 .map(r -> r.close())
                 .orElse(null);
+    }
+
+    /** 单标的单日 enriched 行（H/L/收一次取齐；无行情 → null）。 */
+    private EnrichedRow barOf(String symbol, LocalDate date) {
+        return enriched.readPartitionAll(date).stream()
+                .filter(r -> r.symbol().equals(symbol))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * 四价扫描门控：buy 且 entry/stop/target_1 三价齐在盘（target_2 缺只缺
+     * target2 键不挡扫；entry 缺则区间覆盖无定义 → 不扫，不造 entry_touched=false）。
+     */
+    private static boolean fourPriceEligible(SignalRow row) {
+        return "buy".equals(row.action())
+                && row.entryPrice() != null
+                && row.stopPrice() != null && row.targetPrice1() != null;
+    }
+
+    /** 窗口内单日区间极值（相对基准日的交易日偏移 1..N，用于触达日标注）。 */
+    record DayHL(int dayOffset, double high, double low) {
+    }
+
+    /**
+     * 四价触达判定（[M18-P1]，[基准+1, 视野日] 窗口；纯函数可单测）：
+     * <ul>
+     *   <li>{@code entry_touched}：任一日 low ≤ entry ≤ high（区间覆盖语义——DSA
+     *       entry 是「建议介入价」，上破/回落皆算触达，不猜方向）；</li>
+     *   <li>{@code stop_hit/stop_day}、{@code target1_hit/target1_day}、
+     *       {@code target2_hit/target2_day}：low ≤ stop / high ≥ targetN（day =
+     *       首个触达日相对基准日的交易日偏移）；</li>
+     *   <li>{@code first_touch}：stop 与 target 首触先后——stop_day &lt; 首个 target 日
+     *       → "stop_then_target"（风控先于盈利的关键区分）、&gt; → "target_then_stop"、
+     *       == → "same_day"（日内先后不可知，零编造不猜）；单边触达 → "stop" /
+     *       "target1" / "target2"；无触达 → 缺键。</li>
+     * </ul>
+     * 停牌日无 enriched 行 → 不入窗口序列（无价无事实）。
+     */
+    static Map<String, Object> fourPriceBlock(double entry, double stop, Double target1,
+                                              Double target2, List<DayHL> window) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        boolean entryTouched = false;
+        Integer stopDay = null;
+        Integer t1Day = null;
+        Integer t2Day = null;
+        for (DayHL d : window) {
+            if (!entryTouched && d.low() <= entry && entry <= d.high()) {
+                entryTouched = true;
+            }
+            if (stopDay == null && d.low() <= stop) {
+                stopDay = d.dayOffset();
+            }
+            if (t1Day == null && target1 != null && d.high() >= target1) {
+                t1Day = d.dayOffset();
+            }
+            if (t2Day == null && target2 != null && d.high() >= target2) {
+                t2Day = d.dayOffset();
+            }
+        }
+        out.put("entry_touched", entryTouched);
+        if (stopDay != null) {
+            out.put("stop_hit", true);
+            out.put("stop_day", stopDay);
+        }
+        if (t1Day != null) {
+            out.put("target1_hit", true);
+            out.put("target1_day", t1Day);
+        }
+        if (t2Day != null) {
+            out.put("target2_hit", true);
+            out.put("target2_day", t2Day);
+        }
+        Integer targetFirst = minNonNull(t1Day, t2Day);
+        if (stopDay != null && targetFirst != null) {
+            out.put("first_touch", stopDay.compareTo(targetFirst) < 0 ? "stop_then_target"
+                    : stopDay.compareTo(targetFirst) > 0 ? "target_then_stop" : "same_day");
+        } else if (stopDay != null) {
+            out.put("first_touch", "stop");
+        } else if (t1Day != null) {
+            out.put("first_touch", "target1");
+        } else if (t2Day != null) {
+            out.put("first_touch", "target2");
+        }
+        return out;
+    }
+
+    private static Integer minNonNull(Integer a, Integer b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return Math.min(a, b);
+    }
+
+    /**
+     * 四价扫描组装：窗口 [baseIdx+1, targetIdx] 逐日取该标的 H/L（停牌日跳过），
+     * day offset 用交易日历绝对偏移（datesAsc 序位——停牌间隔不压缩口径）。
+     */
+    private Map<String, Object> fourPriceBlock(SignalRow row, List<LocalDate> datesAsc,
+                                               int baseIdx, int targetIdx) {
+        List<DayHL> window = new ArrayList<>();
+        for (int i = baseIdx + 1; i <= targetIdx; i++) {
+            EnrichedRow bar = barOf(row.symbol(), datesAsc.get(i));
+            if (bar != null) {
+                window.add(new DayHL(i - baseIdx, bar.high(), bar.low()));
+            }
+        }
+        return fourPriceBlock(row.entryPrice(), row.stopPrice(),
+                row.targetPrice1(), row.targetPrice2(), window);
     }
 
     private static boolean evalPresent(SignalRow row, int horizon) {
