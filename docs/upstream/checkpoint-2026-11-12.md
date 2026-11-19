@@ -3971,3 +3971,33 @@ connectNulls=false 断线如实）。活体：30 天窗蓝线周期波动一眼�
 **踩坑**：自动化登录最终解 = 页面上下文 fetch('/api/auth/login') 建 session
 （环境准备合法 seeding——CUA 点击在本批 tab 反复不生效，proxy 链路 curl 200
 已证无辜）。diag_m22 验毕即删。
+
+## 补记九十六（2026-11-19）：开盘啦「全球外围指数」与「ETF 申赎方向」评估结案（双双数据源能力边界，不行动）
+
+用户两张截图问询，逐项承重前提实证：
+
+**全球外围指数（道指/纳指/标普/恒生/日经/KOSPI + 期指）→ ❌ 不可吸收**：
+- fuyao 端点前缀实证仅 `/api/a-share`、`/api/a-share-index`（A 股指数）、
+  `/api/dump`——A 股专有，无海外指数端点；
+- tickflow 免费能力实证仅三项（capabilities.json）：`quote.by_symbol` /
+  `kline.daily.by_symbol` / `kline.daily.batch`——按 symbol 的 A 股行情与日K；
+- vendor 索引面 kline_index_daily 仅 A 股指数分区（SH 族尚断档中）。
+- 价值判断：外围指数属「看盘信息面板」性质（隔夜美股→当日开盘情绪参考），
+  与工作台核心闭环（信号→评估→验证）关系弱，不可吸收不心疼。
+- 恢复归属：接入海外指数新源（超出「上游三源」边界，需用户显式决策）——**不行动**。
+
+**ETF 申赎方向汇总（申赎金额/平均涨幅/规模）→ 核心面 ❌ 不可吸收**：
+- 申赎金额 = 交易所官方披露数据（T+1 更新，截图页顶注记自证）——fuyao 无
+  申赎端点、tickflow 无、vendor ETF 面（kline_etf_daily/enriched）只有行情
+  日K无份额变动 → 资金流核心数据不在盘；
+- 规模列（份额×净值）同样缺份额数据面；
+- **行情/涨幅/成交额面本仓已覆盖**：EtfPage = GET /api/etf/board（instruments_etf
+  × kline_etf_enriched 本地投影，涨幅/成交额排序 + 搜索 + Top100）——开盘啦
+  「涨幅榜」Tab 语义已在，无缺口。
+
+**模式归档（第三次同类结案）**：SH 族断档（九）、预测量能（九十三）、本次
+外围指数+申赎流——「数据源能力边界」类评估的判定链固定为：
+上游端点清单 grep → capabilities.json 解析 → vendor 数据目录分区核对 →
+三证齐全才可动手；缺任一环即登记不行动，不硬造。
+
+**不行动，零代码改动。** 下次同类问询可直接引用本补记判定链。
