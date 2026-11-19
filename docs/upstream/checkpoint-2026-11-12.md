@@ -3738,3 +3738,43 @@ Errors）、前端 `npm run build` 全绿——M16 代码面无回归。**待办
 
 **遗留**：CI 权威门补跑（额度恢复既定）；上证族指数数据面 2026-09-04 起断档 +
 09-05→10-18 全表无分区（数据源域，M16 只登记，指标已对缺口免疫）。
+
+### 补记（2026-11-19·八十八）：环境终局修复 + M16 GUI 活体 + 序列化 bug 修复
+
+**环境破案（六层假象的第七层）**：dockerd「反复崩溃」5 次的真因不是 dockerd——
+journal 显示每次都是 **graceful shutdown**（PID 换代 292→291→272），即 WSL distro
+idle 回收整 VM。上轮（补记八十三）的 `Start-Process -WindowStyle Hidden` keep-alive
+**会悄悄死掉**（Windows 侧 `Get-Process wsl` 计数归零实证）——它保住的只是当时的
+会话活动量，不是进程本身。**终局规程**：WSL 内部 `setsid nohup sh -c 'while true;
+do sleep 45; done'` 死循环（PID 554，`?` 终端 detached）——只要 distro 活着它就活着，
+idle 计时永远不触发。判据固化：怀疑 distro 回收先查 Windows 侧 wsl 进程数。
+**次生症状收编**：testcontainers `HostIp:"invalid IP"` 端口绑定损坏亦为 distro
+半死态的产物——环境健康时随机端口一切正常（两轮 FlowTest 6/6 为证），「NAT 随机
+端口不通」的疑虑撤销。宿主探针：`172.23.22.136:55432/56379` 中 56379 的
+localhost 转发按端口动态激活不可依赖，统一走 WSL IP。
+
+**全 reactor 回归（终局）**：`mvnw test` BUILD SUCCESS——start **452**（M15 基线
+446 + M16 新增 FlowTest 6 = 452，数目闭环）/ infra **640** / app **201** /
+adapter 58 / domain 13 全绿。此前 53+6 个「环境失败」全部翻绿，坐实与代码无关。
+
+**M16 GUI 活体（m16gui 账号，验毕双清）**：
+- 回测发起 → done 9.2s → 结果卡 P1/P2 全在位：基准对照块「对齐 76 日」（与指数
+  09-04 断档精确吻合——5-21~9-04 恰 76 交易日）/ 基准收益 -3.6% / 超额 -20.8% /
+  Beta 1.51 / IR -2.01；诊断块最大连亏 26 笔、退出原因两行分解（signal 85 笔
+  胜率 14% / end 9 笔胜率 56%）、回撤区间「期末未恢复」（recovery=null 语义）、
+  月度近 4 期。RunDetail（V40 留痕读面）同构复用 ✅
+- 首页「上证指数 —」如实缺失 = 数据面断档的诚实呈现，勘误的活体印证
+- 选股 MA 金叉命中 13 只 → 立即结算 → **52 条 pending 落库**（13×4 视野，
+  base_close=12.54 与页面收盘一致）→ 统计卡空态如实（视野未到期不造数）→
+  DB 直插历史 done 行 → 统计卡渲染「n=5 · 命中 60.0% · 超额 -0.96%」
+  （手算精确吻合）
+- 助手 get_signal_stats：**抓到真 bug**——`latest_settled_at` 为 `java.time.Instant`，
+  助手侧裸 ObjectMapper（无 JavaTimeModule）序列化抛 InvalidDefinitionException
+  （REST 端点正常因 Spring mapper 有配置——同一数据两条出口序列化不对称）。
+  修复：Exe 层转 ISO 字符串。修复后活体：工具返回真实统计 + **零编造纪律活体**
+  （AI 明确拒绝下结论「n=5 与抛硬币无统计差别」「超额为负提示盈利来自贝塔」，
+  修复前的失败回复也是 fail-closed 模范——不用估算值填充）
+
+**m16gui 双清**：user 级联 + backtest_runs/screener_hit_evals 手删（V40/V41 无
+外键），三项验证归零。库中遗留 `m13row`/`m14api` 账号及 m14api 一条回测留痕
+（历史批次，去留待定）。

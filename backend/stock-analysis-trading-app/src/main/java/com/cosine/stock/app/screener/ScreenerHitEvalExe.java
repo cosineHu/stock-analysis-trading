@@ -139,7 +139,10 @@ public class ScreenerHitEvalExe {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("stats", out);
         body.put("horizons", toList(ScreenerHitEvalRepository.HORIZONS));
-        body.put("latest_settled_at", evals.latestSettledAt(userId));
+        // ISO-8601 字符串而非 Instant——助手工具面用裸 ObjectMapper（无 JavaTimeModule），
+        // Instant 直接序列化会抛 InvalidDefinitionException（M16 GUI 活体验证抓到）
+        java.time.Instant settledAt = evals.latestSettledAt(userId);
+        body.put("latest_settled_at", settledAt == null ? null : settledAt.toString());
         body.put("disclaimer", DISCLAIMER);
         return body;
     }
