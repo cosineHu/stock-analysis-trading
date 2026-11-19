@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { PullToRefresh, SpinLoading } from 'antd-mobile'
 import { ChevronDown, ChevronUp, Compass, History, X } from 'lucide-react'
+import { init, use as registerECharts } from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import type { ECharts, EChartsCoreOption } from 'echarts/core'
 import { regimeApi } from '../api/regime'
 import type { MarketPhase, RegimeRow, RegimeSegment, RegimeState } from '../api/regime'
 import Markdown from '../components/Markdown'
@@ -242,6 +247,12 @@ function HistorySection({ today, anchorDate }: { today: RegimeRow | null; anchor
       {histQ.isError && (
         <p className="text-[11px] text-rose-400/80">{histQ.error?.message ?? '加载失败'}</p>
       )}
+
+      {/* [M22] 情绪历史曲线（开盘啦市场情绪页形态的吸收；echarts 按需 lazy——
+          本页为 lazy 路由 chunk，不进首屏，原「曲线留桌面」的首屏体积顾虑不再成立）。
+          双线：情绪综合分（左轴 0-100）+ 晋级率（右轴 %，null 断线——小样本不造）。
+          数据面 = 时光机同一 regime history 时序（零后端改动）。 */}
+      {rowsDesc.length > 0 && <EmotionCurve rowsAsc={rowsDesc} />}
 
       {/* 选中日全景 + 与今日对比（today=latest 缺席时只显当日不显 diff） */}
       {selRow && (
@@ -575,4 +586,107 @@ export default function RegimePage() {
       })()}
     </PullToRefresh>
   )
+}
+
+// [M22] 情绪历史曲线：开盘啦市场情绪页核心形态的吸收——周期转折一眼可见
+// （时光机列表是逐日对比形态，曲线补趋势视角）。echarts 按需注册（Q1 分包
+// 配套，本页 lazy 路由 chunk 内，首屏不受影响）。双线：情绪综合分（4 维
+// score，左轴 0-100）+ 晋级率（右轴 %——promo_rate 昨日连板池 <10 家为 null，
+// connectNulls=false 断线如实）。阶段转折不画色带（小票克制，tooltip 已带
+// phase 判定，后续按需加）。
+registerECharts([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
+
+function EmotionCurve({ rowsAsc }: { rowsAsc: RegimeRow[] }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const chartRef = useRef<ECharts | null>(null)
+
+  useEffect(() => {
+    if (!ref.current) return
+    const chart = init(ref.current)
+    chartRef.current = chart
+    return () => {
+      chart.dispose()
+      chartRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart || rowsAsc.length === 0) return
+    const dates = rowsAsc.map(r => r.date.slice(5))   // MM-DD
+    const option: EChartsCoreOption = {
+      grid: { left: 32, right: 34, top: 16, bottom: 22 },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: '#0f172a',
+        borderColor: '#1e293b',
+        textStyle: { color: '#e2e8f0', fontSize: 10 },
+        valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(1) : '—'),
+      },
+      legend: {
+        data: ['情绪分', '晋级率'],
+        textStyle: { color: '#94a3b8', fontSize: 10 },
+        top: 0,
+        right: 4,
+        itemWidth: 14,
+        itemHeight: 8,
+      },
+      xAxis: {
+        type: 'category',
+        data: dates,
+        axisLabel: {
+          fontSize: 9,
+          color: '#64748b',
+          interval: Math.max(0, Math.floor(dates.length / 5)),
+        },
+        axisLine: { lineStyle: { color: '#334155' } },
+        axisTick: { show: false },
+      },
+      yAxis: [
+        {
+          type: 'value',
+          min: 0,
+          max: 100,
+          axisLabel: { fontSize: 9, color: '#64748b' },
+          splitLine: { lineStyle: { color: '#1e293b' } },
+        },
+        {
+          type: 'value',
+          min: 0,
+          max: 1,
+          axisLabel: {
+            fontSize: 9,
+            color: '#64748b',
+            formatter: (v: number) => `${Math.round(v * 100)}%`,
+          },
+          splitLine: { show: false },
+        },
+      ],
+      series: [
+        {
+          type: 'line',
+          name: '情绪分',
+          data: rowsAsc.map(r => r.score),
+          smooth: true,
+          symbol: 'none',
+          lineStyle: { color: '#38bdf8', width: 1.5 },
+          itemStyle: { color: '#38bdf8' },
+        },
+        {
+          type: 'line',
+          name: '晋级率',
+          yAxisIndex: 1,
+          data: rowsAsc.map(r => r.promo_rate),
+          smooth: true,
+          symbol: 'none',
+          connectNulls: false,   // null 断线如实（连板池小样本）
+          lineStyle: { color: '#f59e0b', width: 1.2 },
+          itemStyle: { color: '#f59e0b' },
+        },
+      ],
+    }
+    chart.setOption(option)
+  }, [rowsAsc])
+
+  return <div ref={ref} style={{ height: 168 }} className="mb-2" />
 }
