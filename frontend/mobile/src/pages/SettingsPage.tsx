@@ -2,11 +2,20 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, List, SpinLoading, Toast } from 'antd-mobile'
 import { useState } from 'react'
 import { ApiError } from '../api/client'
+import { notifyApi } from '../api/notify'
+import type { NotifyRoute } from '../api/notify'
 import { pushApi, subscribeBrowserPush } from '../api/push'
 
-// /m/settings（票 08 填实）：Web Push 订阅闭环——VAPID 公钥入口（未配置隐藏订阅
-// 面）→ 权限申请 + 浏览器订阅落库 → 设备清单（密钥不回显）→ 测试推送（扇出小结）。
-// SW 消费端在 public/push-sw.js（经 workbox importScripts 挂进主 SW）。
+// /m/settings（票 08 填实 + M15-P3 告警触达区）：Web Push 订阅闭环——VAPID
+// 公钥入口（未配置隐藏订阅面）→ 权限申请 + 浏览器订阅落库 → 设备清单（密钥
+// 不回显）→ 测试推送（扇出小结）。SW 消费端在 public/push-sw.js（经 workbox
+// importScripts 挂进主 SW）。
+//
+// 告警触达区（M15-P3）：MONITOR_HIT 路由编辑（渠道多选/节流/免打扰时段/启停
+// ——PUT upsert）+ 渠道只读列表与发送测试。渠道 CRUD 含密钥归桌面（设计
+// 纪要「不做」）；无路由行如实提示「告警仅站内可见」。
+
+const MONITOR_EVENT = 'MONITOR_HIT'
 
 function deviceLabel(endpoint: string): string {
   // 推送服务域名做设备辨识（endpoint 本体是长随机串，不展示）
@@ -15,6 +24,258 @@ function deviceLabel(endpoint: string): string {
   } catch {
     return endpoint.slice(0, 40)
   }
+}
+
+const inputCls =
+  'w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200'
+
+/** MONITOR_HIT 路由编辑卡（有行=编辑；无行=创建入口 + 如实提示） */
+function MonitorRouteCard() {
+  const queryClient = useQueryClient()
+  const channelsQuery = useQuery({
+    queryKey: ['notify', 'channels'],
+    queryFn: notifyApi.channels,
+    staleTime: 60_000,
+  })
+  const routesQuery = useQuery({
+    queryKey: ['notify', 'routes'],
+    queryFn: notifyApi.routes,
+    staleTime: 30_000,
+  })
+  const existing = (routesQuery.data ?? []).find(r => r.event_type === MONITOR_EVENT) ?? null
+  const channels = channelsQuery.data ?? []
+
+  const [channelIds, setChannelIds] = useState<number[] | null>(null)
+  const [throttle, setThrottle] = useState<string>('')
+  const [quietStart, setQuietStart] = useState('')
+  const [quietEnd, setQuietEnd] = useState('')
+  const [enabled, setEnabled] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
+
+  // 表单初值跟随既有行（未开始编辑时只读展示）
+  const draft: NotifyRoute = {
+    event_type: MONITOR_EVENT,
+    channel_ids: channelIds ?? existing?.channel_ids ?? [],
+    throttle_sec: throttle !== '' ? Number(throttle) : existing?.throttle_sec ?? 0,
+    quiet_start: quietStart !== '' ? quietStart : existing?.quiet_start ?? null,
+    quiet_end: quietEnd !== '' ? quietEnd : existing?.quiet_end ?? null,
+    enabled,
+  }
+
+  const beginEdit = () => {
+    setChannelIds(existing?.channel_ids ?? [])
+    setThrottle(String(existing?.throttle_sec ?? 0))
+    setQuietStart(existing?.quiet_start ?? '')
+    setQuietEnd(existing?.quiet_end ?? '')
+    setEnabled(existing?.enabled ?? true)
+    setEditing(true)
+    setErr(null)
+  }
+
+  const toggleChannel = (id: number) => {
+    const cur = draft.channel_ids
+    setChannelIds(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])
+  }
+
+  const save = async () => {
+    if (draft.channel_ids.length === 0) {
+      setErr('至少选择一个投递渠道（无渠道请先在桌面端创建）')
+      return
+    }
+    setBusy(true)
+    setErr(null)
+    try {
+      await notifyApi.putRoute({
+        event_type: MONITOR_EVENT,
+        channel_ids: draft.channel_ids,
+        throttle_sec: Number.isFinite(draft.throttle_sec) && draft.throttle_sec >= 0 ? draft.throttle_sec : 0,
+        quiet_start: draft.quiet_start || null,
+        quiet_end: draft.quiet_end || null,
+        enabled: draft.enabled,
+      })
+      Toast.show({ icon: 'success', content: '路由已保存' })
+      await queryClient.invalidateQueries({ queryKey: ['notify', 'routes'] })
+      setEditing(false)
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : e instanceof Error ? e.message : '保存失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (routesQuery.isPending || channelsQuery.isPending) {
+    return (
+      <div className="flex items-center gap-2 px-1 py-3 text-sm text-slate-400">
+        <SpinLoading style={{ '--size': '18px' }} /> 加载路由…
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-2">
+      {!existing && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+          未配置监控告警外推路由——告警仅站内（SSE/历史）可见。
+        </div>
+      )}
+      {existing && !editing && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs text-slate-300">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-slate-200">监控告警外推</span>
+            <span className={existing.enabled ? 'text-emerald-400' : 'text-slate-500'}>
+              {existing.enabled ? '已启用' : '已停用'}
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">
+            渠道 {existing.channel_ids.length} 个 · 节流 {existing.throttle_sec}s · 免打扰{' '}
+            {existing.quiet_start ?? '—'}~{existing.quiet_end ?? '—'}
+          </p>
+          <p className="mt-0.5 text-[10px] text-slate-600">
+            更新于 {existing.updated_at ? new Date(existing.updated_at).toLocaleString('zh-CN') : '—'}
+          </p>
+        </div>
+      )}
+      {(editing || !existing) && (
+        <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+          <p className="text-[11px] font-medium text-slate-300">投递渠道</p>
+          {channels.length === 0 && (
+            <p className="text-[11px] text-amber-300">
+              尚无通知渠道（飞书/企微/邮件/webhook）——请先在桌面端设置中创建。
+            </p>
+          )}
+          {channels.map(c => (
+            <label key={c.id} className="flex items-center gap-2 text-[11px] text-slate-300">
+              <input
+                type="checkbox"
+                checked={draft.channel_ids.includes(c.id)}
+                onChange={() => toggleChannel(c.id)}
+              />
+              <span>{c.name}</span>
+              <span className="text-[10px] text-slate-500">
+                {c.channel_type}
+                {!c.enabled && '（停用）'}
+              </span>
+            </label>
+          ))}
+          <div className="grid grid-cols-3 gap-2">
+            <label className="block">
+              <span className="mb-1 block text-[10px] text-slate-500">节流（秒）</span>
+              <input
+                className={inputCls}
+                inputMode="numeric"
+                value={throttle}
+                placeholder={String(existing?.throttle_sec ?? 0)}
+                onChange={e => setThrottle(e.target.value)}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[10px] text-slate-500">免打扰开始</span>
+              <input
+                type="time"
+                className={inputCls}
+                value={quietStart}
+                onChange={e => setQuietStart(e.target.value)}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[10px] text-slate-500">免打扰结束</span>
+              <input
+                type="time"
+                className={inputCls}
+                value={quietEnd}
+                onChange={e => setQuietEnd(e.target.value)}
+              />
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-[11px] text-slate-300">
+            <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
+            启用该路由
+          </label>
+          {err && (
+            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-rose-400">{err}</p>
+          )}
+          <div className="flex gap-2">
+            <Button size="small" onClick={() => setEditing(false)} disabled={busy}>
+              取消
+            </Button>
+            <Button size="small" color="primary" loading={busy} onClick={() => void save()}>
+              保存路由
+            </Button>
+          </div>
+        </div>
+      )}
+      {existing && !editing && (
+        <Button size="small" fill="outline" block onClick={beginEdit}>
+          编辑路由
+        </Button>
+      )}
+
+      <div className="pt-1">
+        <p className="mb-1 text-[11px] font-medium text-slate-300">通知渠道（只读 + 测试）</p>
+        {channels.length === 0 ? (
+          <p className="px-1 text-[10px] text-slate-600">无渠道——在桌面端设置中创建（密钥管理归桌面）。</p>
+        ) : (
+          <ChannelTestList />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** 渠道只读清单 + 每渠道发送测试（ok=false 如实展示失败文案） */
+function ChannelTestList() {
+  const channelsQuery = useQuery({
+    queryKey: ['notify', 'channels'],
+    queryFn: notifyApi.channels,
+    staleTime: 60_000,
+  })
+  const [testingId, setTestingId] = useState<number | null>(null)
+  const [results, setResults] = useState<Record<number, string>>({})
+
+  const test = async (id: number) => {
+    setTestingId(id)
+    try {
+      const res = await notifyApi.testChannel(id)
+      setResults(prev => ({
+        ...prev,
+        [id]: res.ok ? '测试消息已投递' : `投递失败：${res.message ?? '未知原因'}`,
+      }))
+    } catch (e) {
+      setResults(prev => ({
+        ...prev,
+        [id]: e instanceof ApiError || e instanceof Error ? e.message : '测试失败',
+      }))
+    } finally {
+      setTestingId(null)
+    }
+  }
+
+  return (
+    <List className="rounded-xl border border-slate-800 bg-slate-900/60">
+      {(channelsQuery.data ?? []).map(c => (
+        <List.Item
+          key={c.id}
+          extra={
+            <Button
+              size="mini"
+              fill="outline"
+              loading={testingId === c.id}
+              onClick={() => void test(c.id)}
+            >
+              测试
+            </Button>
+          }
+          description={`${c.channel_type}${c.has_secret ? ' · 含密钥' : ''}${
+            results[c.id] ? ` · ${results[c.id]}` : ''
+          }`}
+        >
+          <span className="text-slate-200">{c.name}</span>
+        </List.Item>
+      ))}
+    </List>
+  )
 }
 
 export default function SettingsPage() {
@@ -69,6 +330,12 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-4">
+      <section>
+        <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
+          告警触达（监控外推）
+        </h2>
+        <MonitorRouteCard />
+      </section>
       <section>
         <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
           通知推送（Web Push）

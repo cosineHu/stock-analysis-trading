@@ -1,5 +1,6 @@
 package com.cosine.stock.app.ai.assistant;
 
+import com.cosine.stock.app.backtest.BacktestRunsExe;
 import com.cosine.stock.app.data.executor.DataStatusQryExe;
 import com.cosine.stock.app.factor.FactorPanelLoader;
 import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
@@ -102,6 +103,7 @@ public class AssistantToolGateway {
     private final RegimeBuilderExe regimeBuilderExe;
     private final StrategyLibrary strategyLibrary;
     private final ResearchArtifactStore artifactStore;
+    private final BacktestRunsExe backtestRunsExe;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -119,7 +121,7 @@ public class AssistantToolGateway {
                                 ScreenerRunExe screenerRunExe, FactorPanelLoader factorPanelLoader,
                                 DataStatusQryExe dataStatusQryExe, PipelineJobRunner pipelineJobRunner,
                                 RegimeBuilderExe regimeBuilderExe, StrategyLibrary strategyLibrary,
-                                ResearchArtifactStore artifactStore) {
+                                ResearchArtifactStore artifactStore, BacktestRunsExe backtestRunsExe) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -139,6 +141,7 @@ public class AssistantToolGateway {
         this.regimeBuilderExe = regimeBuilderExe;
         this.strategyLibrary = strategyLibrary;
         this.artifactStore = artifactStore;
+        this.backtestRunsExe = backtestRunsExe;
     }
 
     /**
@@ -185,6 +188,7 @@ public class AssistantToolGateway {
             case "list_strategies" -> listStrategies(args);
             case "get_strategy_detail" -> getStrategyDetail(args);
             case "search_research_artifacts" -> searchResearchArtifacts(args);
+            case "get_backtest_runs" -> getBacktestRuns(args);
             case "add_to_watchlist" -> addToWatchlist(args);
             case "create_signal_strategy" -> createSignalStrategy(args);
             case "sync_data" -> syncData();
@@ -414,6 +418,29 @@ public class AssistantToolGateway {
         out.put("days_returned", compact.size());
         out.put("rows", compact);
         out.put("note", "升序时序（末行=最新）；phase=情绪周期阶段；仅供研究参考，不构成投资建议");
+        return out;
+    }
+
+    /**
+     * M15-P4：回测运行历史（V40 留痕表读面，BacktestRunsExe.list 同源）。
+     * 仅本人留痕（跨用户查无此条）；列表行投影键与 /api/backtest/runs 契约一致。
+     */
+    private Object getBacktestRuns(Map<String, Object> args) {
+        int limit = 5;
+        Object n = args.get("limit");
+        if (n instanceof Number num) {
+            limit = Math.max(1, Math.min(20, num.intValue()));
+        }
+        String status = text(args.get("status"), null);
+        if (status != null && status.isBlank()) {
+            status = null;
+        }
+        List<Map<String, Object>> runs = backtestRunsExe.list(ownerUserId, limit, status);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("count", runs.size());
+        out.put("runs", runs);
+        out.put("note", "倒序（首行=最新）；SUCCEEDED 行含收益/回撤/夏普指标；"
+                + "历史模拟回测不构成投资建议");
         return out;
     }
 

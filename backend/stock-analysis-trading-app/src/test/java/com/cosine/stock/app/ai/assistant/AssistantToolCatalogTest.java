@@ -181,6 +181,7 @@ final class AssistantToolCatalogTest {
                 "get_factor_values", "check_data_coverage", "get_market_regime",
                 "get_regime_history",
                 "list_strategies", "get_strategy_detail", "search_research_artifacts",
+                "get_backtest_runs",
                 "add_to_watchlist", "create_signal_strategy", "sync_data");
         List<String> declared = AssistantToolCatalog.schemas().stream()
                 .map(ToolSchema::getName).toList();
@@ -196,7 +197,7 @@ final class AssistantToolCatalogTest {
         AssistantToolGateway gateway = new AssistantToolGateway("tester", 1L,
                 new DataProperties(),
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null);
+                null, null, null);
         Map<String, Object> result = gateway.execute("nope_tool", Map.of());
         assertThat(result).containsEntry("ok", false);
         assertThat(String.valueOf(result.get("error"))).contains("未知工具");

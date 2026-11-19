@@ -189,6 +189,18 @@ public final class AssistantToolCatalog {
                         props("limit", integer(8), "条数上限，1-20，缺省 8")),
                 List.of()));
 
+        // M15-P4：回测运行历史（V40 留痕表读面）——「验证可存续」之后是「验证可对答」。
+        // 用户问「上次均线多头回测结果」「最近几次失败的回测」时用它；只读、
+        // 仅本人留痕（跨用户查无此条）。发起新回测不在本工具（桌面/移动回测页）。
+        map.put("get_backtest_runs", schema("get_backtest_runs",
+                "查当前用户的策略回测运行历史（持久留痕，不随重启丢失）：每行含策略/区间/"
+                        + "状态/总收益/最大回撤/夏普/笔数。回答「上次 XX 回测结果如何」「最近跑过哪些回测」"
+                        + "「失败的回测」等问题时用它。",
+                merge(props("limit", integer(5), "条数上限，1-20，缺省 5（倒序最新在前）"),
+                        props("status", string("SUCCEEDED"),
+                                "可选过滤：SUCCEEDED / FAILED / CANCELLED，缺省不过滤")),
+                List.of()));
+
         // ── 写操作（过确认闸门）──────────────────────────────────────
 
         map.put("add_to_watchlist", schema("add_to_watchlist",

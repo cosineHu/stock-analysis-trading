@@ -3618,3 +3618,57 @@ merge `d00e93b142`），vendor 树 VERSION 仍 v0.3.37（sponsor 提交未动版
 
 **结论**：三仓无本仓必须吸收的功能面；同步动作 = TSP vendor 树跟随 +
 本段巡检留痕。上游参考层（VT 方法论/DSA 纪律）处于「已消化」稳态。
+
+### 补记（2026-11-19·八十六）：M15 四票落地——告警可管（Monitor on Mobile）
+
+**设计**：docs/m15-monitor-mobile-design.md。公理：M13 判断可复盘 → M14
+验证可存续 → M15 **监控可闭环**——发现异动 → 配规则 → 测规则 → 收告警
+→ 调触达，全程移动可完成。零新表零迁移纯消费面。
+
+**P1 规则新建/编辑**：RuleEditorPopup（新建/编辑共用，POST upsert）——
+编辑器枚举**唯一合法源 = GET /monitor-rules/options**（types/scopes/
+operators/threshold_fields/builtin_signals/custom_signals 零硬编码）；
+direction 值集按 MonitorRules 校验面（price/signal ∈ up|down、ladder 固定
+up、date 走后端默认不下发）；信号字段（signal_/csg_ 前缀）op 固定 truth
+无阈值输入（MonitorRuleFields.isSignalField 同判）；窄面只开放 price/
+signal/ladder/date 四型，其余类型如实提示桌面管理（编辑时 type 锁死）。
+
+**P2 ladder 测试面**：test-ladder（模拟命中，不落库不推送）+ trigger-ladder
+（真实发布链：落 alerts + SSE + MONITOR_HIT 外推，Dialog 二次确认）——
+**条件渲染只对 type=ladder 规则出现**（LadderDevExe 是梯队专用域）。
+
+**P3 通知路由移动面**：SettingsPage「告警触达（监控外推）」区——MONITOR_HIT
+路由编辑（渠道多选/节流/免打扰时段/启停，PUT upsert）+ 渠道只读清单 +
+发送测试；**渠道 CRUD 归桌面**（config 含密钥，VO 只有 has_secret 标志）；
+无路由行如实提示「告警仅站内可见」；无渠道保存前端拦截「至少选择一个
+投递渠道」。
+
+**P4 助手回测历史工具**：get_backtest_runs（catalog schema + gateway case +
+BacktestRunsExe.list 薄封装，M13-P3 同款模式）+ systemPrompt 引导行 +
+AssistantToolCatalogTest 分派白名单补名（16/16 绿）。
+
+**GUI 活体（IAB 390×844，全链 API 终态双证）**：新建「收盘价提醒-测试」
+（price，600519.SH，close>100）→ 列表即现 → 详情全字段回显（close > 100/
+自选 1 只/up/300s）→ 编辑改 severity=critical → 列表徽章即时 critical →
+新建「跌停提醒-修复验证」（down，change_pct<-0.09）→ 设置页告警触达区
+（无路由/无渠道空态如实 + 保存拦截生效）→ 助手问「最近跑过哪些回测」→
+**工具足迹 get_backtest_runs 真实调用 + 零编造回答**（「返回 0 条（包括
+成功、失败、取消的所有状态）」——m15gui 确无留痕，如实）。
+
+**antd-mobile Popup 关闭陷阱（本轮最大坑，入册防复发）**：Popup 的
+`display` 由**内部 active state** 驱动（es/components/popup/popup.js:28,75），
+`active` 只在 `props.visible` **变 true** 时同步；外部直接把 visible 改 false
+**不触发任何退场**（等内部 close 流程：mask click/closeable/afterClose）。
+症状：组件 fiber 里 open=false 但 DOM display:block 恒驻（两 Popup 叠开）。
+**页面既有模式（M9 详情 Popup）正是规避此坑的形态**：`if (!rule) return
+<Popup visible={false}/>` 组件级早退卸载。修复 = 编辑器改组件级卸载
+（`{editorOpen && <RuleEditorPopup open …/>}`）。**规程**：antd-mobile
+Popup 的开关一律组件级条件渲染，不做 visible 常驻绑定。
+
+**上游吸收联动**：本轮同日完成弱参考吸收评估（absorb-eval-2026-11-19.md
+——DSA 信号回灌/VT 细分诊断入选 M16 候选「验证的深化」；VT 涨跌停带/
+整手取整经源码复核确认**已存在**（LimitLockFlags/100 股整手 floor），Explore
+「本仓没有 X」结论必须复核源码第三次实证入册）。
+
+**遗留**：ladder 测试面的真命中预览需盘中封板数据窗口补验（条件渲染与
+API 链路已验）；CI 权威门补跑（额度恢复既定）。

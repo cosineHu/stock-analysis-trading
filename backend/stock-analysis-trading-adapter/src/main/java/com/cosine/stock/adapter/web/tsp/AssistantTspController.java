@@ -1,6 +1,7 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.backtest.BacktestRunsExe;
 import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.ai.assistant.AssistantChatExe;
 import com.cosine.stock.app.ai.assistant.AssistantEvents;
@@ -126,6 +127,7 @@ public class AssistantTspController {
     private final RegimeBuilderExe regimeBuilderExe;
     private final StrategyLibrary strategyLibrary;
     private final ResearchArtifactStore artifactStore;
+    private final BacktestRunsExe backtestRunsExe;
     private final DataProperties dataProperties;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
@@ -154,6 +156,7 @@ public class AssistantTspController {
                                   RegimeBuilderExe regimeBuilderExe,
                                   StrategyLibrary strategyLibrary,
                                   ResearchArtifactStore artifactStore,
+                                  BacktestRunsExe backtestRunsExe,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -179,6 +182,7 @@ public class AssistantTspController {
         this.regimeBuilderExe = regimeBuilderExe;
         this.strategyLibrary = strategyLibrary;
         this.artifactStore = artifactStore;
+        this.backtestRunsExe = backtestRunsExe;
         this.dataProperties = dataProperties;
     }
 
@@ -247,7 +251,7 @@ public class AssistantTspController {
                 snapshotCache, snapshotFetchExe, klineDailyQryExe, overviewQryExe, indexQuoteQryExe,
                 watchlistQuoteQryExe, watchlistExe, abnormalViewExe, lotExe, screenerRunExe,
                 factorPanelLoader, dataStatusQryExe, pipelineJobRunner, regimeBuilderExe,
-                strategyLibrary, artifactStore);
+                strategyLibrary, artifactStore, backtestRunsExe);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 

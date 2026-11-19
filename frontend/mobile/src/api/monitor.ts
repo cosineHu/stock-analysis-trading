@@ -172,11 +172,38 @@ function query(params?: Record<string, string | number | undefined>): string {
   return raw ? `?${raw}` : ''
 }
 
+// ───────────────────────────────── options（M15-P1：条件编辑器枚举面）
+
+/** {key,label} 通用选项（threshold_fields / builtin_signals / custom_signals 同形） */
+export interface MonitorFieldOption {
+  key: string
+  label: string
+}
+
+/** GET /options 投影（M15-P1 编辑器枚举唯一合法源） */
+export interface MonitorOptions {
+  threshold_fields: MonitorFieldOption[]
+  builtin_signals: MonitorFieldOption[]
+  custom_signals: MonitorFieldOption[]
+  operators: string[]
+  types: Record<string, string>
+  scopes: Record<string, string>
+  [key: string]: unknown
+}
+
+/** POST /test-ladder 响应（ladder Dev 演练求值：不落库不推送） */
+export interface LadderTestResult {
+  ok: boolean
+  as_of: string | null
+  sealed_count: number
+  triggered: Array<Record<string, unknown>>
+  not_triggered: Array<Record<string, unknown>>
+}
+
 export const monitorApi = {
   /** GET /api/monitor-rules → {rules}（仅本人，created_at 倒序） */
   listRules: () => apiGet<{ rules: MonitorRule[] }>('/monitor-rules'),
-  // 轻管理（mobile-rules-mgmt 票）：启停走全量 save（规则原样回存仅翻 enabled），
-  // 新建/条件编辑仍归桌面——移动只做收到的推送「命中后想关掉/删掉」的最小闭环。
+  /** 全量 upsert（POST 即保存；新建与编辑同一入口，M15-P1） */
   saveRule: (rule: MonitorRule) =>
     request<{ ok: boolean; rule: MonitorRule }>('/monitor-rules', {
       method: 'POST',
@@ -185,6 +212,31 @@ export const monitorApi = {
     }),
   deleteRule: (id: string) =>
     request<{ ok: boolean }>(`/monitor-rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** GET /options（类型/范围/操作符/候选字段/信号列枚举——编辑器唯一合法源） */
+  options: () => apiGet<MonitorOptions>('/monitor-rules/options'),
+  /**
+   * POST /test-ladder（M15-P2，ladder 类型专用）：Dev 演练求值——不落库不推送
+   * 不 SSE，返回当前数据下的命中预览。非 ladder 规则体后端如实拒绝。
+   */
+  testLadder: (rule: MonitorRule) =>
+    request<LadderTestResult>('/monitor-rules/test-ladder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rule),
+    }),
+  /**
+   * POST /trigger-ladder（M15-P2，ladder 类型专用）：真实触发全链——落 alerts
+   * + SSE strategy_alert + MONITOR_HIT 外推；无命中后端如实拒绝（404 形状）。
+   */
+  triggerLadder: (rule: MonitorRule) =>
+    request<{ ok: boolean; events: Array<Record<string, unknown>>; summary: Array<Record<string, unknown>> }>(
+      '/monitor-rules/trigger-ladder',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rule),
+      },
+    ),
   /** GET /api/alerts（days 护栏 [1,365] 缺省 7；limit [1,5000] 缺省 5000；时间倒序） */
   listAlerts: (params?: { days?: number; limit?: number; source?: string; type?: string }) =>
     apiGet<AlertList>(`/alerts${query(params)}`),
