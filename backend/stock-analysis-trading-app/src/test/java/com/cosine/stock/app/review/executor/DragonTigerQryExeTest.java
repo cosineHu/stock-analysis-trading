@@ -29,6 +29,7 @@ class DragonTigerQryExeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final LocalDate LATEST = LocalDate.of(2026, 5, 6);
     private static final LocalDate PREV = LocalDate.of(2026, 5, 5);
+    private static final LocalDate PREV2 = LocalDate.of(2026, 5, 4);
 
     /** "all" 榜：thscode 缺失、只给 ticker（走维表归一路径）。 */
     private static final String ALL_BOARD = """
@@ -48,12 +49,12 @@ class DragonTigerQryExeTest {
                  "buy_value":22000.0,"sell_value":7000.0,"hot_rank":1}]}]}
             """;
 
-    /** 分区序列桩：降序 [LATEST, PREV]。 */
+    /** 分区序列桩：降序 [LATEST, PREV, PREV2]（M19 窗口口径需三分区）。 */
     private static ParquetKlineRepository klineStubs() {
         return new ParquetKlineRepository("unused") {
             @Override
             public List<LocalDate> partitionDatesDesc() {
-                return List.of(LATEST, PREV);
+                return List.of(LATEST, PREV, PREV2);
             }
         };
     }
@@ -168,39 +169,52 @@ class DragonTigerQryExeTest {
 
     // ---- M17-P1：concept_list 透传 + prev_boards/ladder_note 连板状态 ----
 
-    /** 口径表（ladderNote 静态纯函数）：对齐开盘啦行内形态。 */
+    /** 口径表（ladderNote 静态纯函数）：对齐开盘啦行内形态，含 [M19] 窗口口径。 */
     @Test
     void ladderNoteCoversAllShapes() {
-        assertThat(DragonTigerQryExe.ladderNote(null, 1)).isEqualTo("首板");
-        assertThat(DragonTigerQryExe.ladderNote(null, 3)).isEqualTo("3连板");
-        assertThat(DragonTigerQryExe.ladderNote(2, 1)).isEqualTo("首板");
-        assertThat(DragonTigerQryExe.ladderNote(1, 0)).isEqualTo("昨日首板");
-        assertThat(DragonTigerQryExe.ladderNote(4, 0)).isEqualTo("昨4连板");
-        assertThat(DragonTigerQryExe.ladderNote(2, null)).isEqualTo("昨2连板");
-        assertThat(DragonTigerQryExe.ladderNote(null, null)).isNull();
-        assertThat(DragonTigerQryExe.ladderNote(0, 0)).isNull();
+        assertThat(DragonTigerQryExe.ladderNote(null, 1, 1)).isEqualTo("首板");
+        assertThat(DragonTigerQryExe.ladderNote(null, 3, 3)).isEqualTo("3连板");
+        // 注：(prev=2, today=1) 是现实中不可能的组合（昨日2板今日再板必为3连板）——
+        // 连续口径自洽，today 信息优先分支不为此虚构组合开口
+        assertThat(DragonTigerQryExe.ladderNote(1, 0, 1)).isEqualTo("昨日首板");
+        assertThat(DragonTigerQryExe.ladderNote(4, 0, 1)).isEqualTo("昨4连板");
+        assertThat(DragonTigerQryExe.ladderNote(2, null, 2)).isEqualTo("昨2连板");
+        assertThat(DragonTigerQryExe.ladderNote(null, null, 0)).isNull();
+        assertThat(DragonTigerQryExe.ladderNote(0, 0, 0)).isNull();
+        // [M19] 窗口口径：今日首板 + 近 3 日 2 次涨停 → 3天2板（连续口径优先不触发）
+        assertThat(DragonTigerQryExe.ladderNote(null, 1, 2)).isEqualTo("3天2板");
+        assertThat(DragonTigerQryExe.ladderNote(1, 1, 2)).isEqualTo("3天2板");
+        // 窗口不完整（T-2 分区缺 k=null）→ 首板如实降级
+        assertThat(DragonTigerQryExe.ladderNote(null, 1, null)).isEqualTo("首板");
+        // 连续口径优先：2 连板即使窗口 k=2/3 也标连板
+        assertThat(DragonTigerQryExe.ladderNote(1, 2, 2)).isEqualTo("2连板");
     }
 
-    /** 两分区 enriched → 行级 prev_boards/ladder_note；无数据行如实 null。 */
+    /** 三分区 enriched → 行级 prev_boards/ladder_note（含 [M19] 窗口口径）；无数据行如实 null。 */
     @Test
     void ladderFieldsDerivedFromEnrichedPartitions() {
         String board = """
-                {"trade_date":"2026-05-06","count":3,"stock_count":3,"stock_items":[
+                {"trade_date":"2026-05-06","count":4,"stock_count":4,"stock_items":[
                  {"thscode":"000001.SZ","ticker":"000001","name":"平安银行","change":-1.0,
                   "net_value":1.0,"net_rate":0.1,"buy_value":2.0,"sell_value":1.0,"hot_rank":1},
                  {"thscode":"600519.SH","ticker":"600519","name":"贵州茅台","change":10.01,
                   "net_value":1.0,"net_rate":0.1,"buy_value":2.0,"sell_value":1.0,"hot_rank":2,
                   "concept_list":[{"name":"白酒"},{"name":"消费"}]},
                  {"thscode":"000002.SZ","ticker":"000002","name":"万科A","change":-2.0,
-                  "net_value":1.0,"net_rate":0.1,"buy_value":2.0,"sell_value":1.0,"hot_rank":3}]}
+                  "net_value":1.0,"net_rate":0.1,"buy_value":2.0,"sell_value":1.0,"hot_rank":3},
+                 {"thscode":"000003.SZ","ticker":"000003","name":"深发展B","change":10.0,
+                  "net_value":1.0,"net_rate":0.1,"buy_value":2.0,"sell_value":1.0,"hot_rank":4}]}
                 """;
         Map<LocalDate, List<EnrichedRow>> partitions = Map.of(
+                PREV2, List.of(
+                        enrichedRow("000003.SZ", PREV2, 1)),    // T-2 涨停（窗口原料）
                 PREV, List.of(
                         enrichedRow("000001.SZ", PREV, 4),
                         enrichedRow("000002.SZ", PREV, 1)),
                 LATEST, List.of(
                         enrichedRow("600519.SH", LATEST, 3),
-                        enrichedRow("000001.SZ", LATEST, 0)));
+                        enrichedRow("000001.SZ", LATEST, 0),
+                        enrichedRow("000003.SZ", LATEST, 1)));  // 今日首板（连续口径=1）
         Map<String, Object> body = exe(fuyaoBoards(Map.of(
                 "all", board, "org", ORG_BOARD, "hot_money", HOT_BOARD), false), "k",
                 enrichedWith(partitions)).query(LATEST);
@@ -208,11 +222,11 @@ class DragonTigerQryExeTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> items = (List<Map<String, Object>>)
                 ((Map<?, ?>) body.get("all")).get("stock_items");
-        assertThat(items).hasSize(3);
+        assertThat(items).hasSize(4);
         // 平安银行：昨4连板、今日未板 → 「昨4连板」断板暗示
         assertThat(items.get(0).get("prev_boards")).isEqualTo(4);
         assertThat(items.get(0).get("ladder_note")).isEqualTo("昨4连板");
-        // 贵州茅台：今日3连板（concept_list 同行透传）
+        // 贵州茅台：今日3连板（连续口径优先，concept_list 同行透传）
         assertThat(items.get(1).get("prev_boards")).isNull();
         assertThat(items.get(1).get("ladder_note")).isEqualTo("3连板");
         @SuppressWarnings("unchecked")
@@ -221,6 +235,9 @@ class DragonTigerQryExeTest {
         // 万科A：昨日首板、今日未板 → 「昨日首板」
         assertThat(items.get(2).get("prev_boards")).isEqualTo(1);
         assertThat(items.get(2).get("ladder_note")).isEqualTo("昨日首板");
+        // 深发展B：T-2 涨停 + 今日首板（昨日未板）→ [M19] 窗口口径「3天2板」
+        assertThat(items.get(3).get("prev_boards")).isNull();
+        assertThat(items.get(3).get("ladder_note")).isEqualTo("3天2板");
     }
 
     /** 两分区皆缺（无 enriched 面）→ 行级三字段 null，主榜数据不受影响（fail-open）。 */

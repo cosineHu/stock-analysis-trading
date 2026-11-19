@@ -1014,7 +1014,10 @@ position 模式堵前视泄漏（test_start = train_end+1 隔断日）、无效�
   [M17-P1] 行级（stock_items/hot_money rows）新增：`concept_list?: string[] | null`（fuyao 原样透传，缺 → null）、
   `prev_boards?: number | null`（昨日连板数，enriched T-1 分区推导，缺 → null）、
   `ladder_note?: string | null`（口径化标注：首板/N连板/昨日首板/昨N连板；两分区皆无板 → null；
-  enriched 读失败 fail-open 置 null，主榜数据不受影响）
+  enriched 读失败 fail-open 置 null，主榜数据不受影响）。
+  [M19] 追加窗口口径：今日首板且近 3 交易日涨停日数 ≥2 → `3天{k}板`（k=2——首板
+  意味昨日未板；T-2 分区缺按缺日不计，窗口不完整如实降级为 首板；连续口径优先，
+  2 连板即使窗口达标也标连板）
 - `GET /api/market-recap/auction-benchmark` — Query: `date?: string` → `AuctionBenchmarkPayload`（见源 L686-693）[M6+]
 
 #### AI 概念轮动分析 [M5]

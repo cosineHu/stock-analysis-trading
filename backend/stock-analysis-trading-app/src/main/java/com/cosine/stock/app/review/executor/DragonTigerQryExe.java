@@ -64,8 +64,12 @@ public class DragonTigerQryExe {
         this.enriched = enriched;
     }
 
-    /** 连板状态对：prev=昨日连板数 / today=今日连板数；null = 对应分区缺或行不在盘。 */
-    record LadderInfo(Integer prevBoards, Integer todayBoards) {
+    /**
+     * 连板状态对：prev=昨日连板数 / today=今日连板数；null = 对应分区缺或行不在盘。
+     * [M19] recent3BoardDays = 近 3 交易日（T-2/T-1/T 含今日）涨停日计数——「3天2板」
+     * 窗口口径的原料（分区缺按缺日不计，窗口不完整如实降级）。
+     */
+    record LadderInfo(Integer prevBoards, Integer todayBoards, Integer recent3BoardDays) {
     }
 
     /** 三榜聚合响应（形状 = 前端 DragonTigerPayload；state 见类注释）。 */
@@ -194,29 +198,39 @@ public class DragonTigerQryExe {
             LadderInfo li = symbol == null ? null : ladder.get(symbol);
             row.put("prev_boards", li == null ? null : li.prevBoards());
             row.put("ladder_note", li == null ? null
-                    : ladderNote(li.prevBoards(), li.todayBoards()));
+                    : ladderNote(li.prevBoards(), li.todayBoards(), li.recent3BoardDays()));
             rows.add(row);
         }
         return rows;
     }
 
     /**
-     * 连板状态索引：今日 + 昨日两分区 enriched 的 symbol→连板数合并。
-     * 两侧分区皆空（含读失败）→ 空表（全行 ladder 字段降级 null）。
+     * 连板状态索引：今日 + 昨日 + 前日三分区 enriched 的 symbol→连板数合并
+     * （[M19] 三分区支撑「3天2板」窗口口径）。三侧皆空（含读失败）→ 空表
+     * （全行 ladder 字段降级 null）。
      */
     private Map<String, LadderInfo> ladderIndex(LocalDate target) {
         Map<String, Integer> prev = boardsOf(previousTradingDay(target));
         Map<String, Integer> today = boardsOf(target);
-        if (prev.isEmpty() && today.isEmpty()) {
+        LocalDate prev2Date = previousTradingDay(previousTradingDay(target));
+        Map<String, Integer> prev2 = boardsOf(prev2Date);
+        if (prev.isEmpty() && today.isEmpty() && prev2.isEmpty()) {
             return Map.of();
         }
         Map<String, LadderInfo> out = new java.util.HashMap<>();
         var syms = new java.util.HashSet<String>(prev.keySet());
         syms.addAll(today.keySet());
+        syms.addAll(prev2.keySet());
         for (String sym : syms) {
-            out.put(sym, new LadderInfo(prev.get(sym), today.get(sym)));
+            int k = upDays(today.get(sym)) + upDays(prev.get(sym)) + upDays(prev2.get(sym));
+            out.put(sym, new LadderInfo(prev.get(sym), today.get(sym), k));
         }
         return out;
+    }
+
+    /** 单日涨停判定（连板数>0 即该日涨停；null=分区缺/行缺 → 不计）。 */
+    private static int upDays(Integer boards) {
+        return boards != null && boards > 0 ? 1 : 0;
     }
 
     /** 单分区 symbol→连板数（仅 >0 行入表；读失败 fail-open 空表，主榜不受影响）。 */
@@ -241,11 +255,17 @@ public class DragonTigerQryExe {
 
     /**
      * 口径化连板标注（对齐开盘啦行内形态）：今日板优先——1 板「首板」、N 板
-     * 「N连板」；今日未板（或今日分区缺）而昨日有板 → 「昨日首板」/「昨N连板」
-     * （断板暗示；今日分区缺时仅述昨日事实，不推测今日）。两分区皆无板 → null。
+     * 「N连板」（连续口径优先于窗口口径：2 连板必然也是 3 天 2 板，连续标签更
+     * 准确）；今日首板且近 3 日涨停日数 ≥2 → 「3天{k}板」窗口口径（[M19]，
+     * k=2——首板意味着昨日未板）；今日未板（或今日分区缺）而昨日有板 →
+     * 「昨日首板」/「昨N连板」（断板暗示；今日分区缺时仅述昨日事实，不推测
+     * 今日）。皆无板 → null。
      */
-    static String ladderNote(Integer prevBoards, Integer todayBoards) {
+    static String ladderNote(Integer prevBoards, Integer todayBoards, Integer recent3BoardDays) {
         if (todayBoards != null && todayBoards > 0) {
+            if (todayBoards == 1 && recent3BoardDays != null && recent3BoardDays >= 2) {
+                return "3天" + recent3BoardDays + "板";
+            }
             return todayBoards == 1 ? "首板" : todayBoards + "连板";
         }
         if (prevBoards != null && prevBoards > 0) {
