@@ -22,6 +22,12 @@ export interface DragonStockItem {
   sell_value: number
   /** 龙虎榜热度排名（转债等无排名为 null） */
   hot_rank: number | null
+  /** 概念标签（fuyao 原样透传；缺 → null，ADR-0003 不造） */
+  concept_list: string[] | null
+  /** 昨日连板数（enriched T-1 分区推导；分区缺/不在盘 → null） */
+  prev_boards: number | null
+  /** 连板状态标注：首板/N连板/昨日首板/昨N连板；两分区皆无板 → null（M17-P1） */
+  ladder_note: string | null
 }
 
 export interface DragonBoard {

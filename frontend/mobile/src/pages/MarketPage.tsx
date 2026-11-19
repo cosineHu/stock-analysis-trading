@@ -1,15 +1,18 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
+  BookOpen,
   CalendarClock,
   ChevronRight,
   Flame,
   RefreshCw,
   Tags,
   TriangleAlert,
+  Wallet,
 } from 'lucide-react'
 import { SpinLoading } from 'antd-mobile'
 import { ApiError } from '../api/client'
@@ -17,6 +20,8 @@ import BriefingCard from '../components/BriefingCard'
 import { marketApi, type MarketOverview, type TopStock } from '../api/market'
 import { regimeApi } from '../api/regime'
 import type { MarketPhase } from '../api/regime'
+import { ladderApi } from '../api/ladder'
+import { extDataApi } from '../api/extdata'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 
 // 市场全景首页（mobile-capabilities 票，tab1）：GET /api/overview/market 单请求
@@ -92,10 +97,110 @@ function EmotionStrip({ data }: { data: MarketOverview }) {
         <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
           封板率 {limit?.seal_rate == null ? '—' : `${limit.seal_rate.toFixed(0)}%`}
         </span>
+        <PromotionBadge />
         <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
           成交 {fmtAmountYi(data.amount?.total)}
         </span>
       </div>
+    </SectionCard>
+  )
+}
+
+// M17-P6 首板晋级率徽章（开盘啦情绪周期形态）：promotion from=1（昨日首板 →
+// 今日 2 板比例）。纯 enriched 本地口径；样本 0/分区缺 → 不渲染（不冒充 0%）。
+// 与题材热榜卡共用 ['ladder','hot'] query——react-query 同 key 单请求。
+function PromotionBadge() {
+  const ladderQ = useQuery({
+    queryKey: ['ladder', 'hot'],
+    queryFn: () => ladderApi.ladder(),
+    staleTime: 60_000,
+  })
+  const p1 = ladderQ.data?.promotion?.find(r => r.from === 1)
+  if (p1?.rate == null) return null
+  return (
+    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-400">
+      首板晋级 {(p1.rate * 100).toFixed(0)}%
+    </span>
+  )
+}
+
+// ---- M17-P4 题材热榜卡（开盘啦首页形态）----
+// ext_gn_ths 概念映射 × 今日涨停名单（status=limit_up）→ 概念涨停计数 Top3。
+// 客户端聚合（复用 ConceptPage 轻量投影模式）；双数据面任一缺 → 空态如实（ADR-0003）。
+// 「N个涨停」是当日事实计数，非推荐信号（不荐股红线）。
+
+/** 概念标签拆分：与 ConceptPage 同一分隔符集合（后端 dimension-members 同口径）。 */
+function splitConcepts(raw: string | null | undefined): string[] {
+  return raw ? raw.split(/[、，,；;|/\s-]+/).map(s => s.trim()).filter(Boolean) : []
+}
+
+function ThemeHotCard() {
+  const ladderQ = useQuery({
+    queryKey: ['ladder', 'hot'],
+    queryFn: () => ladderApi.ladder(),
+    staleTime: 60_000,
+  })
+  const configsQ = useQuery({
+    queryKey: ['extdata', 'configs'],
+    queryFn: extDataApi.configs,
+    staleTime: 600_000,
+  })
+  const config = configsQ.data?.items.find(c => c.id === 'ext_gn_ths')
+  const field = config?.fields.find(
+    f => f.name.includes('所属') || f.label.includes('所属'),
+  )?.name
+  const rowsQ = useQuery({
+    queryKey: ['extdata', 'rows', 'ext_gn_ths', 'symbol', field],
+    queryFn: () => extDataApi.rows('ext_gn_ths', { columns: `symbol,${field}` }),
+    enabled: field != null,
+    staleTime: 5 * 60_000,
+  })
+
+  const hot = useMemo(() => {
+    const limitUps = new Set<string>()
+    for (const t of ladderQ.data?.tiers ?? []) {
+      for (const s of t.stocks) {
+        if (s.status === 'limit_up') limitUps.add(s.symbol)
+      }
+    }
+    if (limitUps.size === 0 || field == null || !rowsQ.data) return []
+    const counts = new Map<string, number>()
+    for (const row of rowsQ.data.rows) {
+      const sym = row['symbol']
+      if (sym == null || !limitUps.has(sym)) continue
+      for (const label of splitConcepts(row[field])) {
+        counts.set(label, (counts.get(label) ?? 0) + 1)
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+  }, [ladderQ.data, rowsQ.data, field])
+
+  return (
+    <SectionCard title="题材热榜">
+      {hot.length === 0 ? (
+        <p className="py-2 text-xs text-slate-500">
+          暂无题材涨停统计（需概念映射数据与当日涨停名单齐备）
+        </p>
+      ) : (
+        <div className="space-y-1.5">
+          {hot.map(([label, n], i) => (
+            <Link
+              key={label}
+              to={`/concept-analysis?keyword=${encodeURIComponent(label)}`}
+              className="flex items-center gap-2 text-xs"
+            >
+              <span className="rounded bg-red-500/80 px-1 py-px text-[10px] font-medium text-white">
+                热
+              </span>
+              <span className="truncate text-slate-200">{label}</span>
+              <span className="ml-auto shrink-0 rounded border border-red-500/40 px-1.5 py-px text-[10px] text-red-400">
+                {n}个涨停
+              </span>
+              {i === 0 && <Flame className="h-3 w-3 shrink-0 text-red-400" />}
+            </Link>
+          ))}
+        </div>
+      )}
     </SectionCard>
   )
 }
@@ -261,11 +366,17 @@ function RankSection({ data }: { data: MarketOverview }) {
   )
 }
 
+// M17-P4 通用磁贴扩至 8 个（开盘啦宫格形态）：龙虎榜/复盘/ETF/同步直达。
+// 复盘数据与 post 时段主磁贴重复是有意保留（不同时段入口密度不同）。
 const TILES = [
-  { to: '/concept-analysis', label: '概念·行业', icon: Tags },
+  { to: '/concept-analysis', label: '题材库', icon: Tags },
   { to: '/heatmap', label: '热力图', icon: Flame },
   { to: '/events', label: '事件日历', icon: CalendarClock },
   { to: '/limit-ladder', label: '连板梯队', icon: ArrowUpRight },
+  { to: '/recap?tab=dragon', label: '龙虎榜', icon: BarChart3 },
+  { to: '/recap', label: '复盘数据', icon: BookOpen },
+  { to: '/etf', label: 'ETF 基金', icon: Wallet },
+  { to: '/sync', label: '数据同步', icon: RefreshCw },
 ]
 
 // M11-P2 时段驾驶舱：按本地时钟切交易时段，磁贴重排到当前时段最常用的面。
@@ -431,6 +542,7 @@ export default function MarketPage() {
       <PhaseBanner />
       <BriefingCard data={data} />
       <EmotionStrip data={data} />
+      <ThemeHotCard />
       <BreadthCard data={data} />
       <DistributionCard data={data} />
       <LadderPreview data={data} />

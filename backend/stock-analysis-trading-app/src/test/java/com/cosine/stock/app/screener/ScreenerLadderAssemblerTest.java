@@ -194,4 +194,48 @@ class ScreenerLadderAssemblerTest {
         assertThat(rows.get(0).get("status")).isEqualTo("limit_up");
         assertThat(rows.get(0).get("is_one_word")).isEqualTo(true);         // 一字板 OHLC 判定
     }
+
+    // ---------------- promotion（M17-P2 连板晋级率） ----------------
+
+    @Test
+    void promotionRatesComputedPerBoardLevel() {
+        // 昨日：首板×4、2板×3、3板×1；今日：2板×2（4 首板晋级 2）、3板×1、4板×1
+        Map<String, Long> prev = Map.of(
+                "000001.SZ", 1L, "000002.SZ", 1L, "000003.SZ", 1L, "000004.SZ", 1L,
+                "100001.SZ", 2L, "100002.SZ", 2L, "100003.SZ", 2L,
+                "200001.SZ", 3L);
+        Map<String, Long> today = Map.of(
+                "000001.SZ", 2L, "000002.SZ", 2L,
+                "100001.SZ", 3L,
+                "200001.SZ", 4L);
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.promotionRows(prev, today);
+        assertThat(rows).hasSize(3);    // maxFrom = 今日最大 4 板 - 1 = 3
+        // from=1：昨日 4 → 今日 2，rate = 0.5
+        assertThat(rows.get(0).get("from")).isEqualTo(1);
+        assertThat(rows.get(0).get("yesterday")).isEqualTo(4);
+        assertThat(rows.get(0).get("today")).isEqualTo(2);
+        assertThat(rows.get(0).get("rate")).isEqualTo(0.5);
+        // from=2：昨日 3 → 今日 1，rate ≈ 0.333
+        assertThat(rows.get(1).get("yesterday")).isEqualTo(3);
+        assertThat(rows.get(1).get("today")).isEqualTo(1);
+        assertThat((Double) rows.get(1).get("rate")).isCloseTo(0.333,
+                org.assertj.core.data.Offset.offset(0.001));
+        // from=3：昨日 1 → 今日 1，rate = 1.0
+        assertThat(rows.get(2).get("rate")).isEqualTo(1.0);
+    }
+
+    @Test
+    void promotionHandlesZeroYesterdayAndEmptySides() {
+        // 昨日无 2 板 → from=2 行 rate=null（分母 0 不冒充 0%）
+        Map<String, Long> prev = Map.of("000001.SZ", 1L);
+        Map<String, Long> today = Map.of("100001.SZ", 3L);
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.promotionRows(prev, today);
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(1).get("from")).isEqualTo(2);
+        assertThat(rows.get(1).get("yesterday")).isEqualTo(0);
+        assertThat(rows.get(1).get("rate")).isNull();
+        // 任一侧空 → 空数组（非 null，前端零判断）
+        assertThat(ScreenerLadderAssembler.promotionRows(Map.of(), today)).isEmpty();
+        assertThat(ScreenerLadderAssembler.promotionRows(prev, Map.of())).isEmpty();
+    }
 }

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, Download, RefreshCw, TriangleAlert } from 'lucide-react'
 import { SearchBar, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
@@ -121,7 +121,9 @@ function MembersDrill({
 export default function ConceptPage() {
   const queryClient = useQueryClient()
   const [seg, setSeg] = useState<(typeof SEGMENTS)[number]['key']>('ext_gn_ths')
-  const [keyword, setKeyword] = useState('')
+  // ?keyword= 直达（首页题材热榜卡点击钻取同语义）
+  const [params] = useSearchParams()
+  const [keyword, setKeyword] = useState(params.get('keyword') ?? '')
   const [drill, setDrill] = useState<string | null>(null)
   const [fetching, setFetching] = useState(false)
 

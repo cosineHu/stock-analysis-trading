@@ -513,6 +513,13 @@ interface LimitLadderResult {
   sealed_counts?: { real: number; fake: number; pending: number }
   sealed_counts_up?: { real: number; fake: number; pending: number }
   sealed_counts_down?: { real: number; fake: number; pending: number }
+  promotion?: PromotionRow[]   // [M17-P2] 连板晋级率：纯 enriched 本地口径（与 tiers 官方池口径独立，可能微小出入）；昨日分区缺 → []（非 null）
+}
+interface PromotionRow {
+  from: number                 // 昨日连板层（1=首板）
+  yesterday: number            // 昨日 from 板数
+  today: number                // 今日 from+1 板数
+  rate: number | null          // today/yesterday 三位小数；yesterday=0 → null（分母缺不冒充 0%）
 }
 interface LimitLadderStock {
   symbol: string; name?: string | null; close?: number | null; change_pct?: number | null
@@ -1003,7 +1010,11 @@ position 模式堵前视泄漏（test_start = train_end+1 隔断日）、无效�
 - `POST /api/market-recap/reports` — 体 `{ as_of: string; focus?: string; content: string; summary?: string; emotion_score?: number | null; emotion_label?: string }` → `{ ok: boolean; report: AiReviewReport }` [M5]
 - `DELETE /api/market-recap/reports/{reportId}` → `{ ok: boolean }` [M5]
 - `POST /api/market-recap/analyze` — NDJSON 流；体 `{ as_of: string | null; focus: string }`；行事件 meta 额外带 `as_of?: string; emotion_score?: number; emotion_label?: string` [M5]
-- `GET /api/market-recap/dragon-tiger` — Query: `date?: string` → `DragonTigerPayload`（见源 L664-672）[M6+]
+- `GET /api/market-recap/dragon-tiger` — Query: `date?: string` → `DragonTigerPayload`（见源 L664-672）[M6+]。
+  [M17-P1] 行级（stock_items/hot_money rows）新增：`concept_list?: string[] | null`（fuyao 原样透传，缺 → null）、
+  `prev_boards?: number | null`（昨日连板数，enriched T-1 分区推导，缺 → null）、
+  `ladder_note?: string | null`（口径化标注：首板/N连板/昨日首板/昨N连板；两分区皆无板 → null；
+  enriched 读失败 fail-open 置 null，主榜数据不受影响）
 - `GET /api/market-recap/auction-benchmark` — Query: `date?: string` → `AuctionBenchmarkPayload`（见源 L686-693）[M6+]
 
 #### AI 概念轮动分析 [M5]

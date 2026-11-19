@@ -273,4 +273,42 @@ public final class ScreenerLadderAssembler {
         }
         return sealedCounts(real, fake, pending);
     }
+
+    /**
+     * 连板晋级率行（M17-P2）：from=1..max-1，yesterday=昨日连板数==from 计数、
+     * today=今日连板数==from+1 计数、rate=today/yesterday 三位小数（yesterday=0 →
+     * null；连板定义保证今日 N+1 板 ⊆ 昨日 N 板，两映射同源自洽）。任一侧空 →
+     * 空数组（非 null——前端零判断空态，缺口不静默）。
+     *
+     * @param prevConsec  前一交易日 symbol→连板数（仅 &gt;0 行）
+     * @param todayConsec 今日 symbol→连板数（仅 &gt;1 行；from+1 侧只有连板有意义）
+     */
+    public static List<Map<String, Object>> promotionRows(Map<String, Long> prevConsec,
+                                                          Map<String, Long> todayConsec) {
+        if (prevConsec.isEmpty() || todayConsec.isEmpty()) {
+            return List.of();
+        }
+        Map<Integer, Integer> prevByBoards = new TreeMap<>();
+        for (Long boards : prevConsec.values()) {
+            prevByBoards.merge(boards.intValue(), 1, Integer::sum);
+        }
+        TreeMap<Integer, Integer> todayByBoards = new TreeMap<>();
+        for (Long boards : todayConsec.values()) {
+            todayByBoards.merge(boards.intValue(), 1, Integer::sum);
+        }
+        int maxFrom = todayByBoards.lastKey() - 1;
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (int from = 1; from <= maxFrom; from++) {
+            int yesterday = prevByBoards.getOrDefault(from, 0);
+            int today = todayByBoards.getOrDefault(from + 1, 0);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("from", from);
+            row.put("yesterday", yesterday);
+            row.put("today", today);
+            row.put("rate", yesterday == 0 ? null
+                    : Math.round(today * 1000.0 / yesterday) / 1000.0);
+            out.add(row);
+        }
+        return out;
+    }
 }

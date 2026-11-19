@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { SpinLoading } from 'antd-mobile'
 import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/watch'
+import { ladderApi } from '../api/ladder'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 
 // 看盘页（/watch，tab2；stock-detail-groups 票改造）：
@@ -11,6 +12,8 @@ import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 //  - 点卡片 → /stock-detail?symbol= 聚合详情页（K 线 + 技术指标 + 概念热度同页；
 //    本页原 K 线子视图与「详情」二层跳转已合并移除，KlinePanel 抽至 components 共享）。
 //  - 红涨绿跌（bull/bear，A 股语义），色值与 lib/format.ts 口径一致。
+// M17-P5 连板徽标：limit-ladder 官方/本地名单 → symbol→boards 映射，涨停行打
+// 「N板」、炸板行打「炸」（当日事实标注；ladder 缺席 → 无徽标，不造）。
 
 export default function WatchPage() {
   const navigate = useNavigate()
@@ -49,6 +52,22 @@ function QuoteCards({ onOpen }: { onOpen: (symbol: string) => void }) {
   })
   const nameOf = (symbol: string): string | null =>
     quoteBy.get(symbol)?.name ?? namesQ.data?.names?.[symbol] ?? null
+
+  // M17-P5 连板徽标映射：ladder tiers（官方/本地口径）→ symbol→{boards,status}
+  const ladderQ = useQuery({
+    queryKey: ['ladder', 'watch'],
+    queryFn: () => ladderApi.ladder(),
+    staleTime: 60_000,
+  })
+  const ladderBy = useMemo(() => {
+    const map = new Map<string, { boards: number; broken: boolean }>()
+    for (const t of ladderQ.data?.tiers ?? []) {
+      for (const s of t.stocks) {
+        map.set(s.symbol, { boards: t.boards, broken: s.status === 'broken' })
+      }
+    }
+    return map
+  }, [ladderQ.data])
 
   if (entriesQ.isError || quotesQ.isError) {
     return (
@@ -90,6 +109,19 @@ function QuoteCards({ onOpen }: { onOpen: (symbol: string) => void }) {
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium text-slate-100">
                   {nameOf(e.symbol) ?? '—'}
+                  {(() => {
+                    const li = ladderBy.get(e.symbol)
+                    if (!li) return null
+                    return li.broken ? (
+                      <span className="ml-1.5 rounded bg-slate-800 px-1 py-px text-[10px] text-amber-400">
+                        炸板
+                      </span>
+                    ) : (
+                      <span className="ml-1.5 rounded bg-red-500/15 px-1 py-px text-[10px] text-red-400">
+                        {li.boards}板
+                      </span>
+                    )
+                  })()}
                 </div>
                 <div className="mt-0.5 font-mono text-xs text-slate-500">{e.symbol}</div>
                 <div className="mt-1.5 text-[11px] text-slate-600">

@@ -3802,3 +3802,39 @@ SH-core 空。同一 vendor 管道 SZ 正常 SH 断 → **上游对 SH 指数的
 维持 M16 P2 对缺口免疫的设计。
 
 **diag_tmp 诊断账号验毕即删。**
+
+## 补记九十（2026-11-19）：M17 连板状态族 + 开盘啦形态 UI 增强
+
+**开盘啦吸收评估结案**（用户四张 App 截图对标）：核心功能域（龙虎榜三榜/竞价
+风向标/连板天梯/涨停炸板池/情绪周期/题材轮动/复盘/热股人气）**本仓已全部在位
+且活体**——fuyao（扶摇/同花顺）key 实测有效（trading-days/dragon-tiger-list 均
+code=0，当日 87 条真数据）。真缺口收敛一处：**行内连板状态标注**（昨4连板/
+昨日首板形态）。不吸收项（数据源缺，如实登记）：主力净额/机构增仓（fuyao 无
+资金流端点）、尾盘抢筹（需盘口 tick）、个股属性标签（instruments_ext 空）、
+预测量能（上游无现成）、快讯/头条/直播（媒体属性）。
+
+**M17 落地（设计纪要 docs/m17-ladder-status-and-kpl-ui.md，六票全清）**：
+- P1 `DragonTigerQryExe` 行级三字段：`concept_list`（fuyao 透传）+
+  `prev_boards`/`ladder_note`（enriched 今日+昨日两分区推导；fail-open 缺分区
+  置 null）。活体逐行吻合开盘啦截图2：华东重机「昨4连板」、华胜天成「昨2连板」、
+  北纬科技「昨日首板」、襄阳轴承「首板」。
+- P2 `limit-ladder` 响应加 `promotion`（连板晋级率，纯 enriched 本地口径，
+  `ScreenerLadderAssembler.promotionRows` 静态可测）。活体手算对照 parquet 分区
+  逐字吻合：11-18 首板 35 → 11-19 二板 2，rate 5.7%（冰点级，与情绪面自洽）。
+  ⚠ 口径注记：tiers 官方矩阵 boardNum 语义（含 broken/failed 历史板）≠ 本地
+  严格连续涨停计数——promotion 块与 tiers 不可直接对比（契约已声明）。
+- P3-P6 前端：RecapPage 连板徽标+概念标签+`?tab=` 直达；MarketPage 题材热榜卡
+  （ext_gn_ths × 涨停名单客户端聚合 Top3）+ 首板晋级率徽章（与热榜共用
+  ['ladder','hot'] query 单请求）+ 通用磁贴扩 8 宫格（龙虎榜/复盘/ETF/同步直达）；
+  WatchPage 自选连板/炸板徽标（ladder 名单匹配）；ConceptPage `?keyword=` 钻取
+  直达。`npm run build` 绿。
+
+**测试**：DragonTigerQryExeTest 7/7（+3）、ScreenerLadderAssemblerTest 11/11
+（+2）、app 全量 706 绿（0 失败）。
+
+**踩坑**：spring-boot:run 重启须带全 env（APP_DATA_DIR/FUYAO_API_KEY 来自 .env
+`set -a source`，DB_URL/DB_PASSWORD 来自 WSL 容器；REDIS_PORT=56379 非 6379——
+端口映射对 55432/56379 分别对应 pg/redis）。env 缺失时 enriched 面空转
+（as_of:null）而 dragon-tiger 500——半启动态比起不来更隐蔽。
+
+**diag_m17 验毕即删。** CI 权威门照旧下月额度恢复统一补跑。

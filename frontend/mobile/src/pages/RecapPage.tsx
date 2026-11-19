@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { PullToRefresh, Segmented, SpinLoading } from 'antd-mobile'
 import { recapApi } from '../api/recap'
 import type { DragonStockItem, HotMoneyGroup } from '../api/recap'
@@ -29,30 +29,47 @@ function StockRow({ item, showRanks = false }: { item: DragonStockItem; showRank
   // 无详情链接（无 symbol 可跳）、无 rank 徽章——不造代码不硬跳
   const codeLabel = item.thscode != null ? item.thscode.slice(0, 6) : (item.ticker ?? '')
   const name = item.name ?? codeLabel
+  // M17-P3 连板状态徽标（口径见后端 ladder_note：首板/N连板/昨日首板/昨N连板）
   const codeBlock = (
     <p className="truncate text-[13px] font-medium text-slate-100">
       {showRanks && item.hot_rank != null && (
         <span className="mr-1 font-mono text-[10px] text-slate-500">#{item.hot_rank}</span>
       )}
       {name}
+      {item.ladder_note && (
+        <span className="ml-1 rounded bg-red-500/15 px-1 py-px text-[10px] text-red-400">
+          {item.ladder_note}
+        </span>
+      )}
       {codeLabel && <span className="ml-1 font-mono text-[10px] text-slate-500">{codeLabel}</span>}
     </p>
   )
   return (
-    <div className="flex items-center justify-between py-1.5">
-      {item.thscode != null ? (
-        <Link to={`/stock-detail?symbol=${encodeURIComponent(item.thscode)}`} className="min-w-0">
-          {codeBlock}
-        </Link>
-      ) : (
-        <div className="min-w-0">{codeBlock}</div>
-      )}
-      <div className="flex shrink-0 items-baseline gap-3 text-right">
-        <span className={`font-mono text-[12px] ${pctTone(pct)}`}>{pct.toFixed(2)}%</span>
-        <span className={`w-20 font-mono text-[13px] ${item.net_value >= 0 ? 'text-red-400' : 'text-emerald-400'}`}>
-          {fmtYi(item.net_value)}
-        </span>
+    <div className="py-1.5">
+      <div className="flex items-center justify-between">
+        {item.thscode != null ? (
+          <Link to={`/stock-detail?symbol=${encodeURIComponent(item.thscode)}`} className="min-w-0">
+            {codeBlock}
+          </Link>
+        ) : (
+          <div className="min-w-0">{codeBlock}</div>
+        )}
+        <div className="flex shrink-0 items-baseline gap-3 text-right">
+          <span className={`font-mono text-[12px] ${pctTone(pct)}`}>{pct.toFixed(2)}%</span>
+          <span className={`w-20 font-mono text-[13px] ${item.net_value >= 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+            {fmtYi(item.net_value)}
+          </span>
+        </div>
       </div>
+      {item.concept_list != null && item.concept_list.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {item.concept_list.slice(0, 2).map(t => (
+            <span key={t} className="rounded border border-slate-700 px-1.5 py-px text-[10px] text-slate-500">
+              {t}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -72,7 +89,9 @@ function HotMoneyCard({ group }: { group: HotMoneyGroup }) {
 }
 
 export default function RecapPage() {
-  const [tab, setTab] = useState<Tab>('dragon')
+  // ?tab= 直达（首页磁贴「龙虎榜」入口；缺省 dragon）
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState<Tab>(params.get('tab') === 'auction' ? 'auction' : 'dragon')
   const [seg, setSeg] = useState<DragonSeg>('all')
 
   const dragonQ = useQuery({

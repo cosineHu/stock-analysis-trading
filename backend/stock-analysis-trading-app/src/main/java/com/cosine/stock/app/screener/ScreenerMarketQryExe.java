@@ -80,6 +80,12 @@ public class ScreenerMarketQryExe {
      * sealed_vol/is_one_word，顶层增 source/counts_raw/sealed_ready/sealed_age/
      * sealed_counts 族；既有 tiers/counts 键零回归。请求 ext_columns 附加到层内
      * 有本地 bar 的 stock 行（仅覆盖 {@link ScreenerFields} 支持列，未知列忽略）。
+     *
+     * <p>[M17-P2] 顶层增 {@code promotion}（连板晋级率，纯 enriched 本地口径，
+     * 与 tiers 官方池口径独立——两口径可能微小出入，本块自洽）：from=1..max-1，
+     * yesterday=昨日连板数==from 计数、today=今日连板数==from+1 计数、
+     * rate=today/yesterday（yesterday=0 → null；连板定义保证今日 N+1 板 ⊆ 昨日 N 板）。
+     * 昨日分区缺/无当日 bar → 空数组（非 null，前端零判断空态）。
      */
     public Map<String, Object> limitLadder(LocalDate asOf, String direction, List<String> extColumns) {
         boolean down = parseDirection(direction);
@@ -196,7 +202,31 @@ public class ScreenerMarketQryExe {
             body.put("sealed_counts_up", ScreenerLadderAssembler.sealedCounts(0, 0, 0));
         }
         body.put("sealed_counts_down", ScreenerLadderAssembler.sealedCounts(0, 0, 0));
+        body.put("promotion", promotionRows(day, bars));
         return body;
+    }
+
+    /**
+     * 连板晋级率行（M17-P2）：聚合委托 {@link ScreenerLadderAssembler#promotionRows}
+     * （纯静态可测）。昨日映射直接复用 {@link #prevConsecUps}（官方/本地两模式原本
+     * 只在 official 模式读——本块恒读，多一次分区直读，本地 parquet 开销可忽略）。
+     */
+    private List<Map<String, Object>> promotionRows(LocalDate day, Map<String, StrategyBar> bars) {
+        if (day == null || bars.isEmpty()) {
+            return List.of();
+        }
+        Map<String, Long> prev = prevConsecUps(day);
+        if (prev.isEmpty()) {
+            return List.of();
+        }
+        Map<String, Long> today = new HashMap<>();
+        for (Map.Entry<String, StrategyBar> e : bars.entrySet()) {
+            long up = e.getValue().consecutiveLimitUps();
+            if (up > 1) {
+                today.put(e.getKey(), up);
+            }
+        }
+        return ScreenerLadderAssembler.promotionRows(prev, today);
     }
 
     /** sealed_age：数据就绪时间距现在的秒数（仅当日查询给出；非当日/缺失 → null，

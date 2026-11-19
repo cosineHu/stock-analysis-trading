@@ -32,6 +32,16 @@ export interface LimitLadderResult {
   sealed_ready?: boolean
   sealed_age?: number | null
   sealed_counts?: { real: number; fake: number; pending: number }
+  /** 连板晋级率（M17-P2，纯 enriched 口径）：from=N → 昨日 N 板今日晋级 N+1 板比例 */
+  promotion?: PromotionRow[]
+}
+
+/** 晋级率行：rate=null 表示昨日该层 0 样本（分母缺不冒充 0%）；后端缺分区时数组缺省 */
+export interface PromotionRow {
+  from: number
+  yesterday: number
+  today: number
+  rate: number | null
 }
 
 export const ladderApi = {

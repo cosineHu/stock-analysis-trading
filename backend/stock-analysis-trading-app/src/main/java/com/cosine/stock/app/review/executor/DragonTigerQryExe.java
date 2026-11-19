@@ -2,8 +2,10 @@ package com.cosine.stock.app.review.executor;
 
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.client.util.SafeEcho;
+import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoException;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -31,6 +33,10 @@ import java.util.Optional;
  * <p>未配置 fuyao 密钥 → {@code state=source_unavailable}（复盘页降级提示卡片），
  * 同样不是错误。取数失败 → {@code state=no_data}。历史日按目标日参数直查 fuyao
  * （支持一年内），本部署不做跨请求缓存（上游有按日缓存，属便利性优化非契约）。
+ *
+ * <p>M17-P1 行级增强：{@code concept_list}（fuyao 原样透传）+ {@code prev_boards}/
+ * {@code ladder_note}（本地 enriched 今日+昨日两分区推导的连板状态标注，口径见
+ * {@link #ladderNote}；enriched 缺分区 fail-open 置 null，主榜数据不受影响）。
  */
 @Component
 public class DragonTigerQryExe {
@@ -45,14 +51,21 @@ public class DragonTigerQryExe {
     private final FuyaoKeyResolver fuyaoKeys;
     private final ParquetKlineRepository dailyKline;
     private final ParquetInstrumentsRepository instruments;
+    private final ParquetEnrichedRepository enriched;
 
     public DragonTigerQryExe(FuyaoClient fuyao, FuyaoKeyResolver fuyaoKeys,
                              ParquetKlineRepository dailyKline,
-                             ParquetInstrumentsRepository instruments) {
+                             ParquetInstrumentsRepository instruments,
+                             ParquetEnrichedRepository enriched) {
         this.fuyao = fuyao;
         this.fuyaoKeys = fuyaoKeys;
         this.dailyKline = dailyKline;
         this.instruments = instruments;
+        this.enriched = enriched;
+    }
+
+    /** 连板状态对：prev=昨日连板数 / today=今日连板数；null = 对应分区缺或行不在盘。 */
+    record LadderInfo(Integer prevBoards, Integer todayBoards) {
     }
 
     /** 三榜聚合响应（形状 = 前端 DragonTigerPayload；state 见类注释）。 */
@@ -79,9 +92,10 @@ public class DragonTigerQryExe {
                 JsonNode hot = fuyao.dragonTigerList(key.get(), "hot_money", target).orElse(null);
                 body.put("state", step == 0 ? "ok" : "fallback_prev");
                 body.put("trade_date", target.toString());
-                body.put("all", boardSection(all, false, tickerToSymbol));
-                body.put("org", org == null ? null : boardSection(org, false, tickerToSymbol));
-                body.put("hot_money", hot == null ? null : boardSection(hot, true, tickerToSymbol));
+                Map<String, LadderInfo> ladder = ladderIndex(target);
+                body.put("all", boardSection(all, false, tickerToSymbol, ladder));
+                body.put("org", org == null ? null : boardSection(org, false, tickerToSymbol, ladder));
+                body.put("hot_money", hot == null ? null : boardSection(hot, true, tickerToSymbol, ladder));
                 return body;
             } catch (FuyaoException e) {
                 // code=1002 非交易日等调用方错误 → 上一交易日重试；其余原样归类 no_data
@@ -130,7 +144,8 @@ public class DragonTigerQryExe {
 
     /** fuyao data 容器 → 前端榜段（thscode null 时按 ticker 从标的维表归一）。 */
     private Map<String, Object> boardSection(JsonNode data, boolean hotMoney,
-                                             Map<String, String> tickerToSymbol) {
+                                             Map<String, String> tickerToSymbol,
+                                             Map<String, LadderInfo> ladder) {
         Map<String, Object> section = new LinkedHashMap<>();
         section.put("trade_date", textOrNull(data, "trade_date"));
         section.put("count", intOr(data, "count"));
@@ -143,18 +158,19 @@ public class DragonTigerQryExe {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("name", textOrNull(item, "name"));
                     row.put("buying", doubleOr(item, "buying"));
-                    row.put("rows", stockItems(item.path("rows"), tickerToSymbol));
+                    row.put("rows", stockItems(item.path("rows"), tickerToSymbol, ladder));
                     rows.add(row);
                 }
             }
             section.put("hot_money_items", rows);
         } else {
-            section.put("stock_items", stockItems(data.path("stock_items"), tickerToSymbol));
+            section.put("stock_items", stockItems(data.path("stock_items"), tickerToSymbol, ladder));
         }
         return section;
     }
 
-    private List<Map<String, Object>> stockItems(JsonNode items, Map<String, String> tickerToSymbol) {
+    private List<Map<String, Object>> stockItems(JsonNode items, Map<String, String> tickerToSymbol,
+                                                 Map<String, LadderInfo> ladder) {
         List<Map<String, Object>> rows = new ArrayList<>();
         if (!items.isArray()) {
             return rows;
@@ -163,7 +179,8 @@ public class DragonTigerQryExe {
             Map<String, Object> row = new LinkedHashMap<>();
             String thscode = textOrNull(item, "thscode");
             String ticker = textOrNull(item, "ticker");
-            row.put("thscode", thscode != null ? thscode : tickerToSymbol.get(ticker));
+            String symbol = thscode != null ? thscode : tickerToSymbol.get(ticker);
+            row.put("thscode", symbol);
             row.put("ticker", ticker);
             row.put("name", textOrNull(item, "name"));
             row.put("change", doubleOr(item, "change"));
@@ -172,9 +189,85 @@ public class DragonTigerQryExe {
             row.put("buy_value", doubleOr(item, "buy_value"));
             row.put("sell_value", doubleOr(item, "sell_value"));
             row.put("hot_rank", intOr(item, "hot_rank"));
+            List<String> concepts = conceptNames(item);
+            row.put("concept_list", concepts.isEmpty() ? null : concepts);
+            LadderInfo li = symbol == null ? null : ladder.get(symbol);
+            row.put("prev_boards", li == null ? null : li.prevBoards());
+            row.put("ladder_note", li == null ? null
+                    : ladderNote(li.prevBoards(), li.todayBoards()));
             rows.add(row);
         }
         return rows;
+    }
+
+    /**
+     * 连板状态索引：今日 + 昨日两分区 enriched 的 symbol→连板数合并。
+     * 两侧分区皆空（含读失败）→ 空表（全行 ladder 字段降级 null）。
+     */
+    private Map<String, LadderInfo> ladderIndex(LocalDate target) {
+        Map<String, Integer> prev = boardsOf(previousTradingDay(target));
+        Map<String, Integer> today = boardsOf(target);
+        if (prev.isEmpty() && today.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, LadderInfo> out = new java.util.HashMap<>();
+        var syms = new java.util.HashSet<String>(prev.keySet());
+        syms.addAll(today.keySet());
+        for (String sym : syms) {
+            out.put(sym, new LadderInfo(prev.get(sym), today.get(sym)));
+        }
+        return out;
+    }
+
+    /** 单分区 symbol→连板数（仅 >0 行入表；读失败 fail-open 空表，主榜不受影响）。 */
+    private Map<String, Integer> boardsOf(LocalDate date) {
+        if (date == null) {
+            return Map.of();
+        }
+        try {
+            Map<String, Integer> out = new java.util.HashMap<>();
+            for (EnrichedRow r : enriched.readPartitionAll(date)) {
+                if (r.consecutiveLimitUps() > 0) {
+                    out.put(r.symbol(), (int) r.consecutiveLimitUps());
+                }
+            }
+            return out;
+        } catch (RuntimeException e) {
+            log.info("enriched partition {} unavailable, ladder fields degraded: {}",
+                    date, SafeEcho.sanitize(e.toString()));
+            return Map.of();
+        }
+    }
+
+    /**
+     * 口径化连板标注（对齐开盘啦行内形态）：今日板优先——1 板「首板」、N 板
+     * 「N连板」；今日未板（或今日分区缺）而昨日有板 → 「昨日首板」/「昨N连板」
+     * （断板暗示；今日分区缺时仅述昨日事实，不推测今日）。两分区皆无板 → null。
+     */
+    static String ladderNote(Integer prevBoards, Integer todayBoards) {
+        if (todayBoards != null && todayBoards > 0) {
+            return todayBoards == 1 ? "首板" : todayBoards + "连板";
+        }
+        if (prevBoards != null && prevBoards > 0) {
+            return prevBoards == 1 ? "昨日首板" : "昨" + prevBoards + "连板";
+        }
+        return null;
+    }
+
+    /** fuyao concept_list[].name → 字符串列表（缺/空 → 空表，调用方置 null）。 */
+    private static List<String> conceptNames(JsonNode item) {
+        JsonNode arr = item.path("concept_list");
+        if (!arr.isArray()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (JsonNode n : arr) {
+            String name = n.path("name").asText(null);
+            if (name != null && !name.isBlank()) {
+                out.add(name);
+            }
+        }
+        return out;
     }
 
     /** ticker → symbol 索引（一次构建整榜复用；退市整理期股/B 股 thscode 归一源）。 */

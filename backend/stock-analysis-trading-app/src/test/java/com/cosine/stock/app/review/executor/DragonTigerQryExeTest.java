@@ -1,8 +1,10 @@
 package com.cosine.stock.app.review.executor;
 
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
+import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoException;
+import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -86,11 +88,32 @@ class DragonTigerQryExeTest {
         };
     }
 
+    /** enriched 分区桩：按日返回预置行；未登记日期空表（fail-open 同形）。 */
+    private static ParquetEnrichedRepository enrichedWith(Map<LocalDate, List<EnrichedRow>> byDate) {
+        return new ParquetEnrichedRepository("unused") {
+            @Override
+            public List<EnrichedRow> readPartitionAll(LocalDate date) {
+                return byDate.getOrDefault(date, List.of());
+            }
+        };
+    }
+
+    /** enriched 行最小构造（仅 symbol/date/连板数被本测试消费）。 */
+    private static EnrichedRow enrichedRow(String symbol, LocalDate date, long ups) {
+        return new EnrichedRow(symbol, date, 10, 11, 9.8, 11, 1000.0, 11000.0,
+                11, 11, 11, null, ups, 0, null);
+    }
+
     private DragonTigerQryExe exe(FuyaoClient fuyao, String key) {
+        return exe(fuyao, key, enrichedWith(Map.of()));
+    }
+
+    private DragonTigerQryExe exe(FuyaoClient fuyao, String key,
+                                  ParquetEnrichedRepository enriched) {
         return new DragonTigerQryExe(fuyao,
                 key == null ? FuyaoKeyResolver.fixed(null, null)
                         : FuyaoKeyResolver.fixed(key, FuyaoKeyResolver.SOURCE_USER),
-                klineStubs(), instrumentsWithCode());
+                klineStubs(), instrumentsWithCode(), enriched);
     }
 
     @Test
@@ -141,5 +164,79 @@ class DragonTigerQryExeTest {
     void emptyUpstreamIsNoData() {
         Map<String, Object> body = exe(fuyaoBoards(Map.of(), false), "k").query(LATEST);
         assertThat(body.get("state")).isEqualTo("no_data");
+    }
+
+    // ---- M17-P1：concept_list 透传 + prev_boards/ladder_note 连板状态 ----
+
+    /** 口径表（ladderNote 静态纯函数）：对齐开盘啦行内形态。 */
+    @Test
+    void ladderNoteCoversAllShapes() {
+        assertThat(DragonTigerQryExe.ladderNote(null, 1)).isEqualTo("首板");
+        assertThat(DragonTigerQryExe.ladderNote(null, 3)).isEqualTo("3连板");
+        assertThat(DragonTigerQryExe.ladderNote(2, 1)).isEqualTo("首板");
+        assertThat(DragonTigerQryExe.ladderNote(1, 0)).isEqualTo("昨日首板");
+        assertThat(DragonTigerQryExe.ladderNote(4, 0)).isEqualTo("昨4连板");
+        assertThat(DragonTigerQryExe.ladderNote(2, null)).isEqualTo("昨2连板");
+        assertThat(DragonTigerQryExe.ladderNote(null, null)).isNull();
+        assertThat(DragonTigerQryExe.ladderNote(0, 0)).isNull();
+    }
+
+    /** 两分区 enriched → 行级 prev_boards/ladder_note；无数据行如实 null。 */
+    @Test
+    void ladderFieldsDerivedFromEnrichedPartitions() {
+        String board = """
+                {"trade_date":"2026-05-06","count":3,"stock_count":3,"stock_items":[
+                 {"thscode":"000001.SZ","ticker":"000001","name":"平安银行","change":-1.0,
+                  "net_value":1.0,"net_rate":0.1,"buy_value":2.0,"sell_value":1.0,"hot_rank":1},
+                 {"thscode":"600519.SH","ticker":"600519","name":"贵州茅台","change":10.01,
+                  "net_value":1.0,"net_rate":0.1,"buy_value":2.0,"sell_value":1.0,"hot_rank":2,
+                  "concept_list":[{"name":"白酒"},{"name":"消费"}]},
+                 {"thscode":"000002.SZ","ticker":"000002","name":"万科A","change":-2.0,
+                  "net_value":1.0,"net_rate":0.1,"buy_value":2.0,"sell_value":1.0,"hot_rank":3}]}
+                """;
+        Map<LocalDate, List<EnrichedRow>> partitions = Map.of(
+                PREV, List.of(
+                        enrichedRow("000001.SZ", PREV, 4),
+                        enrichedRow("000002.SZ", PREV, 1)),
+                LATEST, List.of(
+                        enrichedRow("600519.SH", LATEST, 3),
+                        enrichedRow("000001.SZ", LATEST, 0)));
+        Map<String, Object> body = exe(fuyaoBoards(Map.of(
+                "all", board, "org", ORG_BOARD, "hot_money", HOT_BOARD), false), "k",
+                enrichedWith(partitions)).query(LATEST);
+        assertThat(body.get("state")).isEqualTo("ok");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>)
+                ((Map<?, ?>) body.get("all")).get("stock_items");
+        assertThat(items).hasSize(3);
+        // 平安银行：昨4连板、今日未板 → 「昨4连板」断板暗示
+        assertThat(items.get(0).get("prev_boards")).isEqualTo(4);
+        assertThat(items.get(0).get("ladder_note")).isEqualTo("昨4连板");
+        // 贵州茅台：今日3连板（concept_list 同行透传）
+        assertThat(items.get(1).get("prev_boards")).isNull();
+        assertThat(items.get(1).get("ladder_note")).isEqualTo("3连板");
+        @SuppressWarnings("unchecked")
+        List<String> concepts = (List<String>) items.get(1).get("concept_list");
+        assertThat(concepts).containsExactly("白酒", "消费");
+        // 万科A：昨日首板、今日未板 → 「昨日首板」
+        assertThat(items.get(2).get("prev_boards")).isEqualTo(1);
+        assertThat(items.get(2).get("ladder_note")).isEqualTo("昨日首板");
+    }
+
+    /** 两分区皆缺（无 enriched 面）→ 行级三字段 null，主榜数据不受影响（fail-open）。 */
+    @Test
+    void missingEnrichedPartitionsDegradetoNullLadderFields() {
+        Map<String, Object> body = exe(fuyaoBoards(Map.of(
+                "all", ALL_BOARD, "org", ORG_BOARD, "hot_money", HOT_BOARD), false), "k")
+                .query(LATEST);
+        assertThat(body.get("state")).isEqualTo("ok");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>)
+                ((Map<?, ?>) body.get("all")).get("stock_items");
+        assertThat(items.get(0).get("prev_boards")).isNull();
+        assertThat(items.get(0).get("ladder_note")).isNull();
+        assertThat(items.get(0).get("concept_list")).isNull();
+        // 主数据完好
+        assertThat(items.get(0).get("net_value")).isEqualTo(15000.5);
     }
 }
