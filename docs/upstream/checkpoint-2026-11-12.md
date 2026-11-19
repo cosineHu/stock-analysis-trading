@@ -3431,3 +3431,170 @@ GUI 活体（19 行锚/stopPropagation/跳转定位）在 daemon 抖动窗口前
 毫无意义——先 `curl http://<docker.host>/version` 通道探活，通了再跑；
 surefire 报告（target/surefire-reports/*.txt）是取真因的唯一面（stdout 过滤
 日志不载栈）。
+
+### 补记（2026-11-18·八十三）：环境故障终局破案——六层假象、三个真根因、修复栈固化
+
+八十二留的四步清单次日开机执行，结果「次日开机」假设落空：dockerd 本体已健康
+（restart policy 拉回 pgvector/redis），但 Windows→WSL 通道依然全死。一整天逐层
+剥洋葱，先后撞上**六层假象**，最终定位**三个叠加真根因**并全部修复，全链路
+Testcontainers 9/9 绿。逐层纪实：
+
+**假象层 1——Clash TUN 的 SYN 代答**：PowerShell `Test-NetConnection`/`TcpClient`
+握手成功 ≠ 服务可达。TUN 模式对经它的 TCP **立即代答 SYN-ACK**（TCP 握手代理），
+之后数据阶段才按规则转发、连不上才断——所有「PowerShell 说通、Java/Python 说拒」
+的矛盾轮次都由此起。**可信探针**：Java/Python 裸 socket 发真实 HTTP 读响应、
+netstat 监听表、PS 裸 TcpClient 手写 HTTP（拿响应体才算数）。
+
+**假象层 2——WSL 内 curl 被代理劫持**：WSL shell 有 http_proxy 指向 127.0.0.1:7897，
+WSL 内 curl 探测本机端口被代理截走（Proxy-Connection 响应暴露）。WSL 内探测必须
+`curl --noproxy "*"`。
+
+**真根因 A——mirrored 端口镜像层全局失效**：WSL 内 dockerd 绑 0.0.0.0:2375 正常，
+Windows 侧 netstat 零镜像条目、Java/Python 连 2375/55432/56379 全 refused。
+**在线修复穷尽无效**：`wsl --shutdown` ×4、restart vmcompute、restart hns
+（须先关 VM 释放引用，否则「停止失败」）、restart WslService、
+`autoMemoryReclaim=disabled`——三轮提权全部落空。切 **NAT 模式**（.wslconfig 注释掉
+`networkingMode=mirrored`，原行注释保留可回滚）绕开镜像机制。
+
+**假象层 3——隧道方案次生灾害**：Node 监听 Windows 127.0.0.1:2375 + wsl.exe stdio
+中转的设计**与 mirrored 互斥**——mirrored 是双向镜像，Windows 侧监听被反向镜像进
+WSL 挤掉 dockerd 的 bind（journalctl 实锤 `bind: address already in use`），甚至
+诱发 dockerd API 全冻结。隧道已拆除；若在 NAT 模式下复活隧道则无此冲突。
+
+**真根因 B——Hyper-V 防火墙入站拦截**：切 NAT 后 NAT IP 直连仍 refused（refused
+而非超时 = 显式拒绝），`Get-NetFirewallHyperVVMSetting` 显示
+`LoopbackEnabled=NotConfigured, DefaultInboundAction=NotConfigured`。提权设
+`LoopbackEnabled='True'` + `DefaultInboundAction='Allow'`（GpoBoolean 类型须传
+字符串非布尔字面量）——**且必须 `wsl --shutdown` 重载才生效**，改完不重启看啥都
+没变。 mirroed 若日后切回，此开关同样是 mirrored loopback 互通的前提。
+
+**真根因 C——WSL distro idle 回收反复杀 docker**：修好通道后 docker 仍「每 ~30s
+优雅 Stopping」——journal 显示 Stopping/Started 时间与我每次 `wsl` 命令完全吻合，
+**docker 生死跟着「有没有活着的 WSL 会话」走**（`.wslconfig` 的 `vmIdleTimeout=-1`
+在 WSL 3.0.5 已不生效）。修复：Windows 侧常驻一个 `wsl -e sleep 28800` keep-alive
+会话（后台进程），distro 不再 idle 回收。**教训**：排查「服务反复重启」先看存活
+时长模式（systemd 日志的 wall clock）——优雅停+固定周期=外部 stop 请求，不是崩溃。
+
+**假象层 4/5/6（诊断干扰项）**：① docker info 走 unix socket 有假阴性（TCP 监听
+丢失时它照样绿）——探活必须打 TCP 通道；② `wsl --shutdown` 后 41 秒 VM 空窗内跑
+的探测必然失败（两次误判 dockerd 崩溃实为时序错位）；③ PowerShell/Java 的
+localhost 解析歧义（IPv6 优先 vs IPv4 优先）——配置一律写字面 IP。
+
+**配置变更清单（用户环境，均留回滚注释）**：`.wslconfig` networkingMode=mirrored
+→ NAT（根因若随 Windows 重启自愈可切回）；`~/.testcontainers.properties`
+docker.host → `tcp://172.23.22.136:2375`（**NAT IP 每次重启漂移**，不通时先
+`wsl -e ip -4 addr show eth0` 复核；localhostForwarding 对裸进程不生效，勿用
+localhost）；Hyper-V 防火墙 VMSetting 三层 Allow；keep-alive 会话在测完可杀
+（主后端跑着期间建议保留）。
+
+**终局验证**：四步清单 ①② 全过——Testcontainers 单类 9/9 绿（容器动态端口
+172.23.22.136:32770 真实走通），③ `-pl start test`、④ 全 reactor 顺延执行。
+
+**四步清单 ③④ 收口（23:08-00:35）**：③ `-pl start test` **440/440 全绿**
+BUILD SUCCESS（午夜前，比 17:04 基线多 1 个 = 昨日新增 pending_confirm 测试）；
+④ 全 reactor：client/domain/infrastructure/app/adapter 五模块 SUCCESS +
+start 439/440——唯一失败
+`PipelineFlowTest.nonForcedTriggerIsSkippedByIdempotencyKey`。
+
+**flaky 定性（午夜跨日时钟敏感，非回归）**：`PipelineJobRunner.run` 的幂等键
+= `job_name + LocalDate.now(clock)`（真实时钟，北京时区）。④ 里 Order(3)
+在 23:5x 完成写入 11-18 的 SUCCEEDED，Order(4) 跨过午夜用 11-19 claim →
+幂等键不命中 → 非 skip 真 rerun（elapsed 270s = 真跑了全管道）→ skipped=false
+断言炸。**三重证据**：同代码 ③ 白天跑 440/440 含此类 6/6 绿；17:04 基线
+白天跑全绿；凌晨单类重跑 **6/6 绿 BUILD SUCCESS**（同日窗口内）。代码零变化
+（今日仅文档+配置文件），无回归。
+
+**留票（午夜窗口时钟敏感）**：产品侧 `clock` 已是注入字段（可测设计已就位），
+修复成本极低——start 测试装配注入 `Clock.fixed(...)` 让 PipelineFlowTest 对
+午夜免疫；顺带审视其他用真实时钟做幂等/日界断言的测试类。午夜窗口跑 CI
+必红，属真实测试缺陷。
+
+**主后端恢复（00:5x）——NAT 下的 relay 半失能坑**：`local-up.sh` 在 redis 探测
+处断掉（`wait_port 56379` 60s 未通）。实况：pgvector 的 relay 转发活着
+（wslrelay.exe 监听 127.0.0.1/[::1]:55432，psycopg2 走到密码认证层实证真通），
+**redis 的 56379 relay 完全缺位**且容器 restart、dockerd restart 都唤不回；
+脚本注释里的「标准 5432/6379 是 relay 幽灵」当场复现——netstat 见
+`[::1]:6379/5432` 监听条目但连接即拒（幽灵监听）。**NAT IP 直连路径双真通**
+（redis `+PONG` 裸协议实证、PG 认证层实证），故绕开 relay：手工按脚本逻辑拉起
+（两阶段 install→run，防 ~/.m2 旧 jar），env 覆盖
+`DB_URL=jdbc:postgresql://172.23.22.136:55432/...` +
+`SPRING_DATA_REDIS_HOST=172.23.22.136`（relaxed binding；REDIS_PORT 56379 不变）。
+8080 就绪（HTTP 401 = 安全链路正常）。**注意**：NAT IP 随 wsl 重启漂移，下次
+`local-up.sh backend` 若 relay 已自愈则照常，否则按此法手工拉起（先
+`wsl -e ip -4 addr show eth0` 取当前 IP）。
+
+**保活补丁（01:1x）——keep-alive 会话自身也会死**：挂的 `wsl -e sleep 28800`
+保活会话在主后端拉起约 1 小时后静默退出（exit 0）→ distro 立刻被回收 → docker
+重启循环、8080 的 DB 连接短暂连坐。教训：**保活进程的宿主生命周期必须大于被
+保活对象**——挂在 agent 会话后台的 wsl.exe 会随宿主环境状态被回收。改用
+PowerShell `Start-Process wsl -ArgumentList '-e','sleep','28800' -WindowStyle
+Hidden` 起独立 detached 进程（不随任何会话/终端死），重挂后 docker/容器/8080
+全部恢复稳定。后续若 8080 突发 DB 连不上，先查 `Get-Process wsl`——保活死了
+distro 就会被回收，这是 NAT 模式下的第一嫌疑。
+
+### 补记（2026-11-19·八十四）：M14 四票落地——回测的存续与随身
+
+**设计**：docs/m14-backtest-history-design.md（回测运行留痕 + 历史端点 +
+移动端回测页 + 午夜 flaky 修复）。公理续集：M13 收束研究闭环时间轴之后，
+下一节是**验证**——「判断→留存→对账」之后，想法放回历史里检验，且检验
+结果不随重启蒸发、不困在桌面。交付「验证可存续 + 验证可随身」。
+
+**P1 回测运行留痕**：V40__backtest_runs.sql（13 列：run_key/user_id/
+request_json/strategy_id/start_end_date/status/error_summary/duration_ms/
+metrics_json/data_revisions_json/created_at + CHECK 三态 + 用户倒序索引）；
+写路径在 BacktestJobExe.runJob 终态 finally（成功/失败/取消都入史——
+CANCELLED 如实不伪装成功；配额拒绝未执行不入史——没有运行就没有运行记录）；
+「摘要入史、明细重跑」为界（equity/trades 曲线不落，参数可复现）；每用户
+50 条 trim；留痕尽力而为（写失败 log.warn 不反噬任务）。世代诚实：换届
+不删不改历史，读侧对账标 data_stale（历史不追溯作废）。
+
+**P2 历史 runs 端点**：BacktestRunsExe（app 层读面）+ GET /api/backtest/runs
+（list，limit 1..100 / status 过滤）+ GET /runs/{runKey}（detail 取最新，
+跨用户 404 不泄漏存在性）。snake_case 契约键 FlowTest 逐键断言。
+
+**P3 移动端回测页**：BacktestPage（发起卡 25 策略下拉 + 区间可选 → SSE
+直连 /strategy/stream → 结果卡 8 指标 → 历史列表自动刷新 → 详情视图）+
+api/backtest.ts + 路由 + MePage 入口。SSE 三事件消费：progress/done/error
+（**error 事件与 EventSource 原生连接错误同名**——instanceof MessageEvent
+区分，原生错误走 onerror）。窄面诚实：equity/trades 曲线不渲染（桌面面
+可看全图，不做假图）；n_days 缺失如实 —；免责行固定。
+
+**P4 午夜 flaky 修复**：PipelineFlowTest @TestConfiguration 固定钟
+（@Primary Clock.fixed 2026-09-04T06:00Z——与 DAY2 同日北京午时远离日界），
+幂等键 LocalDate.now(clock) 跨午夜免疫。**实证：548.6s 6/6 绿**（昨夜
+同一时段 439/440 唯一红即此）。
+
+**验收证据（API 终态 + GUI 活体 + DB 逐值三证）**：
+- P2 API 三连：GET /runs 空 → {"runs":[]}；missing key → 404；limit=0 → 400
+- P3 全链活体（IAB 390×844）：登录 → 更多功能「策略回测」→ 页面渲染
+  （25 策略全载/按钮未选禁用/空态如实/免责行）→ 选 bullish_alignment →
+  运行（按钮变「回测运行中…」+ 服务端执行提示）→ SSE done 10.0s →
+  结果卡 8 指标 → **历史列表自动刷新出同行且逐值一致** → 点行进详情
+  （run_key 标题/期末净值 670977 与 -32.9% 自洽/参数摘要/免责行）→
+  「全部运行」返回 ✓
+- P1 DB 双证：backtest_runs 1 行（run_key=7996a1b039f4/user=92/
+  SUCCEEDED/dur=10037ms），6 项 metrics 与 GUI 逐值对齐（total_return
+  -0.329↔-32.9%、win_rate 0.2457↔+24.6%、final_equity 670976.98↔670977）
+- P4/P2 FlowTest：PipelineFlowTest 6/6 绿；BacktestRunsFlowTest 6/6 绿
+  （列表倒序/详情键集/跨用户 404/参数 400/epoch 毫秒往返）
+
+**设计偏差修正**：设计纪要 P3 写「策略双源 /api/analysis-strategies +
+/api/custom-signals」——调研报告误导（前者是投研分析框架、后者是自定义
+信号库，都不是回测策略 id）。实现时核对 StrategyTspController 找到真源
+`GET /api/strategies`（StrategyRegistry builtin 目录，CrossSectionalStrategy
+research_only 排除）。**教训：Explore 报告的端点-功能映射要复核 controller
+源码再写进设计**。
+
+**FlowTest 测试自伤一处**：BacktestRunsFlowTest 首跑 1 败——同批插入三行
+created_at 同值，列表倒序按 id DESC 使后插的「旧行」在前，断言「key_new
+在前」反了。修：旧行 created_at 显式回退 1 小时（让「新在前」语义真实
+可断言），重跑 6/6 绿。教训：**倒序断言的种子数据必须显式错开 created_at**，
+同批插入的时间戳是同一时刻。
+
+**环境限制记录**：IAB 截图面 4 次全超时（browser screenshot surface
+preparation timed out，与页面无关——DOM 快照一切正常）。本票 GUI 验收
+以完整 DOM 快照（AI/ARIA 树含全部文本/状态/禁用位）+ DB 逐值对账代偿
+视觉证据，页面无错误表象；截图面恢复后可补拍。
+
+**遗留**：CI 权威门补跑（下月额度恢复，既定决定）；optimize-robust/
+walkforward 不入史（二期视移动端消费再定）。

@@ -18,7 +18,11 @@ import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.storage.backtest.BacktestRunRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
+
+import com.fasterxml.jackson.core.JacksonException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.annotation.PreDestroy;
 
@@ -61,6 +65,9 @@ public class BacktestJobExe {
 
     private static final Logger log = LoggerFactory.getLogger(BacktestJobExe.class);
 
+    /** 留痕序列化（MiningRunExe 同款 static 实例）。 */
+    static final ObjectMapper JSON = new ObjectMapper();
+
     /** start 缺省回看自然日（TSP FACTOR_DEFAULT_DAYS）。 */
     public static final int DEFAULT_DAYS = 180;
 
@@ -73,6 +80,7 @@ public class BacktestJobExe {
     private final CompositeStrategyStore compositeStore;
     private final com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary;
     private final StrategyConfigExe configExe;
+    private final BacktestRunRepository runStore;
     private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
     /** 虚拟线程执行器（任务自身 CPU 密集但以 IO 等待/长循环为主；上限由配额闸约束）。 */
     private final ExecutorService executor;
@@ -81,7 +89,8 @@ public class BacktestJobExe {
                           BacktestQuotaService quota, UserContextResolver users,
                           ParquetMinuteKlineRepository minuteRepo, TickFlowClient tickFlow,
                           CompositeStrategyStore compositeStore,
-                          CustomSignalLibrary signalLibrary, StrategyConfigExe configExe) {
+                          CustomSignalLibrary signalLibrary, StrategyConfigExe configExe,
+                          BacktestRunRepository runStore) {
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
@@ -91,6 +100,7 @@ public class BacktestJobExe {
         this.compositeStore = compositeStore;
         this.signalLibrary = signalLibrary;
         this.configExe = configExe;
+        this.runStore = runStore;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-run-", 0).factory();
         this.executor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -221,20 +231,101 @@ public class BacktestJobExe {
 
     private void runJob(BacktestJobRegistry.Job job, BacktestRequests.StrategyParams params,
                        BacktestQuotaService.ReleaseHandle handle, long userId) {
+        Map<String, Object> payload = null;
+        String error = null;
         try {
-            Map<String, Object> payload = executeStrategy(params,
+            payload = executeStrategy(params,
                     (day, total, date, equity) ->
                             job.addProgress(new BacktestJobRegistry.Progress(day, total, date, equity)),
                     job::cancelled, userId);
-            job.complete(payload, job.cancelled() ? "回测已取消" : null,
-                    registry.currentRevisions());
+            error = job.cancelled() ? "回测已取消" : null;
+            job.complete(payload, error, registry.currentRevisions());
         } catch (RuntimeException | Error e) {
             log.error("backtest job {} failed", job.key(), e);
-            job.complete(null, job.cancelled() ? "回测已取消"
-                    : (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+            error = job.cancelled() ? "回测已取消"
+                    : (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            job.complete(null, error);
         } finally {
             handle.release();
+            recordRun(job, params, userId, payload, error);
         }
+    }
+
+    // ── 运行留痕（M14-P1）────────────────────────────────────────────
+
+    /**
+     * 终态落史（尽力而为）：成功/失败/取消都入史（CANCELLED 如实不伪装成功）；
+     * 摘要入史明细重跑为界——metrics_json 只装 stats 摘录，equity/trades 曲线
+     * 不落（参数可复现）。写失败不反噬任务（留痕是旁路产物），仅 log.warn。
+     * 配额拒绝路径（launchStrategy 未执行）不入史——没有运行就没有运行记录。
+     */
+    private void recordRun(BacktestJobRegistry.Job job, BacktestRequests.StrategyParams params,
+                           long userId, Map<String, Object> payload, String error) {
+        try {
+            String status = job.cancelled() ? "CANCELLED"
+                    : (error != null ? "FAILED" : "SUCCEEDED");
+            String start = params.start() == null ? null : params.start().toString();
+            String end = params.end() == null ? null : params.end().toString();
+            Long durationMs = null;
+            String metricsJson = null;
+            if (payload != null) {
+                // 窗口取结果 config 的解析值（end/start 缺省在执行期才落定）
+                if (payload.get("config") instanceof Map<?, ?> cfg) {
+                    Object cs = cfg.get("start");
+                    Object ce = cfg.get("end");
+                    if (cs != null) {
+                        start = cs.toString();
+                    }
+                    if (ce != null) {
+                        end = ce.toString();
+                    }
+                }
+                if (payload.get("elapsed_ms") instanceof Number n) {
+                    durationMs = n.longValue();
+                }
+                metricsJson = JSON.writeValueAsString(payload.get("stats"));
+            }
+            Map<String, String> revisions = job.revisions();
+            String revisionsJson = revisions.isEmpty() ? null : JSON.writeValueAsString(revisions);
+            runStore.insert(job.key(), userId, JSON.writeValueAsString(paramsPayload(params)),
+                    params.strategyId(),
+                    start == null ? null : java.time.LocalDate.parse(start),
+                    end == null ? null : java.time.LocalDate.parse(end),
+                    status, error, durationMs, metricsJson, revisionsJson);
+            runStore.trimTo(userId, 50);
+        } catch (RuntimeException | JacksonException e) {
+            log.warn("backtest run record failed (best-effort): {}", e.getMessage());
+        }
+    }
+
+    /** 请求参数 → JSON map（canonicalKeyPayload 字段集的 map 形状，可复现面）。 */
+    static Map<String, Object> paramsPayload(BacktestRequests.StrategyParams p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("strategy_id", p.strategyId());
+        m.put("symbols", p.symbols());
+        m.put("start", p.start() == null ? null : p.start().toString());
+        m.put("end", p.end() == null ? null : p.end().toString());
+        m.put("matching", p.matching());
+        m.put("entry_fill", p.effectiveEntryFill());
+        m.put("exit_fill", p.effectiveExitFill());
+        m.put("fees_pct", p.feesPct());
+        m.put("commission_pct", p.commissionPct());
+        m.put("stamp_tax_pct", p.stampTaxPct());
+        m.put("slippage_bps", p.slippageBps());
+        m.put("max_positions", p.maxPositions());
+        m.put("max_exposure_pct", p.maxExposurePct());
+        m.put("initial_capital", p.initialCapital());
+        m.put("position_sizing", p.positionSizing());
+        m.put("mode", p.mode());
+        m.put("holding_days", p.holdingDays());
+        m.put("asset_type", p.assetType());
+        m.put("minute_fill", p.minuteFill());
+        m.put("params", p.paramsMap());
+        m.put("overrides", p.overridesMap());
+        m.put("regime_filter", p.regimeJson());
+        m.put("position_policy", p.positionPolicy());
+        m.put("position_policy_params", p.positionPolicyParams());
+        return m;
     }
 
     /** 策略路径执行（id → entry/exit 双清单，M2 信号通道语义）+ 结果负载装配。

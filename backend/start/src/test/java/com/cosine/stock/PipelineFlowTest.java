@@ -15,7 +15,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -28,8 +30,11 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -167,6 +172,21 @@ class PipelineFlowTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    /**
+     * 固定钟装配（M14-P4）：幂等键 = job_name + LocalDate.now(clock)（真实时钟
+     * 时跨午夜跑必红——Order(3) 写入的 SUCCEEDED 属「昨天」，Order(4) 用「今天」
+     * claim 不命中即真 rerun）。产品侧 clock 本就可注入（SecurityBeans 注释明示
+     * 可测设计），这里 @Primary 覆盖为固定值；与 DAY2 同日的北京午时，远离日界。
+     */
+    @TestConfiguration
+    static class FixedClockConfig {
+        @Bean
+        @Primary
+        Clock fixedClock() {
+            return Clock.fixed(Instant.parse("2026-09-04T06:00:00Z"), ZoneId.of("UTC"));
+        }
+    }
 
     long sourceIdByName(String name) {
         return jdbc.queryForObject(

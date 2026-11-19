@@ -1,0 +1,426 @@
+import { useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { SpinLoading } from 'antd-mobile'
+import { ArrowLeft, History, Play } from 'lucide-react'
+import { ApiError } from '../api/client'
+import {
+  backtestApi,
+  backtestQK,
+  strategyStreamUrl,
+  type BacktestResultPayload,
+  type BacktestRunRow,
+} from '../api/backtest'
+
+// 回测页（M14-P3 票）：策略回测的移动面——发起（SSE 直连 /strategy/stream，
+// 服务端 launchStrategy：同参任务只跑一次，断线重连自动回放 progress；关闭
+// 页面不取消任务）→ 结果卡 → 历史 runs（V40 留痕表，重启不丢）→ 详情。
+//
+// 红线：回测结果是历史模拟事实，不评分不排行不荐股；页脚免责行固定。
+// 窄面声明：equity/drawdown 曲线数据有但移动端不渲染（桌面面可看全图），
+// 不做假图表；cancel/benchmark 面不做（V1）。
+
+function errText(e: unknown): string {
+  if (e instanceof ApiError) return e.code ? `${e.message}（${e.code}）` : e.message
+  return e instanceof Error ? e.message : String(e)
+}
+
+function fmtTime(ms: number | null): string {
+  if (!ms) return '—'
+  const d = new Date(ms)
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function fmtPct(v: unknown): string {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n)) return '—'
+  return `${n >= 0 ? '+' : ''}${(n * 100).toFixed(1)}%`
+}
+
+function fmtNum(v: unknown, digits = 2): string {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n)) return '—'
+  return n.toFixed(digits)
+}
+
+const STATUS_CLS: Record<string, string> = {
+  SUCCEEDED: 'bg-emerald-500/15 text-emerald-400',
+  FAILED: 'bg-rose-500/15 text-rose-400',
+  CANCELLED: 'bg-slate-500/15 text-slate-400',
+}
+
+function statusLabel(s: string): string {
+  const map: Record<string, string> = {
+    SUCCEEDED: '完成',
+    FAILED: '失败',
+    CANCELLED: '已取消',
+  }
+  return map[s] ?? s
+}
+
+function Cell({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="rounded-lg bg-slate-800/30 px-2 py-1.5">
+      <p className="text-[10px] text-slate-500">{label}</p>
+      <p className={`font-mono text-[13px] ${tone ?? 'text-slate-200'}`}>{value}</p>
+    </div>
+  )
+}
+
+/** stats 键安全取数（jsonb 投影键全在，值类型运行时才知） */
+function stat(metrics: Record<string, unknown> | null, key: string): unknown {
+  return metrics?.[key]
+}
+
+type Phase =
+  | { kind: 'idle' }
+  | { kind: 'running'; progress: { day: number; total: number; date: string; equity: number } | null }
+  | { kind: 'done'; payload: BacktestResultPayload }
+  | { kind: 'failed'; message: string }
+
+/** 发起卡 + SSE 运行 + 结果卡（三个 phase 一块状态机） */
+function LaunchCard() {
+  const esRef = useRef<EventSource | null>(null)
+  const [strategyId, setStrategyId] = useState('')
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+  const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
+
+  const strategiesQ = useQuery({
+    queryKey: backtestQK.strategies,
+    queryFn: backtestApi.strategies,
+    staleTime: 300_000,
+  })
+  const runsQ = useQuery({
+    queryKey: backtestQK.runs(20),
+    queryFn: () => backtestApi.runs(20),
+    staleTime: 30_000,
+  })
+
+  // 卸载断流（服务端任务继续——断开连接不取消是既有语义，页面明示）
+  useEffect(() => () => esRef.current?.close(), [])
+
+  const launch = () => {
+    if (!strategyId) return
+    esRef.current?.close()
+    const es = new EventSource(strategyStreamUrl(strategyId, start || undefined, end || undefined))
+    esRef.current = es
+    setPhase({ kind: 'running', progress: null })
+    es.addEventListener('progress', e => {
+      if (!(e instanceof MessageEvent) || typeof e.data !== 'string') return
+      try {
+        setPhase({ kind: 'running', progress: JSON.parse(e.data) })
+      } catch { /* 坏帧忽略（下一次 progress 纠正） */ }
+    })
+    es.addEventListener('done', e => {
+      if (!(e instanceof MessageEvent) || typeof e.data !== 'string') return
+      es.close()
+      try {
+        setPhase({ kind: 'done', payload: JSON.parse(e.data) })
+        void runsQ.refetch()   // 终态落史已完成——刷新留痕列表
+      } catch {
+        setPhase({ kind: 'failed', message: '结果载荷解析失败' })
+      }
+    })
+    // 服务端 error 事件（MessageEvent）与原生连接错误（ErrorEvent）同名——
+    // instanceof 区分：服务端错误展示 message，原生错误交 onerror
+    es.addEventListener('error', e => {
+      if (!(e instanceof MessageEvent) || typeof e.data !== 'string') return
+      es.close()
+      let message = '回测失败'
+      try {
+        message = JSON.parse(e.data).message ?? message
+      } catch { /* 保底文案 */ }
+      setPhase({ kind: 'failed', message })
+    })
+    es.onerror = () => {
+      // EventSource 自动重连中不干预；CLOSED = 服务端不可达/流被掐——如实报错
+      if (es.readyState === EventSource.CLOSED && esRef.current === es) {
+        esRef.current = null
+        setPhase({ kind: 'failed', message: '连接断开（任务可能仍在服务端运行，稍后看历史列表）' })
+      }
+    }
+  }
+
+  return (
+    <>
+      {/* ── 发起卡 ── */}
+      <div className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <p className="mb-2 text-[11px] font-medium text-slate-300">发起回测</p>
+        <label className="mb-1 block text-[10px] text-slate-500">策略</label>
+        <select
+          value={strategyId}
+          onChange={e => setStrategyId(e.target.value)}
+          className="mb-2 w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200"
+        >
+          <option value="">选择策略…</option>
+          {(strategiesQ.data?.strategies ?? []).map(s => (
+            <option key={s.id} value={s.id}>
+              {s.name}（{s.id}）
+            </option>
+          ))}
+        </select>
+        <div className="mb-2 grid grid-cols-2 gap-2">
+          <div>
+            <label className="mb-1 block text-[10px] text-slate-500">开始日（可空）</label>
+            <input
+              type="date"
+              value={start}
+              onChange={e => setStart(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] text-slate-500">结束日（可空）</label>
+            <input
+              type="date"
+              value={end}
+              onChange={e => setEnd(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200"
+            />
+          </div>
+        </div>
+        <p className="mb-2 text-[9px] leading-relaxed text-slate-600">
+          区间缺省 = 最近 180 日；同参数重复发起会命中既有任务（不重复执行）。
+        </p>
+        <button
+          type="button"
+          disabled={!strategyId || phase.kind === 'running'}
+          onClick={launch}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600/80 py-2 text-[12px] font-medium text-white active:bg-sky-700 disabled:opacity-40"
+        >
+          <Play className="h-3.5 w-3.5" />
+          {phase.kind === 'running' ? '回测运行中…' : '运行回测'}
+        </button>
+      </div>
+
+      {/* ── 运行/结果/错误 ── */}
+      {phase.kind === 'running' && (
+        <div className="mb-3 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3">
+          <div className="flex items-center gap-2">
+            <SpinLoading color="primary" style={{ '--size': '16px' } as React.CSSProperties} />
+            <span className="text-[12px] text-sky-300">回测进行中（服务端执行，关闭页面不中断）</span>
+          </div>
+          {phase.progress && (
+            <div className="mt-2">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-sky-500"
+                  style={{
+                    width: `${phase.progress.total > 0
+                      ? Math.round((phase.progress.day / phase.progress.total) * 100)
+                      : 0}%`,
+                  }}
+                />
+              </div>
+              <p className="mt-1 font-mono text-[10px] text-slate-500">
+                {phase.progress.date} · {phase.progress.day}/{phase.progress.total} 日 ·
+                净值 {fmtNum(phase.progress.equity, 0)}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+      {phase.kind === 'failed' && (
+        <p className="mb-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+          {phase.message}
+        </p>
+      )}
+      {phase.kind === 'done' && (
+        <div className="mb-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
+          <p className="mb-2 text-[11px] font-medium text-emerald-300">
+            回测完成 · {((phase.payload.elapsed_ms ?? 0) / 1000).toFixed(1)}s
+          </p>
+          <div className="grid grid-cols-4 gap-1.5">
+            <Cell label="总收益" value={fmtPct(stat(phase.payload.stats, 'total_return'))} />
+            <Cell label="年化" value={fmtPct(stat(phase.payload.stats, 'annual_return'))} />
+            <Cell label="最大回撤" value={fmtPct(stat(phase.payload.stats, 'max_drawdown'))} />
+            <Cell label="夏普" value={fmtNum(stat(phase.payload.stats, 'sharpe'))} />
+            <Cell label="胜率" value={fmtPct(stat(phase.payload.stats, 'win_rate'))} />
+            <Cell label="盈亏比" value={fmtNum(stat(phase.payload.stats, 'profit_factor'))} />
+            <Cell label="笔数" value={String(stat(phase.payload.stats, 'n_trades') ?? '—')} />
+            <Cell label="交易天数" value={String(stat(phase.payload.stats, 'n_days') ?? '—')} />
+          </div>
+          <p className="mt-2 text-[9px] text-slate-600">
+            完整曲线/逐笔明细见桌面端；本次运行已入历史留痕（列表下方）。
+          </p>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** 历史详情（指标网格 + request 摘要 + 世代诚实提示 + 免责） */
+function RunDetail({ runKey, onBack }: { runKey: string; onBack: () => void }) {
+  const q = useQuery({
+    queryKey: backtestQK.run(runKey),
+    queryFn: () => backtestApi.run(runKey),
+    staleTime: 60_000,
+  })
+  if (q.isPending) {
+    return (
+      <div className="grid place-items-center py-24">
+        <SpinLoading color="primary" />
+      </div>
+    )
+  }
+  if (q.isError) {
+    return (
+      <div className="p-3 pb-20">
+        <button type="button" onClick={onBack} className="mb-2 flex items-center gap-1 text-[12px] text-slate-400">
+          <ArrowLeft className="h-3.5 w-3.5" /> 返回列表
+        </button>
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+          {errText(q.error)}
+        </p>
+      </div>
+    )
+  }
+  const d = q.data
+  const stCls = STATUS_CLS[d.status] ?? 'bg-slate-500/15 text-slate-400'
+  return (
+    <div className="p-3 pb-20">
+      <button
+        type="button"
+        onClick={onBack}
+        className="mb-2 flex items-center gap-1 text-[12px] text-slate-400"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" /> 全部运行
+      </button>
+      <div className="mb-2 flex items-center gap-2">
+        <h1 className="truncate font-mono text-[13px] text-slate-200">{d.run_key}</h1>
+        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${stCls}`}>
+          {statusLabel(d.status)}
+        </span>
+        <span className="ml-auto shrink-0 text-[10px] text-slate-600">{fmtTime(d.created_at)}</span>
+      </div>
+      <p className="mb-2 text-[10px] text-slate-500">
+        {d.strategy_id} · {d.start_date ?? '?'} ~ {d.end_date ?? '?'}
+        {d.duration_ms != null ? ` · ${(d.duration_ms / 1000).toFixed(1)}s` : ''}
+      </p>
+
+      {d.data_stale && (
+        <p className="mb-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-400">
+          日K数据在本次运行后已被修正——以下指标为当时数据口径（历史留痕不追溯改写）。
+        </p>
+      )}
+      {d.error_summary && (
+        <p className="mb-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-400">
+          {d.error_summary}
+        </p>
+      )}
+      {d.status !== 'SUCCEEDED' && !d.error_summary && (
+        <p className="mb-2 rounded-xl border border-slate-800 bg-slate-900/60 p-2.5 text-[11px] text-slate-500">
+          状态 {statusLabel(d.status)} · 非成功运行不渲染指标
+        </p>
+      )}
+      {d.status === 'SUCCEEDED' && (
+        <div className="mb-3 grid grid-cols-4 gap-1.5">
+          <Cell label="总收益" value={fmtPct(stat(d.metrics, 'total_return'))} />
+          <Cell label="年化" value={fmtPct(stat(d.metrics, 'annual_return'))} />
+          <Cell label="最大回撤" value={fmtPct(stat(d.metrics, 'max_drawdown'))} />
+          <Cell label="夏普" value={fmtNum(stat(d.metrics, 'sharpe'))} />
+          <Cell label="胜率" value={fmtPct(stat(d.metrics, 'win_rate'))} />
+          <Cell label="盈亏比" value={fmtNum(stat(d.metrics, 'profit_factor'))} />
+          <Cell label="笔数" value={String(stat(d.metrics, 'n_trades') ?? '—')} />
+          <Cell label="期末净值" value={fmtNum(stat(d.metrics, 'final_equity'), 0)} />
+        </div>
+      )}
+      <p className="mb-2 text-[9px] leading-relaxed text-slate-600">
+        参数摘要：matching {String(d.request.matching ?? '—')} · 初始资金{' '}
+        {String(d.request.initial_capital ?? '—')} · 手续费率{' '}
+        {String(d.request.fees_pct ?? '—')} · 滑点 {String(d.request.slippage_bps ?? '—')} bps
+      </p>
+      <p className="text-[9px] leading-relaxed text-slate-600">{d.disclaimer}</p>
+    </div>
+  )
+}
+
+/** 历史列表行 */
+function RunRow({ run, onOpen }: { run: BacktestRunRow; onOpen: () => void }) {
+  const stCls = STATUS_CLS[run.status] ?? 'bg-slate-500/15 text-slate-400'
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-left active:bg-slate-800/60"
+    >
+      <div className="flex items-center gap-2">
+        <span className="truncate text-[12px] text-slate-200">{run.strategy_id}</span>
+        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] ${stCls}`}>
+          {statusLabel(run.status)}
+        </span>
+        {run.data_stale && (
+          <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-400">
+            数据已修正
+          </span>
+        )}
+        <span className="ml-auto shrink-0 text-[9px] text-slate-600">{fmtTime(run.created_at)}</span>
+      </div>
+      <p className="mt-1 text-[10px] text-slate-500">
+        {run.start_date ?? '?'} ~ {run.end_date ?? '?'}
+      </p>
+      {run.status === 'SUCCEEDED' && (
+        <p className="mt-0.5 font-mono text-[10px] text-slate-600">
+          收益 {fmtPct(run.total_return)} · 回撤 {fmtPct(run.max_drawdown)} · 夏普{' '}
+          {fmtNum(run.sharpe)} · {run.n_trades ?? '—'} 笔
+        </p>
+      )}
+      {run.status !== 'SUCCEEDED' && (
+        <p className="mt-0.5 text-[10px] text-slate-600">非成功运行——无指标（如实）</p>
+      )}
+    </button>
+  )
+}
+
+export default function BacktestPage() {
+  const [openRunKey, setOpenRunKey] = useState<string | null>(null)
+
+  const runsQ = useQuery({
+    queryKey: backtestQK.runs(20),
+    queryFn: () => backtestApi.runs(20),
+    staleTime: 30_000,
+  })
+
+  if (openRunKey) {
+    return <RunDetail runKey={openRunKey} onBack={() => setOpenRunKey(null)} />
+  }
+
+  return (
+    <div className="p-3 pb-20">
+      <h1 className="mb-1 flex items-center gap-1.5 text-[15px] font-medium text-slate-200">
+        <History className="h-4 w-4" /> 策略回测
+      </h1>
+      <p className="mb-3 text-[10px] leading-relaxed text-slate-600">
+        历史模拟验证：判断放回历史里检验，运行留痕不随重启丢失。结果为历史模拟
+        事实，不构成投资建议。
+      </p>
+
+      <LaunchCard />
+
+      <p className="mb-2 mt-1 text-[11px] font-medium text-slate-400">历史运行</p>
+      {runsQ.isPending && (
+        <div className="grid place-items-center py-8">
+          <SpinLoading color="primary" />
+        </div>
+      )}
+      {runsQ.isError && (
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+          {errText(runsQ.error)}
+        </p>
+      )}
+      {runsQ.isSuccess && (runsQ.data.runs ?? []).length === 0 && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-center text-xs text-slate-500">
+          暂无运行留痕 · 发起一次回测后这里如实记录（成功/失败/取消都入史）
+        </div>
+      )}
+      <div className="space-y-2">
+        {(runsQ.data?.runs ?? []).map(r => (
+          <RunRow key={r.run_key} run={r} onOpen={() => setOpenRunKey(r.run_key)} />
+        ))}
+      </div>
+      <p className="mt-3 text-[9px] leading-relaxed text-slate-600">
+        历史模拟回测，不构成投资建议。
+      </p>
+    </div>
+  )
+}

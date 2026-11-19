@@ -7,6 +7,7 @@ import com.cosine.stock.app.backtest.BacktestJobRegistry;
 import com.cosine.stock.app.backtest.BacktestMarketView;
 import com.cosine.stock.app.backtest.BacktestQuotaService;
 import com.cosine.stock.app.backtest.BacktestRequests;
+import com.cosine.stock.app.backtest.BacktestRunsExe;
 import com.cosine.stock.app.backtest.StrategyOptimizeExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.BacktestErrors;
@@ -63,6 +64,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * GET  /api/backtest/walkforward/stream  → SSE job{key}/progress{fold}/done/error
  * POST /api/backtest/walkforward/cancel  → 体 {job_key} → {ok[, message]}
  * GET  /api/backtest/strategy/runs/{run_id}/evidence → 404 {detail}（本仓无版本记录面，诚实占位）
+ * GET  /api/backtest/runs?limit=&status= → {runs:[...]}（M14-P2 运行历史，留痕表 V40）
+ * GET  /api/backtest/runs/{run_key} → 详情（request/metrics/data_stale/disclaimer；跨用户 404）
  * </pre>
  *
  * <p>SSE 语义（TSP strategy_stream 同构）：相同参数（+user 维度）的任务只启动一次，
@@ -99,6 +102,7 @@ public class BacktestTspController {
     private final UserContextResolver users;
     private final BacktestEvidenceExe evidenceExe;
     private final StrategyOptimizeExe optimizeExe;
+    private final BacktestRunsExe runsExe;
     private final ExecutorService pumpExecutor;
     /** 单用户在开 SSE 流计数（连接关闭/出错/超时均递减）。 */
     private final Map<String, Integer> openStreams = new ConcurrentHashMap<>();
@@ -109,7 +113,8 @@ public class BacktestTspController {
                                  BacktestMarketView marketView, BacktestQuotaService quota,
                                  UserContextResolver users,
                                  BacktestEvidenceExe evidenceExe,
-                                 StrategyOptimizeExe optimizeExe) {
+                                 StrategyOptimizeExe optimizeExe,
+                                 BacktestRunsExe runsExe) {
         this.jobExe = jobExe;
         this.registry = registry;
         this.marketView = marketView;
@@ -117,6 +122,7 @@ public class BacktestTspController {
         this.users = users;
         this.evidenceExe = evidenceExe;
         this.optimizeExe = optimizeExe;
+        this.runsExe = runsExe;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-sse-", 0).factory();
         this.pumpExecutor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -598,6 +604,43 @@ public class BacktestTspController {
                                                    String runId) {
         throw new BizException(BacktestErrors.RUN_NOT_FOUND,
                 "该回测没有版本记录，旧结果可重新回测生成（run_id=" + runId + "）");
+    }
+
+    // ── 运行历史（M14-P2：留痕表 V40 读面——内存注册表 TTL 面的持久对偶） ── */
+
+    /**
+     * 本人回测运行历史（倒序）：列表行含指标头三键（total_return/max_drawdown/
+     * sharpe，FAILED/CANCELLED 行如实 null）；{@code limit} 1..100 缺省 20，
+     * {@code status} 可选 SUCCEEDED|FAILED|CANCELLED（非法 400）。
+     */
+    @GetMapping("/runs")
+    public Map<String, Object> runs(@RequestParam(required = false) Integer limit,
+                                    @RequestParam(required = false) String status) {
+        if (limit != null && (limit < BacktestRunsExe.LIMIT_MIN
+                || limit > BacktestRunsExe.LIMIT_MAX)) {
+            throw new BizException(BacktestErrors.PARAM_INVALID,
+                    "limit 应在 " + BacktestRunsExe.LIMIT_MIN + ".." + BacktestRunsExe.LIMIT_MAX);
+        }
+        try {
+            return Map.of("runs", runsExe.list(quota.currentUserId(),
+                    limit == null ? BacktestRunsExe.LIMIT_DEFAULT : limit, status));
+        } catch (IllegalArgumentException e) {
+            throw new BizException(BacktestErrors.PARAM_INVALID, e.getMessage());
+        }
+    }
+
+    /**
+     * 单条详情（run_key 定位取最新一条）：完整 request/metrics + 世代对账
+     * {@code data_stale} + 免责行；跨用户/不存在 → 404（不泄漏存在性）。
+     */
+    @GetMapping("/runs/{runKey}")
+    public Map<String, Object> runDetail(@PathVariable String runKey) {
+        Map<String, Object> detail = runsExe.detail(quota.currentUserId(), runKey);
+        if (detail == null) {
+            throw new BizException(BacktestErrors.RUN_NOT_FOUND,
+                    "查无此回测运行记录: " + runKey);
+        }
+        return detail;
     }
 
     // （票 M4-07：/candidates CRUD 迁出至 CandidateTspController 真实现，占位空形移除）
