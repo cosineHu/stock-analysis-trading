@@ -7,6 +7,7 @@ import { ApiError, request } from '../api/client'
 import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
 import { stockDetailApi, type StockDetail } from '../api/stockdetail'
+import { decisionApi } from '../api/decision'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
@@ -311,6 +312,9 @@ function DetailBody({ d }: { d: StockDetail }) {
           </div>
         )}
       </SectionCard>
+
+      {/* [M21-P4] AI 决策信号（M18 四价触达评估面的移动呈现；死模块转活） */}
+      <DecisionSignalsSection symbol={d.symbol} />
 
       {/* 估值（fuyao 估值快照五项；null/负数如实——亏损 PE 为负正常） */}
       {d.valuation?.available ? (
@@ -681,5 +685,69 @@ export default function StockDetailPage() {
         </div>
       </Popup>
     </div>
+  )
+}
+
+// [M21-P4] AI 决策信号段（M18 四价触达评估面的移动呈现）：系统级信号按标的
+// 过滤 + 全局四价触达统计一行。现部署个股 AI 报告上游稀疏 → signals 恒空，
+// 空态如实（数据流一到自动激活）。统计纯呈现不回流（荐股红线，M18 同纪律）。
+const ACTION_TONE: Record<string, string> = {
+  buy: 'bg-red-500/15 text-red-400',
+  sell: 'bg-emerald-500/15 text-emerald-400',
+  watch: 'bg-slate-800 text-slate-400',
+}
+
+function DecisionSignalsSection({ symbol }: { symbol: string }) {
+  const q = useQuery({
+    queryKey: ['decision-signals', symbol],
+    queryFn: () => decisionApi.list(200),
+    staleTime: 60_000,
+  })
+  const mine = (q.data?.signals ?? []).filter(s => s.symbol === symbol)
+  const fp = q.data?.stats?.four_price as
+    | { sample: number; target1_touch_rate: number | null; stop_touch_rate: number | null }
+    | undefined
+  return (
+    <SectionCard title="AI 决策信号">
+      {q.isPending ? (
+        <p className="py-1 text-[11px] text-slate-500">加载中…</p>
+      ) : mine.length === 0 ? (
+        <p className="py-1 text-[11px] leading-relaxed text-slate-500">
+          暂无该标的决策信号（AI 个股分析报告产出后自动出现）
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {mine.slice(0, 5).map(s => (
+            <div key={s.id} className="rounded-lg border border-slate-800 p-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className={`rounded px-1.5 py-0.5 text-[10px] ${ACTION_TONE[s.action] ?? ACTION_TONE.watch}`}>
+                  {s.action}
+                </span>
+                <span className="font-mono text-[11px] text-slate-500">{s.trade_date}</span>
+                <span className="ml-auto font-mono text-slate-300">
+                  {s.score != null ? `${s.score}分` : '—'}
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-slate-500">
+                <span>置信 {s.confidence ?? '—'}</span>
+                {s.scale != null && <span>带 {s.scale}</span>}
+                {s.stop_price != null && <span className="font-mono">止损 {fmtPrice(s.stop_price)}</span>}
+                {s.target_price_1 != null && <span className="font-mono">目标 {fmtPrice(s.target_price_1)}</span>}
+                <span className={s.eval_status === 'done' ? 'text-emerald-500/80' : 'text-slate-600'}>
+                  {s.eval_status}
+                </span>
+              </div>
+            </div>
+          ))}
+          {fp != null && fp.sample > 0 && (
+            <p className="border-t border-slate-800 pt-1.5 text-[10px] text-slate-600">
+              全局四价触达（纯计数，不构成任何建议）：样本 {fp.sample}
+              {fp.target1_touch_rate != null && ` · 目标1 触达 ${(fp.target1_touch_rate * 100).toFixed(1)}%`}
+              {fp.stop_touch_rate != null && ` · 止损触达 ${(fp.stop_touch_rate * 100).toFixed(1)}%`}
+            </p>
+          )}
+        </div>
+      )}
+    </SectionCard>
   )
 }

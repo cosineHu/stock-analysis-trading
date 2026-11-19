@@ -129,6 +129,20 @@ function PromotionBadge() {
 // 客户端聚合（复用 ConceptPage 轻量投影模式）；双数据面任一缺 → 空态如实（ADR-0003）。
 // 「N个涨停」是当日事实计数，非推荐信号（不荐股红线）。
 
+/**
+ * 属性标签排除名单（[M21-P3]）：ext_gn_ths「所属概念」列混有非题材的属性/
+ * 指数成分标签（融资融券、沪深港通持股等）——它们成员基数大，涨停数天然高，
+ * 混进热度榜会顶掉真题材（GUI 走查实证：热榜 Top3 曾被 融资融券/深股通 占据）。
+ * 硬编码于聚合处（数据面无类型标注可用，名单随数据面观察扩充）。
+ */
+const CONCEPT_EXCLUDE = new Set([
+  '融资融券', '深股通', '沪股通', '转融券标的', '沪深300样本股', '上证50样本股',
+  '上证180样本股', '中证500样本股', 'MSCI中国', '富时罗素', '标普道琼斯',
+  '创业板综', 'ST板块', '昨日涨停', '昨日连板', '昨日触板', '百元股', '低价股',
+  '高送转', '预盈预增', '预亏预减', '机构重仓', '基金重仓', '社保重仓', 'QFII重仓',
+  '券商重仓', '信托重仓', '保险重仓', '养老金持股', 'hs300_', 'sz50', 'zz500',
+])
+
 /** 概念标签拆分：与 ConceptPage 同一分隔符集合（后端 dimension-members 同口径）。 */
 function splitConcepts(raw: string | null | undefined): string[] {
   return raw ? raw.split(/[、，,；;|/\s-]+/).map(s => s.trim()).filter(Boolean) : []
@@ -169,6 +183,7 @@ function ThemeHotCard() {
       const sym = row['symbol']
       if (sym == null || !limitUps.has(sym)) continue
       for (const label of splitConcepts(row[field])) {
+        if (CONCEPT_EXCLUDE.has(label)) continue   // [M21-P3] 属性标签不计题材热度
         counts.set(label, (counts.get(label) ?? 0) + 1)
       }
     }

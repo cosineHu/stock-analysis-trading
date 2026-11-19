@@ -132,7 +132,38 @@ export default function LadderPage() {
         </div>
       ) : ladderQuery.isError ? (
         <p className="py-4 text-sm text-red-400">{errText(ladderQuery.error)}</p>
-      ) : tiers.length === 0 ? (
+      ) : (result?.promotion?.length ?? 0) > 0 && (
+        // [M21-P2] 连板晋级率（M17 后端 promotion 块）：纯 enriched 本地口径，
+        // 与下方 tiers 官方矩阵独立（口径可能微小出入）。rate=null = 昨日该层
+        // 0 样本（不冒充 0%）；空数组（昨日分区缺）整卡不渲染。
+        <div className="mb-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+          <p className="mb-1.5 text-[13px] font-medium text-slate-300">连板晋级率</p>
+          <div className="space-y-1">
+            {result!.promotion!.map(r => (
+              <div key={r.from} className="flex items-center gap-2 text-[11px]">
+                <span className="w-14 shrink-0 text-slate-400">
+                  {r.from}板→{r.from + 1}板
+                </span>
+                <span className="font-mono text-slate-500">
+                  昨 {r.yesterday} → 今 {r.today}
+                </span>
+                <span
+                  className={`ml-auto font-mono font-medium ${
+                    r.rate == null ? 'text-slate-600' : r.rate >= 0.3 ? 'text-red-400' : 'text-slate-300'
+                  }`}
+                >
+                  {r.rate == null ? '样本 0' : `${(r.rate * 100).toFixed(1)}%`}
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[9px] leading-relaxed text-slate-600">
+            口径：本地 enriched 严格连续涨停计数（与上方官方矩阵独立）；晋级 = 昨日
+            N 板股今日再板
+          </p>
+        </div>
+      )}
+      {ladderQuery.isSuccess && tiers.length === 0 ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-center text-sm text-slate-500">
           {direction === 'up' ? '今日无连板' : '今日无连跌'}
         </div>

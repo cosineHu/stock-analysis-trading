@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { PullToRefresh, Segmented, SpinLoading } from 'antd-mobile'
+import { DatePicker, PullToRefresh, Segmented, SpinLoading } from 'antd-mobile'
 import { recapApi } from '../api/recap'
 import type { DragonStockItem, HotMoneyGroup } from '../api/recap'
 import { pctTone } from '../lib/format'
@@ -94,15 +94,20 @@ export default function RecapPage() {
   const [tab, setTab] = useState<Tab>(params.get('tab') === 'auction' ? 'auction' : 'dragon')
   const [seg, setSeg] = useState<DragonSeg>('all')
 
+  // [M21-P1] 日期切换：queryDate=null = 最新交易日；步进/日历以后端响应的
+  // trade_date 为基准（非交易日/未来日后端回退 fallback_prev 如实标注）
+  const [queryDate, setQueryDate] = useState<string | null>(null)
+  const [dateVisible, setDateVisible] = useState(false)
+
   const dragonQ = useQuery({
-    queryKey: ['recap-dragon'],
-    queryFn: () => recapApi.dragonTiger(),
+    queryKey: ['recap-dragon', queryDate],
+    queryFn: () => recapApi.dragonTiger(queryDate ?? undefined),
     enabled: tab === 'dragon',
     staleTime: 5 * 60_000,
   })
   const auctionQ = useQuery({
-    queryKey: ['recap-auction'],
-    queryFn: () => recapApi.auctionBenchmark(),
+    queryKey: ['recap-auction', queryDate],
+    queryFn: () => recapApi.auctionBenchmark(queryDate ?? undefined),
     enabled: tab === 'auction',
     staleTime: 5 * 60_000,
   })
@@ -110,6 +115,16 @@ export default function RecapPage() {
   const loading = tab === 'dragon' ? dragonQ.isPending : auctionQ.isPending
   const error = tab === 'dragon' ? dragonQ.error : auctionQ.error
   const tradeDate = (tab === 'dragon' ? dragonQ.data?.trade_date : auctionQ.data?.trade_date) ?? '—'
+
+  /** 本地日历日 ±N（仅步进入参；交易日归属由后端回退语义兜底）。 */
+  const stepDate = (base: string, days: number): string => {
+    const dt = new Date(base + 'T00:00:00')
+    dt.setDate(dt.getDate() + days)
+    const y = dt.getFullYear()
+    const m = String(dt.getMonth() + 1).padStart(2, '0')
+    const d = String(dt.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
 
   return (
     <PullToRefresh
@@ -128,12 +143,64 @@ export default function RecapPage() {
         ]}
       />
 
+      <div className="mb-2 flex items-center justify-between px-1 text-[11px] text-slate-500">
+        <button
+          type="button"
+          className="rounded border border-slate-700 px-2 py-1 text-slate-400 disabled:opacity-40"
+          disabled={tradeDate === '—'}
+          onClick={() => setQueryDate(stepDate(tradeDate, -1))}
+        >
+          ‹ 前一日
+        </button>
+        <span className="flex items-center gap-1.5">
+          <button
+            type="button"
+            className="text-slate-400 underline-offset-2"
+            onClick={() => setDateVisible(true)}
+          >
+            交易日 {tradeDate}
+          </button>
+          {queryDate && tradeDate !== '—' && (
+            <button
+              type="button"
+              className="rounded border border-sky-500/40 px-1.5 py-0.5 text-[10px] text-sky-400"
+              onClick={() => setQueryDate(null)}
+            >
+              回最新
+            </button>
+          )}
+        </span>
+        <button
+          type="button"
+          className="rounded border border-slate-700 px-2 py-1 text-slate-400 disabled:opacity-40"
+          disabled={tradeDate === '—'}
+          onClick={() => setQueryDate(stepDate(tradeDate, 1))}
+        >
+          后一日 ›
+        </button>
+      </div>
+      <DatePicker
+        title="选择交易日"
+        visible={dateVisible}
+        onClose={() => setDateVisible(false)}
+        max={new Date()}
+        onConfirm={v => {
+          setDateVisible(false)
+          const y = v.getFullYear()
+          const m = String(v.getMonth() + 1).padStart(2, '0')
+          const d = String(v.getDate()).padStart(2, '0')
+          setQueryDate(`${y}-${m}-${d}`)
+        }}
+      />
+
       <p className="mb-2 px-1 text-[11px] text-slate-500">
-        交易日 {tradeDate}
         {tab === 'dragon' && dragonQ.data
-          ? ` · 全榜 ${dragonQ.data.all.stock_count} 股 / 机构 ${dragonQ.data.org.stock_count} / 游资 ${dragonQ.data.hot_money.count} 条`
+          ? `全榜 ${dragonQ.data.all.stock_count} 股 / 机构 ${dragonQ.data.org.stock_count} / 游资 ${dragonQ.data.hot_money.count} 条`
           : ''}
-        {tab === 'auction' && auctionQ.data ? ` · ${auctionQ.data.count} 只` : ''}
+        {tab === 'auction' && auctionQ.data ? `${auctionQ.data.count} 只` : ''}
+        {dragonQ.data?.state === 'fallback_prev' || auctionQ.data?.state === 'fallback_prev'
+          ? ' · 所选日无数据，已回退上一交易日'
+          : ''}
       </p>
 
       {loading && <div className="grid place-items-center py-16"><SpinLoading color="primary" /></div>}
