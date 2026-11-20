@@ -4448,3 +4448,62 @@ adapter 5 / testfix 58 / **start 483**，共 2106 例零失败。日志中
    超时重试，不是环境抖动——一眼可排除 Testcontainers/网络。
 3. **AGENTS.md 的坑要按「症状面」补全**：原记录只写了「60s 才失败」，
    没人想到它在 CI 测试里会变成「每例 270s」。已在本轮把测试面症状一并记入。
+
+## 补记一百零六（2026-11-20）：M32 移动端零契约三族补齐——ETF 看板 / 基金三端点 / push 设备清单
+
+**选题方法（清单要 grep 到用例级，M28 教训再用）**：M31 后拿到
+`acceptance-coverage.py` 的「143 条零验收覆盖」，但 143 这个数字本身不是
+行动依据——绝大多数是桌面设置面/管理面（vendor UI 独占消费，由 LIVE 守线
+与 tsc 探测兜着）。真正的判别标准是「**移动端用户会直接看到的页面 × 后端零
+HTTP 契约断言**」：把 `frontend/mobile/src/api/*.ts` 里的 109 个
+`apiGet/apiPost` 路径抽出来，逐条与 FlowTest 源码做锚点比对，剩 17 条
+疑似，再人工剔除「锚点存在但写法不同」的 14 条（如 `/alerts${query(params)}`
+实际由 AlertApiFlowTest 覆盖）——最后落 **3 族真缺口**：
+
+| 端点 | 移动端消费方 | 此前覆盖 |
+|---|---|---|
+| `GET /api/etf/board` | `api/etf.ts` → EtfPage | 仅 app 层 `EtfBoardQryExeTest`（3 例，无 HTTP） |
+| `GET /api/fund/profile\|nav\|snapshot` | `api/fund.ts` → FundPage 等 | 仅 app 层 `FundQryExeTest`（无 HTTP） |
+| `GET /api/settings/push/subscriptions` | `api/push.ts` → SettingsPage | 仅 PushSettingsFlowTest 的 sendTest 间接链，清单面零断言 |
+
+**为什么这三族值得补而不是「143 条一起上」**：ETF 看板与基金卡是移动端
+**独立页面**（不是桌面镜像的附属块），且都不依赖上游外呼（etf/board 零外呼
+纯本地投影、fund 三面有 degraded 降级链）——正是「换成 HTTP 面就可能错」的
+形态：投影键名、null 语义、鉴权口径、降级码转写，这四类都在 app 层单测的
+视野之外。
+
+**新 FlowTest `FundAndEtfBoardFlowTest`（9 例，15.2s）**
+
+- 种子：`instruments_etf` 两行（510300/510500）+ `kline_etf_enriched` 两分区；
+  ETF_A 两日行情（4.0→4.1 手算 +2.5%）、ETF_B 目录有行情缺、ETF_orphan 行情
+  有目录缺（name=null 追加）——三种 join 形态各归一例；
+- `@TestConfiguration @Primary FuyaoFundClient` 桩（HeatmapApiFlowTest 同款：
+  子类覆写 profileDetail/nav/marketSnapshot）+ `FUYAO_API_KEY=test-key`
+  让 key 链走到桩。无 key 降级面**不在本类**（单 Spring 上下文限制）——
+  由 `FundQryExeTest.noKeyDegradedWithZeroUpstreamCalls` 覆盖，如实入类注释。
+- 用例：etf board 401（**鉴权口径不对称的实证**：`WebSecurityConfig` 的
+  permitAll 白名单含 `fund/profile|nav|snapshot` 却不含 `etf/board`，同一份
+  行情只读面两种口径——如实断言现状而非假设）；board 三行 join + 涨跌幅
+  手算 + 两向 null；fund 匿名 200（同白名单）；profile 六键 + `managers`
+  剔无名行；nav `days→range` 三档由桩捕获验证（`month/tmonth/year`）+
+  **毫秒 nav_date 归一 CN 日历日**（1786377600000 → 2026-08-11）+ 未返回
+  列 null；snapshot 场外 3004 → **HTTP 200 + degraded=true + note 转写**
+  （不是 4xx/5xx，这是 easy 错的一点）+ 场内八字段投影；参数非法 6 种 →
+  400 + `FUND-001`；push 清单 401/两设备/密钥不回显。
+
+**一处契约发现（记录不改）**：`/api/fund/nav` 的响应 `points` 是
+**NavPoint 数组本身**（controller 取 `view.body().points()`），不是
+`{range, points}` 对象——`range` 只在 exe 内部用于上游枚举映射，不对外
+投影。移动端 `FundNavResp.points` 类型与之一致，无缺陷；但初稿按
+`points.range` 断言会误判，已改为桩捕获值验证映射。
+
+**全 reactor**：BUILD SUCCESS 12:01 min——domain 640 / infra 203 /
+app 717（skip 2 既有）/ adapter 5 / testfix 58 / **start 492**（M31 483 +
+本类 9），共 2115 例零失败。`acceptance-coverage.py --emit` 刷新：
+零覆盖 148 → **138**（etf/fund 四端点与 index 三端点一并翻绿，
+后端端点总数 473 → 484）。
+
+**方法学收获**：`acceptance-coverage.py` 的清单是「后端为中心」的视角
+（哪些路由没人测），补验收时应该换成「**用户为中心**」的视角（哪些页面
+的接口没人测）——两者的交集才是真缺口。109 个移动端调用 × 484 个后端路由
+的交叉，把 143 条噪音收敛成 3 条行动项。

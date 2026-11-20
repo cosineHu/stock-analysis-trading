@@ -4,11 +4,11 @@
 > 零覆盖 ≠ 缺陷：UI 消费面由 vendor LIVE 守线与 tsc 探测兜着；本清单是
 > 「下次翻真 / 补验收」的靶子清单。刷新：`python -I scripts/dev/acceptance-coverage.py --emit`
 
-- 后端端点：**473**
+- 后端端点：**484**
 - e2e 覆盖：106
-- FlowTest 覆盖：300
+- FlowTest 覆盖：321
 - 双面覆盖：81
-- **零验收覆盖：148**（下列）
+- **零验收覆盖：138**（下列）
 
 ## /api/ai（1）
 
@@ -59,10 +59,6 @@
 - `POST /api/definitions/resources/inspect`
 - `POST /api/definitions/smoke`
 
-## /api/etf（1）
-
-- `GET /api/etf/board`
-
 ## /api/ext-data（10）
 
 - `GET /api/ext-data/*/config/export`
@@ -104,12 +100,9 @@
 - `GET /api/financials/reports`
 - `POST /api/financials/reports`
 
-## /api/fund（4）
+## /api/fund（1）
 
 - `GET /api/fund/holdings`
-- `GET /api/fund/nav`
-- `GET /api/fund/profile`
-- `GET /api/fund/snapshot`
 
 ## /api/health（1）
 
@@ -120,12 +113,6 @@
 - `POST /api/import-center/inspect`
 - `POST /api/import-center/page`
 - `POST /api/import-center/project`
-
-## /api/index（3）
-
-- `GET /api/index/daily`
-- `GET /api/index/minute`
-- `POST /api/index/sync_daily`
 
 ## /api/kline（6）
 
@@ -140,11 +127,9 @@
 
 - `GET /api/m`
 
-## /api/market-recap（6）
+## /api/market-recap（4）
 
 - `DELETE /api/market-recap/reports/*`
-- `GET /api/market-recap/auction-benchmark`
-- `GET /api/market-recap/dragon-tiger`
 - `GET /api/market-recap/reports`
 - `POST /api/market-recap/analyze`
 - `POST /api/market-recap/reports`
@@ -165,7 +150,11 @@
 - `GET /api/pipeline/jobs/*`
 - `POST /api/pipeline/jobs/*/cancel`
 
-## /api/settings（36）
+## /api/research-artifacts（1）
+
+- `GET /api/research-artifacts/*/export`
+
+## /api/settings（35）
 
 - `DELETE /api/settings/ai`
 - `DELETE /api/settings/api-tokens/*`
@@ -183,7 +172,6 @@
 - `GET /api/settings/endpoints`
 - `GET /api/settings/preferences/limit-ladder-monitor/run`
 - `GET /api/settings/preferences/screener-result-columns`
-- `GET /api/settings/push/subscriptions`
 - `GET /api/settings/sound-packs`
 - `GET /api/settings/sound-packs/*/file`
 - `POST /api/settings/api-tokens`
@@ -203,10 +191,6 @@
 - `PUT /api/settings/emotion-score/config`
 - `PUT /api/settings/llm/*`
 - `PUT /api/settings/notify/channels/*`
-
-## /api/stock（1）
-
-- `GET /api/stock/detail`
 
 ## /api/stock-analysis（4）
 
