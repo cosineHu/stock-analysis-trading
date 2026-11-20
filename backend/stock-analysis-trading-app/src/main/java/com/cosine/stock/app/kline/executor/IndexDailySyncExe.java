@@ -71,18 +71,29 @@ public class IndexDailySyncExe {
     /** 分块重试退避（毫秒）——测试缝：单测置 {0,0} 免真睡。 */
     static long[] CHUNK_RETRY_BACKOFF_MS = {5_000, 15_000};
 
-    /** 指数标的目录同步（SH/SZ/BJ × index）；返回入库数（全空仅 WARN 不抛）。 */
+    /**
+     * 指数标的目录同步（SH/SZ/BJ × index）；返回入库数（全空仅 WARN 不抛）。
+     *
+     * <p>[M30 修] 单所失败保留存量：upsert 是全量覆写语义，失败所若不回补存量行，
+     * 一次网络抖动即把该所标的从目录整体抹除——syncDaily 随后按目录拉数，该所
+     * 日K 从此断档（实证：2026-09-07 起 instrumentsByExchange(SH) 失败一次，
+     * 222 只 SH 指数自目录蒸发，kline_index_daily 断档 55 个交易日）。修复后
+     * 失败所存量行原样保留（可能含上游已删除残留——对日K同步无害，该所下次
+     * 拉取成功即以 fresh 全量刷新）；成功所以 fresh 拉取为准。
+     */
     public int syncInstruments() {
         String apiKey = resolveApiKey();
         List<ParquetInstrumentsRepository.InstrumentRow> rows = new ArrayList<>();
+        List<String> failedExchanges = new ArrayList<>();
         for (String exchange : EXCHANGES) {
             com.fasterxml.jackson.databind.JsonNode data;
             try {
                 data = client.instrumentsByExchange(apiKey, exchange, "index");
             } catch (RuntimeException e) {
                 // 单所失败吞掉继续（上游 per-exchange try/except 1:1——总失败
-                // = count 0 不抛，parity sweep / 管道面均不 500）
+                // = count 0 不抛，parity sweep / 管道面均不 500），但存量行须保留
                 log.warn("instruments {}/index failed: {}", exchange, e.getMessage());
+                failedExchanges.add(exchange);
                 continue;
             }
             if (data == null || !data.isArray()) {
@@ -103,6 +114,18 @@ public class IndexDailySyncExe {
                                 ? exchange : item.path("exchange").asText(),
                         "index"));
             }
+        }
+        // [M30 修] 失败所存量行回补后再覆写：fresh 行覆盖同 symbol 旧行（成功所
+        //  以上游为准），失败所存量原样保留；三所全失败且无存量 → 空表保持空表
+        if (!failedExchanges.isEmpty()) {
+            Map<String, ParquetInstrumentsRepository.InstrumentRow> merged =
+                    new LinkedHashMap<>(indexInstruments.all());
+            for (ParquetInstrumentsRepository.InstrumentRow r : rows) {
+                merged.put(r.symbol(), r);
+            }
+            rows = new ArrayList<>(merged.values());
+            log.warn("instruments 交换所失败 {} — 保留存量目录行后共 {} 只",
+                    failedExchanges, rows.size());
         }
         indexInstruments.upsert(rows);
         if (rows.isEmpty()) {

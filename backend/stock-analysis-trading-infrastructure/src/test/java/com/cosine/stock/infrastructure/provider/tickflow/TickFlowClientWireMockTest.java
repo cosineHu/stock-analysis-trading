@@ -156,6 +156,35 @@ class TickFlowClientWireMockTest {
         assertThat(table.require("expert", "kline.daily.by_symbol").rpm()).isEqualTo(300);
     }
 
+    /** [M30 修] >256KB 大响应：生产构造（16MB 上限）完整解析不误报。 */
+    @Test
+    void bigResponseBodyParsedWithProductionClientBuilder() throws Exception {
+        // pad 字段把响应顶过默认 256KB 上限（normalizer 不读 pad，只认 data）
+        String pad = "x".repeat(300 * 1024);
+        upstream.stubFor(get(urlPathEqualTo("/v1/klines/batch"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":0,\"pad\":\"" + pad + "\",\"data\":" + DATA + "}")));
+        JsonNode data = new TickFlowClient(TickFlowBeans.tickFlowWebClient(upstream.baseUrl()),
+                realTiers(), "starter", new MutableClock())
+                .dailyBatch("k", List.of("600519.SH"), 10, null, null);
+        assertThat(data.path("600519.SH").path("close").get(0).asDouble()).isEqualTo(1501.2);
+    }
+
+    /** 失败指纹锁定：默认构造（256KB）对大响应误报「status=200, body=」——历史缺陷形态。 */
+    @Test
+    void defaultClientBigBodyYieldsStatus200EmptyBodyMisattribution() {
+        String pad = "x".repeat(300 * 1024);
+        upstream.stubFor(get(urlPathEqualTo("/v1/klines/batch"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":0,\"pad\":\"" + pad + "\",\"data\":" + DATA + "}")));
+        TickFlowClient legacy = new TickFlowClient(
+                WebClient.builder().baseUrl(upstream.baseUrl()).build(),
+                realTiers(), "starter", new MutableClock());
+        assertThatThrownBy(() -> legacy.dailyBatch("k", List.of("600519.SH"), 10, null, null))
+                .isInstanceOf(TickFlowException.class)
+                .hasMessageContaining("status=200, body=");
+    }
+
     RateLimitTierTable realTiers() {
         return TickFlowTiers.loadDefault();
     }

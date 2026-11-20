@@ -98,6 +98,37 @@ class IndexDailySyncExeTest {
         // 无 symbol 行丢弃（上游 normalize 同口径）
     }
 
+    /** [M30 修] 单所失败保留存量：SH 恒抛 → SZ fresh 覆盖、SH 存量行不蒸发。 */
+    @Test
+    void syncInstrumentsRetainsExistingRowsOnExchangeFailure() {
+        Rig rig = rig(new StubClient(
+                Map.of("SZ", List.of(Map.of("symbol", "399001.SZ", "name", "深证成指")),
+                       "BJ", List.of()),
+                Map.of(), true) {
+            @Override
+            public com.fasterxml.jackson.databind.JsonNode instrumentsByExchange(
+                    String apiKey, String exchange, String type) {
+                if ("SH".equals(exchange)) {
+                    throw com.cosine.stock.infrastructure.provider.tickflow.TickFlowException
+                            .upstream(500, "SH upstream boom");
+                }
+                return super.instrumentsByExchange(apiKey, exchange, type);
+            }
+        });
+        // 存量目录含 SH 行（2026-09-07 前的正常形态）
+        rig.indexInstruments().upsert(List.of(
+                new ParquetInstrumentsRepository.InstrumentRow(
+                        "000001.SH", "上证指数", "000001", "SH", "index")));
+        int count = rig.exe().syncInstruments();
+        // 入库 = SZ fresh 1 + SH 存量 1（修复前 = 1，SH 被全量覆写抹除）
+        assertThat(count).isEqualTo(2);
+        assertThat(rig.indexInstruments().all()).containsKey("000001.SH");
+        var sh = rig.indexInstruments().all().get("000001.SH");
+        assertThat(sh.name()).isEqualTo("上证指数");   // 存量行原样保留
+        var sz = rig.indexInstruments().all().get("399001.SZ");
+        assertThat(sz.name()).isEqualTo("深证成指");   // 成功所 fresh 为准
+    }
+
     @Test
     void syncDailyFallsBackToCoreListWhenInstrumentsEmpty() {
         // instruments 全空（两次同步皆空）→ 回退核心四只；daily 桩返回其中一只的行情

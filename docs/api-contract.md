@@ -342,7 +342,7 @@ interface CapabilityLimits { rpm: number | null; batch: number | null; subscribe
 - `POST /api/kline/extend_history` — 体: `{ value: number; unit: 'day'|'month'|'year' }` → `{ status: string; job_id: string }` [later]
 - `POST /api/kline/repair_daily` — 体: `{ start_date: string }` → `{ status: string; job_id: string }` [later]
 - `POST /api/kline/rebuild_enriched` — 无体 → `{ status: string; job_id: string }` [later]
-- `POST /api/index/sync_instruments` — 无体 → `{ status: string; count: number }`（**已实现 checkpoint §三十三**：SH/SZ/BJ × type=index 免费通道 → instruments_index；无 symbol 行丢弃）
+- `POST /api/index/sync_instruments` — 无体 → `{ status: string; count: number }`（**已实现 checkpoint §三十三**：SH/SZ/BJ × type=index 免费通道 → instruments_index；无 symbol 行丢弃；**M30 修（补记一百零四）**：单所失败不再抹除该所目录行——upsert 全量覆写前回补失败所存量，count = 入库目录行数含存量保留）
 - `POST /api/index/sync_daily` — Query: `days: number`(默认365, 范围30..5000) → `{ status: string; index_count: number; rows_written: number }`（**已实现 checkpoint §三十三**：instruments_index 全量、空表回退核心四只固定清单；klines.batch 区间拉取 → kline_index_daily upsert 幂等；无 kline.daily.batch 能力档 → 跳过 0 行不抛；盘后管道 index-daily-sync 步同源）
 - **ETF enriched 链（2026-11-14，checkpoint §三十五）**：盘后管道新增
   etf-adjfactor-sync（tickflow ex_factors 单源 → adj_factor_etf/all.parquet，

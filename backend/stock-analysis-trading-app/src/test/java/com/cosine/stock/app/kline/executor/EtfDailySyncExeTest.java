@@ -25,7 +25,7 @@ class EtfDailySyncExeTest {
     @TempDir
     java.nio.file.Path dir;
 
-    private static final class StubClient extends TickFlowClient {
+    private static class StubClient extends TickFlowClient {
         final Map<String, List<Map<String, Object>>> instrumentsByExchange;
         final Map<String, Object> dailyData;
         final boolean capable;
@@ -88,6 +88,31 @@ class EtfDailySyncExeTest {
         var row = rig.etfInstruments().all().get("510300.SH");
         assertThat(row.name()).isEqualTo("沪深300ETF");
         assertThat(row.type()).isEqualTo("etf");
+    }
+
+    /** [M30 修] 单所失败保留存量（与 IndexDailySyncExe 同修同因）。 */
+    @Test
+    void syncInstrumentsRetainsExistingRowsOnExchangeFailure() {
+        Rig rig = rig(new StubClient(
+                Map.of("SZ", List.of(Map.of("symbol", "159915.SZ", "name", "创业板ETF")),
+                       "BJ", List.of()),
+                Map.of(), true) {
+            @Override
+            public com.fasterxml.jackson.databind.JsonNode instrumentsByExchange(
+                    String apiKey, String exchange, String type) {
+                if ("SH".equals(exchange)) {
+                    throw com.cosine.stock.infrastructure.provider.tickflow.TickFlowException
+                            .upstream(500, "SH upstream boom");
+                }
+                return super.instrumentsByExchange(apiKey, exchange, type);
+            }
+        });
+        rig.etfInstruments().upsert(List.of(
+                new ParquetInstrumentsRepository.InstrumentRow(
+                        "510300.SH", "沪深300ETF", "510300", "SH", "etf")));
+        // 入库 = SZ fresh 1 + SH 存量 1（修复前 = 1，SH 被覆写抹除）
+        assertThat(rig.exe().syncInstruments()).isEqualTo(2);
+        assertThat(rig.etfInstruments().all()).containsKeys("510300.SH", "159915.SZ");
     }
 
     @Test

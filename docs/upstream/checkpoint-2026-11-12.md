@@ -4282,3 +4282,84 @@ intraday/kline）已全部有 FlowTest 锚定。
 截至本轮：**核心+外围数据面 HTTP 契约全覆盖收官**（screener/decision/regime/
 recap×2/overview/intraday/kline/abnormal/index/retrospect/levels/detail 全部有
 FlowTest 锚定）。CI 权威门照旧下月统一补跑。
+
+## 补记一百零四（2026-11-20）：M30 指数数据面双缺陷——目录蒸发 + 大响应误报，SH 族断档 55 个交易日全链修复与回补
+
+**主题选定**：M16（补记八十七）把吸收评估三件全部落地后，吸收积压清空；M29
+收官后扫「登记未行动」项，M16 §四留给数据源域的**指数数据面真实退化**是唯一
+带实证的生产缺陷——今日复核确认仍在：`kline_index_daily` 分区 09-04 前每分区
+596 行（SH 222 + SZ 374），09-05 起骤降至 376 行且 SH 族绝迹，至今 55 个交易
+日。基准族指标（M16-P2 beta/IR）的上证对齐自 09-04 起无数据。
+
+### 缺陷 #1：单所失败 × 全量覆写 = 目录蒸发（本仓自造）
+
+1. `IndexDailySyncExe.syncInstruments()` 三所逐所拉取，单所失败**吞掉继续**
+   （上游 per-exchange try/except 1:1 镜像）；
+2. `ParquetInstrumentsRepository.upsert()` 是**全量覆写**（tmp → move
+   REPLACE_EXISTING），不是 merge；
+3. 组合效应：2026-09-07 15:30 那次 `instrumentsByExchange(SH)` 失败 → upsert
+   只写入 SZ+BJ → **222 只 SH 从目录整体蒸发**。物证：`instruments_index/
+   instruments.parquet`（本仓 writer 产物）mtime 2026-09-07 15:30:50、内容
+   SH 0；同目录上游 polars 旧产物 `instruments_index.parquet` mtime 15:31:34、
+   610 行含 SH 222——两文件同窗分写，SH 恰在本次同步消失；
+4. `syncDaily()` 按目录拉数 → SH 不在目录 → **永不自愈**。
+
+**修复（双 Exe 同修，EtfDailySyncExe 同型 66 行）**：失败所存量行回补后再
+覆写——fresh 行覆盖同 symbol 旧行（成功所以上游为准），失败所存量原样保留
+（可能含上游已删残留——对日K同步无害，该所下次拉取成功即 fresh 刷新）；三所
+全失败且无存量 → 空表保持空表。
+
+### 缺陷 #2：WebClient 256KB 缓冲上限 → 大响应误报「status=200, body=」
+
+修复 #1 后真跑回补，6 块 klines.batch **全败**，日志指纹
+`tickflow upstream error: status=200, body=`（HTTP 明明 200）。curl 复刻同参数
+全部成功（instruments 同客户端也成功）——排除时段/限速/鉴权/主机后，自建
+TickFlowClient 探针（生产 classpath 直跑 WebClient）落网：
+`DataBufferLimitException: Exceeded limit on max bytes to buffer : 262144`。
+
+**机制**：100 标的 × 万根 × ~100B 的批量日K响应 > WebClient 默认 256KB 缓冲 →
+DataBufferLimitException 包成 WebClientResponseException（**状态码 200** = 上游
+真实回的 200，**响应体空串** = 根本没缓冲到）→ executeForData 的
+WebClientResponseException 分支误报为 `upstream(200, "")`。此前 M16 勘误判
+「上游同步链路面退化（tickflow index batch 疑似退化）」——实为本缺陷伪装；
+上游 SH klines 今日拉取完好（09-05 的 SH 消失即缺陷 #1 的目录蒸发，非上游退化）。
+
+**修复**：`TickFlowBeans` 抽 `tickFlowWebClient(baseUrl)` 工厂（生产/测试同源），
+`maxInMemorySize(16MB)`；客户端全局生效（instruments/quotes/ex_factors 小响应
+无影响）。
+
+### 测试（+5 用例全绿）
+
+- 单测 `IndexDailySyncExeTest.syncInstrumentsRetainsExistingRowsOnExchangeFailure`
+  （SH 恒抛 → SZ fresh + SH 存量 = 2；修复前 = 1）+ Etf 对称用例
+- 单测 `TickFlowClientWireMockTest` +2：>256KB 响应经生产构造完整解析；
+  默认构造锁「status=200, body=」失败指纹（历史缺陷形态回归防护）
+- FlowTest `IndexApiFlowTest.syncInstrumentsRetainsCatalogOnExchangeFailure`
+  （Order 6）：SH stub 500 → count=2 + 目录含 SH → syncDaily 分区回读 SH 行
+
+### 生产回补与验证（全链实证）
+
+- 新 jar 部署重启 8080（打包撞运行中 jar 的 rename 锁——停进程再装，M25 教训
+  同源）→ m30probe 建号 → `sync_instruments` 真跑 **count=599**（此前 376），
+  目录 SH **223 只恢复**（222 + 1 新上市）；
+- `sync_daily?days=90` 首跑 6 块全败（缺陷 #2）→ 修后重跑
+  **`rows_written=168,767`**；
+- 分区验证：断档代表分区 09-08 = SH 222/598、10-20 = SH 223/599、最新 11-19 =
+  SH 223/599——**55 个交易日断档全量回补**；
+- 读面验证：`GET /api/index/daily?symbol=000001.SH` 从上午的空 rows + symbol
+  兜底名 → 「上证指数」2026-11-19 收 3577.618 + 全指标列在位；
+  `/api/data/status` 指数日K 157.8 万行；`/api/intraday/indices` 与
+  `/api/overview/market` 公共指数条第一位恢复「上证指数」（移动端/桌面首页直受益）。
+- **M16-P2 基准族闭环**：策略回测真跑（真视通 002771.SZ 连板 09-10→11-19）→
+  benchmark_curve 45 行真值 + benchmark_metrics 全键有值（benchmark_return
+  -9.07% / excess +10.11% / beta -0.0017 / IR 4.539 / coverage 44 对齐日）——
+  此前 coverage 恒 null、指标恒 null 的「有前置缺口」形态随数据恢复终结。
+  附带语义确认：basic `/run` 路径刻意剥离 benchmark（快路径契约），指标族只在
+  策略路径；零信号策略 equity 空 → 指标如实跳过（不造）。
+- m30probe/m30p2 验毕即删（各 DELETE 1）。CI 权威门照旧下月统一补跑。
+
+**踩坑再证（M25 同坑第三犯）**：`-pl start`（无 `-am`）取 ~/.m2 旧 app jar
+跑出「修复未生效」假象——两阶段纪律已三度实证。**新增教训**：日志误报指纹
+（status=200 + 空体）与客户端缓冲上限的组合，凭日志永远指向「上游错误」——
+复刻请求成功的瞬间就该怀疑**客户端栈**而非上游（本次 curl 成功后仍先排查了
+限速/鉴权/主机三轮，绕远；自建探针直跑生产 classpath 才落网）。

@@ -334,4 +334,58 @@ class IndexApiFlowTest {
         JsonNode anon = Api.call(port, Api.newClient(), "POST", "/api/index/sync_daily?days=60");
         assertThat(anon.get("status").asInt()).isEqualTo(401);
     }
+
+    /**
+     * [M30 修] 单所失败保留存量目录：SH 所 500 → SZ fresh 覆盖、SH 存量（种子
+     * 000001.SH）保留——修复前全量覆写会把 SH 抹除，syncDaily 从此不再拉 SH
+     * （2026-09-07 起 SH 族 222 只断档 55 个交易日的实证根因）。
+     */
+    @Test
+    @Order(6)
+    void syncInstrumentsRetainsCatalogOnExchangeFailure() throws Exception {
+        tickflow.resetAll();
+        tickflow.stubFor(get(urlPathEqualTo("/v1/exchanges/SH/instruments"))
+                .willReturn(aResponse().withStatus(500).withBody("upstream boom")));
+        tickflow.stubFor(get(urlPathEqualTo("/v1/exchanges/SZ/instruments"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"code":0,"data":[{"symbol":"399001.SZ","name":"深证成指",
+                                  "code":"399001","exchange":"SZ","type":"index"}]}
+                                """)));
+        tickflow.stubFor(get(urlPathEqualTo("/v1/exchanges/BJ/instruments"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":0,\"data\":[]}")));
+        tickflow.stubFor(get(urlPathEqualTo("/v1/klines/batch"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"code":0,"data":{
+                                  "000001.SH":{
+                                    "timestamp":[%d],
+                                    "open":[3100.0],"high":[3140.0],"low":[3090.0],
+                                    "close":[3130.0],"volume":[1.2e8],"amount":[3.5e10]},
+                                  "399001.SZ":{
+                                    "timestamp":[%d],
+                                    "open":[10300.0],"high":[10400.0],"low":[10250.0],
+                                    "close":[10380.0],"volume":[1.5e8],"amount":[2.5e10]}}}
+                                """.formatted(beijingMillis(SYNC_D1), beijingMillis(SYNC_D1)))));
+
+        JsonNode instruments = Api.call(port, alice, "POST", "/api/index/sync_instruments");
+        assertThat(instruments.get("status").asInt()).isEqualTo(200);
+        // 入库数 = SZ fresh 1 + SH 存量 1（失败所不蒸发）
+        assertThat(instruments.at("/body/count").asInt()).isEqualTo(2);
+        assertThat(indexInstrumentsRepository.all()).containsKey(INDEX);
+        assertThat(indexInstrumentsRepository.all()).containsKey("399001.SZ");
+
+        // syncDaily 目录仍含 SH → SH 日K 继续被拉（days=2：SYNC_D1 本轮重写 3130；
+        // SYNC_D2 = Order(5) 留存的最新分区 3140）
+        JsonNode sync = Api.call(port, alice, "POST", "/api/index/sync_daily?days=60");
+        assertThat(sync.get("status").asInt()).isEqualTo(200);
+        assertThat(sync.at("/body/index_count").asInt()).isEqualTo(2);
+        assertThat(sync.at("/body/rows_written").asInt()).isEqualTo(2);
+        JsonNode daily = fetch("/api/index/daily?symbol=" + INDEX + "&days=2");
+        assertThat(daily.at("/body/rows/0/date").asText()).isEqualTo(SYNC_D1.toString());
+        assertThat(daily.at("/body/rows/0/close").asDouble()).isEqualTo(3130.0);
+        assertThat(daily.at("/body/rows/1/date").asText()).isEqualTo(SYNC_D2.toString());
+        assertThat(daily.at("/body/rows/1/close").asDouble()).isEqualTo(3140.0);
+    }
 }

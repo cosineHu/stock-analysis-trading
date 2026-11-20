@@ -3,7 +3,9 @@ package com.cosine.stock.app.kline.executor;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.cosine.stock.app.data.executor.GlobalKeyResolution;
 import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
@@ -54,16 +56,24 @@ public class EtfDailySyncExe {
         this.systemKeys = systemKeys;
     }
 
-    /** ETF 标的目录同步（SH/SZ/BJ × etf）；返回入库数（全空仅 WARN 不抛）。 */
+    /**
+     * ETF 标的目录同步（SH/SZ/BJ × etf）；返回入库数（全空仅 WARN 不抛）。
+     *
+     * <p>[M30 修] 单所失败保留存量（与 {@link IndexDailySyncExe} 同修同因）：
+     * upsert 全量覆写语义下，失败所若不回补存量行，一次网络抖动即把该所标的
+     * 从目录整体抹除，日K 随之断档。失败所存量原样保留、成功以 fresh 为准。
+     */
     public int syncInstruments() {
         String apiKey = resolveApiKey();
         List<ParquetInstrumentsRepository.InstrumentRow> rows = new ArrayList<>();
+        List<String> failedExchanges = new ArrayList<>();
         for (String exchange : EXCHANGES) {
             com.fasterxml.jackson.databind.JsonNode data;
             try {
                 data = client.instrumentsByExchange(apiKey, exchange, "etf");
             } catch (RuntimeException e) {
                 log.warn("instruments {}/etf failed: {}", exchange, e.getMessage());
+                failedExchanges.add(exchange);
                 continue;
             }
             if (data == null || !data.isArray()) {
@@ -84,6 +94,17 @@ public class EtfDailySyncExe {
                                 ? exchange : item.path("exchange").asText(),
                         "etf"));
             }
+        }
+        // [M30 修] 失败所存量行回补后再覆写
+        if (!failedExchanges.isEmpty()) {
+            Map<String, ParquetInstrumentsRepository.InstrumentRow> merged =
+                    new LinkedHashMap<>(etfInstruments.all());
+            for (ParquetInstrumentsRepository.InstrumentRow r : rows) {
+                merged.put(r.symbol(), r);
+            }
+            rows = new ArrayList<>(merged.values());
+            log.warn("instruments 交换所失败 {} — 保留存量目录行后共 {} 只",
+                    failedExchanges, rows.size());
         }
         etfInstruments.upsert(rows);
         if (rows.isEmpty()) {

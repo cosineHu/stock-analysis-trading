@@ -35,8 +35,24 @@ public class TickFlowBeans {
     @Bean
     public TickFlowClient tickFlowClient(DataProperties properties,
                                          RateLimitTierTable tiers, Clock clock) {
-        WebClient client = WebClient.builder().baseUrl(properties.getTickflow().getBaseUrl()).build();
-        return new TickFlowClient(client, tiers, properties.getTickflow().getTier(), clock);
+        return new TickFlowClient(tickFlowWebClient(properties.getTickflow().getBaseUrl()),
+                tiers, properties.getTickflow().getTier(), clock);
+    }
+
+    /**
+     * WebClient 构造（生产与测试同源）。[M30 修] 批量日K响应可达 MB 级
+     * （100 标的 × 万根 × ~100B）——WebClient 默认 256KB 缓冲上限会把大响应
+     * 炸成 DataBufferLimitException，被 TickFlowClient.executeForData 的
+     * WebClientResponseException 分支误报为「upstream error: status=200,
+     * body=」（状态码 200 + 空体指纹，2026-11-20 指数回补 6 块全败实证）。
+     * 提到 16MB 并保持全局（instruments/quotes/ex_factors 同客户端，小响应
+     * 无影响）。
+     */
+    static WebClient tickFlowWebClient(String baseUrl) {
+        return WebClient.builder()
+                .baseUrl(baseUrl)
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(16 * 1024 * 1024))
+                .build();
     }
 
     /** @Primary：既有消费方（dump 导入/enriched/K 线查询）均指个股面，无 qualifier 注入。 */
