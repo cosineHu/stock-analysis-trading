@@ -4190,3 +4190,28 @@ M21（八点 tab + 高频）/ M24（八页）之后的第三轮，把剩余低�
 
 **diag 清理**：m27probe 验毕即删；dev server/浏览器标签已收。CI 权威门照旧下月
 统一补跑。
+
+## 补记一百零二（2026-11-20）：M28 regime 五端点 HTTP 契约——最后一个核心数据面锚定
+
+**缺口**：`/api/regime` 的 latest/history/states/phases/recompute 五端点在 start
+模块零专门 FlowTest（仅 ParitySweep 扫过 /api/regime/coverage 挂载）。这是 M22
+情绪曲线、首页环境横幅、决策简报「环境详情」的共同数据源，且行内大量 null 键
+（promo_rate/ladder_completeness/index_pct）——与 M25 挖出的 M18 JSONB 缺陷
+**同构的盲区**（序列化层无兜，一旦 500 无人知晓）。
+
+**RegimeApiFlowTest 新建 6 例全过**：
+- 空历史诚实形（recompute 前）：row=null / 空数组 / 空分布——上游同形不造 0；
+  未登录 401
+- recompute 全栈：POST 落盘 → 四读端点全部有数据（computed=10）
+- latest 行 16 键集 + 诚实边界（index_pct 恒 0——无指数日K面不伪造看多看空；
+  suggested_strategies 经 StrategyRouter 确定性映射，行键 name/display_name/
+  market_regimes 在位）
+- history 双模式（最近 N 天窗口升序回填 / start,end 区间）+ limit 边界 0/1001
+  → 400 REGIME-001
+- states 分布行四键 + count 合计恒等 days
+- phases 段 11 键 + 诚实边界（top_mainlines 恒空表——主线面未接入不猜）
+
+**剩余 HTTP 契约缺口清单**（修正 overview/intraday 误报后，4 族 11 端点零覆盖）：
+`/api/abnormal`(3)、`/api/index`(5)、`/api/stock`(2)、`/api/retrospect`(1)——
+留作 M29。截至本轮核心数据面（screener/decision/regime/recap×2/overview/
+intraday/kline）已全部有 FlowTest 锚定。
