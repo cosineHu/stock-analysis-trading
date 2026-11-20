@@ -57,7 +57,10 @@ public class WebSecurityConfig {
                     // 登录页本身就需要壳；数据面仍全部经 /api/** 认证。
                     // M34：/m 与 /m/ 必须逐字列出——Spring 6 PathPattern 尾斜杠
                     // 敏感，/m/** 不匹配 /m/（生产活体撞出：输 /m/ 得 401）
-                    .requestMatchers("/m", "/m/", "/m/**").permitAll()
+                    // M35：/error 一并放行——匿名公共面（/m/**）404 走 ERROR
+                    // dispatch 会过 security 链，不放行则深链 fallback 被拦成
+                    // 401；错误 JSON（timestamp/status/path）无敏感数据
+                    .requestMatchers("/m", "/m/", "/m/**", "/error").permitAll()
                     // /api/auth/status + /health 放行为票19（TSP 登录页须未登录可探状态；
                     // setup 为首用户引导，重复调用后端业务校验拒绝）
                     // 全市场 dump 导入为管理面操作（票13），仅 ADMIN

@@ -4620,3 +4620,44 @@ FlowTest：GuestPublicAccessFlowTest +1 例（temp dist + 匿名 /m 与 /m/
 **结果**：生产 8080 = 当前 main（M30→M34 累计含 M31 提速守卫 / M33
 holdings 白名单+移动端持仓面 / M34 /m 入口）；定向 GuestPublicAccess 5/5；
 活体四项 200。
+
+## 补记一百零九（2026-11-20）：M35 /error 白名单 + 深链语义钉死——一次重复建设的完整复盘
+
+**起意**：MobileHostingConfig javadoc 写着「深链刷新 404 为 MVP 已知限制
+（deviations M9-G），fallback 待部署形态确定后补」，M34 部署形态已定 →
+补 SPA fallback。**第一步就错了**：M9-G 其实已被票 08 的
+`MobileSpaFallbackFilter` 清偿（GET + text/html 文档导航 + dist 无产物 →
+forward index.html），javadoc 只写了「/m/daily 直接刷新」的 M9 时代限制
+而 commit 信息里的清偿没有回写到这段注释——我信了注释没搜实现。
+
+**重复建设的三层教训**（与 M34 的 Ambiguous handler 同族，升级版）：
+1. 动「已知限制/待办」前先**全局 grep 现有实现**——javadoc 的「待补」可能
+   已被别的票清偿而注释没回写；
+2. 我新写 `MobileSpaFallbackResolver`（ErrorViewResolver 方案）测试第一轮
+   401 → 加 `/error` 白名单 → 404 → 加 Accept → 深链 200——**三轮调试走的
+   其实都是既有 filter 的路**（resolver 的 probe 日志零输出才暴露它从未
+   被调用）；
+3. 两个机制并存时行为叠加（filter 先 forward，resolver 永远轮不到）——
+   「测试过了」≠「我的代码在工作」，**要证明是自己的机制在起作用**
+   （禁用对方/打点验证），否则绿灯是假象。
+
+**净变化（删 resolver 后收敛）**：
+- `WebSecurityConfig`：`/error` 加 permitAll——ERROR dispatch 会过 security
+  链，此前匿名公共面（/m/**）的 404 被拦成 401；错误 JSON
+  （timestamp/status/path）无敏感数据，匿名 404 如实呈现；
+- `GuestPublicAccessFlowTest` +1 例（6/6 绿）按**请求方形态**钉死深链语义：
+  文档导航（Accept: text/html）→ filter forward 壳；脚本/curl 形态（无
+  Accept）→ 404 如实（M35 前是 401）；带扩展名资源 miss → 404（零编造，
+  不把资源缺失伪装成路由）；/api 匿名 → 401（认证面不因 /error 放行松动）；
+- `MobileHostingConfig` javadoc 校准（filter 已清偿 M9-G，删「待补」误导）；
+- `MobileRootController` 的 `/m/` 映射与白名单三形态为 M34 成果（本轮保留）。
+
+**Filter 与 Resolver 的语义差**（为什么不留 resolver 兜底 filter 之外的
+形态）：filter 按「text/html Accept」分界是**按请求方意图**（浏览器导航 vs
+脚本/fetch），比 resolver 的「无扩展名」更准——浏览器请求 miss 的 .js 挂
+Accept */* 本来就该 404；而人为给 .js 带 text/html 的形态不真实，两种判定
+在那个形态下分歧、在真实形态下等价。留一个机制，语义单一。
+
+**结果**：GuestPublicAccess 6/6；全 reactor BUILD SUCCESS **11:26 min**
+（start 497→499，2122 例零失败）；生产 8080 重启后活体见提交信息
+（/m/fund 无 Accept curl → 404 如实而非 401，文档导航 200 不变）。

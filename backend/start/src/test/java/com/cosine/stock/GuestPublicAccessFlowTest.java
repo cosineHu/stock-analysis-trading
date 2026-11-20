@@ -95,6 +95,14 @@ class GuestPublicAccessFlowTest {
         return client.send(req, HttpResponse.BodyHandlers.ofString());
     }
 
+    /** 浏览器导航形态（Accept: text/html）——SPA fallback 只在该协商路径生效。 */
+    HttpResponse<String> getHtml(HttpClient client, String path) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Accept", "text/html,application/xhtml+xml")
+                .GET().build();
+        return client.send(req, HttpResponse.BodyHandlers.ofString());
+    }
+
     HttpResponse<String> post(HttpClient client, String path, String body) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header("Content-Type", "application/json")
@@ -141,6 +149,37 @@ class GuestPublicAccessFlowTest {
             assertThat(res.statusCode()).as("guest GET %s", path).isEqualTo(200);
             assertThat(res.body()).as("guest GET %s body", path).contains(SHELL_MARKER);
         }
+    }
+
+    /**
+     * M35：深链语义按「请求方形态」钉死（票 08 MobileSpaFallbackFilter 的
+     * Accept 分界 + M35 的 /error 白名单净变化）：
+     * <ul>
+     *   <li>文档导航（Accept: text/html）到站内路由 → filter forward 壳页；</li>
+     *   <li>脚本/fetch 形态（无 Accept，如 curl/资产加载）→ 不回退，
+     *       <b>404 如实</b>——/error 放行后匿名 404 不再被
+     *       anyRequest().authenticated() 拦成 401（M35 前语义）；</li>
+     *   <li>带扩展名的真资源缺失同上 404（零编造——不把资源缺失伪装成路由）。</li>
+     * </ul>
+     */
+    @Test
+    void mobileDeepLinkSemanticsFollowRequestShape() throws Exception {
+        // 文档导航 → 壳（前端 router 接管）
+        for (String path : new String[] {"/m/fund", "/m/daily", "/m/stock-detail"}) {
+            HttpResponse<String> res = getHtml(guest(), path);
+            assertThat(res.statusCode()).as("guest deep link %s", path).isEqualTo(200);
+            assertThat(res.body()).as("guest deep link %s body", path).contains(SHELL_MARKER);
+        }
+        // 无 Accept（脚本/fetch/curl 形态）→ 404 如实（M35 /error 白名单的净变化：
+        // 此前匿名会被 ERROR dispatch 上的 anyRequest 拦成 401）
+        assertThat(get(guest(), "/m/fund").statusCode())
+                .as("non-navigate /m miss is honest 404, not 401").isEqualTo(404);
+        // 带扩展名 = 真资源请求：404 如实
+        assertThat(get(guest(), "/m/assets/ghost.9a8b7c.js").statusCode())
+                .as("missing asset stays 404").isEqualTo(404);
+        // /api 面（匿名下 security 先拒 401——认证面语义不因 /error 放行而变）
+        assertThat(get(guest(), "/api/nothing-here").statusCode())
+                .as("api anonymous miss stays auth-walled").isEqualTo(401);
     }
 
     @Test

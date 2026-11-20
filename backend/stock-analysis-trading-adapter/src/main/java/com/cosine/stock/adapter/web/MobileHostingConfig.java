@@ -12,8 +12,9 @@ import java.nio.file.Paths;
  * frontend/mobile dist 构建产物（vite build，base=/m/）。
  *
  * <p>dev 工作流不经此处（vite dev server 自持 + proxy /api）；生产从 /m/ 进入
- * 后为 SPA 站内导航。深链刷新（/m/daily 直接刷新）在无 SPA fallback 时 404——
- * MVP 记录限制（deviations M9-G），fallback 控制器待部署形态确定后补。
+ * 后为 SPA 站内导航。深链刷新（/m/daily 直接刷新）由票 08 的
+ * {@link MobileSpaFallbackFilter} 兜底（text/html 文档导航 + dist 无产物 →
+ * forward index.html；脚本/fetch 形态 404 如实——deviations M9-G 已清偿）。
  * 目录缺省 {@code ../frontend/mobile/dist}（dev cwd=backend/）；产物未构建时
  * /m/** 404（同 PWA 校验跳过语义，不抛）。
  */
