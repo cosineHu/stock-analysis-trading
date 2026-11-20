@@ -4215,3 +4215,70 @@ M21（八点 tab + 高频）/ M24（八页）之后的第三轮，把剩余低�
 `/api/abnormal`(3)、`/api/index`(5)、`/api/stock`(2)、`/api/retrospect`(1)——
 留作 M29。截至本轮核心数据面（screener/decision/regime/recap×2/overview/
 intraday/kline）已全部有 FlowTest 锚定。
+
+## 补记一百零三（2026-11-20）：M29 四族契约收尾 + 上游同步核查
+
+**上游同步（用户指令「同步上游仓看看更新」）**：fetch 三 remote 后核对——
+- **tsp（tick-stock-panel，唯一 subtree）**：本地 subtree 已在上游 tip
+  `362fd69b17`（v0.3.37 后一笔 sponsor md），`rev-list 362fd69b17..tsp/main`
+  = 0——**零新提交，零同步动作**；
+- **dsa**：最后提交 2026-11-18（#2557 置信度校准样本不足不校准）；**vt**：最后
+  提交 2026-11-14（provider gateway 收敛系列）——两者均为弱参考仓（非 subtree），
+  absorb-eval-2026-11-19 的深挖窗口已覆盖至上述时点，其后无新增 → **零新吸收物**
+  （评估结论维持：三件可吸收项已在案，信号回灌统计/交易细分诊断排期由用户定）。
+
+**M28 清单误报修正（补记一百零二的「4 族 11 端点」再勘误）**：
+- `/api/abnormal`(2)——实为 **AbnormalApiFlowTest 6 例全覆盖**（overview 形状/
+  过滤排序/计数/规则表/min_closeness 语义/快照叠加 + intraday 七类信号优先级/
+  counts/截断 + 400/401）。M28 已修正过 overview/intraday 一处误报，本轮是同类
+  第二处——教训固化：**缺口清单必须 grep 到用例级再入档**；
+- `/api/stock-analysis/levels`——ScatteredCloseoutFlowTest 已锚 400 边界/缺参/
+  未知标的空形，但**数据面真算形状**（PriceLevels 11 组价位非空产出 + series
+  带状序列）零断言；
+- `/api/stock/detail`——StockDetailFlowTest 已锚匿名空库 zero-shape，数据面
+  聚合（quote/indicators 手算 + 六区块降级）零断言；
+- 真缺口收敛为：**/api/index 四端点（daily/minute/sync_instruments/sync_daily）
+  + /api/retrospect 全部 + levels/detail 数据面**。
+
+**M29 三份新 FlowTest，12 例全过**：
+
+1. **IndexApiFlowTest（5 例）**：140 根指数日K + instruments_index 目录种子 +
+   tickflow WireMock。
+   - daily days 模式：120 行升序 + index_info 五键 + 末行全指标（ma5/change_pct
+     手算）+ **预热截取诚实边界**（回看 = 窗口前仅 2 分区 → 首行 ma5/ma60 键缺
+     ——NaN≡null 键不输出的契约锚）；匿名 200（公共 GET 矩阵）
+   - daily 区间模式：start/end 精确切片 + 首行 ma60 在位（回看 = start−120 自然
+     日）；days 0/1827、symbol 形状、缺参、start 缺 end、坏格式 → 400
+   - minute：未接线诚实空面（rows=[] + source=unavailable + date 透传）；匿名 401
+   - sync_daily days 边界（29/5001 → 400，校验先于外呼）
+   - **同步→查询回读闭环**：目录两所（BJ 空数组）→ count=2 → klines.batch 紧凑
+     数组（北京墙钟 ts）→ rows_written=4 → GET daily days=2 回读 stub 收盘价；
+     sync 匿名 401（非公共面）
+2. **RetrospectApiFlowTest（3 例）**：600100.SH 12 工作日线性缓涨种子。
+   - facts 全手算（days/首末日期/change_pct/high/low/回撤=0/首末 3 根均量）+
+     6 位裸代码归一 .SH + regime 面缺席两键如实 null + disclaimer 在位（红线：
+     只并置事实不评对错）
+   - 锚点停牌顺延：since 落周六 → 基准 = ≤ since 最近一根
+   - 诚实边界：未知标的 days=0 + note + **anchor 键整体缺席**（无基准不造空锚）；
+     since=最新分区窗口空；坏格式 400；匿名 401
+3. **StockQueriesDataFlowTest（4 例）**：600100.SH 130 根 enriched+kline 双面
+   同值 + 目录真名 + EastmoneyClient mock。
+   - levels 真算：11 组键俱在 + 10 组确定性非空（线性缓涨种子下 gap 为空是
+     种子属性）+ series 五键带状数组长度 = 样本数
+   - levels 最小窗 days=30：keltner_s 有产出 / **keltner_l（ma120）空而不缺键**
+     （诚实空带）
+   - detail 聚合：available=true + 目录真名 + quote/indicators 手算（ma5 = kline
+     末 5 收均值）+ 概念热度空表 + market_position 诚实 unknown + 六区块降级
+     available=false；匿名 200（有数据面与 StockDetailFlowTest 空库面互补）
+   - detail 未知标的：available=false + 「无 enriched 行」注记
+
+**踩坑记录（入工程约定候选）**：
+- **Jackson `.at()` 对缺席路径返回 MissingNode（非 NullNode）**——键缺席契约
+  断言必须用 `has(key)==false`，`isNull()` 恒 false（RetrospectApiFlowTest 首跑
+  唯一红即此）；显式 null 值（Map put null）才能用 isNull。
+- **类内私有 `get(String)` 遮蔽 WireMock 静态导入 `get(UrlPattern)`**——编译期
+  才暴露（UrlPathPattern 无法转 String）；测试类内 HTTP 便利方法避免命名为 get。
+
+截至本轮：**核心+外围数据面 HTTP 契约全覆盖收官**（screener/decision/regime/
+recap×2/overview/intraday/kline/abnormal/index/retrospect/levels/detail 全部有
+FlowTest 锚定）。CI 权威门照旧下月统一补跑。
