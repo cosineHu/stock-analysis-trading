@@ -223,7 +223,9 @@ export default function FundPage() {
                   <p className="mt-0.5 font-mono text-xs text-slate-300">
                     {holdings.concentration_ratio == null
                       ? '—'
-                      : `${holdings.concentration_ratio.toFixed(2)}%`}
+                      : // 上游命名分界：*_ratio 是 0–1 比率（生产实证 0.232 = 23.2%，
+                        // 与股票仓位 22.51% 同尺度）；*_pct 才是百分数。直显差 100 倍
+                        `${(holdings.concentration_ratio * 100).toFixed(2)}%`}
                   </p>
                 </div>
               </div>

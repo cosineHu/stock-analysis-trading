@@ -27,6 +27,14 @@ function fmtPctPoints(v: number | null): string {
   return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
 }
 
+/** *_ratio 字段（0–1 比率）→ 百分数显示。上游命名分界：*_pct = 百分数，
+ *  *_ratio = 比率（生产实证 510300.SH conc=0.232 与股票仓位 22.51% 同尺度）——
+ *  按百分数直显差 100 倍（本仓 stock-analysis-trading M36 同修）。 */
+function fmtRatioPct(v: number | null): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  return `${(v * 100).toFixed(2)}%`
+}
+
 function fmtNum(v: number | null, digits = 4): string {
   if (v == null || !Number.isFinite(v)) return '—'
   return v.toFixed(digits)
@@ -270,7 +278,7 @@ export function FundPage() {
                     <div className="flex flex-wrap gap-x-4 gap-y-1 px-3 pb-2 text-[10px] text-muted">
                       <span>股票仓位 {fmtPctPoints(h.total_stock_ratio_pct)}</span>
                       <span>主要行业 {h.main_industry ?? '—'}</span>
-                      <span>集中度 {fmtPctPoints(h.concentration_ratio)}</span>
+                      <span>集中度 {fmtRatioPct(h.concentration_ratio)}</span>
                       <span>披露期 {fmtDate(h.publish_date_ms)}</span>
                       <span className="text-muted/60">定期披露口径，非实时组合</span>
                     </div>

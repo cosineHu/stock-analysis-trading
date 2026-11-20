@@ -158,7 +158,10 @@ class FundAndEtfBoardFlowTest {
                             + " \"turnover\": 50800000.0, \"turnover_ratio_pct\": 1.1}]}");
                 }
 
-                /** M33：场内基金披露两行 + 一行无名 + 一行 rank=0；场外 empty = 3002 暂无披露。 */
+                /** M33：场内基金披露两行 + 一行无名 + 一行 rank=0；场外 empty = 3002 暂无披露。
+                 *  M36：桩值改真数据形态——concentration_ratio 是 0–1 比率（生产实证
+                 *  510300.SH：conc=0.232 / 股票仓位 22.51%），不是百分数；契约 = 透传，
+                 *  单位换算是消费方（前端）职责。 */
                 @Override
                 public Optional<JsonNode> portfolioHoldings(String apiKey, FundType fundType,
                                                             String thscode) {
@@ -167,7 +170,7 @@ class FundAndEtfBoardFlowTest {
                     }
                     return tree("{\"thscode\": \"" + thscode + "\","
                             + " \"total_stock_ratio_pct\": 88.66, \"main_industry\": \"金融\","
-                            + " \"concentration_ratio\": 45.2, \"item\": ["
+                            + " \"concentration_ratio\": 0.452, \"item\": ["
                             + "{\"stock_name\": \"贵州茅台\", \"thscode\": \"600519.SH\","
                             + "  \"hold_ratio\": 9.87, \"security_market_value_rate_pct\": 10.5,"
                             + "  \"period_increase_rate_pct\": 12.3, \"investment_rank\": 1,"
@@ -487,7 +490,8 @@ class FundAndEtfBoardFlowTest {
         assertThat(holdings.get("thscode").asText()).isEqualTo(FUND_OPEN);
         assertThat(holdings.get("total_stock_ratio_pct").asDouble()).isEqualTo(88.66);
         assertThat(holdings.get("main_industry").asText()).isEqualTo("金融");
-        assertThat(holdings.get("concentration_ratio").asDouble()).isEqualTo(45.2);
+        // 0–1 比率透传（M36 单位钉死：消费方换算 ×100，后端不替前端做单位决定）
+        assertThat(holdings.get("concentration_ratio").asDouble()).isEqualTo(0.452);
         // 披露日期 = 行集 publish_date_ms 最大（非首行）
         assertThat(holdings.get("publish_date_ms").asLong()).isEqualTo(1786377600000L);
 

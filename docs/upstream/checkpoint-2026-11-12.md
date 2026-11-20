@@ -4661,3 +4661,39 @@ Accept */* 本来就该 404；而人为给 .js 带 text/html 的形态不真实�
 **结果**：GuestPublicAccess 6/6；全 reactor BUILD SUCCESS **11:26 min**
 （start 497→499，2122 例零失败）；生产 8080 重启后活体见提交信息
 （/m/fund 无 Accept curl → 404 如实而非 401，文档导航 200 不变）。
+
+## 补记一百一十（2026-11-21）：M36 集中度单位缺陷——上游命名分界 \*_pct/\*_ratio 直显差 100 倍
+
+**发现路径**：M34 部署后活体抽看 holdings 真数据，`510300.SH` 返回
+`concentration_ratio: 0.232` 而股票仓位 `total_stock_ratio_pct: 22.51`——
+数学自证：集中度（前十重仓合计）不可能低于单一重仓占净值（中际旭创 3.56%），
+0.232 只能是 0–1 比率（23.2%）。取三样本互证：159915.SZ 53.74/0.5417、
+000001.OF 39.93/0.5136，全部满足「conc×100 ≥ 最大单持仓」且与仓位同尺度——
+ratio 语义实锤。
+
+**缺陷本体**：上游 fuyao 命名分界严格（`*_pct` = 百分数，`*_ratio` = 0–1
+比率），但桌面 vendor 与移动端（M33 移植自桌面）都按百分数直显
+`concentration_ratio` → 「+0.23%」实为 23.2%，**差 100 倍**。vendor 同病
+说明是移植时共同盲区：桌面先写错、移动端忠实照搬（`fmtPctPoints` 与
+`toFixed(2)%` 逐字对应）。后端透传无罪——单位换算是消费方职责（M36 在
+FlowTest 注释里钉死这个边界：后端不替前端做单位决定）。
+
+**处置（三处）**：
+- 移动 `FundPage.tsx`：集中度 `×100` 渲染 + 内联注释记上游命名分界；
+- vendor 桌面 `custom/fund/FundPage.tsx`：新增 `fmtRatioPct` 助手（fmtIso
+  先例：vendor 树定点修复 + 记档），集中度换用；带 `+` 号的 `fmtPctPoints`
+  语义保留给真正带符号的百分数字段（任职回报/区间涨跌）；
+- `FundAndEtfBoardFlowTest` 桩值 45.2 → **0.452**（改真数据形态，我 M33 的
+  45.2 是臆造的「百分数形态」假值——当时没看过真数据就写了桩，这正是零编造
+  纪律要拦的：桩数据也要有据）+ 断言与单位注释。
+
+**自查清单**（单位类缺陷的通用排查法）：消费面逐字段过一遍「字段名后缀 ↔
+实际尺度」——hold_ratio 3.56（pct ✓）、period_increase_rate_pct -1.19
+（pct ✓）、total_stock_ratio_pct 22.51（pct ✓）、publish_date_ms（epoch ✓），
+仅 concentration_ratio 一处中招；M33 移动端未消费
+`security_market_value_rate_pct`（0.036626，比率——未来若渲染同样要 ×100）。
+
+**结果**：双 tsc 0 错 + mobile dist 重建；定向 FundAndEtfBoard 11/11；全
+reactor BUILD SUCCESS **11:14 min**（2122 例零失败，start 499）；生产移动端
+dist 即时生效（FundPage chunk 实证含 `*100` 换算，静态盘上服务无重启），
+桌面 5173 dev server 下次拉起即得。
