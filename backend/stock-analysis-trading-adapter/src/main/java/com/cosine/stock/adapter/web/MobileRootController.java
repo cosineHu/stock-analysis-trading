@@ -18,7 +18,8 @@ import java.io.IOException;
 @RestController
 public class MobileRootController {
 
-    @GetMapping("/m")
+    /** M34：/m/（尾斜杠）一并映射——PathPattern 尾斜杠敏感，/m/** 不匹配 /m/。 */
+    @GetMapping({"/m", "/m/"})
     public void mobileRoot(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
         request.getRequestDispatcher("/m/index.html").forward(request, response);

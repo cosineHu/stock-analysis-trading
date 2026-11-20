@@ -10,6 +10,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -21,6 +23,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,6 +53,26 @@ class GuestPublicAccessFlowTest {
     static GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
 
     static final ObjectMapper JSON = new ObjectMapper();
+
+    /** 壳探针标记（M34 /m 裸入口用例；temp dist 唯一内容）。 */
+    static final String SHELL_MARKER = "<!-- guest-shell-probe -->";
+
+    static final Path shellDist;
+
+    static {
+        try {
+            shellDist = Files.createTempDirectory("guest-mobile-dist");
+            Files.writeString(shellDist.resolve("index.html"),
+                    "<!DOCTYPE html><html><body>pwa" + SHELL_MARKER + "</body></html>");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void mobileDist(DynamicPropertyRegistry registry) {
+        registry.add("app.mobile.dist-dir", () -> shellDist.toAbsolutePath().toString());
+    }
 
     @LocalServerPort
     int port;
@@ -103,6 +127,20 @@ class GuestPublicAccessFlowTest {
         assertThat(body.get("version").asText()).isEqualTo("0.1.0-m1");
         assertThat(body.get("mode").asText()).isEqualTo("local");
         assertThat(body.size()).isEqualTo(3);
+    }
+
+    /**
+     * M34：移动端壳裸入口 /m 与 /m/（生产活体撞出：/m/** 的 PathPattern 尾斜杠
+     * 敏感不匹配 /m/，且资源 handler 无目录 index 语义——forward 控制器 + 白名单
+     * 三形态后两入口都应匿名 200 且返回壳标记）。
+     */
+    @Test
+    void mobileShellBareEntryServesIndexForBothSlashForms() throws Exception {
+        for (String path : new String[] {"/m", "/m/"}) {
+            HttpResponse<String> res = get(guest(), path);
+            assertThat(res.statusCode()).as("guest GET %s", path).isEqualTo(200);
+            assertThat(res.body()).as("guest GET %s body", path).contains(SHELL_MARKER);
+        }
     }
 
     @Test

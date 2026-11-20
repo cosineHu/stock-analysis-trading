@@ -54,8 +54,10 @@ public class WebSecurityConfig {
                     // M10a 票02：版本协商免认证（App 启动期无凭据即可协商）
                     .requestMatchers("/api/app/min-version").permitAll()
                     // 移动端 PWA 静态壳（票 08 顺路修复）：壳/SW/图标无敏感数据，
-                    // 登录页本身就需要壳；数据面仍全部经 /api/** 认证
-                    .requestMatchers("/m/**").permitAll()
+                    // 登录页本身就需要壳；数据面仍全部经 /api/** 认证。
+                    // M34：/m 与 /m/ 必须逐字列出——Spring 6 PathPattern 尾斜杠
+                    // 敏感，/m/** 不匹配 /m/（生产活体撞出：输 /m/ 得 401）
+                    .requestMatchers("/m", "/m/", "/m/**").permitAll()
                     // /api/auth/status + /health 放行为票19（TSP 登录页须未登录可探状态；
                     // setup 为首用户引导，重复调用后端业务校验拒绝）
                     // 全市场 dump 导入为管理面操作（票13），仅 ADMIN

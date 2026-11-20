@@ -2,8 +2,14 @@
 # 本地环境一键拉起（Git Bash / Windows）。
 #
 # 背景（checkpoint-2026-11-12 补记·五/八）：WSL 睡眠会连坐容器停机；非标端口
-# 55432/56379 才是真实映射（标准 5432/6379 是 relay 幽灵）；dockerd 随 wsl 会话
+# 55432/57379 才是真实映射（标准 5432/6379 是 relay 幽灵）；dockerd 随 wsl 会话
 # 终止——保活到期后容器一并停（本会话实测 ×3）。本脚本把这些坑固化成幂等步骤。
+#
+# redis 56379 → 57379（M34，2026-11-20）：Windows Hyper-V/WinNAT **动态端口排除
+# 区**（netsh interface ipv4 show excludedportrange）当时覆盖 56336–57035 连片，
+# 56379 落在内 → wslrelay 无法绑定，容器 Up 但 Windows 侧永远 Connection refused。
+# 排除区随系统重启漂移（M12「重建一次恢复」的真相：当时 56379 恰在区外）。
+# 57379 选在 57036–59370 空窗中央；若再中招，换口前先查排除区清单。
 #
 # 用法：
 #   scripts/dev/local-up.sh            # 仅基建（WSL/容器/端口/保活）
@@ -42,7 +48,7 @@ wait_port() {
   die "$name :$port 60s 未通——运行 wsl docker ps -a 查容器状态（可能 CrashLoop）"
 }
 wait_port 55432 pgvector
-wait_port 56379 redis
+wait_port 57379 redis
 
 # ── 4. 保活续命（2h；防 dockerd 随最后一个 wsl 会话终止——补记·八实证） ──
 (wsl sleep 7200 >/dev/null 2>&1 &)
@@ -54,7 +60,7 @@ start_backend() {
   # shellcheck disable=SC1091
   set -a; source ../.env; set +a
   export DB_URL="jdbc:postgresql://127.0.0.1:55432/stock?stringtype=unspecified"
-  export REDIS_PORT=56379
+  export REDIS_PORT=57379
   if curl -s -o /dev/null --max-time 2 http://127.0.0.1:8080/ 2>/dev/null; then
     say "后端 8080 已在运行——跳过（如需重启先 local-down.sh）"
     return 0

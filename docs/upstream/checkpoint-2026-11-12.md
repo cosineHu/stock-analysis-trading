@@ -4569,3 +4569,54 @@ ParitySweep 10 / TrackPipeline 5）；全 reactor BUILD SUCCESS **11:25 min**
 把 `channels/list` 误配给 `channels/*` 通配）；「零覆盖」清单在排除漏检时
 要看**调用形态**（表驱动循环、helper 包装、路径拼接都会让真实覆盖在锚点
 雷达外）。
+
+## 补记一百零八（2026-11-20）：M34 上游核查 + 生产部署 + 两处环境/入口缺陷根因
+
+**上游核查（M29 口径三仓）**：fetch 后——
+- **tsp**：1 笔新提交 `1d0b13c3f2`（README 赞助商横幅清理，零行为影响）→
+  subtree squash 同步（`c09c01dd73`，vendor 前端树 0-diff 保持）；
+- **dsa**：`fe3c03f733`（2026-11-20，#2535 agent 工具失败结构化上报）——
+  评估后**零吸收**：上游坑是「handler 不抛异常但返回自述失败的 dict
+  （truthy error / success:false）被 tool_done.success 误报成功」；我们的
+  assistant 工具面失败路径走异常（`guarded` 捕获 → 错误文本回填），不存在
+  「自述失败 dict」形态；degraded=true 属业务降级，上游也明确 partial-data
+  不改 flag。评估结论在案，若未来工具返回面引入自述失败形态再回看；
+- **vt**：CI wiki 凭据隔离，与本仓无关；**financial-api**：停在 2026-11-12
+  快照。两者零动作。
+
+**生产部署（8080：M30 旧 jar → 当前代码）**：旧进程是手动 `java -jar`
+（env 不可见），按既定规程改走 `local-up.sh backend`（.env 全量 + 55432/
+57379 + APP_MOBILE_DIST_DIR 移动端 dist——本轮 build 含 M33 持仓面）。
+活体四项全绿：`/health` 三键、**匿名 `/api/fund/holdings` 200 + 真披露数据**
+（M33 白名单修复生产生效）、`/m` `/m/` 200 真壳 HTML。
+
+**环境缺陷一（根因闭环）：redis 56379 Windows 侧永拒绝**。表象：容器 Up、
+`docker port` 映射在、distro 内 `ss` LISTEN + `redis-cli PONG` 全通，唯独
+Windows `127.0.0.1:56379` Connection refused；`wsl --shutdown` 全重启、
+容器重建均无效。真凶：`netsh interface ipv4 show excludedportrange`——
+**Hyper-V/WinNAT 动态端口排除区**当时覆盖 56336–57035 连片（56379/56380
+都在内），wslrelay 无法绑定。M12「命名卷重建一次恢复」的真相：排除区随
+系统重启漂移，当时 56379 恰在区外。处置：redis 迁 **57379**（57036–59370
+空窗中央），local-up.sh 同步（含根因注释）。**换口前先查排除区清单**。
+
+**环境缺陷二（工具会话专属）**：local-up.sh 的保活 `(wsl sleep 7200 &)`
+在 agent 工具会话里跑会被进程树回收 → distro idle 即停 → relay 全拆
+（连 55432 都断）。处置：`powershell Start-Process -WindowStyle Hidden
+wsl.exe -ArgumentList -e sleep 14400` 起独立进程保活。真终端里跑 local-up
+无此问题——这是 agent 驱动部署的姿势差异，记档备查。
+
+**入口缺陷（活体撞出）：`/m/` 尾斜杠 401**。`/m/index.html` 一直 200，裸
+入口 `/m/` 却 401。两层根因：① Spring 6 PathPattern **尾斜杠敏感**，
+`/m/**` 不匹配 `/m/`（白名单漏）——M33 同日在 fund 族撞过 fnmatch 尾斜杠
+误配，这是同一族坑的 security 层现身；② 资源 handler 无目录 index 语义。
+处置：白名单逐字列 `/m /m/ /m/**` 三形态；`MobileRootController`（票 08
+的 RequestDispatcher 真转发）映射扩 `{"/m", "/m/"}`。**插曲**：我先造了
+重复的 MobileShellController 撞已有映射（Ambiguous handler methods）——
+Ticket 08 早已修过 `/m` 的 forward 语义，动手前先查同路径现有控制器
+（教训：入口类端点改动前 grep controller 映射，别假设只有资源 handler）。
+FlowTest：GuestPublicAccessFlowTest +1 例（temp dist + 匿名 /m 与 /m/
+双形态 200 壳标记），5/5 绿。
+
+**结果**：生产 8080 = 当前 main（M30→M34 累计含 M31 提速守卫 / M33
+holdings 白名单+移动端持仓面 / M34 /m 入口）；定向 GuestPublicAccess 5/5；
+活体四项 200。
