@@ -223,6 +223,42 @@ class ParitySweepFlowTest {
     }
 
     /**
+     * M33：DELETE /{id}（移动端 SignalsPage 删除入口）——删后列表即不可见；
+     * 幂等（deleteIfExists：未知 id 再删仍 ok，与 archive 的 404 口径不同，
+     * 如实断言不抹平）；id 字符集白名单外（路径穿越形态）→ 400 SIGNAL-ID-001。
+     */
+    @Test
+    void customSignalDeleteRemovesFromListAndIsIdempotent() throws Exception {
+        var saved = Api.call(port, client, "POST", "/api/custom-signals", """
+                {"id":"sig_del_probe","name":"删除探针","kind":"price","rules":[]}
+                """);
+        assertThat(saved.get("status").asInt()).isEqualTo(200);
+
+        var deleted = Api.call(port, client, "DELETE", "/api/custom-signals/sig_del_probe", null);
+        assertThat(deleted.get("status").asInt()).isEqualTo(200);
+        assertThat(deleted.at("/body/ok").asBoolean()).isTrue();
+
+        // 删后列表即不可见
+        boolean stillListed = false;
+        for (var s : Api.call(port, client, "GET", "/api/custom-signals", null)
+                .at("/body/signals")) {
+            if ("sig_del_probe".equals(s.path("id").asText())) {
+                stillListed = true;
+            }
+        }
+        assertThat(stillListed).isFalse();
+
+        // 幂等：未知 id 再删仍 ok（deleteIfExists 语义；与 archive 404 口径并存）
+        assertThat(Api.call(port, client, "DELETE", "/api/custom-signals/sig_del_probe", null)
+                .at("/body/ok").asBoolean()).isTrue();
+
+        // 字符集白名单外 → 400 SIGNAL-ID-001 fail-closed
+        var invalid = Api.call(port, client, "DELETE", "/api/custom-signals/bad..id", null);
+        assertThat(invalid.get("status").asInt()).isEqualTo(400);
+        assertThat(invalid.at("/body/errCode").asText()).isEqualTo("SIGNAL-ID-001");
+    }
+
+    /**
      * 信号保存的 created_at / archived 治理（上游 {@code save_signal} 逐条对偶）：
      * 纯透传会让两件事出错——(a) 编辑旧载荷不带 archived 时把归档信号静默「复活」
      * （{@code AddFactorSignalDialog} 固定 id {@code f_{factor}} 做 upsert，最容易踩）；

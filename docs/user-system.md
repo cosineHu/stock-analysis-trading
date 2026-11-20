@@ -13,7 +13,7 @@
 | | /api/heatmap/sectors | ✅ | ✅ | 板块热力图；密钥链走系统降级 |
 | | /api/ext-data/** | ✅ | ✅ | 概念/行业分类数据 |
 | | /api/knowledge/entries[/{id}] | ✅ | ✅ | 研究知识库（只读） |
-| | /api/fund/profile\|nav\|snapshot | ✅ | ✅ | 基金公开资料（fuyao） |
+| | /api/fund/profile\|nav\|snapshot\|holdings | ✅ | ✅ | 基金公开资料（fuyao；M33 补 holdings 白名单漏配） |
 | | /api/events/calendar\|earnings\|{id} | ✅ | ✅ | 事件日历/财报预约 |
 | | /api/ai/reports[/{id}] | ✅ | ✅ | AI 日报（系统级产物，V24） |
 | | /api/market-recap\|stock-analysis\|financials/reports、/api/regime/coverage | ✅ | ✅ | 报告/状态面 |

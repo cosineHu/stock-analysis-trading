@@ -6,9 +6,9 @@
 
 - 后端端点：**484**
 - e2e 覆盖：106
-- FlowTest 覆盖：321
+- FlowTest 覆盖：325
 - 双面覆盖：81
-- **零验收覆盖：138**（下列）
+- **零验收覆盖：134**（下列）
 
 ## /api/ai（1）
 
@@ -40,9 +40,8 @@
 - `POST /api/custom/source-packages/inspect`
 - `POST /api/custom/source-packages/install`
 
-## /api/custom-signals（2）
+## /api/custom-signals（1）
 
-- `DELETE /api/custom-signals/*`
 - `GET /api/custom-signals/options`
 
 ## /api/data（3）
@@ -99,14 +98,6 @@
 - `GET /api/financials/metrics`
 - `GET /api/financials/reports`
 - `POST /api/financials/reports`
-
-## /api/fund（1）
-
-- `GET /api/fund/holdings`
-
-## /api/health（1）
-
-- `GET /api/health`
 
 ## /api/import-center（3）
 
@@ -224,10 +215,6 @@
 
 - `DELETE /api/task-registry/*`
 - `PUT /api/task-registry/*`
-
-## /api/track（1）
-
-- `GET /api/track/registrations/*`
 
 ## /api/upgrade-guard（3）
 

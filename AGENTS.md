@@ -15,6 +15,7 @@
 - **AI 域 fail-closed 前置**：AI_* env 缺失时 agentscope starter 仍装配空 key Model bean——仅判 `model == null` 不够，调 LLM 前必须 `ModelFactory.isConfigured(...)` 显式检查（否则真发 HTTP 重试 60s 才失败）。**Spring 构造器注入 `ObjectProvider<Model>` 同样要在构造期按 isConfigured 短路成 null**，否则 `agent != null` 使既有 AI-101 闸门失效：盘后管道完成回调在 rerun 请求线程里同步调 AI 编排，一次 rerun 被拖 270s（M31 实证：三个 FlowTest 因此各 275–549s，全 reactor 32:42 → 11:50）。
 - **Maven 并发互斥**：多个会话/子代理并发 `mvnw install` 会互相覆盖 `~/.m2` jar（验证法：unzip jar grep 新类字符串）。并行作业约定：子代理只跑自己模块的 `test -Dtest=...`，`install`/全 reactor 归主线单点执行；重装后重启 8080 后端（devtools 热重启撞 jar 中间态会 ZipException）。
 - **虚拟线程无 SecurityContext**：异步/Reactor 线程调 `UserContextResolver` 消费方（配额闸/回测作业）前，须桥接 SecurityContext 或固化 userId（M8 EventAnalysisExe.TurnSession 先例）。
+- **公共读端点接入三处同步**：新增「公共市场面」GET 端点（匿名可读）时，`WebSecurityConfig` 的 `requestMatchers(HttpMethod.GET, ...)` 白名单、`docs/user-system.md` 访问矩阵、`GuestPublicAccessFlowTest` 公共循环三处都要跟上——M33 实证 `/api/fund/holdings` 与同族三端点同为 fuyao 公开披露资料，接入时白名单漏配成匿名 401；登录用户无感（天然掩护），只有匿名游客桌面页少一块数据。验证法：FlowTest 里加匿名 HttpClient 直 GET 断言 200。
 
 ## Agent skills
 

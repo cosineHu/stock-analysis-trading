@@ -353,6 +353,39 @@ class TrackPipelineFlowTest {
                 .isZero();
     }
 
+    /**
+     * M33：GET /registrations/{id} 明细（移动端 TrackPage 注册卡数据源）——
+     * 白名单 VO 键 + params 快照整体回吐；快照损坏（外部脏写）不拖垮明细：
+     * params=null + params_broken 如实标记（降级亮姿态，不冒充）。
+     * 路径定位不存在 → 400 TRACK-006（与跨用户同码同径）。
+     */
+    @Test
+    @Order(5)
+    void registrationDetailProjectsVoSnapshotAndDegradesBrokenParams() throws Exception {
+        JsonNode detail = get(alice, "/api/track/registrations/" + aliceReg).at("/body/data");
+        assertThat(detail.get("id").asLong()).isEqualTo(aliceReg);
+        assertThat(detail.get("user_id").asLong()).isEqualTo(aliceId);
+        assertThat(detail.get("strategy_ref").asText()).isEqualTo("ma_golden_cross");
+        assertThat(detail.get("status").asText()).isEqualTo("ACTIVE");
+        assertThat(detail.get("created_at").asText()).isNotBlank();
+        assertThat(detail.get("updated_at").asText()).isNotBlank();
+        // params 快照整体回吐（读侧整体解析，不经列拆解）
+        assertThat(detail.at("/params/strategy_ref").asText()).isEqualTo("ma_golden_cross");
+        assertThat(detail.at("/params/symbols").size()).isEqualTo(2);
+        assertThat(detail.at("/params/start_date").asText()).isEqualTo("2026-06-01");
+
+        // @BeforeAll 注入的快照损坏注册：明细降级不炸
+        JsonNode broken = get(alice, "/api/track/registrations/" + brokenReg).at("/body/data");
+        assertThat(broken.get("params").isNull()).isTrue();
+        assertThat(broken.get("params_broken").asBoolean()).isTrue();
+
+        // 不存在 id：400 TRACK-006（find() 与跨用户共径）。Api.call 纯字面量形态
+        // 让覆盖脚本收锚（数字段归一 * ↔ 后端 {id}；helper+拼接形态收不到）
+        JsonNode missing = Api.call(port, alice, "GET", "/api/track/registrations/999999");
+        assertThat(missing.get("status").asInt()).isEqualTo(400);
+        assertThat(missing.at("/body/errCode").asText()).isEqualTo("TRACK-006");
+    }
+
     // ---------------- helpers ----------------
 
     long register(HttpClient client, String body) throws Exception {

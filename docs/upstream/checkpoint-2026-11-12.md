@@ -4507,3 +4507,65 @@ app 717（skip 2 既有）/ adapter 5 / testfix 58 / **start 492**（M31 483 +
 （哪些路由没人测），补验收时应该换成「**用户为中心**」的视角（哪些页面
 的接口没人测）——两者的交集才是真缺口。109 个移动端调用 × 484 个后端路由
 的交叉，把 143 条噪音收敛成 3 条行动项。
+
+## 补记一百零七（2026-11-20）：M33 基金持仓面补齐 + fund 白名单漏配 + 三条边角契约
+
+**入口**：M32 的「用户为中心 × FlowTest 锚点交叉」方法学二轮应用。上一轮把
+143 条零覆盖收敛到 3 族；本轮先做**动词感知**的交叉修正（上一轮只对路径，
+`PUT /api/settings/notify/channels/*` 对 `channels/list` 是 fnmatch 误配），
+106 个移动端 verb+path × 138 条零覆盖 → 7 条候选；逐条 grep 现有 FlowTest 又
+排除 4 条脚本漏检（paper DELETE、ext-data dimension-members、pipeline jobs/*、
+notify channels/*/test 都有现测——表驱动/拼接路径形态锚点收不到）。真缺口收敛：
+
+| 缺口 | 性质 | 处置 |
+|---|---|---|
+| `GET /api/fund/holdings` | **功能缺口**：后端在、移动端 fund.ts 零消费——基金页看不到重仓 | 移动端补持仓面（下述）+ 契约 2 例 |
+| `GET /api/fund/holdings` 匿名 401 | **白名单漏配缺陷**（测试撞出）：同族 profile/nav/snapshot 公共，holdings 接入时 `WebSecurityConfig` GET 白名单没跟上 | 补白名单一行 + user-system.md 矩阵行同步 |
+| `GET /api/track/registrations/{id}` | 契约缺口：明细端点零断言（子资源 equity/positions/signals/health 都有） | TrackPipelineFlowTest +1 例 |
+| `DELETE /api/custom-signals/{id}` | 契约缺口：移动端 SignalsPage 删除入口零断言 | ParitySweepFlowTest +1 例 |
+| `GET /health` | 契约缺口 + 脚本口径缺陷：URL 无 /api 前缀（FastAPI 形状），锚点正则永远收不到 | GuestPublicAccessFlowTest +1 例 + form-1 正则放宽（/api 前缀可选） |
+
+**白名单漏配的定性依据**（不是口径变更）：user-system.md 访问矩阵明写
+「基金公开资料（fuyao）」属公共市场面；holdings 是同一 fuyao 数据源的定期
+披露（3600s TTL），晚于三端点接入时漏了同步。缺陷被掩盖的原因：登录用户
+一切正常，只有匿名游客的桌面基金页少一块数据——「登录面无感」正是这类
+漏配的天然掩护。修复后三处同步：WebSecurityConfig（带 M33 注释）、
+user-system.md 矩阵行、GuestPublicAccessFlowTest 公共循环语义。
+
+**移动端持仓面**（FundPage.tsx）：资料卡与净值列表之间插入「重仓持仓」卡——
+披露日期（行集 publish_date_ms 最大）、三统计格（股票占净值/主营行业/集中度，
+null 如实 —）、重仓行（名称+代码 mono、占净值、区间涨跌红涨绿跌沿
+pctColor 色系）；degraded（场外 3002「不以相近基金替代」/未配 key）并入
+既有黄条逻辑，holdings=null 不渲染卡片。fund.ts 补 `FundHoldingRow`/
+`FundHoldings` 类型 + `holdings(code)` API（1h TTL 注释）。
+
+**三条契约的钉死细节**：
+- holdings 投影：无名行剔除（不造「未知股票」）、investment_rank 0→null
+  （上游 0 = 未排名，不是第 0 名）、publish_date_ms 取行集**最大**（非首行）、
+  未披露列 null 不补零；场外 empty（3002）→ 200 + degraded + note 转写。
+- track 明细：白名单 VO 七键（id/user_id/strategy_ref/status/created_at/
+  updated_at/params 整体回吐）；**快照损坏降级亮姿态**——params=null +
+  params_broken=true（外部脏写不拖垮读面，与执行面 fail-closed 拒绝相对）；
+  不存在 id → 400 TRACK-006（与跨用户共径）。
+- signal 删除：`{ok:true}`；**幂等**（deleteIfExists：未知 id 再删仍 ok，与
+  archive 的 404 口径不同——如实断言不抹平差异）；id 字符集白名单外
+  （`bad..id` 路径穿越形态）→ 400 SIGNAL-ID-001。
+
+**覆盖脚本的两次口径修正**（acceptance-coverage.py）：① form-1 锚点正则
+`/api/` 前缀改为可选（`/(?:api/)?…`）——`/health` 这类 FastAPI 形状探针
+（vendor api.ts 与白名单都按 /health）此前永远收不到锚；② 测试侧动态 id
+的收锚姿势：`Api.call(port, c, "GET", "/api/track/registrations/999999")`
+纯字面量形态（norm 把数字段归一 `*` ↔ 后端 `{id}`），helper+拼接形态
+（`get(alice, path)`）收不到——这是既有 /equity 等子资源一直「显示零覆盖」
+的原因，非新缺陷。138 → 134 条。
+
+**结果**：定向 30/30 绿（FundAndEtfBoard 11 / GuestPublicAccess 4 /
+ParitySweep 10 / TrackPipeline 5）；全 reactor BUILD SUCCESS **11:25 min**
+（domain 640 / infra 203 / app 717 skip 2 / adapter 5 / testfix 58 /
+**start 497** = 2120 例零失败，start 492→497 恰为本轮新增 5 例）；
+移动端 tsc 0 错 + vite 生产构建过（PWA precache 85 entries）。
+
+**方法学沉淀**：「用户为中心」交叉要做**动词感知**（路径-only 的 fnmatch 会
+把 `channels/list` 误配给 `channels/*` 通配）；「零覆盖」清单在排除漏检时
+要看**调用形态**（表驱动循环、helper 包装、路径拼接都会让真实覆盖在锚点
+雷达外）。

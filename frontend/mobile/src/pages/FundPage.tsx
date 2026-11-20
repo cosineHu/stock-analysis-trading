@@ -7,7 +7,9 @@ import { fundApi } from '../api/fund'
 
 // 基金页（§10.11 移动化，桌面 custom/fund 移动布局 /m/fund）：
 //   代码查询（auto 类型推导）→ 资料卡（经理/规模/单位净值）+ 场内快照
-//   （ETF 红涨绿跌；场外 degraded note 如实）+ 净值列表（最新在前，
+//   （ETF 红涨绿跌；场外 degraded note 如实）+ 重仓持仓（定期披露，
+//   M33：后端 /fund/holdings 早已在、移动端此前零消费——补齐数据面；
+//   披露低频 1h TTL，期间涨跌红绿）+ 净值列表（最新在前，
 //   30/90/365/1826 日档位）。degraded 黄条 + null 不补零沿桌面语义。
 
 function errText(e: unknown): string {
@@ -61,9 +63,15 @@ export default function FundPage() {
     queryFn: () => fundApi.snapshot(code),
     enabled,
   })
+  const holdingsQuery = useQuery({
+    queryKey: ['fund', 'holdings', code],
+    queryFn: () => fundApi.holdings(code),
+    enabled,
+  })
 
   const profile = profileQuery.data?.profile ?? null
   const snapshot = snapshotQuery.data?.snapshot ?? null
+  const holdings = holdingsQuery.data?.holdings ?? null
   const points = [...(navQuery.data?.points ?? [])].reverse() // 最新在前
 
   return (
@@ -95,7 +103,8 @@ export default function FundPage() {
       ) : (
         <>
           {/* 降级黄条（degraded=true：上游未就绪/无场内行情等，note 说明） */}
-          {(profileQuery.data?.degraded || navQuery.data?.degraded || snapshotQuery.data?.degraded) && (
+          {(profileQuery.data?.degraded || navQuery.data?.degraded
+            || snapshotQuery.data?.degraded || holdingsQuery.data?.degraded) && (
             <div className="flex items-start gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-400">
               <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
@@ -180,6 +189,66 @@ export default function FundPage() {
               </div>
             </div>
           )}
+
+          {/* 重仓持仓（定期披露；degraded=null 不渲染，note 在黄条） */}
+          {holdingsQuery.isPending ? (
+            <div className="flex items-center gap-2 py-2 text-sm text-slate-400">
+              <SpinLoading style={{ '--size': '18px' }} /> 持仓加载中…
+            </div>
+          ) : holdingsQuery.isError ? null : holdings ? (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <div className="flex items-baseline">
+                <p className="text-sm font-semibold text-slate-100">重仓持仓</p>
+                <span className="ml-auto text-xs text-slate-500">
+                  披露 {fmtDate(holdings.publish_date_ms)}
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-[10px] text-slate-500">
+                <div>
+                  <p>股票占净值</p>
+                  <p className="mt-0.5 font-mono text-xs text-slate-300">
+                    {holdings.total_stock_ratio_pct == null
+                      ? '—'
+                      : `${holdings.total_stock_ratio_pct.toFixed(2)}%`}
+                  </p>
+                </div>
+                <div>
+                  <p>主营行业</p>
+                  <p className="mt-0.5 truncate text-xs text-slate-300">
+                    {holdings.main_industry ?? '—'}
+                  </p>
+                </div>
+                <div>
+                  <p>持仓集中度</p>
+                  <p className="mt-0.5 font-mono text-xs text-slate-300">
+                    {holdings.concentration_ratio == null
+                      ? '—'
+                      : `${holdings.concentration_ratio.toFixed(2)}%`}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+                {holdings.rows.map((r, i) => (
+                  <div key={`${r.thscode}-${i}`} className="flex items-center px-1.5 py-1 text-xs">
+                    <span className="text-slate-200">{r.stock_name}</span>
+                    <span className="ml-1.5 font-mono text-[10px] text-slate-500">
+                      {r.thscode ?? ''}
+                    </span>
+                    <span className="ml-auto font-mono text-slate-300">
+                      {r.hold_ratio == null ? '—' : `${r.hold_ratio.toFixed(2)}%`}
+                    </span>
+                    <span
+                      className={`ml-3 w-16 text-right font-mono ${pctColor(
+                        r.period_increase_rate_pct,
+                      )}`}
+                    >
+                      {fmtPct(r.period_increase_rate_pct)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {/* 净值列表（最新在前） */}
           <div>

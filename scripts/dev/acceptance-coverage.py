@@ -65,8 +65,11 @@ def flowtest_pairs() -> set[tuple[str, str]]:
                        lambda m: re.sub(r'[^\n]', ' ', m.group(0)), src, flags=re.S)
         clean = re.sub(r'(?<![:("\w])//.*',
                        lambda m: re.sub(r'[^\n]', ' ', m.group(0)), clean)
+        # 第一形态路径放宽（M33）：/health 等 FastAPI 形状探针不带 /api 前缀
+        # （vendor api.ts 与 WebSecurityConfig 白名单同按 /health）——前缀可选；
+        # 仍须紧跟方法字面量，且覆盖判定以后端端点集为锚，多收无害。
         for m in re.finditer(
-                r'"(GET|POST|PUT|DELETE|PATCH)"\s*,\s*\n?\s*"(/api/[A-Za-z0-9_/{}.$*?=&-]+)"',
+                r'"(GET|POST|PUT|DELETE|PATCH)"\s*,\s*\n?\s*"(/(?:api/)?[A-Za-z0-9_/{}.$*?=&-]+)"',
                 clean):
             out.add((m.group(1), norm(m.group(2))))
         for helper, method in (('readNdjsonUntil', 'POST'),

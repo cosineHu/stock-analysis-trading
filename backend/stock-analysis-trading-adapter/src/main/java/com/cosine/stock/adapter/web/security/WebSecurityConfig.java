@@ -83,7 +83,10 @@ public class WebSecurityConfig {
                             "/api/heatmap/sectors",
                             "/api/ext-data/**",
                             "/api/knowledge/entries", "/api/knowledge/entries/*",
+                            // M33：holdings 与三面同为基金公开披露资料（fuyao，
+                            // user-system「公共市场面」行），接入时白名单漏配
                             "/api/fund/profile", "/api/fund/nav", "/api/fund/snapshot",
+                            "/api/fund/holdings",
                             "/api/events/calendar", "/api/events/earnings", "/api/events/*",
                             "/api/ai/reports", "/api/ai/reports/*",
                             "/api/market-recap/reports", "/api/stock-analysis/reports",

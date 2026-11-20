@@ -1,5 +1,6 @@
 package com.cosine.stock;
 
+import com.cosine.stock.testsupport.Api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -85,6 +86,23 @@ class GuestPublicAccessFlowTest {
         assertThat(body.get("configured").asBoolean()).isFalse();
         assertThat(body.get("authenticated").asBoolean()).isFalse();
         assertThat(body.get("registration").asText()).isEqualTo("OPEN");
+    }
+
+    /**
+     * M33：GET /health 存活探针（api-contract §2.2 FastAPI 形状，注意 URL 无
+     * /api 前缀——vendor api.ts health() 与 WebSecurityConfig 白名单均按 /health；
+     * acceptance-coverage 的 form-1 锚点正则已放宽兼容非 /api 路径）。
+     * 裸 JSON 三键，无 COLA 信封。用 Api.call 形态让覆盖脚本能收锚点。
+     */
+    @Test
+    void healthProbeReturnsFastApiShapeForGuests() throws Exception {
+        JsonNode resp = Api.call(port, HttpClient.newBuilder().build(), "GET", "/health");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        JsonNode body = resp.get("body");
+        assertThat(body.get("status").asText()).isEqualTo("ok");
+        assertThat(body.get("version").asText()).isEqualTo("0.1.0-m1");
+        assertThat(body.get("mode").asText()).isEqualTo("local");
+        assertThat(body.size()).isEqualTo(3);
     }
 
     @Test

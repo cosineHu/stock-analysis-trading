@@ -56,6 +56,10 @@ import static org.assertj.core.api.Assertions.within;
  * 的页面**且无任何 FlowTest 锚点——用户点开 ETF 看板/基金卡/设置页设备清单，
  * 后端契约零回归防护。
  *
+ * <p>M33 增补：{@code /api/fund/holdings}（定期披露重仓股）——移动端 FundPage
+ * 新增持仓面的配套契约（投影规则：无名行剔除 / rank 0→null / publish 取行集最大；
+ * 场外 3002 → degraded 不以相近基金替代）。
+ *
  * <p>两个契约细节在本类被钉死：
  * <ul>
  *   <li><b>etf/board 是登录面</b>（WebSecurityConfig permitAll 白名单里没有它，
@@ -152,6 +156,29 @@ class FundAndEtfBoardFlowTest {
                             + " \"low_price\": 4.02, \"prev_price\": 4.10, \"price_change\": 0.02,"
                             + " \"price_change_ratio_pct\": 0.49, \"volume\": 12345678,"
                             + " \"turnover\": 50800000.0, \"turnover_ratio_pct\": 1.1}]}");
+                }
+
+                /** M33：场内基金披露两行 + 一行无名 + 一行 rank=0；场外 empty = 3002 暂无披露。 */
+                @Override
+                public Optional<JsonNode> portfolioHoldings(String apiKey, FundType fundType,
+                                                            String thscode) {
+                    if (FUND_OTC.equals(thscode)) {
+                        return Optional.empty();
+                    }
+                    return tree("{\"thscode\": \"" + thscode + "\","
+                            + " \"total_stock_ratio_pct\": 88.66, \"main_industry\": \"金融\","
+                            + " \"concentration_ratio\": 45.2, \"item\": ["
+                            + "{\"stock_name\": \"贵州茅台\", \"thscode\": \"600519.SH\","
+                            + "  \"hold_ratio\": 9.87, \"security_market_value_rate_pct\": 10.5,"
+                            + "  \"period_increase_rate_pct\": 12.3, \"investment_rank\": 1,"
+                            + "  \"publish_date_ms\": 1786377600000},"
+                            + "{\"stock_name\": \"宁德时代\", \"thscode\": \"300750.SZ\","
+                            + "  \"hold_ratio\": 8.21, \"period_increase_rate_pct\": -5.4,"
+                            + "  \"investment_rank\": 0, \"publish_date_ms\": 1786204800000},"
+                            // 无名行必须被剔除（不造「未知股票」）
+                            + "{\"stock_name\": \"\", \"thscode\": \"000000.SZ\","
+                            + "  \"hold_ratio\": 5.0, \"investment_rank\": 3,"
+                            + "  \"publish_date_ms\": 1786000000000}]}");
                 }
             };
         }
@@ -434,5 +461,64 @@ class FundAndEtfBoardFlowTest {
             assertThat(row.has("auth")).isFalse();
         }
         assertThat(data.toString()).doesNotContain(p256dh());
+    }
+
+    // ---------------------------------------------------------------- fund/holdings
+
+    /**
+     * M33：定期披露重仓股投影——无名行剔除、investment_rank 0→null、
+     * publish_date_ms 取行集最大（披露口径日期）、键全 snake_case。
+     * 与三面同为公共只读（permitAll GET）。
+     */
+    @Test
+    @Order(10)
+    void fundHoldingsProjectDisclosureWithSnakeKeys() throws Exception {
+        HttpClient anon = HttpClient.newBuilder().build();
+        assertThat(Api.call(port, anon, "GET", "/api/fund/holdings?code=" + FUND_OPEN)
+                .get("status").asInt()).isEqualTo(200);
+
+        JsonNode body = Api.call(port, alice, "GET",
+                "/api/fund/holdings?code=" + FUND_OPEN).get("body");
+        assertThat(body.get("degraded").asBoolean()).isFalse();
+        assertThat(body.get("fund_type").asText()).isEqualTo("exchange");
+        assertThat(body.get("note").isNull()).isTrue();
+
+        JsonNode holdings = body.get("holdings");
+        assertThat(holdings.get("thscode").asText()).isEqualTo(FUND_OPEN);
+        assertThat(holdings.get("total_stock_ratio_pct").asDouble()).isEqualTo(88.66);
+        assertThat(holdings.get("main_industry").asText()).isEqualTo("金融");
+        assertThat(holdings.get("concentration_ratio").asDouble()).isEqualTo(45.2);
+        // 披露日期 = 行集 publish_date_ms 最大（非首行）
+        assertThat(holdings.get("publish_date_ms").asLong()).isEqualTo(1786377600000L);
+
+        JsonNode rows = holdings.get("rows");
+        assertThat(rows.size()).isEqualTo(2);   // 无名行剔除
+        JsonNode row0 = rows.get(0);
+        assertThat(row0.get("stock_name").asText()).isEqualTo("贵州茅台");
+        assertThat(row0.get("thscode").asText()).isEqualTo("600519.SH");
+        assertThat(row0.get("hold_ratio").asDouble()).isEqualTo(9.87);
+        assertThat(row0.get("security_market_value_rate_pct").asDouble()).isEqualTo(10.5);
+        assertThat(row0.get("period_increase_rate_pct").asDouble()).isEqualTo(12.3);
+        assertThat(row0.get("investment_rank").asInt()).isEqualTo(1);
+        // 未披露列如实 null + rank 0 → null（上游 0 = 未排名，不是第 0 名）
+        JsonNode row1 = rows.get(1);
+        assertThat(row1.get("security_market_value_rate_pct").isNull()).isTrue();
+        assertThat(row1.get("period_increase_rate_pct").asDouble()).isEqualTo(-5.4);
+        assertThat(row1.get("investment_rank").isNull()).isTrue();
+    }
+
+    /** 场外 3002（暂无披露）→ 200 + degraded + note 声明不以相近基金替代。 */
+    @Test
+    @Order(11)
+    void fundHoldingsDegradeWhenNoDisclosure() throws Exception {
+        JsonNode resp = Api.call(port, alice, "GET",
+                "/api/fund/holdings?code=" + FUND_OTC + "&type=otc");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        JsonNode body = resp.get("body");
+        assertThat(body.get("degraded").asBoolean()).isTrue();
+        assertThat(body.get("holdings").isNull()).isTrue();
+        assertThat(body.get("note").asText())
+                .contains("3002")
+                .contains("不以相近基金替代");
     }
 }
