@@ -185,6 +185,43 @@ class AnalysisOrchestrateExeTest {
                         e -> assertThat(e.getErrCode()).isEqualTo(ExpertAnalyst.AI_NOT_CONFIGURED));
     }
 
+    /**
+     * [M31 修] Spring 装配面：AI 三变量未配置时即便容器里有（空 key）Model bean，
+     * 也必须立刻 AI-101 fail-closed，而不是真发 HTTP 等 connect timeout
+     * （盘后管道回调在 rerun 请求线程同步调用 → 一次 rerun 被拖 270s 的根因）。
+     * 桩 Model 的 stream 恒抛——真被调用即测试失败。
+     */
+    @Test
+    void unconfiguredEnvFailsClosedEvenWhenModelBeanPresent() {
+        io.agentscope.core.model.Model stubModel = new io.agentscope.core.model.Model() {
+            @Override
+            public reactor.core.publisher.Flux<io.agentscope.core.model.ChatResponse> stream(
+                    List<io.agentscope.core.message.Msg> messages,
+                    List<io.agentscope.core.model.ToolSchema> tools,
+                    io.agentscope.core.model.GenerateOptions options) {
+                return reactor.core.publisher.Flux.error(
+                        new AssertionError("AI 未配置时不应发起任何模型调用"));
+            }
+
+            @Override
+            public String getModelName() {
+                return "stub-empty-key-model";
+            }
+        };
+        org.springframework.beans.factory.ObjectProvider<io.agentscope.core.model.Model> provider =
+                new org.springframework.beans.factory.ObjectProvider<>() {
+                    @Override
+                    public io.agentscope.core.model.Model getObject() {
+                        return stubModel;
+                    }
+                };
+        // 三变量全空 = env 未配置（Model bean 却在容器里——agentscope starter 空 key 实例）
+        AnalysisOrchestrateExe orchestrator = new AnalysisOrchestrateExe(provider, "", "", "");
+        assertThatThrownBy(() -> orchestrator.execute(run(segments())).block(Duration.ofSeconds(5)))
+                .isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(e.getErrCode()).isEqualTo(ExpertAnalyst.AI_NOT_CONFIGURED));
+    }
+
     @Test
     void missingSegmentFailsClosedWithExplicitId() {
         AnalysisOrchestrateExe orchestrator = exe(Map.of(

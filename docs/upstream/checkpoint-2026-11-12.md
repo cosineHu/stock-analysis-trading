@@ -4363,3 +4363,88 @@ WebClientResponseException 分支误报为 `upstream(200, "")`。此前 M16 勘�
 （status=200 + 空体）与客户端缓冲上限的组合，凭日志永远指向「上游错误」——
 复刻请求成功的瞬间就该怀疑**客户端栈**而非上游（本次 curl 成功后仍先排查了
 限速/鉴权/主机三轮，绕远；自建探针直跑生产 classpath 才落网）。
+
+## 补记一百零五（2026-11-20）：M31 reactor 提速——空 key Model 真发 HTTP 是测试慢的真凶，全 reactor 32:42 → 11:50
+
+**触发**：用户「reactor 每次耗时太长了，看看能不能精简」。先量再改——不猜。
+
+### 定位（用 surefire XML 按用例排序，不靠感觉）
+
+`start` 模块 483 例里，耗时前五全落在三个 FlowTest，且**同一个数量级**：
+
+| 用例 | 修复前 |
+|---|---|
+| `PipelineFlowTest`（6 例，全类） | **548.7 s** |
+| `MarketIndicatorsFlowTest`（6 例，全类） | **544.5 s** |
+| `DataSourceSettingsFlowTest`（5 例，全类） | **275.1 s** |
+| 其余全部 FlowTest | 单个 1–21 s |
+
+三类合计 1368 s，占全 reactor（1962 s）的 70%；且 m14/m15 两轮基线**逐秒复现**
+（545.1/549.3/275.1 → 544.5/548.7/275.1），是稳定缺陷不是抖动。
+
+### 根因（日志实证，非推测）
+
+三条线索拼起来：
+
+1. 日志里 **90 条 `Retrying model request`** + 多条 `ConnectTimeoutException`；
+2. 慢的用例全是**盘后管道 rerun**（`/api/pipeline/run?job=post-market&force=true`）；
+3. `PipelineJobRunner.run()` → `notifyCompletion()` → `ReportScheduler.onPipelineSucceeded()`
+   → `generateIfAbsent(CLOSE)` → `orchestrator.execute().block(11min)` ——
+   **完成回调在 rerun 的请求线程里同步跑**，AI 编排把 HTTP 请求本身拖住了。
+
+而编排为什么会真发 HTTP：`AnalysisOrchestrateExe` 的 Spring 构造器只判
+`modelProvider.getIfAvailable() == null`。AI_* env 未配置时，agentscope starter
+**仍然装配一个空 key 的 Model bean**（AGENTS.md 已录此坑）——`getIfAvailable()`
+返回非 null，于是四个专家各发一次真请求，connect timeout 后重试，单专家约 135 s。
+`ExpertAnalyst` 的 AI-101 fail-closed 分支依赖 `agent == null`，而 agent 恰恰是
+用这个空 key Model 建起来的，永远不为 null → 闸门失效。
+
+**这是 AGENTS.md 那条坑的第二次现形，第一次是「60s 才失败」的用户可见延迟，
+这次是「每个 rerun 270s」的测试耗时——同一根因，两个症状面。**
+
+### 修复（一行语义，不动既有分支）
+
+`AnalysisOrchestrateExe` Spring 构造器加 `@Value` 三参，按
+`ModelFactory.isConfigured(apiKey, baseUrl, modelName)` 前置判定：未配置 →
+**传 null model**，直接走 `ExpertAnalyst` / `productionDecision` 既有的 AI-101
+fail-closed 分支（该分支本就会立即抛 BizException，零网络）。
+
+```java
+this(ModelFactory.isConfigured(apiKey, baseUrl, modelName)
+        ? modelProvider.getIfAvailable() : null, DEFAULT_FANOUT_BUDGET);
+```
+
+不改 `ExpertAnalyst`、不改 `ReportScheduler`、不改管道回调的同步语义（那是
+既有设计：报告落库要在请求返回前可见）——只把「未配置」这个已知态短路掉。
+
+### 结果
+
+| | 修复前 | 修复后 | 倍数 |
+|---|---|---|---|
+| PipelineFlowTest | 548.7 s | **5.47 s** | 100× |
+| MarketIndicatorsFlowTest | 544.5 s | **6.29 s** | 87× |
+| DataSourceSettingsFlowTest | 275.1 s | **18.16 s** | 15× |
+| **全 reactor** | **32:42** | **11:50** | 2.8× |
+
+全 reactor BUILD SUCCESS：domain 640 / infra 203 / app 717（skip 2，既有）/
+adapter 5 / testfix 58 / **start 483**，共 2106 例零失败。日志中
+`Retrying model request` / `ConnectTimeoutException` / `AI-101` 全部归零
+（AI-101 也不出现是因为 fail-closed 在 `guarded` 里被 catch 成日志，正常）。
+
+### 测试（+1 用例）
+
+`AnalysisOrchestrateExeTest.unconfiguredEnvFailsClosedEvenWhenModelBeanPresent`：
+桩 Model 的 `stream()` 恒抛 `AssertionError("AI 未配置时不应发起任何模型调用")`
+（真被调用即失败），ObjectProvider 返回该桩——三变量全空时构造，断言
+`execute().block(5s)` 抛 AI-101。这条用例把「空 key Model 在场也必须短路」
+钉成契约，防未来有人把 `getIfAvailable()` 判空写回去。
+
+### 教训
+
+1. **测试慢要先排序再改**：surefire XML 的 `time` 属性直接给出用例级耗时，
+   比读日志猜快一个数量级；且「同一数量级的一批慢用例」几乎必然指向共享的
+   同步阻塞点，而不是各自的测试逻辑。
+2. **跨轮复现的耗时是缺陷指纹**：545.1 → 544.5 这种逐秒吻合，说明是确定性的
+   超时重试，不是环境抖动——一眼可排除 Testcontainers/网络。
+3. **AGENTS.md 的坑要按「症状面」补全**：原记录只写了「60s 才失败」，
+   没人想到它在 CI 测试里会变成「每例 270s」。已在本轮把测试面症状一并记入。

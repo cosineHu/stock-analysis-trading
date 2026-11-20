@@ -17,6 +17,7 @@ import io.agentscope.core.model.Model;
 import io.agentscope.core.util.JsonSchemaUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -101,10 +102,25 @@ public class AnalysisOrchestrateExe {
     private final DecisionCall decisionCall;
     private final Duration fanOutBudget;
 
-    /** Spring 装配：Model bean 缺失（env 未配置）时各专家/decision 走 fail-closed 错误面。 */
+    /**
+     * Spring 装配：Model bean 缺失<b>或 AI 三变量未配置</b>时各专家/decision 走
+     * fail-closed 错误面。
+     *
+     * <p>[M31 修] 仅判 {@code getIfAvailable() == null} 不够——AI_* env 缺失时
+     * agentscope starter 仍装配空 key Model bean（AGENTS.md 已录坑），于是编排链
+     * 会真的发 HTTP、connect timeout 后重试，单次约 135s 才失败。盘后管道完成
+     * 回调（ReportScheduler.onPipelineSucceeded）在 rerun 请求线程里同步调本类，
+     * 一次 rerun 就被拖 4.5 分钟（FlowTest 三处 270s 的实测根因）。故按
+     * {@link ModelFactory#isConfigured} 显式前置判定，未配置 → 传 null model
+     * （ExpertAnalyst/productionDecision 既有 AI-101 fail-closed 分支立即返回）。
+     */
     @Autowired
-    public AnalysisOrchestrateExe(ObjectProvider<Model> modelProvider) {
-        this(modelProvider.getIfAvailable(), DEFAULT_FANOUT_BUDGET);
+    public AnalysisOrchestrateExe(ObjectProvider<Model> modelProvider,
+                                  @Value("${AI_API_KEY:}") String apiKey,
+                                  @Value("${AI_BASE_URL:}") String baseUrl,
+                                  @Value("${AI_MODEL_NAME:}") String modelName) {
+        this(ModelFactory.isConfigured(apiKey, baseUrl, modelName)
+                ? modelProvider.getIfAvailable() : null, DEFAULT_FANOUT_BUDGET);
     }
 
     /** 生产装配：Model → 四个独立 ExpertAnalyst 实例 + decision ReActAgent（research §1 推论）。 */

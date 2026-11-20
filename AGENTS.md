@@ -12,7 +12,7 @@
 ## 工程约定（实测踩坑固化）
 
 - **HTTP 契约键 snake_case**：对外 REST 响应中的 record/公共字段类，凡 camelCase 组件对应 snake 契约键（`upstream_head`/`behind_count`/`logic_chain`…）必须 `@JsonProperty` 显式映射——Jackson3 按 accessor 名序列化，不加注解输出 camelCase 偏离契约（M7/M8 三次实测）。验证法：FlowTest 断言逐键。
-- **AI 域 fail-closed 前置**：AI_* env 缺失时 agentscope starter 仍装配空 key Model bean——仅判 `model == null` 不够，调 LLM 前必须 `ModelFactory.isConfigured(...)` 显式检查（否则真发 HTTP 重试 60s 才失败）。
+- **AI 域 fail-closed 前置**：AI_* env 缺失时 agentscope starter 仍装配空 key Model bean——仅判 `model == null` 不够，调 LLM 前必须 `ModelFactory.isConfigured(...)` 显式检查（否则真发 HTTP 重试 60s 才失败）。**Spring 构造器注入 `ObjectProvider<Model>` 同样要在构造期按 isConfigured 短路成 null**，否则 `agent != null` 使既有 AI-101 闸门失效：盘后管道完成回调在 rerun 请求线程里同步调 AI 编排，一次 rerun 被拖 270s（M31 实证：三个 FlowTest 因此各 275–549s，全 reactor 32:42 → 11:50）。
 - **Maven 并发互斥**：多个会话/子代理并发 `mvnw install` 会互相覆盖 `~/.m2` jar（验证法：unzip jar grep 新类字符串）。并行作业约定：子代理只跑自己模块的 `test -Dtest=...`，`install`/全 reactor 归主线单点执行；重装后重启 8080 后端（devtools 热重启撞 jar 中间态会 ZipException）。
 - **虚拟线程无 SecurityContext**：异步/Reactor 线程调 `UserContextResolver` 消费方（配额闸/回测作业）前，须桥接 SecurityContext 或固化 userId（M8 EventAnalysisExe.TurnSession 先例）。
 
