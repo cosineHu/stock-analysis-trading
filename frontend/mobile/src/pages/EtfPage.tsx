@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
-import { PullToRefresh, SpinLoading } from 'antd-mobile'
+import { Popup, PullToRefresh, SpinLoading } from 'antd-mobile'
 import { etfApi } from '../api/etf'
 import type { EtfBoardRow } from '../api/etf'
+import { fundApi } from '../api/fund'
+import { klineApi } from '../api/watch'
 import { fmtPrice } from '../lib/format'
 
 // ETF 看板页（mobile-etf 票）：桌面 custom/etf 看板的移动形态。
@@ -12,8 +14,9 @@ import { fmtPrice } from '../lib/format'
 // ADR-0003 前端镜像）。
 // 交互：搜索（名称/代码）+ 排序切换（涨跌幅降/升 + 成交额降）+ 展示前 100
 // （总数注明）。口径：change_pct 是百分数（后端原样），红涨绿跌 A 股语义。
-// 行详情（日K/实时快照）与覆盖率条留桌面；点行不做详情跳转（详情页为个股
-// 聚合面，ETF 走桌面看板行详情更完整）。
+// 行详情（M39 收编，原「留桌面」）：点行弹 Popup——实时快照复用
+// /api/fund/snapshot 场内档（桌面 etf 扩展同款复用，M32 FlowTest 锚过）+
+// 近 30 日K（/api/kline/daily 面路由，桌面 etf 同款）。覆盖率条留桌面。
 
 type SortKey = 'pct_desc' | 'pct_asc' | 'amount_desc'
 
@@ -45,6 +48,7 @@ function PctCell({ v }: { v: number | null }) {
 export default function EtfPage() {
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<SortKey>('pct_desc')
+  const [detail, setDetail] = useState<EtfBoardRow | null>(null)
 
   const q_ = useQuery({ queryKey: ['etf-board'], queryFn: etfApi.board, staleTime: 120_000 })
 
@@ -112,22 +116,26 @@ export default function EtfPage() {
       )}
 
       <ul className="space-y-1.5">
-        {rows.slice(0, TOP_N).map(r => <RowCard key={r.symbol} row={r} />)}
+        {rows.slice(0, TOP_N).map(r => <RowCard key={r.symbol} row={r} onOpen={() => setDetail(r)} />)}
       </ul>
       {rows.length > TOP_N && (
         <p className="mt-2 text-center text-[10px] text-slate-600">仅显示前 {TOP_N} 只（共 {rows.length} 只匹配）</p>
       )}
 
       <p className="mt-3 px-1 text-[10px] leading-relaxed text-slate-600">
-        看板为已同步数据的真实视图：目录有而行情缺的标的如实显示「—」（不补零）。行详情（日K/实时快照）请用桌面端。
+        看板为已同步数据的真实视图：目录有而行情缺的标的如实显示「—」（不补零）。点行看日K / 实时快照；覆盖率条请用桌面端。
       </p>
+      <EtfDetailPopup row={detail} onClose={() => setDetail(null)} />
     </PullToRefresh>
   )
 }
 
-function RowCard({ row }: { row: EtfBoardRow }) {
+function RowCard({ row, onOpen }: { row: EtfBoardRow; onOpen: () => void }) {
   return (
-    <li className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2.5">
+    <li
+      className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2.5 active:bg-slate-800/60"
+      onClick={onOpen}
+    >
       <div className="min-w-0">
         <p className="truncate text-[13px] font-medium text-slate-100">{row.name}</p>
         <p className="mt-0.5 font-mono text-[10px] text-slate-600">{row.symbol}</p>
@@ -140,5 +148,104 @@ function RowCard({ row }: { row: EtfBoardRow }) {
         <PctCell v={row.change_pct} />
       </div>
     </li>
+  )
+}
+
+/** M39 行详情：快照头（/api/fund/snapshot 场内档实时）+ 近 30 日K 列表
+ *  （/api/kline/daily 面路由）——桌面 etf 扩展同款双端点。null 如实：
+ *  快照 degraded/缺 → 用看板口径并注明；日K 空 → 如实空态。 */
+function EtfDetailPopup({ row, onClose }: { row: EtfBoardRow | null; onClose: () => void }) {
+  const open = row != null
+  const symbol = row?.symbol ?? ''
+  const snapQ = useQuery({
+    queryKey: ['etf-detail', 'snap', symbol],
+    queryFn: () => fundApi.snapshot(symbol),
+    enabled: open,
+    staleTime: 60_000,
+  })
+  const klineQ = useQuery({
+    queryKey: ['etf-detail', 'kline', symbol],
+    queryFn: () => klineApi.daily(symbol, 30),
+    enabled: open,
+  })
+  const snap = snapQ.data?.snapshot ?? null
+  const points = [...(klineQ.data?.rows ?? [])].reverse() // 最新在前
+
+  return (
+    <Popup visible={open} onMaskClick={onClose} bodyStyle={{ maxHeight: '72vh', overflowY: 'auto' }}>
+      {row && (
+        <div className="p-4">
+          <div className="flex items-baseline justify-between">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-slate-100">{row.name}</p>
+              <p className="mt-0.5 font-mono text-[10px] text-slate-600">{row.symbol}</p>
+            </div>
+            <button type="button" onClick={onClose} className="text-xs text-slate-500">关闭</button>
+          </div>
+
+          {/* 快照头：实时档优先，缺/降级 → 看板口径并注明（不冒充实时） */}
+          {snapQ.isError ? (
+            <p className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-xs text-rose-400">
+              快照加载失败：{snapQ.error?.message ?? '未知错误'}
+            </p>
+          ) : snap != null ? (
+            <div className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <div className="flex items-baseline gap-2">
+                <p className={`font-mono text-2xl font-semibold ${snap.price_change_ratio_pct != null && snap.price_change_ratio_pct > 0 ? 'text-red-400' : snap.price_change_ratio_pct != null && snap.price_change_ratio_pct < 0 ? 'text-emerald-400' : 'text-slate-100'}`}>
+                  {snap.last_price ?? '—'}
+                </p>
+                <PctCell v={snap.price_change_ratio_pct ?? null} />
+              </div>
+              <div className="mt-2 grid grid-cols-4 gap-2 text-center text-[10px] text-slate-500">
+                <div><p>高</p><p className="mt-0.5 font-mono text-xs text-slate-300">{fmtPrice(snap.high_price)}</p></div>
+                <div><p>低</p><p className="mt-0.5 font-mono text-xs text-slate-300">{fmtPrice(snap.low_price)}</p></div>
+                <div><p>开盘</p><p className="mt-0.5 font-mono text-xs text-slate-300">{fmtPrice(snap.open_price)}</p></div>
+                <div><p>昨收</p><p className="mt-0.5 font-mono text-xs text-slate-300">{fmtPrice(snap.prev_price)}</p></div>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <div className="flex items-baseline gap-2">
+                <p className="font-mono text-2xl font-semibold text-slate-100">{fmtPrice(row.close)}</p>
+                <PctCell v={row.change_pct} />
+                <span className="ml-auto text-[10px] text-slate-600">看板口径</span>
+              </div>
+              {(snapQ.data?.degraded || snapQ.data?.note) && (
+                <p className="mt-2 text-[10px] text-amber-400">{snapQ.data?.note ?? '实时快照暂缺'}</p>
+              )}
+            </div>
+          )}
+
+          {/* 近 30 日K（最新在前） */}
+          <p className="mt-4 mb-1.5 px-1 text-xs font-medium tracking-wider text-slate-500">日K 近 30 日</p>
+          {klineQ.isPending ? (
+            <div className="flex items-center gap-2 py-3 text-xs text-slate-400">
+              <SpinLoading style={{ '--size': '18px' }} /> 加载中…
+            </div>
+          ) : klineQ.isError ? (
+            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-xs text-rose-400">
+              日K 加载失败：{klineQ.error?.message ?? '未知错误'}
+            </p>
+          ) : points.length === 0 ? (
+            <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-xs text-slate-500">
+              暂无日K 数据（同步后在「数据同步」拉取）
+            </p>
+          ) : (
+            <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-900/60 p-2">
+              {points.map(p => (
+                <div key={p.date} className="flex items-center px-1.5 py-1 text-xs">
+                  <span className="font-mono text-slate-400">{p.date}</span>
+                  <span className="ml-4 font-mono text-slate-200">{fmtPrice(p.close)}</span>
+                  <span className="ml-auto w-16 text-right"><PctCell v={p.change_pct ?? null} /></span>
+                  <span className="ml-4 w-14 text-right font-mono text-[10px] text-slate-600">
+                    {p.volume != null ? fmtAmount(p.volume) : '—'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </Popup>
   )
 }

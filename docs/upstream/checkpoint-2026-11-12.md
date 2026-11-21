@@ -4743,3 +4743,32 @@ M34 恢复序列 3 步拉起（keepalive → docker start → local-up），5737
 
 **未决**：Dependabot「1-high」明细仍需 gh auth 后核对（npm 侧 high 已排除，
 嫌疑在 Maven 依赖或 vendor dev 依赖——vendor --prod 审后余 3 条均 moderate）。
+
+## 补记一百一十三（2026-11-21）：M39 ETF 行详情收编移动端 + 「桌面端」死路全面清查
+
+**方法**：M37 同款方法全面化——grep 移动端全部页面的「桌面端/请先在/暂不支持」
+死路文案，逐条定性「真缺口（能力在别处移动端没有）vs 有意边界（重操作/
+密钥/治理，桌面合适）」。
+
+**清查结论**：
+- **真缺口 1 条（本轮收编）**：EtfPage 行详情「请用桌面端」——桌面 etf 扩展
+  的行详情就是复用 /api/kline/daily（面路由）+ /api/fund/snapshot（场内档）
+  两个移动端都已有的端点（后者 M32 FlowTest 锚过），纯接线缺口。
+- **有意边界 6 条（记录不动）**：SettingsPage 通知渠道创建（注释明示「密钥
+  管理归桌面」——一次性管理任务，桌面合适）；FactorsPage 因子试算/自建
+  （公式编辑器重操作）；LabPage 发起策略挖掘（长作业配置重）；ScreenerPage
+  自定义条件参数（预设运行已有）；AlertsPage 四型外规则（四型完整编辑已
+  开放）；KnowledgePage ADMIN 归档（治理面）。
+- 顺手修正一处 stale 注释：SyncPage 头注「POST /api/pipeline/run 仅桌面
+  可达」与实态不符（移动端 SyncPage 已触发 run）——注释漂移实录，未改行为。
+
+**M39 实现**：EtfPage 点行 → Popup 详情——快照头（fundApi.snapshot 实时档
+优先；degraded/缺 → 回退看板口径并注明「看板口径」，不冒充实时）+ 近 30
+日K 列表（klineApi.daily，最新在前，涨跌红绿 + 成交额 fmtAmount 复用）。
+null/空态如实。页头/页脚注释同步（「留桌面」→「M39 收编」）。
+
+**验证**：tsc 0 错 + vite 构建过；产线活体 /m/ 新 index（BSivbaeu）引用新
+chunk（CIOnxAq4）实含详情文案；/api/fund/snapshot?code=510300.SH 匿名 200
+真数据（last=4.018 / pct=-1.03%）；kline/daily 匿名 401 属预期（非公共面，
+移动端登录态可用——桌面同端点在产已用）。纯移动端改动零后端变化，不跑全
+reactor（M36 全绿为基线）。
