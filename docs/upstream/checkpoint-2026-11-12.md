@@ -5298,3 +5298,14 @@ M53 前旧 jar（AGENTS.md「-am 两阶段」条目的反向面），非真回�
 （vendor builtin 列，默认隐藏）——domain walk 已就绪，StrategyBar 背后即
 EnrichedRow raw 三价，接线约 60 行；本轮收口 daily 端点（图表标记，主消费面），
 watchlist 列留下一票。
+
+**M53 产线部署（提交 387b1ac71 后）**：`install -DskipTests` → jar 双标记验证
+（app `attachLimits`=1、domain `LimitSignalRow.class` 在案 0xCAFEBABE）→ 8080 又见
+devtools 撞 jar 中间态崩溃（install 重写运行中 JVM 的 classpath jar，第 2 次实证
+——部署前先杀进程应固化为前置步骤）→ `local-up.sh backend` 拉起 ~10s 就绪，
+`/health` 200、daily 端点 401（auth 门如常）。vendor 桌面端板/炸/跌/翘标记自此
+有数据源。部署三步规程固化为：kill（Windows PID 经 netstat）→ install → local-up。
+
+**路径勘误**：此前 M51/M52 的 jar 标记验证用了含冗余 `stock/` 段的坐标仍打印 1，
+系 Git Bash 路径解析巧合（真实坐标 `com/cosine/<artifact>` 无 stock 段）；本轮
+以正确坐标复核，M53 双标记确认。既有部署不受影响（local-up 自带两阶段 install）。
