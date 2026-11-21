@@ -4772,3 +4772,44 @@ chunk（CIOnxAq4）实含详情文案；/api/fund/snapshot?code=510300.SH 匿名
 真数据（last=4.018 / pct=-1.03%）；kline/daily 匿名 401 属预期（非公共面，
 移动端登录态可用——桌面同端点在产已用）。纯移动端改动零后端变化，不跑全
 reactor（M36 全绿为基线）。
+
+## 补记一百一十四（2026-11-21）：M41 幽灵条目 /api/m 三层根因 + skip-2 谜底 + M40 终验在案
+
+**M40 终验结论（workflow dwfrun-a3d02229，报告见产物卡片）**：6 门禁（后端全
+reactor 本树实跑 / 双前端构建 / 双守卫 / 后端零漂移 git diff 8870f7f4f1..HEAD
+为空）+ 5 生产探针全绿；2 条 low 发现均经独立复核员亲自重现（verified）：
+①门禁报告管道 slice(-400) 把 chunk 名拦腰截断（显示层伪影，仓库无恙）；
+②fmtIso 系 M5-03（fd9e2f4271）引入的先例助手，不在最近 3 笔窗口内——按
+窗口核对会误判缺失（记录性勘误）。
+
+**skip-2 谜底（常年在案的 app 模块 Skipped: 2）**：ExpertAnalystSmokeTest
+（@EnabledIfEnvironmentVariable AI_API_KEY）+ FuyaoMcpGatewayTest 单方法
+（门 FUYAO_API_KEY）——设计内环境门：真键才跑的活体冒烟，无键即 skip，
+fail-closed 正确姿态，无需行动。
+
+**幽灵条目 /api/m 三层根因（零覆盖清单从 134→133 并永久除名）**：
+1. **提取器丢数组形态**：api_surface._METHOD_ANN 只认单字符串参数，
+   `@GetMapping({"/m", "/m/"})`（M34 的 MobileRootController）匹配成裸注解
+   → 产出空路径幽灵键 (GET,'')，两条真实路径双双不可见；
+2. **显示伪造**：报告无条件补 `/api/` 前缀——/m、/health 这类托管路由
+   （真 URL 无 /api）被显示成 /api/m、/api/health（后者 M33 已翻绿所以
+   从未露馅，/m 因锚点缺口一直挂在零覆盖清单里示众）；
+3. **锚点缺口**：GuestPublicAccess 的壳测试用 helper+变量形态（get(guest(),
+   path)），锚点正则收不到——「明明有测试却零覆盖」。
+
+**修复（四处）**：
+- api_surface._METHOD_ANN 改为捕获整个参数体再拆路径（数组形态逐元素、
+  value=/path= 兼容；候选须空串或 '/' 开头——consumes/produces 非路径属性
+  过滤，中途实测 +7 假端点即此未过滤的暴露）；全库数组形态仅 MobileRoot
+  一处；
+- acceptance-coverage 显示改为 family_label/item_path：托管族 {m, health}
+  显式登记（提取器统一剥 api/ 前缀、输出无法自辨，新增托管路由在此登记），
+  API 族如实 /api/{g}；
+- testsupport.Api 增 callRaw（非 JSON 面原样响应形态，(method,path) 字面量
+  与 call 同形可收锚；仅 GET/DELETE fail-closed）——Api.call 会把壳 HTML
+  当 JSON 解析（JsonParseException 实测撞出）；
+- GuestPublicAccessFlowTest 壳测试补 callRaw("GET","/m") 锚点行。
+
+**结果**：GuestPublicAccess 6/6 绿；零覆盖 134→133（/m 翻绿，幽灵键除名），
+flow-covered 325→326；--emit 再生；三守卫复核通过（contract-doc-audit /
+unported LIVE 0 / check-endpoint-coverage 0）。

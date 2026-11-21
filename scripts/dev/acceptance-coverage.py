@@ -109,6 +109,23 @@ def e2e_pairs() -> set[tuple[str, str]]:
     return out
 
 
+def family_label(group: str) -> str:
+    """组标题如实：托管路由族（真 URL 无 /api 前缀）→ /{g}；其余 → /api/{g}。
+
+    提取器统一剥掉 api/ 前缀（api_surface 输出约定），无法从输出自辨；
+    托管路由目前仅 /m（移动壳）与 /health（存活探针）两族，新增时在此登记。"""
+    return f'/{group}' if group in HOSTING_FAMILIES else f'/api/{group}'
+
+
+# 托管路由族（见 family_label）
+HOSTING_FAMILIES = {'m', 'health'}
+
+
+def item_path(group: str, p: str) -> str:
+    """条目 URL 如实（同 family_label 口径）。"""
+    return f'/{p}' if group in HOSTING_FAMILIES else f'/api/{p}'
+
+
 def main() -> int:
     be = {(m.upper(), norm(p)) for m, p in backend_endpoints(ROOT / 'backend')}
     e2e = e2e_pairs()
@@ -132,9 +149,9 @@ def main() -> int:
 
     if '--emit' not in sys.argv:
         for g in sorted(by_group):
-            print(f'\n### {g}（{len(by_group[g])}）')
+            print(f'\n### {family_label(g)}（{len(by_group[g])}）')
             for m, p in by_group[g]:
-                print(f'   {m} /api/{p}')
+                print(f'   {m} {item_path(g, p)}')
         return 0
 
     lines = [
@@ -152,10 +169,10 @@ def main() -> int:
         '',
     ]
     for g in sorted(by_group):
-        lines.append(f'## /api/{g}（{len(by_group[g])}）')
+        lines.append(f'## {family_label(g)}（{len(by_group[g])}）')
         lines.append('')
         for m, p in by_group[g]:
-            lines.append(f'- `{m} /api/{p}`')
+            lines.append(f'- `{m} {item_path(g, p)}`')
         lines.append('')
     REPORT.write_text('\n'.join(lines), encoding='utf-8')
     print(f'report written: {REPORT}')

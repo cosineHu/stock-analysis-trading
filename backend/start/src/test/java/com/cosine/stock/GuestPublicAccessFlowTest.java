@@ -144,6 +144,11 @@ class GuestPublicAccessFlowTest {
      */
     @Test
     void mobileShellBareEntryServesIndexForBothSlashForms() throws Exception {
+        // callRaw 字面量形态让覆盖脚本收锚点（M41：/m 此前因 helper+变量形态
+        // 零锚点，加上 Api.call 会把壳 HTML 当 JSON 解析，故走原样响应形态）
+        HttpResponse<String> anchor = Api.callRaw(port, guest(), "GET", "/m");
+        assertThat(anchor.statusCode()).isEqualTo(200);
+        assertThat(anchor.body()).contains(SHELL_MARKER);
         for (String path : new String[] {"/m", "/m/"}) {
             HttpResponse<String> res = get(guest(), path);
             assertThat(res.statusCode()).as("guest GET %s", path).isEqualTo(200);

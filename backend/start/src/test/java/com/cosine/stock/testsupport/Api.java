@@ -92,6 +92,22 @@ public final class Api {
         return JSON.readTree("{\"status\":" + raw.statusCode() + ",\"body\":" + bodyField + "}");
     }
 
+    /**
+     * 原样响应形态（M41）：非 JSON 面（如 /m 壳 HTML）用——不走 readTree，
+     * (method, path) 字面量对与 {@link #call} 同形，供验收覆盖脚本收锚点。
+     * 仅 GET/DELETE（fail-closed 同款语义：壳/只读面用不到带体方法）。
+     */
+    public static HttpResponse<String> callRaw(int port, HttpClient client, String method,
+                                               String path) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+        builder = switch (method) {
+            case "GET" -> builder.GET();
+            case "DELETE" -> builder.DELETE();
+            default -> throw new IllegalArgumentException(method);
+        };
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
     /** SSE 采集结果：event 名序列 / data 载荷序列 / 最后一次 id 游标（无则 "0"）。 */
     public record SseRun(List<String> eventNames, List<String> payloads, String lastEventId) {
     }

@@ -6,9 +6,9 @@
 
 - 后端端点：**484**
 - e2e 覆盖：106
-- FlowTest 覆盖：325
+- FlowTest 覆盖：326
 - 双面覆盖：81
-- **零验收覆盖：134**（下列）
+- **零验收覆盖：133**（下列）
 
 ## /api/ai（1）
 
@@ -113,10 +113,6 @@
 - `POST /api/kline/rebuild_enriched`
 - `POST /api/kline/sync_minute`
 - `POST /api/kline/sync_minute_single`
-
-## /api/m（1）
-
-- `GET /api/m`
 
 ## /api/market-recap（4）
 

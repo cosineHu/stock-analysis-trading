@@ -244,9 +244,11 @@ def frontend_calls(fe_root: pathlib.Path) -> dict[str, dict[str, set[str]]]:
 
 # ── 后端 ────────────────────────────────────────────────────────────────
 PREFIX_RE = re.compile(r'@(?:[A-Za-z0-9_.]+\.)?RequestMapping\(\s*"([^"]+)"')
+# M41：捕获整个参数体再拆路径——旧正则只认单字符串形态，`@GetMapping({"/m", "/m/"})`
+# 数组形态会匹配成裸注解（路径丢失，产出空路径幽灵键，真实端点双双不可见）。
 _METHOD_ANN = re.compile(
     r'@(?:[A-Za-z0-9_.]+\.)?(Get|Post|Put|Delete|Patch)Mapping'
-    r'(?:\s*\(\s*(?:(?:value|path)\s*=\s*)?"([^"]*)")?')
+    r'\s*(?:\(\s*(?:(?:value|path)\s*=\s*)?([^)]*)\s*\))?')
 
 _VERB_FROM_ANN = {'Get': 'GET', 'Post': 'POST', 'Put': 'PUT',
                   'Delete': 'DELETE', 'Patch': 'PATCH'}
@@ -267,11 +269,22 @@ def backend_endpoints(java_root: pathlib.Path) -> set[tuple[str, str]]:
         for pre in (PREFIX_RE.findall(text) or ['']):
             for m in _METHOD_ANN.finditer(text):
                 verb = _VERB_FROM_ANN[m.group(1)]
-                full = (pre.rstrip('/') + '/' + (m.group(2) or '').lstrip('/')).strip('/')
-                full = re.sub(r'\{[^}]*\}', '{}', full)
-                if full.startswith('api/'):
-                    full = full[len('api/'):]
-                out.add((verb, full))
+                args = (m.group(2) or '').strip()
+                if args.startswith('{') and args.endswith('}'):
+                    args = args[1:-1]
+                # 数组形态逐元素拆路径；裸注解/空参 = 类前缀本身。
+                # 只收空串与 '/' 开头——consumes/produces 等非路径属性不是端点
+                candidates = ([s.strip().strip('"\'') for s in args.split(',')
+                               if not s.strip() or s.strip().startswith(('"', '{'))]
+                              if args else [''])
+                candidates = [c for c in candidates
+                              if c == '' or c.startswith('/')]
+                for path in candidates:
+                    full = (pre.rstrip('/') + '/' + path.lstrip('/')).strip('/')
+                    full = re.sub(r'\{[^}]*\}', '{}', full)
+                    if full.startswith('api/'):
+                        full = full[len('api/'):]
+                    out.add((verb, full))
     return out
 
 
