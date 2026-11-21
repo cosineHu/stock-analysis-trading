@@ -5335,3 +5335,51 @@ PLAIN_B 创业板 20% 判定价 18.295（板别口径）；PLAIN_A 主板 10% �
 **M54 产线部署**：固化规程一次走通——kill（netstat Windows PID 13508）→ install
 → jar 标记 `attachLimitPrices`=1 → local-up 拉起 ~15s 就绪（/health 200、/m/ 200）。
 vendor watchlist 涨跌停价列自此有数据源。
+
+## 补记一百三十二（2026-11-21）：M53/M54 产线活体验证 + M55 移动端日 K 涨跌停标注
+
+**M53/M54 产线探针（M55 前置证据）**：m55probe 临时账号注册+登录后对 8080 实测——
+`/api/kline/daily?symbol=600519` 尾行（2026-11-19）raw_high/raw_low/raw_close +
+`limit_up_price=1586.925`（前收 1442.66 ×1.10 −0.005 手算对拍）+ 四信号布尔 +
+`consecutive_limit_ups/downs` 全组在役；`/api/watchlist/enriched` stock 行两判定价
+同值、ETF 行（510300.SH，无 enriched 数据）键缺不出。M53/M54 投影在产线真实生效。
+
+**M55 动机**：M53 三处消费面里移动端是零消费——`KlineDailyRow` 类型连 M53 列都未
+声明，`KlinePanel` 只画裸蜡烛（desktop vendor `buildLimitMarkers` 板/炸/跌/翘标记
+移动端无对应物）。用户长期目标「补充加强移动端上的功能」+ 后端列已就位 → 纯前端
+接线即可点亮，零后端改动。
+
+**实现**（vendor 口径逐条镜像，不发明新语义）：
+- `src/lib/limitMarkers.ts`（新，纯函数）：`buildLimitMarkers` 优先级 **跌 > 炸 > 板 > 翘**
+  与 vendor `StockDailyKChart.buildLimitMarkers` 逐字一致；配色同 vendor（板黄
+  #FACC15/炸紫 #8B5CF6/跌青 #22D3EE/翘蓝 #60A5FA）；连板数 >1 直接标数字，缺列/0
+  兜底「板」；**翘板**用判定价几何（raw_low ≤ 判定价 且 raw_close > 判定价，阴阳都
+  算——vendor `isRecoveredLimitDown` 双路径：判定价键缺才回退旧信号列）；缺列/非
+  有限值不标注（不臆造）；date 截前 10 位防御。
+- `KlinePanel.tsx`：`series.setMarkers(...)`（lightweight-charts v4 原生标注 API）
+  日 K 生效（分钟周期无该数据面），「涨跌停标」胶囊开关 + 优先级序图例一行；
+  `setData` 后独立 effect setMarkers（避免被整表替换清掉）。
+- `api/watch.ts`：`KlineDailyRow` 补 M53 十列（可选 + null——stock 面「键缺 = 不适用」
+  语义如实）。
+
+**移动端首套单测基建**：`tests/limitMarkers.test.ts` 13 例——`node:test` + 原生 TS
+type-stripping（`node --experimental-strip-types --test "tests/*.test.ts"`，零新增
+依赖，兼容 CI node22/本地 node24；`--experimental-strip-types` 在 24 为已接受旗标）。
+TDD 红→绿（首跑红：模块缺失；次跑红：fixture 9.1 > 判定价 9.095 几何不成立——改
+9.08 后绿）。`package.json` 加 `test` 脚本；CI mobile-tsc job 增 node:test 步骤
+（路径过滤同族）。
+
+**验证**：`tsc -b --force` 绿；oxlint 0 错误（23 条历史告警不含本轮文件）；vite
+build 绿（StockDetailPage chunk 含全部标注串 + 四色值）；npm test 13/13。
+
+**产线活体**：dist 部署即生效（Spring 静态资源按请求读盘，无需重启）——新 chunk
+`/m/assets/StockDetailPage-BCLkugcw.js` HTTP 200、`sw.js` precache 清单已收录
+（PWA 下轮离线可用）。**真数据交叉验证**：`/api/kline/daily?symbol=002771.SZ`
+（真视通，119 行）跑部署同源纯函数 → 标注序列 `05-27「2」→ 06-09 板 → 07-03 板 →
+08-28 炸 → 11-17 板 → 11-18「2」→ 11-19「3」`——与天梯官方矩阵「真视通 3 连板
+real sealed」逐位一致，更早历史板/炸亦从 M53 信号列直接推导。M53 后端口径 × M55
+移动端呈现 × 官方矩阵三方闭环。
+
+**测试账号**：本轮 m55probe（id=111，注册+登录+自选两条 600519/510300.SH）为
+探针临时账号，与历史惯例一致按需清理；m13row/m14api 未触碰。
+

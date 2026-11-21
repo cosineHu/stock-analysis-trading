@@ -213,6 +213,15 @@ jobs:
         working-directory: frontend/mobile
         run: node node_modules/typescript/bin/tsc -b --force
 
+      # M55：移动端纯逻辑单测（node:test + 原生 TS type-stripping，零新增依赖；
+      # --experimental-strip-types 兼容 CI node22 与本地 node24）。首用例锁涨跌停
+      # 标注口径（板/炸/跌/翘优先级 + 判定价几何翘板 + 缺列不臆造）——该逻辑
+      # 只在渲染层消费，无单测时口径漂移构建/tsc 均不可见。
+      - name: Mobile unit tests (node:test)
+        if: steps.changed.outputs.changed == 'true'
+        working-directory: frontend/mobile
+        run: node --experimental-strip-types --test "tests/*.test.ts"
+
       # M50：路由/顶栏标题手写映射漂移守卫——新增路由漏配 TITLES 时顶栏静默
       # 回落成通用标题（构建绿、tsc 绿，无单测覆盖）。stdlib only，无额外依赖。
       - name: Mobile route-title consistency guard

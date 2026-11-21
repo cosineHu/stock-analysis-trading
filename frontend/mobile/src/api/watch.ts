@@ -93,6 +93,19 @@ export interface KlineDailyRow {
   kdj_d?: number
   kdj_j?: number
   atr_14?: number
+  // M53（后端 2026-11-21：tsp compute_limit_signals 投影回移）——仅 stock 面出键；
+  // ETF/index 整组键缺（键缺 = 不适用，不是 null）。判定价已烘焙 ±0.005 容差。
+  raw_close?: number | null
+  raw_high?: number | null
+  raw_low?: number | null
+  limit_up_price?: number | null
+  limit_down_price?: number | null
+  consecutive_limit_ups?: number | null
+  consecutive_limit_downs?: number | null
+  signal_limit_up?: boolean | null
+  signal_limit_down?: boolean | null
+  signal_broken_limit_up?: boolean | null
+  signal_limit_down_recovery?: boolean | null
 }
 
 /** MinuteKlineRow：datetime 形如 "yyyy-MM-dd HH:mm"（Asia/Shanghai 墙钟）；

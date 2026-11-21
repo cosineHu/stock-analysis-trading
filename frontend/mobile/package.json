@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "cap:sync": "tsc -b && vite build --base=/ && cap sync android"
+    "cap:sync": "tsc -b && vite build --base=/ && cap sync android",
+    "test": "node --experimental-strip-types --test \"tests/*.test.ts\""
   },
   "dependencies": {
     "@capacitor/core": "^8.6.2",

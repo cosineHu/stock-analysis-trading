@@ -2,13 +2,25 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { SpinLoading } from 'antd-mobile'
 import { ColorType, createChart } from 'lightweight-charts'
-import type { CandlestickData, IChartApi, ISeriesApi, Time, UTCTimestamp } from 'lightweight-charts'
+import type {
+  CandlestickData,
+  IChartApi,
+  ISeriesApi,
+  SeriesMarker,
+  Time,
+  UTCTimestamp,
+} from 'lightweight-charts'
 import { klineApi } from '../api/watch'
 import type { MinuteKlineSession } from '../api/watch'
+import { LIMIT_MARKER_LEGEND, buildLimitMarkers } from '../lib/limitMarkers'
 
 // K 线面板（stock-detail-groups 票从 WatchPage 抽出共享）：日 K + 60m/15m
 // 会话对齐重采样，lightweight-charts 蜡烛图（A 股语义红涨绿跌）。
 // 周期：日线 time=业务日字符串；日内 time=伪 UTC 秒（标签即上海墙钟）。
+//
+// M55：日 K 叠加涨跌停标注（板/炸/跌/翘），数据面直接用 M53 后端列的
+// 四信号 + 连板数 + 判定价（纯函数见 lib/limitMarkers.ts，口径与桌面 vendor
+// StockDailyKChart 同源）。分钟周期无该数据面 → 标注只对日 K 生效。
 
 type Period = '1d' | '60m' | '15m'
 
@@ -20,6 +32,8 @@ const PERIODS: { key: Period; label: string }[] = [
 
 export function KlinePanel({ symbol }: { symbol: string }) {
   const [period, setPeriod] = useState<Period>('1d')
+  // 涨跌停标注开关（默认开：涨停/炸板/跌停/翘板是 A 股看盘第一眼信息）
+  const [showLimitMarks, setShowLimitMarks] = useState(true)
   const dailyQ = useQuery({
     queryKey: ['kline', 'daily', symbol],
     queryFn: () => klineApi.daily(symbol, 120),
@@ -44,6 +58,20 @@ export function KlinePanel({ symbol }: { symbol: string }) {
     }
     return aggregateMinuteCandles(rangeQ.data?.sessions ?? [], period === '60m' ? 60 : 15)
   }, [period, dailyQ.data, rangeQ.data])
+
+  // 涨跌停标注（M55）：纯函数对外只出 date/text/position/color，这里补
+  // lightweight-charts 的 time/shape/size；日线无 K 行（ETF/index 无该面）
+  // 时结果为空 → 图上自然无标注。
+  const limitMarkers = useMemo<SeriesMarker<Time>[]>(() => {
+    if (!showLimitMarks) return []
+    return buildLimitMarkers(dailyQ.data?.rows ?? []).map(m => ({
+      time: m.date as Time,
+      position: m.position,
+      color: m.color,
+      shape: m.event === 'limit_up' ? 'arrowUp' : m.event === 'limit_down' ? 'arrowDown' : 'circle',
+      text: m.text,
+    }))
+  }, [showLimitMarks, dailyQ.data])
 
   const activeQ = period === '1d' ? dailyQ : rangeQ
   const err = activeQ.isError ? (activeQ.error?.message ?? 'K 线加载失败') : null
@@ -108,9 +136,14 @@ export function KlinePanel({ symbol }: { symbol: string }) {
     chart.timeScale().fitContent()
   }, [candles])
 
+  // M55：标注随数据/开关更新（setData 之后再 setMarkers，避免被整表替换清掉）
+  useEffect(() => {
+    seriesRef.current?.setMarkers(limitMarkers)
+  }, [limitMarkers])
+
   return (
     <div>
-      <div className="mb-2 flex gap-1.5">
+      <div className="mb-2 flex items-center gap-1.5">
         {PERIODS.map(p => (
           <button
             key={p.key}
@@ -125,6 +158,20 @@ export function KlinePanel({ symbol }: { symbol: string }) {
             {p.label}
           </button>
         ))}
+        {period === '1d' && (
+          <button
+            type="button"
+            aria-pressed={showLimitMarks}
+            onClick={() => setShowLimitMarks(v => !v)}
+            className={`ml-auto rounded-full px-2.5 py-1 text-[11px] transition-colors ${
+              showLimitMarks
+                ? 'bg-amber-500/15 text-amber-300'
+                : 'border border-slate-800 text-slate-500 active:bg-slate-800'
+            }`}
+          >
+            涨跌停标
+          </button>
+        )}
       </div>
 
       <div className="relative h-[280px] overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
@@ -146,6 +193,19 @@ export function KlinePanel({ symbol }: { symbol: string }) {
         <p className="mt-2 text-center text-[11px] text-slate-600">
           最近 10 个分时交易日 · 1 分钟线按 {period === '60m' ? 60 : 15} 分钟重采样
         </p>
+      )}
+      {period === '1d' && showLimitMarks && limitMarkers.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10px] text-slate-600">
+          {LIMIT_MARKER_LEGEND.map(item => (
+            <span key={item.label} className="inline-flex items-center gap-1" title={item.hint}>
+              <span
+                className="inline-block h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: item.color }}
+              />
+              {item.label}·{item.hint}
+            </span>
+          ))}
+        </div>
       )}
     </div>
   )
