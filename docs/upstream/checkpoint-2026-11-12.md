@@ -4720,3 +4720,26 @@ name?})`（费率三参/queue_limit_orders 走后端默认——桌面 PaperSett
 M34 恢复序列 3 步拉起（keepalive → docker start → local-up），57379 新口
 经 WinNAT 排除区迁移后不再中招，秒通。保活时长的钝解：4h 而非 2h，跨夜
 仍会掉——长会话内每次操作前先探 8080，掉了就地拉起（本条即实录）。
+
+## 补记一百一十二（2026-11-21）：M38 vendor react-router 安全补升 + 依赖审计面盘清
+
+**背景**：GitHub Dependabot「1-high」提示（gh 未认证看不到明细）→ 本地全量
+审计代查（pnpm audit --registry=registry.npmjs.org——默认 npmmirror 无 audit
+端点，须显式指官方仓）。结果：**mobile 全量（含 dev）0 漏洞**；vendor 桌面
+6 条 moderate，全部在 react-router 系与 echarts。
+
+**处置（语义化版本划界）**：
+- **安全修直落**：react-router-dom 6.30.3 → **6.30.6**（声明域 ^6.26.0 内的
+  patch 升级）——连带 react-router 6.30.6 + @remix-run/router 1.23.4，清掉
+  三条 advisory（react-router >=6.30.4 开放重定向、dom <=6.30.5、remix
+  router >=1.23.3）。vendor tsc 0 错 + vite build 10.72s 绿；桌面 5173 dev
+  server 下次拉起即得。格式先例：fmtIso 定点修子树，安全补升同理记档。
+- **大版本留上游**：echarts 5.6.0（patched >=6.1.0，5→6 图表 API 破坏性）
+  与 react-router 6→7 两条（patched >=7.18.0）——major 升级是上游架构决定，
+  本仓 subtree 只做语义化补升，决策权与回归成本归上游；在案备查。
+- **M37 补推**：本轮开场补推成功（8870f7f4f1..5432dd8efa）——上轮本地代理
+  7897 TLS 劣化（sideband 断连 → 握手失败，直连被重置无旁路端口），代理
+  恢复后一次过；实录进 M37 补记。
+
+**未决**：Dependabot「1-high」明细仍需 gh auth 后核对（npm 侧 high 已排除，
+嫌疑在 Maven 依赖或 vendor dev 依赖——vendor --prod 审后余 3 条均 moderate）。
