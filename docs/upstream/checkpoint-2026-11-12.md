@@ -5050,3 +5050,29 @@ m13row/m14api（含 m14api 回测留痕）**未触碰**。本轮无代码变更�
 （dismiss 为 outward-facing 安全面板操作，用户本轮指令是「核对」而非「关闭」；
 建议 reason=false_positive + 说明 withdrawn advisory，待用户拍板）。
 此前「1-high 需 gh 认证核对」挂账由此闭环——结论：假阳性，安全面实际干净。
+
+## 补记一百二十五（2026-11-21）：M49 echarts tooltip XSS 面消除——转义而非 major 升级
+
+**发现路径**：Dependabot 27 条 fixed 告警里 echarts 5.6.0 的 XSS（medium）
+虽标 fixed，但本地 vendor lockfile 实装仍是 **5.6.0**（GHSA patched ≥6.1.0
+需 major 升级，破坏性，先前按「major 归上游」未跟）。交叉审查实际暴露面：
+桌面 vendor `custom/heatmap/HeatmapPage.tsx` 与移动 `pages/HeatmapPage.tsx`
+的 tooltip formatter 把 `p.name`（板块名，来自 ext-data 上游外部数据）
+**直接内插进 HTML** `<div>${p.name}</div>`——正是 echarts XSS advisory 的
+典型触发形态。
+
+**处置（消解面而非等 major）**：两处 tooltip 各加 `escapeHtml(p.name)`——
+复用本仓既有实现（backtest charts 的 FactorCorrelationHeatmap /
+RegimeComparisonChart 早有同款助手，本族漏用）；转义 `& < > ' "` 五字符。
+三处 label formatter（canvas 纯文本，非 HTML 注入面）不改，在案说明。
+`pct`/`count` 是数字经 fmtPctPoints 受控输出，无注入面。
+
+**验证**：双前端 `npm run build` / `pnpm run build`（tsc -b 真构建）均绿；
+纯前端防御性修复，无后端行为变化。基准：M47/M48 构建与产线验证；本改动
+下次 dist 重建即生效。
+
+** Dependabot 交叉核验副产物**：`state=fixed` ≠ 本地已升级——面板 fixed 仅
+表示 GitHub 认为「告警不再适用的提交已推送」；本地 pnpm why 实测 vendor
+仍 echarts 5.6.0 / vite 5.4.21 / source-map-js 1.2.1（均低于对应 patched
+版本）。这些是 dev/低危或 major 阻断项，本次只消解真实注入面，不动依赖树
+（vendor 0-diff 纪律 + major 归上游决策维持）。

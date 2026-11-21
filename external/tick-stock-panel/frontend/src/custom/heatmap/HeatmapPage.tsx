@@ -24,6 +24,16 @@ const DOWN_RGB: ReadonlyArray<number> = [60, 163, 122]
 const FLAT_GRAY = 'rgba(148, 163, 184, 0.5)'
 
 /** 涨跌幅 → 面色：幅度映射透明度（|±5%| 封顶），语义红涨绿跌、null/0 灰 */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>'"]/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;',
+  })[char] ?? char)
+}
+
 function heatColor(pct: number | null): string {
   if (pct == null || !Number.isFinite(pct) || pct === 0) return FLAT_GRAY
   const rgb = pct > 0 ? UP_RGB : DOWN_RGB
@@ -159,7 +169,7 @@ export function HeatmapPage() {
           const p = params as { name?: string; data?: { pct?: number | null; memberCount?: number | null } }
           const pct = p.data?.pct
           const count = p.data?.memberCount
-          const lines = [`<div style="font-weight:600;margin-bottom:2px">${p.name ?? ''}</div>`]
+          const lines = [`<div style="font-weight:600;margin-bottom:2px">${escapeHtml(p.name ?? '')}</div>`]
           if (pct != null) {
             lines.push(`<div>涨跌幅 <span style="font-family:monospace;color:${pctColor(pct)}">${fmtPctPoints(pct)}</span></div>`)
           } else {
