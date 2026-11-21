@@ -5580,3 +5580,34 @@ RegimeBuilder/Valuation/EventCalendar/IndexDaily/MiningAuto 族）。全 reactor
 端点 cnToday 正确）。部署双标记：ValuationRefreshExe/EventController cnToday=1。
 行为说明：本机（北京时区 JVM）改动前后逐位等价——本批是把 UTC 容器部署时的
 语义修对，本地测试不产生输出漂移。
+
+## 补记一百三十九（2026-11-22）：M61——移动端「AI 复盘」页签 + analyze 流 NDJSON 连行修复
+
+**选点**：「后端面有、移动端零消费」扫描——vendor 复盘页消费 4 条 AI 分析流
+（financials/stock-analysis/market-recap/rps rotation-analyze），移动端 0 条；
+RecapPage 原注释「AI 流式复盘报告端点后端未移植」系陈旧断言（端点早已在役），
+一并纠偏。
+
+**后端真缺陷（活体探针抓出）**：`AiAnalyzeExe.emit` 不补 `\n`——控制器侧 `line()`
+带换行、exe 侧不带 → 心跳 ping 与事件连行，逐行解析端 meta 被吞。vendor 旧消费端
+靠「解析失败跳过」容忍（meta 实际一直丢失）；FlowTest 全部走 no-AI 分支（控制器
+line() 正确）→ 真 LLM 路径是 CI 盲区。修复 = emit 补 `\n`（一行）+
+`AiAnalyzeEmitNewlineTest` 直接锁 emit 契约（CI 无 AI key 也能跑的回归位）。
+活体对拍：修复前 meta+ping 连行（meta 丢失）；修复后 4 行全可解析（meta
+as_of=2026-11-19 + summary、delta 1951 字、done 到达）。
+
+**移动端**（M57 读流模式复用）：
+- `src/lib/recapStream.ts`（纯函数）：parseRecapAnalyzeEvent——meta 透传
+  as_of/emotion_score/emotion_label/summary（键缺省省略、非有限数不透传）、
+  delta/error 缺字段视为非法、ping/未知/非法行静默 null；node:test 6 例。
+- `api/recap.ts`：`recapAnalyzeStream` async generator（assistantChatStream 同构
+  读取器，HTTP 非 200 detail 透传）。
+- `RecapPage` 第三页签「AI 复盘」：as_of 沿用页面日期步进/日历（null = 最新交易
+  日）、focus 可选透传、生成中可中断（Abort）、meta 信息行 + Markdown 流式渲染、
+  error 红字如实（未配 AI = 后端 fail-closed 文案原样透出）。
+
+**验证**：mobile tsc/oxlint/build 绿、tests 27/27（13 limitMarkers + 8
+assistantCharts + 6 recapStream）；AiAnalyzeFlowTest 4/4 + EmitNewline 1/1；全
+reactor **11:56min 500/0**；dist 在役（RecapPage chunk 200 + sw.js precache）；
+真 LLM 流探针如上。坑：python heredoc 把 `\n` 落成真实换行（补记七十五同款第三次）
+——Java/TS 源码 `\n` 字面量一律 Edit 直改。

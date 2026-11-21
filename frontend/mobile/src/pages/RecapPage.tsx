@@ -1,13 +1,17 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { DatePicker, PullToRefresh, Segmented, SpinLoading } from 'antd-mobile'
-import { recapApi } from '../api/recap'
+import { DatePicker, PullToRefresh, Segmented, SpinLoading, TextArea } from 'antd-mobile'
+import { recapApi, recapAnalyzeStream } from '../api/recap'
 import type { DragonStockItem, HotMoneyGroup } from '../api/recap'
+import type { RecapAnalyzeEvent } from '../lib/recapStream'
 import { pctTone } from '../lib/format'
+import Markdown from '../components/Markdown'
 
 // 复盘数据页（mobile-recap 票）：桌面 custom/review 的龙虎榜 + 竞价对标
-// 数据面移动形态（AI 流式复盘报告端点后端未移植，不在本页范围）。
+// 数据面移动形态。M61 补第三页签「AI 复盘」：POST /api/market-recap/analyze
+// NDJSON 流（meta/delta/error/done 事件族，AiAnalyzeEvents 同源）——原注释
+// 「端点未移植」系陈旧断言（AiAnalyzeTspController 早已在役），一并纠偏。
 //  - 龙虎榜：全榜 / 机构 / 游资 三段——股票行（涨跌/净买额亿/净买占比/
 //    买卖额），游资按席位分组（席位名 + 当日总买入 → 席位上榜股）。
 //  - 竞价对标：竞价涨幅% 大字 + 概念 tags + 当日走势（开盘占比/涨幅/
@@ -15,8 +19,111 @@ import { pctTone } from '../lib/format'
 // 单位口径（api/recap.ts 注释）：龙虎榜 change/net_rate 为比例 ×100，
 // auction_pct 为百分数原样，金额元 → 亿元（/1e8）。缺料如实不补零。
 
-type Tab = 'dragon' | 'auction'
+type Tab = 'dragon' | 'auction' | 'ai'
 type DragonSeg = 'all' | 'org' | 'hot'
+
+/**
+ * M61「AI 复盘」页签：POST /api/market-recap/analyze 流式消费。
+ * as_of 沿用页面日期步进/日历（null = 最新交易日，后端回退语义兜底）；
+ * focus 可选关注点透传。事件族 meta（as_of/emotion/summary）→ 信息行、
+ * delta → markdown 累积渲染、error → 红字如实（未配 AI/无数据均后端
+ * fail-closed 文案）、done → 收尾；ping 静默。生成中可中断（Abort）。
+ */
+function AiRecapSection({ asOf }: { asOf?: string }) {
+  const [focus, setFocus] = useState('')
+  const [streaming, setStreaming] = useState(false)
+  const [meta, setMeta] = useState<{ as_of?: string; emotion_label?: string; emotion_score?: number; summary?: string } | null>(null)
+  const [content, setContent] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  const run = async () => {
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    setStreaming(true)
+    setErr(null)
+    setMeta(null)
+    setContent('')
+    try {
+      for await (const ev of recapAnalyzeStream(
+        { as_of: asOf, focus: focus.trim() || undefined },
+        ctrl.signal,
+      )) {
+        const e: RecapAnalyzeEvent = ev
+        if (e.type === 'meta') {
+          setMeta({
+            as_of: e.as_of ?? undefined,
+            emotion_label: e.emotion_label ?? undefined,
+            emotion_score: e.emotion_score ?? undefined,
+            summary: e.summary,
+          })
+        } else if (e.type === 'delta') {
+          setContent(prev => prev + e.content)
+        } else if (e.type === 'error') {
+          setErr(e.message)
+          break
+        } else if (e.type === 'done') {
+          break
+        }
+      }
+    } catch (e2) {
+      // 中断 = 用户主动停止，非错误
+      if (!(e2 instanceof DOMException && e2.name === 'AbortError')) {
+        setErr(e2 instanceof Error ? e2.message : '生成失败')
+      }
+    } finally {
+      setStreaming(false)
+      abortRef.current = null
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <TextArea
+        placeholder="可选：关注点（如 缩量回踩后的方向选择）"
+        value={focus}
+        onChange={setFocus}
+        maxLength={200}
+        rows={1}
+        autoSize={{ minRows: 1, maxRows: 3 }}
+        disabled={streaming}
+        className="rounded-xl border border-slate-800 bg-slate-900/60 text-xs"
+      />
+      <button
+        type="button"
+        onClick={() => (streaming ? abortRef.current?.abort() : void run())}
+        disabled={!streaming && content.length > 0 && err == null ? false : false}
+        className={`w-full rounded-xl border py-2 text-xs transition-colors ${
+          streaming
+            ? 'border-slate-700 text-slate-400 active:bg-slate-800'
+            : 'border-sky-500/40 bg-sky-500/10 text-sky-300 active:bg-sky-500/20'
+        }`}
+      >
+        {streaming ? '停止生成' : content ? '重新生成' : '生成 AI 复盘'}
+      </button>
+      {meta && (
+        <p className="px-1 text-[10px] text-slate-500">
+          {meta.as_of ? `数据日 ${meta.as_of}` : ''}
+          {meta.emotion_label ? ` · 情绪 ${meta.emotion_label}` : ''}
+          {meta.emotion_score != null ? ` (${meta.emotion_score.toFixed(0)}分)` : ''}
+        </p>
+      )}
+      {err && (
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+          {err}
+        </p>
+      )}
+      {content && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+          <Markdown>{content}</Markdown>
+        </div>
+      )}
+      {streaming && !content && (
+        <div className="grid place-items-center py-10"><SpinLoading color="primary" /></div>
+      )}
+    </div>
+  )
+}
 
 /** 元 → 亿元字符串（2 位小数）；带符号由数值本身携带 */
 function fmtYi(v: number): string {
@@ -140,6 +247,7 @@ export default function RecapPage() {
         options={[
           { value: 'dragon', label: '龙虎榜' },
           { value: 'auction', label: '竞价对标' },
+          { value: 'ai', label: 'AI 复盘' },
         ]}
       />
 
@@ -248,6 +356,8 @@ export default function RecapPage() {
           )}
         </div>
       )}
+
+      {tab === 'ai' && <AiRecapSection asOf={queryDate ?? undefined} />}
 
       {tab === 'auction' && auctionQ.data && (
         <ul className="space-y-2">

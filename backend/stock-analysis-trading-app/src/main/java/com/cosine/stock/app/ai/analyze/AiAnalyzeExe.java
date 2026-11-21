@@ -437,8 +437,11 @@ public class AiAnalyzeExe {
         }
     }
 
-    private static void emit(Consumer<String> out, Map<String, Object> event) {
-        out.accept(toJson(event));
+    static void emit(Consumer<String> out, Map<String, Object> event) {
+        // M61：NDJSON 每事件一个换行——控制器侧 line() 带 \n 而 exe 侧不带，
+        // 心跳 ping 与事件连行（移动端逐行解析器实测抓出：meta 被吞）。vendor
+        // 旧消费端靠「解析失败跳过」容忍，meta 事件实际一直丢失。
+        out.accept(toJson(event) + "\n");
     }
 
     private static String toJson(Object value) {
