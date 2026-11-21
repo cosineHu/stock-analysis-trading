@@ -5400,3 +5400,61 @@ register/login 双码便于诊断。
 AI 日报/Agent 会话/策略观察/事件日历/热力图/设置数据源 11 页全 200 + 关键键形状）。
 探针账号用后即清（DELETE id=112，watchlist 级联核查 0）——下次运行 register 200
 重建，无状态残留。
+
+## 补记一百三十四（2026-11-21）：M56——助手工具结果附图回移（上游 tools.py charts 面）
+
+**范围**：m10b deviations 五「不回传 charts」的后续增强。上游
+`custom/assistant/tools.py` 的 `_daily_kline_chart_payload`（get_stock_daily 附日K
+小图）/`_intraday_chart_payload`（get_stock_quote **单标的**附当日分时）逐条镜像；
+vendor 助手 DailyChartCard 零前端改动自动渲染。
+
+**实现**：
+- `AssistantCharts`（新，纯函数）：daily_kline（points [date,o,h,l,c,v] 封顶 120，
+  date/open/close 缺失行跳过、volume 缺失 null 保留）+ intraday（[HH:mm,close,volume]
+  封顶 240，volume 缺失 0.0 图元占位——分时量是面积渲染几何，上游同式；行情面仍
+  null 保留）。不足 2 点 → null 不附图（上游同语义）。单测 `AssistantChartsTest`
+  9 例（封顶/跳行/舍入 3 位/null 语义/键缺省）。
+- 网关接线：`getStockDaily` 附 name（instruments 真名，缺位省键）+ charts；
+  `getStockQuote` 单标的（symbols==1 && quotes==1）才附分时——本地无分时/失败
+  fail-open 不附不阻断（上游 try/except 同式）；注入 `MinuteKlineQryExe` +
+  `ParquetInstrumentsRepository`。
+- **透传链漏接（探针实证）**：`AssistantEvents.toolResult` 增 6 参重载透传 charts
+  （null/空键缺省）+ `AssistantChatExe` 抽取——**首轮真 LLM 探针抓出读错层**：
+  `execute()` 包装 `{ok, result: body}`，charts 在内层 `result.get("result")` 上，
+  读外层恒 null（`summarize` 的「6 个字段」= 5 键 + charts 反推实锤）。修复后
+  事件即携带。
+- 消费面现状：vendor 自动渲染；移动端见补记一百三十五。
+
+**验证**：app 模块 Assistant* 45/45；全 reactor 12:02min 500/0（修透传后重跑
+BUILD SUCCESS）。**真 LLM 活体**（deepseek-flash，/chat NDJSON）：模型自主调
+`get_stock_daily {"symbol":"600519.SH","days":60}` → `tool_result.charts[0]` =
+daily_kline 59 根（2026-08-20..2026-11-19，尾根 close 1460.21 与 M53 探针逐值一致）；
+`get_stock_quote {"symbols":["600519.SH"]}` 无 charts（本地无 600519 分钟分区 →
+不附不阻断，by-design 如实）。部署：kill→install→jar 标记（AssistantCharts
+dailyKline=1 / Gateway intradayChart=1 / ChatExe innerResult=1）→ local-up。
+
+**坑**：Git Bash curl `-d '中文'` 按 GBK 发送 → 后端 Invalid UTF-8 0xb0 400——
+请求体必须落 UTF-8 文件 `--data-binary @file`（固化为探针惯例）。
+
+## 补记一百三十五（2026-11-21）：M57——移动端助手附图渲染（M56 列的移动消费面）
+
+**动机**：M56 后端 charts 在移动端助手页此前只有足迹卡（name/ok/summary），
+图面被静默忽略——M55 同款「后端就位、移动零消费」缺口。
+
+**实现**（echarts 按需注册，RegimePage/HeatmapPage 分包惯例）：
+- `src/lib/assistantCharts.ts`（新，纯函数）：`dailyKlineOption`（**echarts 蜡烛序
+  [open,close,low,high] 换算**——后端 points 是 [date,o,h,l,c,v]；A 股红涨绿跌
+  #ef4444/#22c55e；量柱按收开方向着色；量缺列 null 保留不补零）+ `intradayOption`
+  （收盘折线+面积+量柱；prev_close 在位挂昨收基准虚线）；不足 2 点 / 未知 kind
+  → null 不渲染；点数不二次截断（封顶由 M56 后端保证）。
+- `tests/assistantCharts.test.ts` 8 例（node:test + TS stripping，同 M55 基建）——
+  TDD 抓真 bug：`Number(null)=0` 会把缺列量当 0 画柱，`finiteOrNull` 显式拦
+  null/''。
+- `AssistantChartCard.tsx`（新组件）：init/resize/dispose 生命周期，option 由纯
+  函数构建；`AssistantPage` 足迹卡下渲染最近 3 张防淹没；`AssistantEvent`/`Footprint`
+  类型补 `charts?`（随足迹 localStorage 持久，与服务端同步 messages-only 现状一致）。
+
+**验证**：tsc 绿 / oxlint 0 错误（1 条既有告警非本轮）/ mobile tests 21/21
+（13 limitMarkers + 8 assistantCharts）/ vite build 绿；dist 在役探针：AssistantPage
+chunk 含 daily_kline/prev_close/candlestick 标记、`/m/assets/AssistantPage-*.js`
+200、`sw.js` precache 收录。

@@ -36,6 +36,17 @@ export interface AssistantEvent {
   reasoning_context?: string
   kind?: string
   hint?: string
+  /** M56：工具结果附图（daily_kline / intraday payload，见 lib/assistantCharts）。 */
+  charts?: AssistantChartPayload[]
+}
+
+/** 后端 tool_result.charts 项（api-contract M56 契约，与 lib/assistantCharts 同形）。 */
+export interface AssistantChartPayload {
+  kind: 'daily_kline' | 'intraday'
+  symbol: string
+  name?: string
+  points: (string | number | null)[][]
+  prev_close?: number
 }
 
 export interface AssistantHistoryMessage {

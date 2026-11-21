@@ -15,6 +15,8 @@ import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
 import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { Archive } from 'lucide-react'
 import { authApi } from '../api/auth'
+import type { AssistantChartPayload } from '../api/assistant'
+import { AssistantChartCard } from '../components/AssistantChartCard'
 
 // AI 助手移动面（mobile-assistant 票）：桌面悬浮球抽屉的移动对话形态。
 // 协议全复用（NDJSON 事件流 + 确认闸门三态 + 会话服务端同步），UI 按
@@ -37,6 +39,8 @@ interface Footprint {
   name: string
   ok?: boolean
   summary: string
+  /** M57：附图随足迹持久（localStorage 同路径，图表点数封顶由后端保证）。 */
+  charts?: AssistantChartPayload[]
 }
 
 interface ConfirmCard {
@@ -179,7 +183,13 @@ export default function AssistantPage() {
         } else if (ev.type === 'tool_result') {
           setSession(prev => ({
             ...prev,
-            footprints: [...prev.footprints, { id: ev.call_id ?? uid(), name: ev.name ?? '', ok: ev.ok, summary: ev.summary ?? '' }],
+            footprints: [...prev.footprints, {
+              id: ev.call_id ?? uid(),
+              name: ev.name ?? '',
+              ok: ev.ok,
+              summary: ev.summary ?? '',
+              charts: ev.charts,
+            }],
           }))
         } else if (ev.type === 'action_confirm' && ev.call_id) {
           setConfirms(prev => [...prev, { callId: ev.call_id!, name: ev.name ?? '', label: ev.label ?? '', risk: ev.risk ?? '' }])
@@ -274,6 +284,12 @@ export default function AssistantPage() {
                 <span className={f.ok === false ? 'text-amber-400' : 'text-emerald-400'}>▣</span>{' '}
                 {f.name === 'notice' ? '' : `${f.name} · `}{f.summary}
               </p>
+            ))}
+            {/* M57：附图卡（有图的足迹渲染在其 summary 行之下，最近 3 张防淹没） */}
+            {session.footprints.slice(-6).flatMap(f => f.charts ?? []).slice(-3).map((c, i) => (
+              <div key={`chart-${i}`} className="mt-2 first:mt-0">
+                <AssistantChartCard chart={c} />
+              </div>
             ))}
           </div>
         )}
