@@ -50,11 +50,13 @@ async function main() {
     pass_('未登录公开面 200（降级空态）')
   else fail_('未登录公开面 200（降级空态）')
 
-  const username = `e2e_heatmap_${Date.now() % 100000}`
-  await call('/api/auth/register', { method: 'POST', body: { username, password: 'lightup-19-pass' } })
-  const login = await call('/api/auth/login', { method: 'POST', body: { username, password: 'lightup-19-pass' } })
-  if (login.status === 200 && sessionCookie) pass_('登录链')
-  else { fail_('登录链'); return finish() }
+  // M60：固定 e2e 账号 + register-ignore（e2e-mobile 惯例）——原唯一用户名
+  // （Date.now()%100000）每跑一次泄漏一个孤儿账号进库（本轮清理 3 个残留）。
+  const username = 'e2e_heatmap'
+  const reg = await call('/api/auth/register', { method: 'POST', body: { username, password: 'secret123' } })
+  const login = await call('/api/auth/login', { method: 'POST', body: { username, password: 'secret123' } })
+  if (login.status === 200 && sessionCookie) pass_('登录链', `register=${reg.status}`)
+  else { fail_('登录链', `register=${reg.status} login=${login.status}`); return finish() }
 
   const badTag = await call('/api/heatmap/sectors?tag=nope')
   if (badTag.status === 400) pass_('非法 tag 400（HEAT-001）')

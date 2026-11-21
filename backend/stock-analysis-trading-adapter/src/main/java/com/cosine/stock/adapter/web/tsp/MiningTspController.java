@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.adapter.web.realtime.SseBufferPump;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.app.mining.MiningAutoScreenExe;
 import com.cosine.stock.app.mining.MiningAvailabilityExe;
 import com.cosine.stock.app.mining.MiningCandidatePromotionExe;
@@ -597,7 +598,8 @@ public class MiningTspController {
                 ? "balanced" : String.valueOf(body.get("budget_profile"));
         LocalDate end = parseDate(body.get("end") == null ? null
                 : String.valueOf(body.get("end")), "end");
-        LocalDate today = LocalDate.now();
+        // M60（M52 同款口径）：挖掘区间 end 缺省北京时间今日（UTC 容器差一天）
+        LocalDate today = MarketSessions.cnToday();
         LocalDate effectiveEnd = end == null ? today : end;
         boolean force = Boolean.TRUE.equals(body.get("force"));
         String assetType = body.get("asset_type") == null

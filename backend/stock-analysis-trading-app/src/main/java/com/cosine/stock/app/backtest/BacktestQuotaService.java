@@ -74,6 +74,8 @@ public class BacktestQuotaService {
      */
     public ReleaseHandle acquire(long userId) {
         int limit = dailyLimit(userId);
+        // M60 留痕（M52 裁定同款）：配额「按日切窗口」计数——UTC/北京日切换的
+        // 8h 窗口内计数归属哪一日是窗口定义的一部分，非数据日期缺省，不跟 cnToday()
         long today = LocalDate.now().toEpochDay();
         AtomicLong counter = dailyCounters.computeIfAbsent(userId, k -> new AtomicLong());
         long packed = counter.updateAndGet(current -> resetIfStale(current, today));
@@ -105,6 +107,8 @@ public class BacktestQuotaService {
 
     /** /api/backtest/status 配额面板（触达可见，不产生告警噪音）。 */
     public Map<String, Object> snapshot(long userId) {
+        // M60 留痕（M52 裁定同款）：配额「按日切窗口」计数——UTC/北京日切换的
+        // 8h 窗口内计数归属哪一日是窗口定义的一部分，非数据日期缺省，不跟 cnToday()
         long today = LocalDate.now().toEpochDay();
         AtomicLong counter = dailyCounters.get(userId);
         long used = counter == null ? 0 : resetIfStale(counter.get(), today) & ~DAY_EPOCH_MASK;

@@ -4,6 +4,8 @@ import com.cosine.stock.app.data.executor.GlobalKeyResolution;
 import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.market.Thscode;
+import com.cosine.stock.domain.market.MarketSessions;
+
 import com.cosine.stock.domain.market.ValuationSnapshot;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoValuationNormalizer;
@@ -73,7 +75,8 @@ public class ValuationRefreshExe {
      * 的历史 as_of 一律不进入落库时间戳（防伪造历史观测污染全局分位序列）。 */
     public RefreshResult refresh(Collection<String> thscodes) {
         List<String> codes = normalize(thscodes);
-        LocalDate tradeDate = LocalDate.now();
+        // M60（M52 同款口径）：观测落库日期北京时间口径（防伪造历史观测同文件纪律）
+        LocalDate tradeDate = MarketSessions.cnToday();
         int rows = 0;
         int attempted = 0;
         boolean notReady = false;

@@ -10,6 +10,8 @@ import java.util.Map;
 import com.cosine.stock.app.data.executor.GlobalKeyResolution;
 import com.cosine.stock.app.data.executor.SystemDataSourceKeys;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.MarketSessions;
+
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowDailyNormalizer;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
@@ -135,7 +137,8 @@ public class EtfDailySyncExe {
         symbols.sort(String::compareTo);
         String apiKey = resolveApiKey();
         long endMs = System.currentTimeMillis();
-        long startMs = LocalDate.now().minusDays(Math.max(days, 1))
+        // M60（M52 同款口径）：拉取窗口起点北京时间今日（UTC 容器差一天）
+        long startMs = MarketSessions.cnToday().minusDays(Math.max(days, 1))
                 .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
 
         int total = 0;

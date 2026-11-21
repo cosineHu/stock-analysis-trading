@@ -3,6 +3,8 @@ package com.cosine.stock.app.monitor;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.MonitorErrors;
 import com.cosine.stock.domain.monitor.Lots;
+import com.cosine.stock.domain.market.MarketSessions;
+
 import com.cosine.stock.domain.monitor.MonitorRules;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
@@ -343,7 +345,8 @@ public class MonitorRuleExe {
         // 7. date × symbols（纯日历面；remind_date = 生成日 +7 天）
         Map<String, Object> date = rule("demo_monitor_date_reminder", "日期 · 解禁提醒", "date",
                 "symbols", List.of("600519.SH"), List.of(), "and", "info", 86400, "解禁日提醒");
-        date.put("remind_date", LocalDate.now().plusDays(7).toString());
+        // M60（M52 同款口径）：用户可见提醒日期北京时间口径
+        date.put("remind_date", MarketSessions.cnToday().plusDays(7).toString());
         date.put("lead_days", 3);
         templates.add(date);
         // 8. volume_delta × all（盘快照差分面，票06 引擎真实评估；窗口默认 5 分钟）

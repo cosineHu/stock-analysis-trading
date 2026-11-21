@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.executor.AiReportStore;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.app.financial.FinancialSyncExe;
 import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
@@ -142,7 +143,8 @@ public class ReportsRegimeTspController {
     @GetMapping("/api/regime/coverage")
     public Map<String, Object> regimeCoverage() {
         List<ParquetMarketIndicatorsRepository.DatedIndicators> all =
-                marketIndicators.readRange(LocalDate.of(2000, 1, 1), LocalDate.now());
+                // M60（M52 同款口径）：读区间端点北京时间今日
+                marketIndicators.readRange(LocalDate.of(2000, 1, 1), MarketSessions.cnToday());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("rows", all.size());
         body.put("earliest_date", all.isEmpty() ? null : all.get(0).date().toString());

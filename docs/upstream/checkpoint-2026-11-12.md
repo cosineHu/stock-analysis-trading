@@ -5546,3 +5546,37 @@ app Assistant* **50/50**。全 reactor：499/500——唯一失败
 **工具面收口账**：27 工具 = 上游 22 中的 **20** + 7 本仓扩展；上游剩余缺口仅
 `create_strategy`（完整 Python 策略生成，本仓 fail-closed 决策不接）与因子排名
 Top N（FactorMatrix 积木有、排名面无）——前者 documented divergence，后者留票。
+
+## 补记一百三十八（2026-11-22）：M60——LocalDate.now() 数据日期缺省全仓扫尾（M52 口径收口）+ e2e-heatmap 账号泄漏修复
+
+**发现**：M52 只修了回测两处（BacktestJobExe/FactorBacktestExe）并把 BacktestQuotaService
+裁定留痕，但全仓 grep 显示「数据日期缺省用 LocalDate.now()」还有 15 处同类残留在
+app/adapter 两层——UTC 容器北京交易日 00:00–08:00 的 8h 窗口内全部差一天（M52
+实证的同一 bug 类，只是当时 grep 面 narrow）。
+
+**逐处语义判定（15 改 + 4 留）**：
+- **改 cnToday()（15）**：AiAnalyzeExe ×2（复盘 asOf 缺省 + 轮动提示词大盘背景日）、
+  ResearchTools（run_screener 当日运行记录查询日）、IndexDailyQryExe（指数日K窗口
+  end 缺省）、EventCalendarQryExe（规则窗口年份）、AdjustmentSyncExe（死分支防御
+  兜底，口径统一）、EtfDailySyncExe/IndexDailySyncExe（拉取窗口起点——UTC 8h 窗口
+  内少拉一天源数据）、MiningAutoScreenExe ×2（挖掘区间 end 缺省）、MonitorRuleExe
+  （demo 模板 remind_date 用户可见日期）、PostMarketPipeline（regime 批量窗口起点）、
+  RegimeBuilderExe（读端点缺省）、ValuationQueryExe（陈旧度边界）、ValuationRefreshExe
+  （观测落库日期——防伪造历史观测同文件纪律）、MiningTspController（挖掘 auto 区间
+  end 缺省）、ReportsRegimeTspController（读区间端点）、EventController（日历缺省窗口）。
+- **留痕不动（4）**：BacktestQuotaService ×2 + MiningQuotaService ×2——配额「按日切
+  窗口」计数，UTC/北京日切换的 8h 窗口内计数归属哪一日是**窗口定义的一部分**，
+  非数据日期缺省（M52 裁定扩展到 Mining 同款）；本轮给四处补留痕注释。
+
+**e2e-heatmap 账号泄漏修复**：`e2e_heatmap_${Date.now()%100000}` 唯一用户名每跑一次
+泄漏一个孤儿账号进库（本轮清出 2 个残留 id=8/9，级联核查 0）——改固定
+`e2e_heatmap/secret123` + register-ignore（e2e-mobile/M59 三探针同惯例），PASS 行附
+register 状态码。
+
+**验证**：app/adapter 编译绿；受影响面单测 37 例绿（MarketSessions/AiAnalyze/
+RegimeBuilder/Valuation/EventCalendar/IndexDaily/MiningAuto 族）。全 reactor
+**11:37min 500/0**（本轮零 flake）。产线活体：/api/events/calendar 200（3 事件，
++90d 窗口跨年正常）、/api/index/daily 200（尾行 2026-11-19 = 最新分区日，窗口
+端点 cnToday 正确）。部署双标记：ValuationRefreshExe/EventController cnToday=1。
+行为说明：本机（北京时区 JVM）改动前后逐位等价——本批是把 UTC 容器部署时的
+语义修对，本地测试不产生输出漂移。

@@ -2,6 +2,7 @@ package com.cosine.stock.app.event;
 
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.client.util.SafeEcho;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.TradingCalendar;
 import com.cosine.stock.infrastructure.provider.fuyao.FuyaoClient;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
@@ -169,7 +170,8 @@ public class EventCalendarQryExe {
         if (manual.isPresent()) {
             return manual;
         }
-        int thisYear = LocalDate.now().getYear();
+        // M60（M52 同款口径）：年切换时刻北京时间口径（UTC 容器差 8h）
+        int thisYear = MarketSessions.cnToday().getYear();
         List<CalendarEvent> rules = new ArrayList<>(ruleWindowsOfYear(thisYear));
         rules.addAll(ruleWindowsOfYear(thisYear + 1));
         rules.addAll(ruleWindowsOfYear(thisYear - 1));

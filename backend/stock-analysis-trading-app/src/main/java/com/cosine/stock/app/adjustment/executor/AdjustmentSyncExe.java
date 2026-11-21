@@ -7,6 +7,7 @@ import com.cosine.stock.app.setting.executor.SettingResolveQryExe;
 import com.cosine.stock.app.setting.executor.UserSecretProvider;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.market.InstrumentTable;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.market.adjustment.AdjustmentDiscrepancy;
@@ -236,7 +237,9 @@ public class AdjustmentSyncExe {
         for (String symbol : closesBySymbol.keySet()) {
             LocalDate earliest = events.stream()
                     .filter(e -> e.symbol().equals(symbol))
-                    .map(AdjustmentEvent::exDate).min(LocalDate::compareTo).orElse(LocalDate.now());
+                    // M60：死分支防御兜底同样统一北京时间口径（键源自 events，实际不触发）
+                    .map(AdjustmentEvent::exDate).min(LocalDate::compareTo)
+                    .orElse(MarketSessions.cnToday());
             for (KlineRow row : klineRepository.readDaily(
                     symbol, earliest.minusDays(PREV_CLOSE_BACKDAYS), earliest.plusYears(1))) {
                 closesBySymbol.get(symbol).put(row.date(), row.close());

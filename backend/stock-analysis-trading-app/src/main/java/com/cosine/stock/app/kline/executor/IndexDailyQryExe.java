@@ -11,6 +11,7 @@ import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicators;
 import com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 
@@ -108,7 +109,8 @@ public class IndexDailyQryExe {
     }
 
     private LocalDate resolveWindowEnd(LocalDate end) {
-        return end != null ? end : LocalDate.now();
+        // M60（M52 同款口径）：窗口端点缺省用北京时间今日（UTC 容器差一天）
+        return end != null ? end : MarketSessions.cnToday();
     }
 
     private LocalDate resolveWindowStart(LocalDate start, int days) {

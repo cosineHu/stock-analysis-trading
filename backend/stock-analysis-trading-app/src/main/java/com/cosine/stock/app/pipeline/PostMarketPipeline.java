@@ -8,6 +8,8 @@ import com.cosine.stock.app.kline.executor.EtfDailySyncExe;
 import com.cosine.stock.app.kline.executor.EtfEnrichedUpdateExe;
 import com.cosine.stock.app.kline.executor.IndexDailySyncExe;
 import com.cosine.stock.app.market.executor.MarketIndicatorsExe;
+import com.cosine.stock.domain.market.MarketSessions;
+
 import com.cosine.stock.app.notify.executor.SystemEventBridge;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
 import com.cosine.stock.app.screener.ScreenerHitEvalExe;
@@ -192,7 +194,8 @@ public class PostMarketPipeline implements MarketPipeline {
                     .map(n -> ((Number) n).intValue())
                     .orElse(3);
             var regimeResult = step("regime-recompute", () -> regimeBuilder.recompute(
-                    LocalDate.now().minusDays(Math.max(regimeBatchDays, 1) - 1L), null));
+                    // M60（M52 同款口径）：批量窗口起点北京时间今日
+                    MarketSessions.cnToday().minusDays(Math.max(regimeBatchDays, 1) - 1L), null));
             log.info("post-market regime recompute: computed {} phase days {}",
                     regimeResult.get("computed"), regimeResult.get("phase_days"));
         } else {

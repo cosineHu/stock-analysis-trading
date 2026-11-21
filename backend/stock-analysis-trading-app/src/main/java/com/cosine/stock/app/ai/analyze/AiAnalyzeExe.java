@@ -10,6 +10,7 @@ import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.PriceLevels;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.rps.RpsSignals;
 import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
@@ -143,7 +144,8 @@ public class AiAnalyzeExe {
         String asOf = asOfRaw;
         if (asOf == null || asOf.isBlank()) {
             LocalDate latest = enriched.latestPartitionDate();
-            asOf = latest == null ? LocalDate.now().toString() : latest.toString();
+            // M60（M52 同款口径）：UTC 容器北京交易日 00:00–08:00 LocalDate.now() 差一天
+            asOf = latest == null ? MarketSessions.cnToday().toString() : latest.toString();
         }
         try {
             LocalDate.parse(asOf);
@@ -219,7 +221,7 @@ public class AiAnalyzeExe {
         sb.append("# ").append(dim).append("涨幅轮动数据 (最近 ").append(days)
                 .append(" 个交易日: ").append(dateRange).append(")\n\n");
         sb.append("## 大盘背景\n").append(indicesSection(
-                LocalDate.now().toString())).append("\n");
+                MarketSessions.cnToday().toString())).append("\n");
         sb.append("(涨跌家数、情绪、涨停数等维度本部署无数据段;数据不支持时直言无法判断,不要编造数字。)\n\n");
         sb.append("## 轮动信号 (排名时间方向: 左→右 = 旧→新, 排名越小越强)\n\n");
         sb.append(signalBlock("🎯 主线 (连续霸榜)", signals.persistentLeaders())).append("\n\n");

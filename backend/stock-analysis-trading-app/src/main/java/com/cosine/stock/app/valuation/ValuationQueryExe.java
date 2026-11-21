@@ -1,6 +1,8 @@
 package com.cosine.stock.app.valuation;
 
 import com.cosine.stock.domain.market.ValuationSnapshot;
+import com.cosine.stock.domain.market.MarketSessions;
+
 import com.cosine.stock.infrastructure.storage.valuation.ValuationSnapshotRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -108,7 +110,8 @@ public class ValuationQueryExe {
     /** 陈旧度判定（空表 = stale）：见类注释。 */
     public boolean stale() {
         return repository.latestDate()
-                .map(day -> day.isBefore(LocalDate.now().minusDays(stalenessDays)))
+                // M60（M52 同款口径）：陈旧度边界北京时间今日
+                .map(day -> day.isBefore(MarketSessions.cnToday().minusDays(stalenessDays)))
                 .orElse(true);
     }
 }

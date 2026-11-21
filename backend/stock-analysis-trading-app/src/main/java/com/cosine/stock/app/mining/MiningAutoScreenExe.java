@@ -4,6 +4,8 @@ import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.factor.FactorBacktestExe;
 import com.cosine.stock.client.exception.MiningErrors;
 import com.cosine.stock.domain.backtest.NumericCompat;
+import com.cosine.stock.domain.market.MarketSessions;
+
 import com.cosine.stock.domain.factor.FactorRegistry;
 import com.cosine.stock.domain.factor.FactorSpec;
 
@@ -322,10 +324,11 @@ public class MiningAutoScreenExe {
     private LocalDate resolveDefaultEnd() {
         String latest = dataPlane.latestEnrichedDate();
         try {
+            // M60（M52 同款口径）：区间端点缺省北京时间今日（UTC 容器差一天）
             return latest == null || latest.isBlank()
-                    ? LocalDate.now() : LocalDate.parse(latest);
+                    ? MarketSessions.cnToday() : LocalDate.parse(latest);
         } catch (RuntimeException e) {
-            return LocalDate.now();
+            return MarketSessions.cnToday();
         }
     }
 }

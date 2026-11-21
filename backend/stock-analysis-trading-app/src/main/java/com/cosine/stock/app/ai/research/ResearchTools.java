@@ -6,6 +6,7 @@ import com.cosine.stock.app.backtest.BacktestRequests;
 import com.cosine.stock.app.factor.FactorBacktestExe;
 import com.cosine.stock.app.strategy.StrategyLibrary;
 import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.quant.Cointegration;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.screener.ScreenerRunRepository;
@@ -304,7 +305,8 @@ public class ResearchTools {
             Integer top) {
         return guarded("run_screener", () -> {
             int n = clamp(top == null ? 10 : top, 1, 50);
-            LocalDate today = LocalDate.now();
+            // M60（M52 同款口径）：UTC 容器北京交易日 00:00-08:00 差一天
+            LocalDate today = MarketSessions.cnToday();
             // guarded() 已桥接属主上下文，ownerUserId 直读
             List<ScreenerRunRepository.ScreenerRunRow> rows = screenerRuns.forDay(ownerUserId(), today);
             if (rows.isEmpty()) {

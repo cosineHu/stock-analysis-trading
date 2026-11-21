@@ -7,6 +7,7 @@ import com.cosine.stock.app.event.EventAnalysisExe;
 import com.cosine.stock.app.event.EventCalendarQryExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.EventErrors;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
@@ -55,7 +56,8 @@ public class EventController {
                                         @RequestParam(required = false) String end) {
         LocalDate startDate = EventAdminCmdExe.parseDate(start);
         LocalDate endDate = EventAdminCmdExe.parseDate(end);
-        LocalDate today = LocalDate.now();
+        // M60（M52 同款口径）：日历缺省窗口北京时间今日
+        LocalDate today = MarketSessions.cnToday();
         if (startDate == null) {
             startDate = today;
         }

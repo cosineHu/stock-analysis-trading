@@ -3,6 +3,8 @@ package com.cosine.stock.app.regime;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.domain.backtest.LimitLockFlags;
 import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.market.MarketSessions;
+
 import com.cosine.stock.domain.regime.MarketPhase;
 import com.cosine.stock.domain.regime.RegimeDayRow;
 import com.cosine.stock.domain.regime.RegimeMath;
@@ -97,7 +99,8 @@ public class RegimeBuilderExe {
             throw new BizException("REGIME-RECOMPUTE-BUSY", "regime 重算进行中，请稍后再试");
         }
         try {
-            LocalDate resolvedEnd = end != null ? end : LocalDate.now();
+            // M60（M52 同款口径）：读端点缺省北京时间今日（UTC 容器差一天）
+            LocalDate resolvedEnd = end != null ? end : MarketSessions.cnToday();
             List<LocalDate> partitions = new ArrayList<>(enrichedRepository.partitionDatesDesc());
             partitions.sort(LocalDate::compareTo);
             if (partitions.isEmpty()) {
