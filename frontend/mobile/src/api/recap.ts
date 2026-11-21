@@ -4,8 +4,6 @@
 // 竞价对标 auction_pct 为**百分数**、day0_pct/d1_pct 为比例——前端展示
 // 各自换算（比例 ×100）。null 字段如实（d1_pct 次日未到/缺源，ADR-0003）。
 import { apiGet } from './client'
-import { parseRecapAnalyzeEvent } from '../lib/recapStream'
-import type { RecapAnalyzeEvent } from '../lib/recapStream'
 
 export interface DragonStockItem {
   /** 可转债/B股等无对应 A 股代码时为 **null**（后端缺源如实，ADR-0003）——渲染须判空 */
@@ -78,55 +76,6 @@ export interface AuctionBenchmark {
   trade_date: string
   count: number
   items: AuctionItem[]
-}
-
-export interface RecapAnalyzeBody {
-  as_of?: string
-  focus?: string
-}
-
-/**
- * AI 复盘分析流（M61 移动消费面）：POST /api/market-recap/analyze NDJSON 逐行
- * yield（assistantChatStream 同构读取器；解析语义在 lib/recapStream.ts 纯函数，
- * node:test 锁）。HTTP 非 200 抛错（detail/message 透传）。
- */
-export async function* recapAnalyzeStream(
-  body: RecapAnalyzeBody,
-  signal?: AbortSignal,
-): AsyncGenerator<RecapAnalyzeEvent> {
-  const res = await fetch('/api/market-recap/analyze', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  })
-  if (!res.ok) {
-    let detail = ''
-    try {
-      const parsed = JSON.parse(await res.text()) as { detail?: string; message?: string }
-      detail = parsed.detail ?? parsed.message ?? ''
-    } catch { /* 忽略解析失败走状态码文案 */ }
-    throw new Error(detail || `AI 复盘请求失败: ${res.status}`)
-  }
-  if (!res.body) throw new Error('响应无 body')
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buf = ''
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buf += decoder.decode(value, { stream: true })
-    const lines = buf.split('\n')
-    buf = lines.pop() ?? ''
-    for (const line of lines) {
-      const ev = parseRecapAnalyzeEvent(line)
-      if (ev) yield ev
-    }
-  }
-  if (buf.trim()) {
-    const ev = parseRecapAnalyzeEvent(buf)
-    if (ev) yield ev
-  }
 }
 
 export const recapApi = {

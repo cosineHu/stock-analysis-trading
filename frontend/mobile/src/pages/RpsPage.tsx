@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Flame, Snowflake } from 'lucide-react'
 import { PullToRefresh, Segmented, SpinLoading } from 'antd-mobile'
+import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
 import { rpsApi } from '../api/rps'
 import type { RpsKind } from '../api/rps'
 
@@ -192,6 +193,15 @@ export default function RpsPage() {
           </p>
         </>
       )}
+      {/* AI 轮动解读（M62）：/api/rps/rotation-analyze 流式卡——kind 跟随页内切换 */}
+      <div className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <p className="mb-2 text-[13px] font-medium text-slate-300">AI 轮动解读</p>
+        <AiAnalyzeCard
+          path="/api/rps/rotation-analyze"
+          body={{ kind }}
+          focusPlaceholder="可选：关注点（如 资金切向、持续性）"
+        />
+      </div>
     </PullToRefresh>
   )
 }

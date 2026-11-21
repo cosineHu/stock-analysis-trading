@@ -8,6 +8,7 @@ import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
 import { stockDetailApi, type StockDetail } from '../api/stockdetail'
 import { decisionApi, type DecisionSignal } from '../api/decision'
+import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
@@ -280,6 +281,16 @@ function DetailBody({ d }: { d: StockDetail }) {
 
       {/* 关键价位（mobile-levels 票）：压力/支撑/枢轴/密集区，纯本地计算 */}
       <LevelsSection symbol={d.symbol} quoteClose={q?.close ?? null} />
+
+      {/* AI 个股分析（M62）：/api/stock-analysis/analyze 流式卡——120 日关键价位
+          + 摘要解读；未配 AI / 无日K = 后端 fail-closed 文案原样透出 */}
+      <SectionCard title="AI 个股分析">
+        <AiAnalyzeCard
+          path="/api/stock-analysis/analyze"
+          body={{ symbol: d.symbol }}
+          focusPlaceholder="可选：关注点（如 破位风险、加仓时机）"
+        />
+      </SectionCard>
 
       {/* 所属概念热度（含题材相位：≥3 加速 / >0 升温 / ≤0 退潮） */}
       <SectionCard

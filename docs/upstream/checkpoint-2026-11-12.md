@@ -5611,3 +5611,31 @@ assistantCharts + 6 recapStream）；AiAnalyzeFlowTest 4/4 + EmitNewline 1/1；�
 reactor **11:56min 500/0**；dist 在役（RecapPage chunk 200 + sw.js precache）；
 真 LLM 流探针如上。坑：python heredoc 把 `\n` 落成真实换行（补记七十五同款第三次）
 ——Java/TS 源码 `\n` 字面量一律 Edit 直改。
+
+## 补记一百四十（2026-11-22）：M62——AI 分析流移动消费面收口（共享卡组件 ×3 页面）
+
+**范围**：M61 剩余三条流（stock-analysis/financials/rotation-analyze）的移动消费面。
+`recapStream.ts` 泛化为 `analyzeStream.ts`（meta 键并集 as_of/symbol/days/periods/
+close/emotion/summary；levels 对象不透传——UI 用不上，StockDetailPage 已有 levelsApi
+呈现面），`recapAnalyzeStream` 泛化为 `api/analyze.ts aiAnalyzeStream(path, body)`，
+内联流卡实现提取为共享 `components/AiAnalyzeCard.tsx`（focus 可选 + 生成/中断 +
+meta 信息行有啥显示啥 + Markdown 流式 + error 红字如实）。
+
+**接线三页**：RecapPage「AI 复盘」薄壳化（M61 内联 → 共享卡）；StockDetailPage 新增
+「AI 个股分析」段（body {symbol}，关键价位段之后）；RpsPage 新增「AI 轮动解读」卡
+（body {kind} 跟随页内 concept/industry 切换）。
+
+**活体**（真 LLM，零连行实证 M61 修复全面生效）：`/api/stock-analysis/analyze`
+{symbol:600519.SH} → meta（symbol + 当前价 1460.21 + 压力支撑/枢轴摘要）+ delta
+3251 字 + done；`/api/rps/rotation-analyze` {kind:concept} → meta（days=12 + 主线
+国家大基金持股/新晋 8/退潮 3）+ delta + done；unparseable 均 0。dist 三 chunk
+（RecapPage/StockDetailPage/RpsPage）200 + sw.js precache。
+
+**验证**：mobile tsc/oxlint/build 绿、tests 28/28（analyzeStream 7 例泛化锁：四流
+meta 键族 + delta/error 形态 + 非法行静默 + 非有限数不透传）。**financials/analyze
+留票**：mobile 无独立财务呈现面（stock detail 财务区块 available 分形），塞入需先做
+呈现决策，不强塞。
+
+**消费面总账（M55→M62）**：后端 AI 分析流 4/4 移动可消费（复盘/个股/轮动卡在役，
+财务留票）；K 线涨跌停标注 + 助手附图 + watchlist 判定价——「后端有、移动零消费」
+缺口清单清零。
