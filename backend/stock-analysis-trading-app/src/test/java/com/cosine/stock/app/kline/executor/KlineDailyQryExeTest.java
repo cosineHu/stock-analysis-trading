@@ -70,7 +70,8 @@ class KlineDailyQryExeTest {
                 new ParquetKlineRepository(dataDir.toString(), "kline_index_daily"),
                 indexInstruments);
         exe = new KlineDailyQryExe(klineRepo, enrichedRepo, adjRepo,
-                etfKlineRepo, etfEnrichedRepo, etfAdjRepo, resolver, indexQry);
+                etfKlineRepo, etfEnrichedRepo, etfAdjRepo, resolver, indexQry,
+                new ParquetInstrumentsRepository(dataDir.toString()));
         enrichedUpdate = new EnrichedUpdateExe(klineRepo, adjRepo, enrichedRepo,
                 new ParquetInstrumentsRepository(dataDir.toString()));
     }
@@ -274,6 +275,9 @@ class KlineDailyQryExeTest {
         assertThat(result.rows().get(1).kline().close()).isEqualTo(5.1 * 2);
         assertThat(result.rows().get(2).kline().close()).isEqualTo(6.1);       // 除权日当日不动
         assertThat(result.rows().get(0).trend()).isNotNull();                  // 指标照常现算
+        // M53：ETF 面不出未复权/判定价块（无涨跌幅口径，不伪造）——键缺席即 vendor 回退
+        assertThat(result.rows().get(0).raw()).isNull();
+        assertThat(result.rows().get(0).limits()).isNull();
     }
 
     @Test
@@ -293,5 +297,8 @@ class KlineDailyQryExeTest {
         assertThat(result.rows()).hasSize(4);
         assertThat(result.rows().get(3).kline().close()).isEqualTo(4013.0);
         assertThat(result.rows().get(0).trend()).isNotNull();   // IndexDailyQryExe 现算复用
+        // index 面同样不出 raw/limits 块
+        assertThat(result.rows().get(0).raw()).isNull();
+        assertThat(result.rows().get(0).limits()).isNull();
     }
 }

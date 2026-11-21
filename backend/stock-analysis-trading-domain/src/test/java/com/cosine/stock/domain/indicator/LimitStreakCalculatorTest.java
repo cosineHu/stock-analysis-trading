@@ -229,4 +229,126 @@ class LimitStreakCalculatorTest {
                     .containsExactlyElementsOf(full.subList(split, len));
         }
     }
+
+    // ── M53：signalRows 判定价列 + 四信号（TSP compute_limit_signals 列产出镜像） ──
+
+    /** 高/低可定制的行工厂（open 供翘板 close&gt;open 前复权比较）。 */
+    private static KlineRow rowOHLC(String symbol, LocalDate date, double open,
+                                    double high, double low, double close) {
+        return new KlineRow(symbol, date, open, high, low, close, 1000.0, 1e6);
+    }
+
+    @Test
+    void signalRowsCoverAllFourSeedFlags() {
+        String sym = "600000.SH";   // 主板 10%
+        List<KlineRow> raw = List.of(
+                rowOHLC(sym, D0, 10.00, 10.02, 9.98, 10.00),   // 首行：无昨收 → null 价 + 全 false
+                rowOHLC(sym, D0.plusDays(1), 10.05, 11.05, 10.04, 11.00),  // 涨停（收=涨停价 11.00）
+                rowOHLC(sym, D0.plusDays(2), 11.10, 12.10, 11.00, 11.50),  // 炸板：high 触 12.10、收 11.50 未及
+                rowOHLC(sym, D0.plusDays(3), 10.40, 10.45, 10.35, 10.35),  // 跌停（收=10.35 ≤ 10.35+0.005）
+                rowOHLC(sym, D0.plusDays(4), 10.20, 10.40, 10.34, 10.38),  // 翘板：low 触跌停带、收复且收阳
+                rowOHLC(sym, D0.plusDays(5), 10.30, 10.42, 10.28, 10.36)); // 常态日：全 false
+        List<KlineRow> adjusted = raw;   // 无因子 → 前复权 = raw（close>open 用同一序列）
+        List<LimitSignalRow> out = LimitStreakCalculator.signalRows(
+                raw, adjusted, List.of(), false, null);
+
+        // 首行：无昨收 → 判定价 null、四信号 false、计数 0
+        assertThat(out.get(0).limitUpPrice()).isNull();
+        assertThat(out.get(0).limitDownPrice()).isNull();
+        assertThat(out.get(0).signalLimitUp()).isFalse();
+        assertThat(out.get(0).signalBrokenLimitUp()).isFalse();
+        assertThat(out.get(0).consecutiveUps()).isZero();
+        // D1 涨停：昨收 10.00 → 生效涨停价 → 判定价 = 生效价 − 0.005 容差
+        assertThat(out.get(1).limitUpPrice())
+                .isEqualTo(PriceLimits.limitPrice(10.00, 0.10, true) - 0.005);
+        assertThat(out.get(1).signalLimitUp()).isTrue();
+        assertThat(out.get(1).signalBrokenLimitUp()).isFalse();
+        assertThat(out.get(1).consecutiveUps()).isEqualTo(1);
+        // D2 炸板：昨收 11.00 → 生效涨停价 → 判定价 −0.005；high ≥ 触、收未及
+        double d2LimitUp = PriceLimits.limitPrice(11.00, 0.10, true);
+        assertThat(d2LimitUp).isGreaterThan(11.50);        // high 触板、收远未及的形状前提
+        assertThat(out.get(2).limitUpPrice()).isEqualTo(d2LimitUp - 0.005);
+        assertThat(out.get(2).signalLimitUp()).isFalse();
+        assertThat(out.get(2).signalBrokenLimitUp()).isTrue();
+        assertThat(out.get(2).consecutiveUps()).isZero();
+        // D3 跌停：昨收 11.50 → 生效跌停价 → 判定价 +0.005；收 10.35 ≤ 触发
+        double d3LimitDown = PriceLimits.limitPrice(11.50, 0.10, false);
+        assertThat(d3LimitDown).isLessThanOrEqualTo(10.35); // 收触跌停带的形状前提
+        assertThat(out.get(3).limitDownPrice()).isEqualTo(d3LimitDown + 0.005);
+        assertThat(out.get(3).signalLimitDown()).isTrue();
+        assertThat(out.get(3).signalLimitDownRecovery()).isFalse();
+        // D4 常态回落：昨收 10.35 → 跌停判定价在案但 low 远高于跌停带 → 非翘板
+        assertThat(out.get(4).limitDownPrice())
+                .isEqualTo(PriceLimits.limitPrice(10.35, 0.10, false) + 0.005);
+        assertThat(out.get(4).signalLimitDownRecovery()).isFalse();
+        // D5 常态：两价都在、四信号全 false
+        assertThat(out.get(5).limitUpPrice()).isNotNull();
+        assertThat(out.get(5).signalLimitUp()).isFalse();
+        assertThat(out.get(5).signalBrokenLimitUp()).isFalse();
+        assertThat(out.get(5).signalLimitDown()).isFalse();
+    }
+
+    @Test
+    void signalRowsRecoveryRequiresTouchAndPositiveBody() {
+        String sym = "600000.SH";
+        // D2 造真翘板：昨收 10.00 → 跌停 9.00 → 判定价 9.005；
+        // low 8.95 ≤ 9.005 触跌停带、收 9.10 > 9.005 收复、close > open（收阳）
+        List<KlineRow> raw = List.of(
+                rowOHLC(sym, D0, 9.95, 10.05, 9.90, 10.00),
+                rowOHLC(sym, D0.plusDays(1), 9.05, 9.60, 8.95, 9.10));
+        List<KlineRow> adjusted = raw;
+        List<LimitSignalRow> out = LimitStreakCalculator.signalRows(
+                raw, adjusted, List.of(), false, null);
+        assertThat(out.get(1).limitDownPrice())
+                .isEqualTo(PriceLimits.limitPrice(10.00, 0.10, false) + 0.005);
+        assertThat(out.get(1).signalLimitDown()).isFalse();   // 收 9.10 > 9.005 未封死
+        assertThat(out.get(1).signalLimitDownRecovery()).isTrue();
+
+        // 同价但收阴（close ≤ open）→ 种子 close > open 不成立 → 非翘板
+        List<KlineRow> bearish = List.of(
+                raw.get(0),
+                rowOHLC(sym, D0.plusDays(1), 9.15, 9.60, 8.95, 9.10));
+        List<LimitSignalRow> outBear = LimitStreakCalculator.signalRows(
+                bearish, bearish, List.of(), false, null);
+        assertThat(outBear.get(1).signalLimitDownRecovery()).isFalse();
+    }
+
+    @Test
+    void signalRowsNoLimitWindowYieldsNullPricesAndFalseFlags() {
+        String sym = "301001.SZ";   // 创业板 20%，2023-02-17 后上市首 5 日无涨跌幅
+        List<KlineRow> raw = List.of(
+                row(sym, D0, 20.00),
+                row(sym, D0.plusDays(1), 24.00),   // dayRank=1 → 窗口内：无判定价
+                row(sym, D0.plusDays(2), 22.00));  // dayRank=2 → 窗口内
+        List<KlineRow> adjusted = raw;
+        List<LimitSignalRow> out = LimitStreakCalculator.signalRows(
+                raw, adjusted, List.of(), false, LocalDate.of(2026, 1, 5));
+        assertThat(out.get(1).limitUpPrice()).isNull();
+        assertThat(out.get(1).limitDownPrice()).isNull();
+        assertThat(out.get(1).signalLimitUp()).isFalse();
+        assertThat(out.get(1).consecutiveUps()).isZero();
+        assertThat(out.get(2).limitUpPrice()).isNull();
+        // 第 6 个交易日（dayRank=6）恢复判定价
+        List<KlineRow> rawSix = List.of(
+                row(sym, D0, 20.00),
+                row(sym, D0.plusDays(1), 24.00),
+                row(sym, D0.plusDays(2), 22.00),
+                row(sym, D0.plusDays(3), 22.5),
+                row(sym, D0.plusDays(4), 22.8),
+                row(sym, D0.plusDays(5), 23.0),
+                row(sym, D0.plusDays(6), 23.2));
+        List<LimitSignalRow> outSix = LimitStreakCalculator.signalRows(
+                rawSix, rawSix, List.of(), false, LocalDate.of(2026, 1, 5));
+        assertThat(outSix.get(6).limitUpPrice()).isNotNull();
+    }
+
+    @Test
+    void signalRowsRejectMisalignedInput() {
+        String sym = "600000.SH";
+        List<KlineRow> raw = List.of(row(sym, D0, 10.0));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        LimitStreakCalculator.signalRows(raw, List.of(), List.of(), false, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("aligned");
+    }
 }

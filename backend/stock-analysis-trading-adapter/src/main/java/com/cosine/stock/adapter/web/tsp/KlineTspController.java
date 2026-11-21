@@ -7,6 +7,7 @@ import com.cosine.stock.app.kline.executor.MinuteGapRepairExe;
 import com.cosine.stock.app.market.executor.MinuteGapScanExe;
 import com.cosine.stock.app.paper.PaperRules;
 import com.cosine.stock.app.realtime.executor.MinuteKlineQryExe;
+import com.cosine.stock.domain.indicator.LimitSignalRow;
 import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicators;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.KlineRow;
@@ -285,7 +286,7 @@ public class KlineTspController {
      * 契约「缺失列省略」）。
      */
     private static Map<String, Object> dailyRow(KlineDailyQryExe.Row r) {
-        return klineRowView(r.kline(), r.trend(), r.oscillator());
+        return klineRowView(r.kline(), r.trend(), r.oscillator(), r.raw(), r.limits());
     }
 
     /**
@@ -294,6 +295,18 @@ public class KlineTspController {
      */
     static Map<String, Object> klineRowView(KlineRow k, TrendBasicIndicators t,
                                             OscillatorVolatilityIndicators o) {
+        return klineRowView(k, t, o, null, null);
+    }
+
+    /**
+     * M53 扩展：个股面附未复权三价 + 判定价/四信号列（TSP /daily 全量 enriched
+     * 投影镜像；vendor StockDailyKChart 板/炸/跌/翘标记与 watchlist 涨跌停价列
+     * 消费）。raw/limits 为 null（index/ETF 面）时整块不出——契约键缺席即 vendor
+     * 回退无标记，与上游 ETF「无涨跌停限制」哨兵语义等价的保守形态。
+     */
+    static Map<String, Object> klineRowView(KlineRow k, TrendBasicIndicators t,
+                                            OscillatorVolatilityIndicators o,
+                                            KlineRow raw, LimitSignalRow limits) {
         // 保持 TSP 字段顺序；null 字段不输出（原生 JSON 语义：未披露不补零）
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("symbol", k.symbol());
@@ -307,6 +320,21 @@ public class KlineTspController {
         }
         if (k.amount() != null) {
             row.put("amount", k.amount());
+        }
+        if (raw != null) {
+            row.put("raw_high", raw.high());
+            row.put("raw_low", raw.low());
+            row.put("raw_close", raw.close());
+        }
+        if (limits != null) {
+            putIfNotNull(row, "limit_up_price", limits.limitUpPrice());
+            putIfNotNull(row, "limit_down_price", limits.limitDownPrice());
+            row.put("consecutive_limit_ups", limits.consecutiveUps());
+            row.put("consecutive_limit_downs", limits.consecutiveDowns());
+            row.put("signal_limit_up", limits.signalLimitUp());
+            row.put("signal_limit_down", limits.signalLimitDown());
+            row.put("signal_broken_limit_up", limits.signalBrokenLimitUp());
+            row.put("signal_limit_down_recovery", limits.signalLimitDownRecovery());
         }
         putIfNotNull(row, "change_pct", t.changePct());
         putIfNotNull(row, "ma5", t.ma5());

@@ -105,8 +105,9 @@ public class EnrichedUpdateExe {
         return rows.isEmpty() ? 0 : enrichedRepository.upsert(rows);
     }
 
-    /** instruments listing_date 列值 → date（ISO 前 10 位；上游 parse_listing_date 同容错）。 */
-    private static LocalDate parseListingDate(String value) {
+    /** instruments listing_date 列值 → date（ISO 前 10 位；上游 parse_listing_date 同容错）。
+     *  M53：包内共享（KlineDailyQryExe 读侧信号 walk 同口径解析）。 */
+    static LocalDate parseListingDate(String value) {
         if (value == null || value.isEmpty()) {
             return null;
         }

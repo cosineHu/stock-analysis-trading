@@ -144,9 +144,26 @@ interface KlineRow {
   ma5?: number | null; ma20?: number | null; ma60?: number | null
   macd_dif?: number | null; macd_dea?: number | null; macd_hist?: number | null
   rsi_14?: number | null; vol_ratio_5d?: number | null
+  /* M53 个股面专用（index/ETF 面不出——vendor 图表据此回退无标记）： */
+  raw_high?: number; raw_low?: number; raw_close?: number
+  limit_up_price?: number | null; limit_down_price?: number | null
+  consecutive_limit_ups?: number; consecutive_limit_downs?: number
+  signal_limit_up?: boolean; signal_limit_down?: boolean
+  signal_broken_limit_up?: boolean; signal_limit_down_recovery?: boolean
   [key: string]: any
 }
 ```
+- [M53]（2026-11-21，tsp compute_limit_signals 投影回移）：**个股面** `rows` 附加
+  未复权三价与判定价/信号列——`raw_high/raw_low/raw_close`（未复权原始价）、
+  `limit_up_price`（生效涨停价 −0.005 交易所容差；无涨跌幅日/首行无昨收 → 键缺席）、
+  `limit_down_price`（生效跌停价 +0.005）、`consecutive_limit_ups/downs`（与 enriched
+  落盘计数同源 walk）、四信号布尔 `signal_limit_up/signal_limit_down/
+  signal_broken_limit_up/signal_limit_down_recovery`（signal_seeds.py 种子条件精确
+  镜像：炸板 = high 触涨停带而收未及；翘板 = low 触跌停带、收复且收阳）。
+  **index/ETF 面不出这些键**（无涨跌幅口径，不伪造）——vendor StockDailyKChart
+  板/炸/跌/翘标记与 watchlist 涨跌停价列即消费此块，键缺席时优雅回退无标记。
+  判定价/信号与写侧连板计数同一参考价逻辑（除权日=前复权昨收 ÷ 当日复权比），
+  同源不漂移。
 - [M2] 票 M2-04：`rows` OHLC 为<b>前复权价</b>（无复权因子时等于原始价），并输出
   指标列：ma5/ma10/ma20/ma30/ma60、vol_ma5、vol_ratio_5d、change_pct、
   macd_dif/dea/hist、rsi_6/rsi_14/rsi_24、boll_upper/boll_lower、kdj_k/d/j、atr_14。

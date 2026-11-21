@@ -102,38 +102,90 @@ public final class LimitStreakCalculator {
     public static LimitStreak append(State state, KlineRow rawRow,
                                      List<AdjustmentFactor> factors, boolean riskWarning,
                                      boolean noPriceLimit) {
-        double kToday = ForwardAdjustmentCalculator.forwardFactor(factors, rawRow.date());
-        boolean signalUp = false;
-        boolean signalDown = false;
-        if (noPriceLimit) {
-            // 无涨跌幅日：信号一律不成立且计数清零（上游 _is_limit_up 中间 null →
-            // fill_null(False) 中断连板组 + 落列终值 otherwise(0)）
-            state.upStreak = 0;
-            state.downStreak = 0;
-        } else if (state.prevRawClose != null) {
-            // 除权日（复权比跳变）参考价 = 前复权昨收还原到当日口径
-            //（prev_qfq / 当日复权比 = prev_raw × F(prev)/F(today) = 交易所除权参考价）；
-            // 常态取原始昨收。直接拿前复权昨收当参考价会把限价压低
-            // F(prev)/F(today) 倍——窗口后还有更晚除权事件时误判触板（TSP 修复口径）。
-            double safeK = Double.isFinite(kToday) && kToday > 0 ? kToday : 1.0;
-            double prevRef = Math.abs(kToday - state.prevFactor) > ADJ_RATIO_CHANGE_EPS
-                    ? state.prevRawClose * state.prevFactor / safeK
-                    : state.prevRawClose;
-            if (prevRef > 0 && rawRow.close() > 0) {
-                double pct = PriceLimits.priceLimitPct(rawRow.symbol(), rawRow.date(), riskWarning);
-                double limitUp = PriceLimits.limitPrice(prevRef, pct, true);
-                double limitDown = PriceLimits.limitPrice(prevRef, pct, false);
-                signalUp = rawRow.close() >= limitUp - TOUCH_TOLERANCE;
-                signalDown = rawRow.close() <= limitDown + TOUCH_TOLERANCE;
-            }
-            state.upStreak = signalUp ? state.upStreak + 1 : 0;
-            state.downStreak = signalDown ? state.downStreak + 1 : 0;
-        } else {
-            state.upStreak = 0;
-            state.downStreak = 0;
-        }
+        Decision d = decide(state, rawRow, factors, riskWarning, noPriceLimit);
+        state.upStreak = d.signalUp() ? state.upStreak + 1 : 0;
+        state.downStreak = d.signalDown() ? state.downStreak + 1 : 0;
         state.prevRawClose = rawRow.close();
-        state.prevFactor = kToday;
+        state.prevFactor = d.kToday();
         return new LimitStreak(state.upStreak, state.downStreak);
+    }
+
+    /**
+     * 全量信号行推导（M53，TSP compute_limit_signals 读取侧镜像的列产出扩展）：
+     * 判定价（±0.005 容差烘焙，见 {@link LimitSignalRow}）+ 四信号 + 连板计数，
+     * 与 {@link #streaks} 同一次 walk 同一参考价逻辑——落盘计数与信号列同源，
+     * 不可能漂移。rawRows 与 adjustedRows 按下标逐行同日对齐（调用方保证）；
+     * adjustedRows 仅用于翘板的 close &gt; open（前复权）比较。
+     */
+    public static List<LimitSignalRow> signalRows(List<KlineRow> rawRows,
+                                                  List<KlineRow> adjustedRows,
+                                                  List<AdjustmentFactor> factors,
+                                                  boolean riskWarning,
+                                                  LocalDate listingDate) {
+        if (rawRows.size() != adjustedRows.size()) {
+            throw new IllegalArgumentException("raw/adjusted rows must be aligned: "
+                    + rawRows.size() + " vs " + adjustedRows.size());
+        }
+        List<LimitSignalRow> out = new ArrayList<>(rawRows.size());
+        State state = newState();
+        for (int i = 0; i < rawRows.size(); i++) {
+            KlineRow raw = rawRows.get(i);
+            Integer dayRank = listingDate == null ? null : i + 1;
+            boolean noPriceLimit = PriceLimits.isNoLimitDay(raw.symbol(), listingDate,
+                    raw.date(), dayRank);
+            Decision d = decide(state, raw, factors, riskWarning, noPriceLimit);
+            state.upStreak = d.signalUp() ? state.upStreak + 1 : 0;
+            state.downStreak = d.signalDown() ? state.downStreak + 1 : 0;
+            state.prevRawClose = raw.close();
+            state.prevFactor = d.kToday();
+            // 判定价列 = 生效价 ∓ 0.005 容差（上游 limit_up_price/limit_down_price 列同式）
+            Double upPrice = d.limitUp() == null ? null : d.limitUp() - TOUCH_TOLERANCE;
+            Double downPrice = d.limitDown() == null ? null : d.limitDown() + TOUCH_TOLERANCE;
+            KlineRow adj = adjustedRows.get(i);
+            out.add(new LimitSignalRow(upPrice, downPrice,
+                    upPrice != null && raw.close() > 0 && raw.close() >= upPrice,
+                    downPrice != null && raw.close() > 0 && raw.close() <= downPrice,
+                    upPrice != null && raw.high() > 0 && raw.close() < upPrice
+                            && raw.high() >= upPrice,
+                    downPrice != null && raw.low() > 0 && raw.close() > downPrice
+                            && raw.low() <= downPrice && adj.close() > adj.open(),
+                    state.upStreak, state.downStreak));
+        }
+        return out;
+    }
+
+    /** decide 产出：当日复权因子 + 判定价（不可判定为 null）+ 触板布尔。 */
+    private record Decision(double kToday, Double limitUp, Double limitDown,
+                            boolean signalUp, boolean signalDown) {
+    }
+
+    /**
+     * 单行判定（append/signalRows 共用的唯一参考价逻辑）：无涨跌幅日 / 首行无昨收 /
+     * 参考价或收盘非正 → null 判定价 + 双信号 false（计数随之清零）。
+     */
+    private static Decision decide(State state, KlineRow rawRow,
+                                   List<AdjustmentFactor> factors, boolean riskWarning,
+                                   boolean noPriceLimit) {
+        double kToday = ForwardAdjustmentCalculator.forwardFactor(factors, rawRow.date());
+        if (noPriceLimit || state.prevRawClose == null) {
+            return new Decision(kToday, null, null, false, false);
+        }
+        // 除权日（复权比跳变）参考价 = 前复权昨收还原到当日口径
+        //（prev_qfq / 当日复权比 = prev_raw × F(prev)/F(today) = 交易所除权参考价）；
+        // 常态取原始昨收。直接拿前复权昨收当参考价会把限价压低
+        // F(prev)/F(today) 倍——窗口后还有更晚除权事件时误判触板（TSP 修复口径）。
+        double safeK = Double.isFinite(kToday) && kToday > 0 ? kToday : 1.0;
+        double prevRef = Math.abs(kToday - state.prevFactor) > ADJ_RATIO_CHANGE_EPS
+                ? state.prevRawClose * state.prevFactor / safeK
+                : state.prevRawClose;
+        if (!(prevRef > 0 && rawRow.close() > 0)) {
+            return new Decision(kToday, null, null, false, false);
+        }
+        double pct = PriceLimits.priceLimitPct(rawRow.symbol(), rawRow.date(), riskWarning);
+        double limitUp = PriceLimits.limitPrice(prevRef, pct, true);
+        double limitDown = PriceLimits.limitPrice(prevRef, pct, false);
+        boolean signalUp = rawRow.close() >= limitUp - TOUCH_TOLERANCE;
+        boolean signalDown = rawRow.close() <= limitDown + TOUCH_TOLERANCE;
+        return new Decision(kToday, limitUp, limitDown, signalUp, signalDown);
     }
 }

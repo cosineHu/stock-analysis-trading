@@ -5239,3 +5239,62 @@ AGENTS.md 警告的场景完整重演：两轮全 reactor（M51 后 12:07 + M52 
 **M51/M52 三修复 + M50 标题自此全部产线可见**。此前「CI 权威门 + 产线」双挂账
 收口一件。注意：本次 8080 期间（约 21:12 健康检查后至拉起前）存在分钟级空窗，
 属本地 dev/prod 单机实例的固有特性，无外部 SLA 承诺。
+
+## 补记一百三十（2026-11-21）：M53——daily 端点判定价/四信号列回移（vendor 图表标记真实依赖）
+
+**发现**：续推「tsp 全吸收」复查上游 /api/kline/daily 投影——上游 `df.to_dicts()` 返回
+**全量 enriched 行**（含 raw_high/raw_low/raw_close、limit_up_price/limit_down_price、
+consecutive_limit_ups/downs、signal_limit_up/signal_limit_down/signal_broken_limit_up/
+signal_limit_down_recovery），而 Java `klineRowView` 收窄成 OHLCV+指标族投影并注释
+「raw 不出端点（契约无此列）」。**vendor 前端就是契约消费方**：StockDailyKChart 的
+板/炸/跌/翘四标记（buildLimitMarkers）+ 翘板客户端判定（isRecoveredLimitDown 吃
+raw_low/raw_close/limit_down_price）+ watchlist 涨跌停价 builtin 列全部依赖此块
+——Java 端点缺列即图表标记静默消失（vendor 回退 legacy flag 也无产出）。
+**「上游不跟/缺列=优雅回退」的旧判断再次被证伪**：消费面存在即真缺口。
+
+**口径钉死（signal_seeds.py 种子 + pipeline 判定价列逐条镜像）**：
+- 判定价列含容差：limit_up_price = 生效涨停价 − 0.005、limit_down_price = 生效跌停价
+  + 0.005（种子条件对判定价精确比较，容差烘焙在价内；无涨跌幅日/首行无昨收 → null
+  → 信号按未命中处理）；
+- 四信号：涨停 raw_close ≥ 判定价；跌停 raw_close ≤ 判定价；炸板 raw_high ≥ 判定价
+  且 raw_close < 判定价；翘板 raw_low ≤ 判定价且 raw_close > 判定价且 close > open（收阳）；
+- 参考价与写侧连板计数同一逻辑（除权日 = 前复权昨收 ÷ 当日复权比）。
+
+**实现（一次 walk 单源，不漂移）**：
+- domain 新 `LimitSignalRow`（判定价×2 + 四信号布尔 + 连板计数×2）；
+  `LimitStreakCalculator` 抽 `decide()`（append/signalRows 共用唯一参考价逻辑，
+  append 语义逐分支等价），新增 `signalRows(raw, adjusted, factors, riskWarning,
+  listingDate)`——raw/adjusted 按下标同日对齐，adjusted 仅用于翘板收阳比较；
+- app `KlineDailyQryExe` 注入 `ParquetInstrumentsRepository`（ST 名称/上市日，缺行
+  退化非 ST/无窗口——写侧同语义），enriched/raw 双路径走 walk（**仅个股面**：
+  index 无涨跌幅、ETF 判定口径未接 instruments 哨兵，不伪造；键缺席即 vendor
+  优雅回退）；Row 增 raw/limits 分量，按日期挂接，回看段参与 walk 预热；
+- adapter `klineRowView` 5 参重载投影新键（3 参版委托 null 保留 index 用途）；
+  `parseListingDate` 收包内共享；契约文档 §2.3 KlineRow 增 M53 字段块。
+
+**测试（TDD）**：domain 4 新用例（四信号全形/翘板收阳必要条件/无涨跌幅窗口 null
+化/错位输入拒绝）13/13；app `KlineDailyQryExeTest` 10/10（含 enriched 优先路径 ==
+回退路径不变量在双路径皆走 walk 后仍成立；ETF/index 面 raw/limits null 断言）；
+`KlineApiFlowTest` 9/9（stock 面新键精确值——判定价 1655.495/1354.505 手算对拍、
+ETF 面键缺席；row0 断言做成机器无关——本机真实 TSP 分区拷贝并入回看段时首行
+prevRef 非空，只断键形不断取值）。
+
+**过程坑（已入册复用）**：heredoc 跨 bash 转义层损坏 python 补丁脚本（补记七十五
+同族再犯——改 Edit 直改）；裸 `-pl` 无 `-am` 从 ~/.m2 旧 domain jar 解析出
+NoSuchMethodError（工程约定条目实证）。
+
+**全 reactor**：见本条下方验证行。
+
+**全 reactor 验证（22:02 root 起，M53 反应堆内类）**：client/domain/infrastructure/
+app/adapter/testfix 六模块 SUCCESS + start 500 例中唯一失败 =
+`MiningSidecarProcessBoundaryTest`（sidecar Python 子进程 0xC0000005 原生崩溃，
+与本轮 Java 改动零交集；单跑复验 2/2 绿，M51/M52 两轮 reactor 均过——连轴构建下
+的 Windows 子进程偶发崩溃）；KlineApiFlowTest 9/9 在该轮**已过**。续跑
+`-rf :start` 复现的 KlineApiFlowTest 失败系 **-rf 又一坑**：start 从 ~/.m2 解析
+M53 前旧 jar（AGENTS.md「-am 两阶段」条目的反向面），非真回归——以
+`-pl start -am` 新类复跑 9/9 绿收口。CI 权威门照旧下月统一补跑。
+
+**未做（留痕）**：watchlist enriched 的 limit_up_price/limit_down_price 列
+（vendor builtin 列，默认隐藏）——domain walk 已就绪，StrategyBar 背后即
+EnrichedRow raw 三价，接线约 60 行；本轮收口 daily 端点（图表标记，主消费面），
+watchlist 列留下一票。

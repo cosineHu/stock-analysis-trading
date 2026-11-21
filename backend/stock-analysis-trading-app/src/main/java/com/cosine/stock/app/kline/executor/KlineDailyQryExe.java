@@ -2,24 +2,30 @@ package com.cosine.stock.app.kline.executor;
 
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.HaltDayFilter;
+import com.cosine.stock.domain.indicator.LimitSignalRow;
+import com.cosine.stock.domain.indicator.LimitStreakCalculator;
 import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicatorCalculator;
 import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicators;
 import com.cosine.stock.domain.indicator.TrendBasicIndicatorCalculator;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator;
 import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 日K查询（票10 起源；票 M2-04 扩展指标列输出）：按 thscode 读本地 Parquet，
@@ -43,7 +49,10 @@ import java.util.List;
  * 差异已低于展示精度；这是对 TSP 全历史口径的工程截断，落盘侧
  * （EnrichedUpdateExe）仍是全历史无截断。
  *
- * <p>行序按 date 升序；行内 OHLC 为前复权、raw 不出端点（契约无此列）。
+ * <p>行序按 date 升序；行内 OHLC 为前复权。M53 起个股面附未复权三价与判定价/
+ * 信号列（TSP compute_limit_signals 输出镜像；vendor 图表板/炸/跌/翘标记消费，
+ * 见 {@link LimitSignalRow}）——此前「raw 不出端点」的收窄投影与上游/vendor
+ * 契约不符，已纠正；index/ETF 面不出（无涨跌幅口径，不伪造）。
  *
  * <p><b>资产三路路由（checkpoint §三十六）</b>：{@link AssetTypeResolver} 目录
  * 判定 → stock / etf / index。etf 与 stock 同构双路径（kline_etf_daily ∪
@@ -70,6 +79,8 @@ public class KlineDailyQryExe {
     private final ParquetAdjFactorRepository etfAdjFactor;
     private final AssetTypeResolver assetTypeResolver;
     private final IndexDailyQryExe indexDailyQryExe;
+    /** 判定价/信号 walk 的 ST 名称与上市日来源（M53；缺行退化非 ST/无窗口——写侧同语义）。 */
+    private final ParquetInstrumentsRepository instrumentsRepository;
 
     /** 求值资产面仓储三件套（stock/etf 同构，路由后共用同一计算路径）。 */
     private record Face(ParquetKlineRepository kline, ParquetEnrichedRepository enriched,
@@ -86,7 +97,8 @@ public class KlineDailyQryExe {
                             @org.springframework.beans.factory.annotation.Qualifier("parquetEtfAdjFactorRepository")
                             ParquetAdjFactorRepository etfAdjFactor,
                             AssetTypeResolver assetTypeResolver,
-                            IndexDailyQryExe indexDailyQryExe) {
+                            IndexDailyQryExe indexDailyQryExe,
+                            ParquetInstrumentsRepository instrumentsRepository) {
         this.klineRepository = klineRepository;
         this.enrichedRepository = enrichedRepository;
         this.adjFactorRepository = adjFactorRepository;
@@ -95,6 +107,7 @@ public class KlineDailyQryExe {
         this.etfAdjFactor = etfAdjFactor;
         this.assetTypeResolver = assetTypeResolver;
         this.indexDailyQryExe = indexDailyQryExe;
+        this.instrumentsRepository = instrumentsRepository;
     }
 
     public Result query(String symbol, int days) {
@@ -120,7 +133,7 @@ public class KlineDailyQryExe {
                     ? indexDailyQryExe.query(thscode, start, end)
                     : indexDailyQryExe.query(thscode, days);
             List<Row> rows = ir.rows().stream()
-                    .map(r -> new Row(r.kline(), r.trend(), r.oscillator()))
+                    .map(r -> new Row(r.kline(), r.trend(), r.oscillator(), null, null))
                     .toList();
             return new Result(thscode, rows);
         }
@@ -139,9 +152,12 @@ public class KlineDailyQryExe {
         LocalDate lookbackStart = allDates.get(Math.min(
                 windowStartIdx + INDICATOR_LOOKBACK_DAYS, allDates.size() - 1));
 
+        // M53：判定价/信号 walk 仅个股面（index 无涨跌幅、ETF 判定口径未接
+        // instruments 哨兵——不伪造，键缺席即 vendor 回退无标记）
+        boolean withLimits = AssetTypeResolver.STOCK.equals(assetType);
         List<Row> rows = enrichedCovers(face, window)
-                ? rowsFromEnriched(face, thscode, lookbackStart, windowEnd, windowStart)
-                : rowsFromRaw(face, thscode, lookbackStart, windowEnd, windowStart);
+                ? rowsFromEnriched(face, thscode, lookbackStart, windowEnd, windowStart, withLimits)
+                : rowsFromRaw(face, thscode, lookbackStart, windowEnd, windowStart, withLimits);
         return new Result(thscode, rows);
     }
 
@@ -153,20 +169,54 @@ public class KlineDailyQryExe {
 
     /** 优先路径：enriched 行（已前复权、已停牌过滤）直接算指标。 */
     private List<Row> rowsFromEnriched(Face face, String thscode, LocalDate lookbackStart,
-                                       LocalDate windowEnd, LocalDate windowStart) {
-        List<KlineRow> input = new ArrayList<>();
+                                       LocalDate windowEnd, LocalDate windowStart,
+                                       boolean withLimits) {
+        // 防御性停牌过滤（写侧已保证，冗余设防）——成对裁剪保持 raw/adjusted 对齐
+        List<EnrichedRow> enrichedRows = new ArrayList<>();
         for (EnrichedRow row : face.enriched().readDaily(thscode, lookbackStart, windowEnd)) {
+            if (!HaltDayFilter.isHalted(row.adjusted())) {
+                enrichedRows.add(row);
+            }
+        }
+        List<KlineRow> input = new ArrayList<>(enrichedRows.size());
+        for (EnrichedRow row : enrichedRows) {
             input.add(row.adjusted());
         }
-        return computeRows(HaltDayFilter.filter(input), List.of(), windowStart);
+        List<Row> rows = computeRows(input, List.of(), windowStart);
+        if (!withLimits) {
+            return rows;
+        }
+        // M53：raw 序列（enriched 落盘的未复权三价）+ 与写侧连板计数同一参考价的判定价/信号 walk
+        return attachLimits(rows, rawRowsFromEnriched(thscode, enrichedRows),
+                input, face.adjFactor().read(thscode), thscode);
+    }
+
+    /** enriched 行 → 信号 walk 用未复权行（open 不参与判定，种子条件不引用 raw open）。 */
+    private List<KlineRow> rawRowsFromEnriched(String thscode, List<EnrichedRow> enrichedRows) {
+        List<KlineRow> raw = new ArrayList<>(enrichedRows.size());
+        for (EnrichedRow row : enrichedRows) {
+            KlineRow adj = row.adjusted();
+            raw.add(new KlineRow(thscode, row.date(), row.rawClose(), row.rawHigh(),
+                    row.rawLow(), row.rawClose(), adj.volume(), adj.amount()));
+        }
+        return raw;
     }
 
     /** 回退路径：raw → 停牌过滤 → 前复权（无因子原样）→ 算指标。 */
     private List<Row> rowsFromRaw(Face face, String thscode, LocalDate lookbackStart,
-                                  LocalDate windowEnd, LocalDate windowStart) {
+                                  LocalDate windowEnd, LocalDate windowStart,
+                                  boolean withLimits) {
         List<KlineRow> input = HaltDayFilter.filter(
                 face.kline().readDaily(thscode, lookbackStart, windowEnd));
-        return computeRows(input, face.adjFactor().read(thscode), windowStart);
+        List<AdjustmentFactor> factors = face.adjFactor().read(thscode);
+        List<KlineRow> adjusted = factors.isEmpty()
+                ? input
+                : ForwardAdjustmentCalculator.forwardAdjust(input, factors);
+        List<Row> rows = computeRows(input, factors, windowStart);
+        if (!withLimits) {
+            return rows;
+        }
+        return attachLimits(rows, input, adjusted, factors, thscode);
     }
 
     /**
@@ -191,7 +241,7 @@ public class KlineDailyQryExe {
             if (row.date().isBefore(windowStart)) {
                 continue;   // 回看段仅作预热，不出窗
             }
-            rows.add(new Row(row, trend.get(i), oscillator.get(i)));
+            rows.add(new Row(row, trend.get(i), oscillator.get(i), null, null));
         }
         return rows;
     }
@@ -222,9 +272,44 @@ public class KlineDailyQryExe {
         return window;
     }
 
-    /** 单行视图：前复权行情 + 双族指标（web 层逐列展开，null 省略）。 */
+    /** 单行视图：前复权行情 + 双族指标 + 未复权行/判定价信号（个股面非 null，null 省略）。 */
     public record Row(KlineRow kline, TrendBasicIndicators trend,
-                      OscillatorVolatilityIndicators oscillator) {
+                      OscillatorVolatilityIndicators oscillator,
+                      KlineRow raw, LimitSignalRow limits) {
+    }
+
+    /**
+     * M53 信号 walk 装配（仅个股面）：rawRows 与 adjustedRows 按下标同日对齐，
+     * 判定价/四信号经 {@link LimitStreakCalculator#signalRows}（与写侧连板计数
+     * 同一参考价逻辑，同源不漂移）；instruments 缺行退化非 ST / 无上市窗口
+     * （写侧同语义）。输出行按日期挂接；回看段参与 walk 预热（与指标预热一致）。
+     */
+    private List<Row> attachLimits(List<Row> rows, List<KlineRow> rawRows,
+                                   List<KlineRow> adjustedRows,
+                                   List<AdjustmentFactor> factors, String thscode) {
+        if (rows.isEmpty() || rawRows.isEmpty()) {
+            return rows;
+        }
+        ParquetInstrumentsRepository.InstrumentRow instrument =
+                instrumentsRepository.all().get(thscode);
+        boolean riskWarning = instrument != null
+                && PriceLimits.isRiskWarningName(instrument.name());
+        LocalDate listingDate = EnrichedUpdateExe.parseListingDate(
+                instrument == null ? null : instrument.listingDate());
+        List<LimitSignalRow> signals = LimitStreakCalculator.signalRows(
+                rawRows, adjustedRows, factors, riskWarning, listingDate);
+        Map<LocalDate, LimitSignalRow> byDate = new LinkedHashMap<>();
+        Map<LocalDate, KlineRow> rawByDate = new LinkedHashMap<>();
+        for (int i = 0; i < rawRows.size(); i++) {
+            byDate.put(rawRows.get(i).date(), signals.get(i));
+            rawByDate.put(rawRows.get(i).date(), rawRows.get(i));
+        }
+        List<Row> out = new ArrayList<>(rows.size());
+        for (Row row : rows) {
+            out.add(new Row(row.kline(), row.trend(), row.oscillator(),
+                    rawByDate.get(row.kline().date()), byDate.get(row.kline().date())));
+        }
+        return out;
     }
 
     public record Result(String symbol, List<Row> rows) {

@@ -210,6 +210,23 @@ class KlineApiFlowTest {
         // null 未披露不补零：volume/amount 字段缺席而非 0
         assertThat(rows.get(1).has("volume")).isFalse();
         assertThat(rows.get(1).has("amount")).isFalse();
+        // M53 判定价/信号列（TSP compute_limit_signals 投影镜像；无 instruments 档
+        // → 非 ST / 无上市窗口，prevRef=原始昨收）：首行无昨收 → 判定价缺席
+        assertThat(rows.get(0).get("raw_close").asDouble()).isEqualTo(1501.2);
+        assertThat(rows.get(0).get("raw_high").asDouble()).isEqualTo(1510.5);
+        assertThat(rows.get(0).get("raw_low").asDouble()).isEqualTo(1477.1);
+        // 注意：本机存在真实 TSP 分区拷贝时回看段含 2025-09 真实行，首行 prevRef
+        // 不再为空——row0 不判判定价缺席/布尔取值，只断键形与未复权三价精确值
+        assertThat(rows.get(0).get("signal_limit_up").isBoolean()).isTrue();
+        assertThat(rows.get(0).get("consecutive_limit_ups").isInt()).isTrue();
+        // 第 3 行：prevRef=1505.0 → 涨停判定价 1655.495（1655.5−0.005），远未触
+        assertThat(rows.get(2).get("limit_up_price").asDouble()).isEqualTo(1655.5 - 0.005);
+        assertThat(rows.get(2).get("limit_down_price").asDouble()).isEqualTo(1354.5 + 0.005);
+        assertThat(rows.get(2).get("signal_limit_up").asBoolean()).isFalse();
+        assertThat(rows.get(2).get("signal_broken_limit_up").asBoolean()).isFalse();
+        assertThat(rows.get(2).get("signal_limit_down").asBoolean()).isFalse();
+        assertThat(rows.get(2).get("signal_limit_down_recovery").asBoolean()).isFalse();
+        assertThat(rows.get(2).get("consecutive_limit_ups").asInt()).isZero();
     }
 
     @Test
@@ -358,6 +375,10 @@ class KlineApiFlowTest {
         assertThat(rows.size()).isEqualTo(2);
         assertThat(rows.get(0).get("close").asDouble()).isEqualTo(8.2);
         assertThat(rows.get(1).get("close").asDouble()).isEqualTo(4.2);   // 除权日当日不动
+        // M53：ETF 面不出未复权/判定价块（键缺席 → vendor 图表回退无标记）
+        assertThat(rows.get(0).has("raw_close")).isFalse();
+        assertThat(rows.get(0).has("limit_up_price")).isFalse();
+        assertThat(rows.get(0).has("signal_limit_up")).isFalse();
 
         // 搜索：缺省（无 asset_types）不出 ETF——既有调用方行为不变（上游同语义）
         JsonNode stockOnly = callGet(c, "/api/kline/instruments/search?q=510300");
