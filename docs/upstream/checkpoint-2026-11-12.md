@@ -5187,3 +5187,28 @@ domain/app/testfix 各绿）。testfix golden 10 例绿。CI 权威门仍待下�
 
 **全仓状态**：main 工作树含本轮 3 修复 + 3 测试 + `AGENTS.md` 纪律 + M50 HEAD 之后的
 checkpoint，待提交推送。
+
+## 补记一百二十八（2026-11-21）：A 股回测日期缺省改用北京时间（tsp fbf9c8b76 回移）
+
+**发现**：tsp 全量对比（补记一百二十七）中 API/服务代理标 `fbf9c8b76`「use cn_today()
+for A-share date defaults across APIs and services」为 PARTIAL。Java 已有权威
+`MarketSessions.cnToday()`（北京时间，`MarketSessionsTest.localDateHelpersUseBeijingZone`
+在案），但两处回测缺省 end 日仍用 JVM 本地 `LocalDate.now()`：
+- `BacktestJobExe.marketViewLatestOrToday`（无日历分区时的 end 兜底）
+- `FactorBacktestExe.resolveRange`（面板 latestDate 缺席时的 end 兜底）
+
+**实证必要性**：CI/容器 JVM 默认 UTC（本机 `user.timezone` 空、取决于系统）。
+实算 `Instant 2026-01-05T19:00Z` → UTC 本地日 `01-05`、北京时间 `01-06`——
+北京交易日 00:00–08:00 的 8 小时窗里缺省 end 会差一天，回测取到错误区间尾。
+
+**修复**：两处 `LocalDate.now()` → `MarketSessions.cnToday()`，与上游 fbf9c8b76 同口径。
+`BacktestQuotaService` 两处 `LocalDate.now().toEpochDay()` 属配额日切窗口边界（非请求
+日期缺省、上游该 commit 未触及），保持不动，留痕。
+
+**验证**：app 模块编译绿；相关单测 16 例绿（BacktestMarketView/FactorBacktest/
+MarketSessions 等）；UTC vs 北京日分歧用独立 Java 小程序实算证明。全 reactor 已在
+补记一百二十七后 BUILD SUCCESS（本改动仅两处等值替换，不重跑全量，CI 门统一补跑）。
+
+**未做的扫描副产物**：`check-pull-endpoint-delta.py` 0 缺失（基线 346→当前 394，新增
+48 全有后端实现）；`run_preset` 的 explicit params 覆盖（上游 cf1795344）在双前端与
+AI 助手均无消费点（grep 零命中），加字段属投机，留独立票待真需求。

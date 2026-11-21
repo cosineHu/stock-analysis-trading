@@ -3,6 +3,7 @@ package com.cosine.stock.app.factor;
 import com.cosine.stock.app.backtest.BacktestJobRegistry;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.backtest.NumericCompat;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.factor.FactorBacktestService;
 import com.cosine.stock.domain.factor.FactorMaterializer;
 import com.cosine.stock.domain.factor.FactorMatrix;
@@ -415,7 +416,8 @@ public class FactorBacktestExe {
                                String assetType) {
         // end 缺省按资产面日历（§三十九：etf 面独立分区——不再错拿个股面最新日）
         LocalDate resolvedEnd = end != null ? end
-                : Optional.ofNullable(panelLoader.latestDate(assetType)).orElse(LocalDate.now());
+                // TSP fbf9c8b76：A 股日期缺省用北京时间今日（UTC 容器 LocalDate.now() 差一天）
+                : Optional.ofNullable(panelLoader.latestDate(assetType)).orElse(MarketSessions.cnToday());
         LocalDate resolvedStart;
         if (startExplicitNull) {
             resolvedStart = LocalDate.of(1900, 1, 1);   // 显式 null = 全历史（_resolve_start）

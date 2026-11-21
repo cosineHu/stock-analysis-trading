@@ -16,6 +16,7 @@ import com.cosine.stock.domain.backtest.SimStats;
 import com.cosine.stock.domain.backtest.StrategyBacktestService;
 import com.cosine.stock.domain.backtest.TradeRecord;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.StrategyParams;
@@ -470,7 +471,9 @@ public class BacktestJobExe {
 
     private LocalDate marketViewLatestOrToday(String assetType) {
         LocalDate latest = marketView.latestDate(assetType);
-        return latest != null ? latest : LocalDate.now();
+        // TSP fbf9c8b76：A 股日期缺省用北京时间今日，不用 JVM 本地时区——
+        // UTC 容器里 LocalDate.now() 在北京交易日 00:00–08:00 会差一天。
+        return latest != null ? latest : MarketSessions.cnToday();
     }
 
     private static MatcherConfig matcherOf(BacktestRequests.StrategyParams params) {
