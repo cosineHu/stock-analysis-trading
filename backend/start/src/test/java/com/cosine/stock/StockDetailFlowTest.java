@@ -25,6 +25,9 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /**
  * 个股详情聚合端点（stock-detail-groups 票）：公共 GET 匿名 200（空库 zero-shape
@@ -81,6 +84,29 @@ class StockDetailFlowTest {
         assertThat(body.get("news").get("available").asBoolean()).isFalse();
         // 名称面：instruments 空表回退 symbol 本身
         assertThat(body.get("name").asText()).isEqualTo("600519.SH");
+    }
+
+    /**
+     * M45：东财三外呼按 symbol TTL 备忘——同 symbol 两次请求只打一次上游
+     * （降级 note 同样入缓存防击穿）。用独有 symbol + clearInvocations 隔离
+     * 计数，不依赖测试顺序。
+     */
+    @Test
+    void eastmoneyCallsAreMemoizedPerSymbol() throws Exception {
+        // 用两个独有不与其他用例重叠的 symbol（避免共享 context 的缓存先被建）
+        String symbol = "000002.SZ";
+        String other = "000004.SZ";
+        clearInvocations(eastmoney);
+        get("/api/stock/detail?symbol=" + symbol);
+        get("/api/stock/detail?symbol=" + symbol);
+        verify(eastmoney, times(1)).capitalFlow(symbol, 5);
+        verify(eastmoney, times(1)).orgHoldings(symbol);
+        verify(eastmoney, times(1)).announcements(symbol, 8);
+        // 换 symbol = 新 key，该 symbol 的外呼各打一次（证明按 symbol 分 key 而非全局单槽）
+        get("/api/stock/detail?symbol=" + other);
+        verify(eastmoney, times(1)).capitalFlow(other, 5);
+        verify(eastmoney, times(1)).orgHoldings(other);
+        verify(eastmoney, times(1)).announcements(other, 8);
     }
 
     @Test

@@ -4885,3 +4885,29 @@ analyze 面；M11 已钉死「AI 不写监控规则」。吸收该漏斗等于�
 
 **当前全仓状态**：main HEAD 05b90db0d；工作树 clean；M40 终验（6 门禁+5 探针
 全绿）+ 其后 M41/M42/M43 三次收口均独立验证。
+
+## 补记一百一十八（2026-11-21）：M45 个股详情东财三外呼 TTL 备忘——重复轮询不再打穿上游
+
+**优化靶**：M43 接通的三块（资金流向/机构持仓/公告）每次 `/api/stock/detail`
+都打三个东财公开 HTTP 外呼——机构持仓季度更新、公告按日，前端轮询详情页时
+反复外呼纯属浪费；上游抖动失败时降级 note 也不缓存，会缓存击穿式反复重试。
+
+**实现（复用本仓 C6 组件 TtlMemo.Keyed，零新基建）**：
+- 三个 `TtlMemo.Keyed<String, Map<>>` 按 symbol 分 key（capacity 512），
+  TTL 经 `@Value("${app.stock-detail.eastmoney-cache-ttl-sec:300}")` 可配；
+- **降级视图同样入缓存**（loader 内已消化异常为 available=false + note）——
+  上游失败时 TTL 内不再反复打，与 FundQryExe 的 degraded 视图入缓存同口径；
+- 测试环境可将 TTL 置 0 关缓存（本轮 FlowTest 保持默认即可，见下）。
+
+**验证（M35 教训：不能让绿灯是假象）**：FlowTest 加 `eastmoneyCallsAreMemoized
+PerSymbol`——对独有 symbol 000002.SZ 连发两次详情请求，`verify(eastmoney,
+times(1)).capitalFlow/orgHoldings/announcements` 三外呼**各只打一次**；再换
+000004.SZ 验证新 key 各打一次（证明按 symbol 分 key 而非全局单槽）。用独有
+symbol + clearInvocations 隔离共享 context 的计数，不依赖测试顺序。定向
+3/3 绿、全 reactor BUILD SUCCESS **11:35 min**（2123 例零失败，start 499→500
+= 本轮新用例）——实测缓存生效。
+
+**坑（写测试时两次自查拦下）**：① 初版用 anyString() 总数断言，会被其他用例
+的 600519.SH 请求污染（JUnit 方法顺序不定）；② 次版用 600519.SH 作 second
+key，而 `stockDetailAnonymousZeroShapeHonest` 已用该 symbol 建缓存——若它先跑
+则 verify(times(1)) 假失败。改用两个独有 symbol 后隔离。

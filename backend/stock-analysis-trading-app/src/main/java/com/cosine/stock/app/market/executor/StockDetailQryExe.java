@@ -1,5 +1,6 @@
 package com.cosine.stock.app.market.executor;
 
+import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.app.fuyao.FuyaoKeyResolver;
 import com.cosine.stock.app.heatmap.HeatmapQryExe;
 import com.cosine.stock.domain.indicator.EnrichedRow;
@@ -26,14 +27,21 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
  * 个股详情聚合（参考「行情小助手」/stock/detail 面，用户目标 2026-09-13；
  * 设计 .scratch/stock-detail-groups/design.md）：快照 + 技术指标 + 所属概念热度
  * 单请求聚合。数据面全部本地真实（enriched/kline_index/instruments/ext_data/
- * heatmap fuyao）；**资金流向/机构持仓/公告资讯/财务四区块无已接数据源——
- * available=false + note 如实，绝不补零造数**（ADR-0003）。
+ * heatmap fuyao）；资金流向/机构持仓/公告资讯走东财外呼，失败/无数据时
+ * available=false + note 如实，绝不补零造数（ADR-0003）。
+ *
+ * <p>M45：三个东财外呼按 symbol 做 TTL 备忘（默认 300s；机构持仓季度更新、
+ * 公告日更，重复轮询无需反复打上游）——降级视图同样入缓存（loader 内已消化
+ * 为 note），防上游抖动时缓存击穿反复外呼。TTL 经 @Value 可配（测试置 0
+ * 关缓存保 mock 语义）。
  *
  * <p>口径：快照与涨跌 = enriched 最新分区（前复权收对前日分区前复权收，与
  * OverviewQryExe 同链）；指标 = kline 原始日K {@link TrendBasicIndicatorCalculator}
@@ -55,7 +63,11 @@ public class StockDetailQryExe {
     private final FuyaoKeyResolver fuyaoKeys;
     private final EastmoneyClient eastmoney;
     private final Clock clock;
+    private final TtlMemo.Keyed<String, Map<String, Object>> fundFlowMemo;
+    private final TtlMemo.Keyed<String, Map<String, Object>> institutionMemo;
+    private final TtlMemo.Keyed<String, Map<String, Object>> newsMemo;
 
+    @Autowired
     public StockDetailQryExe(ParquetEnrichedRepository enrichedRepository,
                              ParquetKlineRepository klineRepository,
                              ParquetInstrumentsRepository instruments,
@@ -64,6 +76,7 @@ public class StockDetailQryExe {
                              FuyaoClient fuyao,
                              FuyaoKeyResolver fuyaoKeys,
                              EastmoneyClient eastmoney,
+                             @Value("${app.stock-detail.eastmoney-cache-ttl-sec:300}") long eastmoneyTtlSec,
                              Clock clock) {
         this.enrichedRepository = enrichedRepository;
         this.klineRepository = klineRepository;
@@ -74,6 +87,10 @@ public class StockDetailQryExe {
         this.fuyaoKeys = fuyaoKeys;
         this.eastmoney = eastmoney;
         this.clock = clock;
+        long ttl = eastmoneyTtlSec * 1000L;
+        this.fundFlowMemo = new TtlMemo.Keyed<>(ttl, clock, 512);
+        this.institutionMemo = new TtlMemo.Keyed<>(ttl, clock, 512);
+        this.newsMemo = new TtlMemo.Keyed<>(ttl, clock, 512);
     }
 
     /** 未接通区块的诚实占位（available=false + 原因注记；绝不补零）。 */
@@ -156,9 +173,10 @@ public class StockDetailQryExe {
      *  降级 available=false 如实注记（同款零编造语义）。 */
     private void putUnavailableBlocks(Map<String, Object> body) {
         String symbol = body.get("symbol").toString();
-        body.put("fund_flow", fundFlow(symbol));
-        body.put("institution", institution(symbol));
-        body.put("news", news(symbol));
+        // M45：三个东财外呼按 symbol TTL 备忘（降级 note 同样入缓存防击穿）
+        body.put("fund_flow", fundFlowMemo.get(symbol, k -> fundFlow(k)));
+        body.put("institution", institutionMemo.get(symbol, k -> institution(k)));
+        body.put("news", newsMemo.get(symbol, k -> news(k)));
         body.put("finance", finance(symbol));
         body.put("valuation", valuation(symbol));
         body.put("dividends", dividends(symbol));
