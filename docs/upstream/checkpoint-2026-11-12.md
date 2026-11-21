@@ -5003,3 +5003,30 @@ index-CuzFA4NB.js；产线 `/m/` 实测正服务该 chunk。
 
 **注**：旧定时任务的 prompt 含过期的「sweep1117 待删」指令——与本次账号保留
 口径冲突，已作废不再执行（该任务 completed/disabled，无执行风险）。
+
+## 补记一百二十三（2026-11-21）：M15 ladder 真命中补验达成（闲时任务 #5 触发）
+
+**窗口**：闲时任务 offpeak-0ecf7b38 触发，周六非当日交易日，取上一交易日
+**2026-11-19（周四）**盘后真实落库数据——零编造：不造封板数据，只用库里真值。
+
+**真命中证据**（`docs/evidence/m15-ladder-real-hit-20261119.json`，28KB 全量响应）：
+- `as_of=2026-11-19`、`source={up:official, down:local}`、`sealed_ready=true`；
+- `counts={up:26, down:82}`、`counts_raw={up:28, down:82}`（raw 含被过滤项，
+  如实并列）；`sealed_counts_up={real:26, fake:24, pending:0}`；
+- **3 板层真视通 002771.SZ**：`status=limit_up` / `sealed_status=real` /
+  封单量 208,336,860 / `is_one_word=true` / 连板数 3 与层级一致；
+- **5 板层华东重机 002685.SZ**：`status=broken` / `sealed_status=fake` /
+  连板数 0（真实断板语义）；
+- `promotion` 晋级：1→2 板 昨日 35 → 今日 2（rate 0.057），promoted 京蓝科技/
+  华升股份，broken 列表含 *ST 类——**只呈现事实，不评价不回流**；
+
+**一致性断言（脚本逐条核对，零异常）**：层级 vs consecutive_limit_ups 一致、
+`status=limit_up` 涨跌幅全部 >0、`sealed_status=real` 均有 sealed_vol、
+down 方向 real/fake/pending 全 0（当日无跌停封板真值，如实）。**M15 遗留补验
+闭环**：此前 fixture 只锁形状，本轮真数据证明封板识别/分层/方向/晋级链正确命中。
+
+**临时账号清理**：m13row 登录 401（密码非惯例值，不猜），新建临时账号
+ladder_verify_1121（id=110）完成验证后，**事务内级联 21 张 user_id 关联表
++ users 删除**（remaining=0，DELETE 1 惯例同历史）；用户明确保留的
+m13row/m14api（含 m14api 回测留痕）**未触碰**。本轮无代码变更，仅证据+
+记账；生产 8080 未重启。
