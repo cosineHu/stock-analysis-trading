@@ -57,6 +57,9 @@ public final class AssistantToolCatalog {
             suggest("regime-phase", "行情与大盘", "市场处于情绪周期什么阶段",
                     "现在市场处于情绪周期的哪个阶段（冰点/启动/主升/高潮/退潮/修复）？"
                             + "连板梯队的高度、宽度和晋级率如何，该以什么姿态应对？"),
+            // M58：板块轮动引导（get_sector_rotation 已落地转正，原「引导雷区」清单项）
+            suggest("sector-rotation", "行情与大盘", "哪些板块在轮动",
+                    "帮我看看最近的板块轮动：哪些题材/行业板块在走强，资金在往哪里切？"),
             suggest("stock-quote", "个股", "帮我看看这只股票",
                     "帮我查一下 600519.SH 的最新行情和近 20 个交易日的走势。"),
             suggest("stock-kline", "个股", "这只票最近走势",
@@ -144,6 +147,31 @@ public final class AssistantToolCatalog {
 
         map.put("check_data_coverage", schema("check_data_coverage",
                 "检查本地数据覆盖情况：enriched 分区范围、行数、标的数，以及是否落后于最近交易日。",
+                props(), List.of()));
+
+        // ── M58 二次扩容（M10b deviations 一「未实现」清单按现状重对账）：
+        // 下列 4 个上游工具的数据面自 M10b 后已在 app 层落地，迁入工具面。
+        map.put("get_stock_analysis", schema("get_stock_analysis",
+                "个股分析：基于 120 日日线计算关键价位（支撑/压力/枢轴/布林等）与文字摘要，附最新收盘。"
+                        + "回答「这只票怎么看」「关键价位在哪」时优先用它。",
+                props("symbol", string("600519.SH"), "标的代码"),
+                List.of("symbol")));
+
+        map.put("get_sector_rotation", schema("get_sector_rotation",
+                "板块轮动：concept/industry 板块榜（涨幅/活跃度）与切换事件。"
+                        + "回答「哪些板块在轮动」「资金去哪了」时用它。",
+                merge(props("kind", string("concept"), "concept=题材 / industry=行业，缺省 concept"),
+                        props("top", integer(20), "板块数上限，10-50，缺省 20")),
+                List.of()));
+
+        map.put("list_signals", schema("list_signals",
+                "查当前用户的自定义信号库（csg_ 列定义清单）。回答「我建过哪些信号」"
+                        + "或确认 create_signal_strategy 写入结果时用它。",
+                props(), List.of()));
+
+        map.put("get_sync_status", schema("get_sync_status",
+                "查数据任务进度：最近 5 次盘后管道作业状态。sync_data 触发后用它轮询"
+                        + "（隔几秒再查，不要高频轮询；任务单飞，重复触发只会复用）。",
                 props(), List.of()));
 
         // M11-P4：市场环境（情绪周期）工具——regime 数据面已 Java 主干轨落地

@@ -1,16 +1,20 @@
 package com.cosine.stock.app.ai.assistant;
 
 import com.cosine.stock.infrastructure.config.DataProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.agentscope.core.model.ToolSchema;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,6 +31,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * </ol>
  */
 final class AssistantToolCatalogTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** list_signals 用：per-test 独立数据目录（{@code DataProperties.setDir}）。 */
+    @TempDir
+    static Path tempDir;
 
     @Test
     void toolSchemasAreNonEmptyWithRequiredFields() {
@@ -71,9 +81,10 @@ final class AssistantToolCatalogTest {
     /** 引导语只指向本仓有数据面的能力。 */
     @Test
     void suggestsAvoidUnsupportedDomains() {
-        // regime 已落地（M11：RegimeBuilderExe + get_market_regime 工具），从禁词表移除；
-        // 财报/板块轮动/扩展数据表仍无数据面，引导语继续禁止。
-        List<String> forbidden = List.of("财报", "financials", "板块轮动", "扩展数据表");
+        // regime 已落地（M11）、板块轮动已落地（M58：SectorRotationExe +
+        // get_sector_rotation 工具 + 引导语转正）——先后从禁词表移除；
+        // 财报/扩展数据表仍无数据面，引导语继续禁止。
+        List<String> forbidden = List.of("财报", "financials", "扩展数据表");
         for (Map<String, String> suggest : AssistantToolCatalog.SUGGESTS) {
             assertThat(suggest).containsKeys("id", "group", "label", "prompt");
             String prompt = suggest.get("prompt");
@@ -183,6 +194,7 @@ final class AssistantToolCatalogTest {
                 "list_strategies", "get_strategy_detail", "search_research_artifacts",
                 "get_backtest_runs",
                 "get_signal_stats",
+                "get_stock_analysis", "get_sector_rotation", "list_signals", "get_sync_status",
                 "add_to_watchlist", "create_signal_strategy", "sync_data");
         List<String> declared = AssistantToolCatalog.schemas().stream()
                 .map(ToolSchema::getName).toList();
@@ -198,9 +210,63 @@ final class AssistantToolCatalogTest {
         AssistantToolGateway gateway = new AssistantToolGateway("tester", 1L,
                 new DataProperties(),
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
         Map<String, Object> result = gateway.execute("nope_tool", Map.of());
         assertThat(result).containsEntry("ok", false);
         assertThat(String.valueOf(result.get("error"))).contains("未知工具");
+    }
+    /**
+     * M58 list_signals：与 create_signal_strategy 同一存储布局直读——合法条目
+     * 出行、损坏文件跳过、空库如实 note（不臆造）。
+     */
+    @Test
+    void listSignalsReadsOwnerSignalStoreAndSkipsCorruptFiles() throws Exception {
+        DataProperties props = new DataProperties();
+        props.setDir(tempDir.toString());
+        AssistantToolGateway gateway = new AssistantToolGateway("tester", 7L,
+                props,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null);
+        Path dir = tempDir.resolve("user_data/custom_signals/7");
+        Files.createDirectories(dir);
+        // 合法条目（create_signal_strategy 写出的同形 JSON）
+        Files.writeString(dir.resolve("high_break.json"), JSON.writeValueAsString(Map.of(
+                "id", "high_break", "name", "高价突破", "kind", "exit",
+                "enabled", true, "conditions", List.of(Map.of("field", "csg_x")))), StandardCharsets.UTF_8);
+        // 损坏文件（不合法 JSON）应被跳过
+        Files.writeString(dir.resolve("broken.json"), "{not-json", StandardCharsets.UTF_8);
+        // 其它用户的目录（user 8）不得出现在 user 7 的结果里
+        Files.createDirectories(tempDir.resolve("user_data/custom_signals/8"));
+        Files.writeString(tempDir.resolve("user_data/custom_signals/8/other.json"),
+                JSON.writeValueAsString(Map.of("id", "other", "name", "别人的", "kind", "exit",
+                        "enabled", true, "conditions", List.of())), StandardCharsets.UTF_8);
+
+        Map<String, Object> result = gateway.execute("list_signals", Map.of());
+        assertThat(result).containsEntry("ok", true);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) result.get("result");
+        assertThat(body).containsEntry("count", 1);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) body.get("rows");
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0)).containsEntry("id", "high_break")
+                .containsEntry("name", "高价突破")
+                .containsEntry("conditions_count", 1);
+    }
+
+    /** M58 list_signals：空库如实 note（不臆造条目）。 */
+    @Test
+    void listSignalsEmptyStoreCarriesNote() {
+        DataProperties props = new DataProperties();
+        props.setDir(tempDir.toString());
+        AssistantToolGateway gateway = new AssistantToolGateway("tester", 9L,
+                props,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null);
+        Map<String, Object> result = gateway.execute("list_signals", Map.of());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) result.get("result");
+        assertThat(body).containsEntry("count", 0);
+        assertThat(String.valueOf(body.get("note"))).contains("还没有自定义信号");
     }
 }

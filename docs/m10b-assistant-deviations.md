@@ -35,13 +35,23 @@
 | `create_signal_strategy`（写） | 直接写 `user_data/custom_signals/{userId}/{id}.json`（与 `CustomSignalTspController` 同布局） |
 | `sync_data`（写） | `PipelineJobRunner.run` |
 
-**未实现（上游有、本仓无 app 层数据面）**：
+**未实现（上游有、本仓无 app 层数据面）——M58（2026-11-21）按现状重对账**：
+
+自本清单初稿（2026-11-12）后，多处数据面已落地并先后迁入工具面（regime 族 M11-P4、
+分析框架 M12-P1、研究档案 M12-P2.6、回测历史 M15、信号统计 M16；**板块轮动/个股关键
+价位/信号库列表/数据任务进度 M58**——`get_sector_rotation`/`get_stock_analysis`/
+`list_signals`/`get_sync_status` 四个转正，附 `list_signals` 存储直读与空态如实单测，
+suggests 的「板块轮动」引导语同步转正）。
+
+**仍未实现的剩余缺口（4）**：
 `get_financials`（财务四表——`StockDetailQryExe.finance` 是 private 且只覆盖指标 + 利润表摘要；
-资产负债表/现金流量表连 `FuyaoClient` 都无方法）、`get_sector_rotation`（只有 `HeatmapQryExe.sectors`，
-无轮动/切换事件/资金排名）、`get_regime`（本仓无 regime 数据面，`RegimeTspController` 恒 `{row:null}`）、
-`list_signals`（逻辑在 adapter 的 controller 里，无 app Exe）、因子排名 Top N（只有 `FactorMatrix` 积木）、
-`create_strategy`（adapter 全部 400 占位）、`list_ext_tables` / `query_ext_table`（adapter 直连
-`ExtDataStore`）、`get_sync_status`（adapter 直连 `PipelineJobStore.recent`）。
+资产负债表/现金流量表连 `FuyaoClient` 都无方法）、`create_strategy`（adapter 全部 400 占位——
+完整 Python 策略生成本仓 fail-closed 不接）、因子排名 Top N（只有 `FactorMatrix` 积木）、
+`list_ext_tables` / `query_ext_table`（过滤/排序/日期逻辑绑在 adapter 的 ExtDataTspController，
+复用需 app 层重构——留独立票）。
+
+另：本仓**不实现** `get_stock_analysis` 的上游 latest 行回传（levels 摘要与 close 已覆盖，
+series 时间序列对模型无用省略——上游 _get_sector_rotation 省矩阵同思路）。
 
 **没有 `run_backtest`**：`BacktestRequests.StrategyParams` 27 个字段，让模型填全套参数风险过高
 （填错就是一次真实算力消耗 + 一份错结果）。留下 `run_strategy`（选股）已覆盖「帮我筛一下」的主场景。

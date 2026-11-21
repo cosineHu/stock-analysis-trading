@@ -3,9 +3,11 @@ package com.cosine.stock.app.ai.assistant;
 import com.cosine.stock.app.backtest.BacktestRunsExe;
 import com.cosine.stock.app.data.executor.DataStatusQryExe;
 import com.cosine.stock.app.factor.FactorPanelLoader;
+import com.cosine.stock.app.analysis.StockLevelsQryExe;
 import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
 import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
 import com.cosine.stock.app.market.executor.OverviewQryExe;
+import com.cosine.stock.app.market.executor.SectorRotationExe;
 import com.cosine.stock.app.monitor.AbnormalViewExe;
 import com.cosine.stock.app.monitor.LotExe;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
@@ -24,6 +26,7 @@ import com.cosine.stock.domain.factor.FactorMatrix;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.config.DataProperties;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -112,6 +115,10 @@ public class AssistantToolGateway {
     private final MinuteKlineQryExe minuteKlineQryExe;
     /** M56 附图名称面：instruments 真名（缺位省键，vendor 图头 name 缺省渲染空）。 */
     private final ParquetInstrumentsRepository instruments;
+    /** M58 二次扩容：个股关键价位（get_stock_analysis）/板块轮动/数据任务状态。 */
+    private final StockLevelsQryExe stockLevelsQryExe;
+    private final SectorRotationExe sectorRotationExe;
+    private final PipelineJobStore jobStore;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -132,7 +139,10 @@ public class AssistantToolGateway {
                                 ResearchArtifactStore artifactStore, BacktestRunsExe backtestRunsExe,
                                 ScreenerHitEvalExe hitEvalExe,
                                 MinuteKlineQryExe minuteKlineQryExe,
-                                ParquetInstrumentsRepository instruments) {
+                                ParquetInstrumentsRepository instruments,
+                                StockLevelsQryExe stockLevelsQryExe,
+                                SectorRotationExe sectorRotationExe,
+                                PipelineJobStore jobStore) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -156,6 +166,9 @@ public class AssistantToolGateway {
         this.hitEvalExe = hitEvalExe;
         this.minuteKlineQryExe = minuteKlineQryExe;
         this.instruments = instruments;
+        this.stockLevelsQryExe = stockLevelsQryExe;
+        this.sectorRotationExe = sectorRotationExe;
+        this.jobStore = jobStore;
     }
 
     /**
@@ -189,6 +202,10 @@ public class AssistantToolGateway {
         return switch (name) {
             case "get_stock_quote" -> getStockQuote(args);
             case "get_stock_daily" -> getStockDaily(args);
+            case "get_stock_analysis" -> getStockAnalysis(args);
+            case "get_sector_rotation" -> getSectorRotation(args);
+            case "list_signals" -> listSignals();
+            case "get_sync_status" -> getSyncStatus();
             case "get_market_overview" -> getMarketOverview(args);
             case "get_indices" -> getIndices(args);
             case "get_watchlist" -> getWatchlist();
@@ -328,6 +345,138 @@ public class AssistantToolGateway {
         Map<String, Object> chart = AssistantCharts.dailyKline(result.symbol(), name, rows);
         if (chart != null) {
             out.put("charts", List.of(chart));
+        }
+        return out;
+    }
+
+    /**
+     * M58（上游 _get_stock_analysis 同语义）：个股关键价位分析——120 日窗口的
+     * 支撑/压力/枢轴/布林等价位与文字摘要，复用 {@code StockLevelsQryExe}
+     * （/api/stock-analysis/levels 同源，页面与助手看同一口径）。上游回传的
+     * latest 行在 levels 摘要内已有等价信息；带状通道日序列（series）对模型无用
+     * 不回传——「省略时间序列」上游 _get_sector_rotation 同思路。
+     */
+    private Object getStockAnalysis(Map<String, Object> args) {
+        String symbol = requiredSymbol(args, "symbol");
+        Map<String, Object> levels = stockLevelsQryExe.levels(symbol, null);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("symbol", symbol);
+        out.put("name", nameOf(symbol));
+        out.put("close", levels.get("close"));
+        out.put("summary", levels.get("summary"));
+        out.put("levels", levels.get("levels"));
+        return out;
+    }
+
+    /**
+     * M58（上游 _get_sector_rotation 同语义）：板块轮动榜与切换事件。kind 须为
+     * concept/industry（Exe 校验同式）；no_data/empty 状态如实短表返回（上游
+     * 同式）；sectors 封顶 top、cross_events 封顶 20，时间序列矩阵省略。
+     */
+    private Object getSectorRotation(Map<String, Object> args) {
+        String kind = text(args.get("kind"), "concept");
+        int top = clampInt(args.get("top"), 10, 50, 20);
+        // sortBy 为 Exe 必填校验（fail-closed）——取 /api/sector-rotation 契约同款
+        // 默认 activity（上游工具面 build_sector_rotation 内部默认排序的 Java 对应）；
+        // 工具 schema 不暴露 sort（与上游工具面同参面，只 kind/top）。
+        Map<String, Object> data = sectorRotationExe.build(kind, null, top,
+                null, null, null, null, "activity");
+        String status = String.valueOf(data.get("status"));
+        Map<String, Object> out = new LinkedHashMap<>();
+        if ("no_data".equals(status) || "empty".equals(status)) {
+            out.put("status", status);
+            out.put("reason", data.get("reason"));
+            return out;
+        }
+        out.put("kind", kind);
+        out.put("status", status);
+        if (data.get("sectors") instanceof List<?> sectors) {
+            out.put("sectors", sectors.stream().limit(top).toList());
+        }
+        if (data.get("cross_events") instanceof List<?> cross) {
+            out.put("cross_events", cross.stream().limit(20).toList());
+        }
+        out.put("note", "已省略时间序列矩阵，只保留板块榜与切换事件。");
+        return out;
+    }
+
+    /**
+     * M58（上游 _list_signals 同语义）：当前用户的自定义信号库列表——与
+     * {@code create_signal_strategy} 同一存储布局
+     * {@code {data.dir}/user_data/custom_signals/{userId}/{id}.json}（M10b deviations
+     * 同款直读约定）。损坏文件跳过（fail-closed 不臆造）；封顶 100（上游 [:100]）。
+     */
+    private Object listSignals() {
+        Path dir = Path.of(dataProperties.getDir(), "user_data", "custom_signals",
+                String.valueOf(ownerUserId));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (Files.isDirectory(dir)) {
+            List<Path> files;
+            try (var stream = Files.list(dir)) {
+                files = stream.filter(p -> p.getFileName().toString().endsWith(".json"))
+                        .sorted().toList();
+            } catch (IOException e) {
+                files = List.of();
+            }
+            for (Path file : files) {
+                if (rows.size() >= 100) {
+                    break;
+                }
+                try {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> def = JSON.readValue(file.toFile(), Map.class);
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", def.get("id"));
+                    row.put("name", def.get("name"));
+                    row.put("kind", def.get("kind"));
+                    row.put("enabled", def.get("enabled"));
+                    row.put("conditions_count",
+                            def.get("conditions") instanceof List<?> l ? l.size() : null);
+                    row.values().removeIf(Objects::isNull);
+                    rows.add(row);
+                } catch (IOException ignored) {
+                    // 损坏信号文件跳过——列表如实呈现其余条目
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("count", rows.size());
+        out.put("rows", rows);
+        if (rows.isEmpty()) {
+            out.put("note", "当前用户还没有自定义信号；create_signal_strategy 可创建。");
+        }
+        return out;
+    }
+
+    /**
+     * M58（上游 _get_sync_status 同语义）：数据任务进度——最近 5 次管道作业
+     * （id/job_name/trade_date/status/error/起止/耗时秒；无 stage/progress 面，
+     * 缺键省略）。有 RUNNING 作业不加 note；否则如实告知空闲（上游同式）。
+     * 财务调度器本仓无对应面（financial-sync 未规划），不伪造字段。
+     */
+    private Object getSyncStatus() {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        boolean running = false;
+        for (PipelineJobStore.PipelineJob job : jobStore.recent(5)) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", job.id());
+            row.put("job_name", job.jobName());
+            row.put("trade_date", job.tradeDate() == null ? null : job.tradeDate().toString());
+            row.put("status", job.status());
+            row.put("error", job.errorSummary());
+            row.put("started_at", job.startedAt() == null ? null : job.startedAt().toString());
+            row.put("finished_at", job.finishedAt() == null ? null : job.finishedAt().toString());
+            row.put("duration_s", job.durationMs() == null ? null : job.durationMs() / 1000);
+            row.values().removeIf(Objects::isNull);
+            if (PipelineJobStore.STATUS_RUNNING.equals(job.status())) {
+                running = true;
+            }
+            rows.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("recent_jobs", rows);
+        if (!running) {
+            out.put("note", "当前没有正在运行的数据任务。");
         }
         return out;
     }

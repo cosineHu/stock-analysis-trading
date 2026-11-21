@@ -1,7 +1,9 @@
 package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.analysis.StockLevelsQryExe;
 import com.cosine.stock.app.backtest.BacktestRunsExe;
+import com.cosine.stock.app.market.executor.SectorRotationExe;
 import com.cosine.stock.app.screener.ScreenerHitEvalExe;
 import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.ai.assistant.AssistantChatExe;
@@ -28,6 +30,7 @@ import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.watchlist.WatchlistExe;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
+import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
 import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
 import com.cosine.stock.client.exception.AssistantErrors;
 import com.cosine.stock.infrastructure.config.DataProperties;
@@ -136,6 +139,10 @@ public class AssistantTspController {
     /** M56 附图数据面/名称面：透传工具网关（get_stock_quote 分时小图 + instruments 真名）。 */
     private final MinuteKlineQryExe minuteKlineQryExe;
     private final ParquetInstrumentsRepository instruments;
+    /** M58 二次扩容：透传工具网关（个股关键价位/板块轮动/数据任务状态）。 */
+    private final StockLevelsQryExe stockLevelsQryExe;
+    private final SectorRotationExe sectorRotationExe;
+    private final PipelineJobStore jobStore;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
     private final ExecutorService streamExecutor = Executors.newThreadPerTaskExecutor(
@@ -167,6 +174,9 @@ public class AssistantTspController {
                                   ScreenerHitEvalExe hitEvalExe,
                                   MinuteKlineQryExe minuteKlineQryExe,
                                   ParquetInstrumentsRepository instruments,
+                                  StockLevelsQryExe stockLevelsQryExe,
+                                  SectorRotationExe sectorRotationExe,
+                                  PipelineJobStore jobStore,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -196,6 +206,9 @@ public class AssistantTspController {
         this.hitEvalExe = hitEvalExe;
         this.minuteKlineQryExe = minuteKlineQryExe;
         this.instruments = instruments;
+        this.stockLevelsQryExe = stockLevelsQryExe;
+        this.sectorRotationExe = sectorRotationExe;
+        this.jobStore = jobStore;
         this.dataProperties = dataProperties;
     }
 
@@ -265,7 +278,8 @@ public class AssistantTspController {
                 watchlistQuoteQryExe, watchlistExe, abnormalViewExe, lotExe, screenerRunExe,
                 factorPanelLoader, dataStatusQryExe, pipelineJobRunner, regimeBuilderExe,
                 strategyLibrary, artifactStore, backtestRunsExe, hitEvalExe,
-                minuteKlineQryExe, instruments);
+                minuteKlineQryExe, instruments,
+                stockLevelsQryExe, sectorRotationExe, jobStore);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 

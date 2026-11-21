@@ -5458,3 +5458,56 @@ dailyKline=1 / Gateway intradayChart=1 / ChatExe innerResult=1）→ local-up。
 （13 limitMarkers + 8 assistantCharts）/ vite build 绿；dist 在役探针：AssistantPage
 chunk 含 daily_kline/prev_close/candlestick 标记、`/m/assets/AssistantPage-*.js`
 200、`sw.js` precache 收录。
+
+## 补记一百三十六（2026-11-21）：M58——助手工具面二次扩容（上游 22 缺口 4 个转正）+ deviations 清单纠偏
+
+**对账动机**：M10b deviations 一写于 2026-11-12，其「未实现」清单已系统性过时——
+regime 族（M11-P4）/分析框架（M12-P1）/研究档案（M12-P2.6）/回测历史（M15）/信号统计
+（M16）此后陆续落地且早已迁入工具面，文档却还写着「本仓无 regime 数据面」。按纪律
+先重对账：上游 22 工具中本仓现缺 8；逐个查 app 数据面现状后 4 个可转正。
+
+**转正 4 工具（schema + dispatch + 网关 + 单测）**：
+- `get_stock_analysis`：复用 `StockLevelsQryExe.levels`（/api/stock-analysis/levels
+  同源——页面与助手同一口径），回传 symbol/name/close/summary/levels；带状通道
+  series 时间序列对模型无用不回传（上游 _get_sector_rotation 省矩阵同思路）。
+- `get_sector_rotation`：复用 `SectorRotationExe.build(kind, top)`（kind=concept/
+  industry 与上游同枚举）；no_data/empty 如实短表；sectors 封顶 top、cross_events
+  封顶 20；时间序列矩阵省略（note 注明，上游同式）。
+- `list_signals`：与 `create_signal_strategy` 同一存储布局直读
+  `{data.dir}/user_data/custom_signals/{userId}/`（M10b deviations 同款直读约定）；
+  损坏文件跳过不臆造、封顶 100（上游 [:100]）、空库如实 note；**用户隔离**（只列
+  owner 目录，单测锁 user 7 看不到 user 8 条目）。
+- `get_sync_status`：`PipelineJobStore.recent(5)` → id/job_name/trade_date/status/
+  error/起止/耗时秒；无 RUNNING → 「当前没有正在运行的数据任务」如实 note；财务
+  调度器本仓无对应面不伪造字段。
+- suggests：「板块轮动」引导语转正（原引导雷区清单项），`suggestsAvoidUnsupportedDomains`
+  禁词表同步移除（财报/扩展数据表继续禁止）。
+
+**验证**：app Assistant* 47/47（AssistantToolCatalogTest 16→18：+list_signals 存储
+读/空态 2 例；schema↔dispatch 一一对应 20→24）。全 reactor **11:49min 500/0**
+（sortBy 修正后重跑 BUILD SUCCESS）。
+
+**真 LLM 探针两轮（deepseek-flash）**：
+1. 首轮抓真 bug——`get_sector_rotation` 三连败「不支持的排序维度: null」：`sortBy`
+   是 Exe 必填校验（fail-closed），网关传了 null。修复 = 取 /api/sector-rotation
+   契约同款默认 `activity`（工具 schema 不暴露 sort，与上游工具面同参面 kind/top）。
+   同轮 `get_stock_analysis` 即全对（600519 关键价位表：布林中轨/Fib/POC/前高逐条
+   与 levels 页同源）。
+2. 次轮闭环——concept+industry 两调 `ok=True`，本地无分钟分区 → `status=no_data`
+   如实短表（零编造活体）；模型自行联动 check_data_coverage/get_market_overview/
+   get_market_regime 以真数据补答，且主动声明「个股涨停统计不能推断题材整体走强」
+   （不荐股口径在生成侧自然成立）。部署三标记：Gateway activity/listSignals=2、
+   Catalog get_sector_rotation=1。
+**未做（留独立票）**：`list_ext_tables`/`query_ext_table`——过滤/排序/日期逻辑绑在
+adapter ExtDataTspController，复用需 app 层重构；`get_financials`（FuyaoClient 无
+资产负债/现金流表）、`create_strategy`（完整 Python 策略 fail-closed 不接）、因子
+Top N（FactorMatrix 积木有、排名面无）——工具面自此 24/上游 22（本仓另有 7 个
+本仓扩展工具）。
+
+### 遗留问题结案：新股无涨跌幅窗口不进回测矩阵 = 上游同式（非缺口）
+
+补记一百二十七「评估后未做」的「新股无涨跌幅窗口进回测矩阵」本轮结案：实查上游
+`backend/app/backtest/matrix.py`（tsp/main 38ab5104f，4426 行）**零 `no_limit` 命中**——
+上游回测锁标志矩阵同样不排除新股无涨跌幅窗口（enriched/streak 路径才排除）。Java
+`LimitLockFlags` 不接 listingDate 是对上游的忠实镜像而非漏移植；是否给回测矩阵加
+新股豁免属上游产品决策，本仓不单方面偏离口径。留此结案注记，避免后续再被当缺口翻出。
