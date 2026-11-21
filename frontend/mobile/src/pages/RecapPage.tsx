@@ -1,11 +1,13 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { DatePicker, PullToRefresh, Segmented, SpinLoading } from 'antd-mobile'
+import { DatePicker, PullToRefresh, Segmented, SpinLoading, Toast } from 'antd-mobile'
 import { recapApi } from '../api/recap'
-import type { DragonStockItem, HotMoneyGroup } from '../api/recap'
+import type { DragonStockItem, HotMoneyGroup, RecapReport } from '../api/recap'
 import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
+import type { AiAnalyzeMeta } from '../lib/analyzeStream'
 import { pctTone } from '../lib/format'
+import Markdown from '../components/Markdown'
 
 // 复盘数据页（mobile-recap 票）：桌面 custom/review 的龙虎榜 + 竞价对标
 // 数据面移动形态。M61 补第三页签「AI 复盘」：POST /api/market-recap/analyze
@@ -25,13 +27,125 @@ type DragonSeg = 'all' | 'org' | 'hot'
  * M61/M62「AI 复盘」页签：共享 AiAnalyzeCard（事件族解析 lib/analyzeStream），
  * as_of 沿用页面日期步进/日历（undefined = 最新交易日，后端回退语义兜底）。
  */
-function AiRecapSection({ asOf }: { asOf?: string }) {
+/** 报告历史项（created_at 倒序；点开渲染全文 + 删除） */
+function RecapReportRow({ report, onDeleted }: { report: RecapReport; onDeleted: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   return (
-    <AiAnalyzeCard
-      path="/api/market-recap/analyze"
-      body={asOf ? { as_of: asOf } : {}}
-      focusPlaceholder="可选：关注点（如 缩量回踩后的方向选择）"
-    />
+    <div className="rounded-lg border border-slate-800 bg-slate-900/60">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        className="flex w-full items-center justify-between px-2.5 py-1.5 text-left"
+      >
+        <span className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
+          {report.as_of ?? '—'}
+          {report.focus ? ` · ${report.focus}` : ''}
+        </span>
+        <span className="ml-2 shrink-0 text-[10px] text-slate-600">
+          {report.created_at?.slice(0, 16).replace('T', ' ') ?? ''}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-slate-800/60 px-2.5 py-2">
+          <div className="max-h-72 overflow-y-auto text-xs">
+            <Markdown>{report.content ?? ''}</Markdown>
+          </div>
+          <button
+            type="button"
+            disabled={deleting || report.id == null}
+            onClick={async () => {
+              if (report.id == null) return
+              setDeleting(true)
+              try {
+                await recapApi.deleteReport(report.id)
+                Toast.show({ content: '已删除' })
+                onDeleted()
+              } catch (e) {
+                Toast.show({ content: e instanceof Error ? e.message : '删除失败' })
+              } finally {
+                setDeleting(false)
+              }
+            }}
+            className="mt-2 rounded border border-rose-500/40 px-2 py-0.5 text-[10px] text-rose-400 active:bg-rose-500/10 disabled:opacity-40"
+          >
+            {deleting ? '删除中…' : '删除'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * M61/M64「AI 复盘」页签：共享 AiAnalyzeCard（事件族解析 lib/analyzeStream），
+ * as_of 沿用页面日期步进/日历（undefined = 最新交易日，后端回退语义兜底）。
+ * M64 报告历史：生成完可存（as_of/focus/content——footer 拿得到卡内流状态）；
+ * 历史列表折叠态（tap 展开全文 + 删除），vendor reports 三端点的移动形态。
+ */
+function AiRecapSection({ asOf }: { asOf?: string }) {
+  const queryClient = useQueryClient()
+  const reportsQ = useQuery({
+    queryKey: ['recap-reports'],
+    queryFn: recapApi.reports,
+    staleTime: 60_000,
+  })
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const reports = reportsQ.data?.reports ?? []
+
+  const save = async (content: string, meta: AiAnalyzeMeta | null) => {
+    try {
+      await recapApi.saveReport({ as_of: meta?.as_of ?? asOf, content })
+      setHistoryOpen(true)
+      Toast.show({ content: '已存为报告' })
+      void queryClient.invalidateQueries({ queryKey: ['recap-reports'] })
+    } catch (e) {
+      Toast.show({ content: e instanceof Error ? e.message : '保存失败' })
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <AiAnalyzeCard
+        path="/api/market-recap/analyze"
+        body={asOf ? { as_of: asOf } : {}}
+        focusPlaceholder="可选：关注点（如 缩量回踩后的方向选择）"
+        footer={(state) =>
+          state.content && !state.streaming && !state.err ? (
+            <button
+              type="button"
+              onClick={() => void save(state.content, state.meta)}
+              className="w-full rounded-xl border border-slate-700 py-1.5 text-[11px] text-slate-400 active:bg-slate-800"
+            >
+              存为报告
+            </button>
+          ) : null
+        }
+      />
+      <button
+        type="button"
+        onClick={() => setHistoryOpen(v => !v)}
+        className="w-full text-center text-[11px] text-slate-500 active:text-slate-300"
+      >
+        {historyOpen ? '收起报告历史' : `报告历史${reports.length > 0 ? `（${reports.length}）` : ''}`}
+      </button>
+      {historyOpen && (
+        <div className="space-y-1.5">
+          {reports.length === 0 && (
+            <p className="rounded-lg bg-slate-800/40 px-3 py-2 text-[11px] text-slate-500">
+              还没有报告——生成后点「存为报告」
+            </p>
+          )}
+          {reports.map(r => (
+            <RecapReportRow
+              key={r.id}
+              report={r}
+              onDeleted={() => void queryClient.invalidateQueries({ queryKey: ['recap-reports'] })}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 

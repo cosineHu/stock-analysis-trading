@@ -5654,3 +5654,20 @@ error 事件「标的 600519.SH 暂无任何财务数据,请先同步财务表�
 **AI 分析流消费面总账**：4/4 流移动可消费（复盘 M61 / 个股+轮动 M62 / 财务 M63），
 事件族统一（meta/delta/error/done/ping），解析器单源（analyzeStream.ts 7 例锁）。
 「后端有、移动端零消费」缺口账彻底清零——剩余全部为裁定/留票项。
+
+## 补记一百四十二（2026-11-22）：M64——AI 复盘报告历史闭环（vendor reports 三端点移动形态）
+
+**范围**：`/api/market-recap/reports` GET/POST/DELETE（ReportsRegimeTspController +
+AiReportStore MARKET_RECAP 档，vendor 复盘页 History 功能对应物）移动端零消费 →
+RecapPage AI 复盘段补齐：done 后「存为报告」（footer 拿得到卡内流状态——
+AiAnalyzeCard 增可选 `footer` render-prop）+ 折叠历史列表（tap 展开全文 Markdown +
+删除）。
+
+**实现**：api/recap.ts 三薄端点（reports/saveReport/deleteReport）；
+AiAnalyzeCard footer 泛化（M61 内联实现进共享组件后的第二个挂点，调用方挂动作不碰
+流状态）；RecapReportRow（展开/删除，删除后 invalidate 重取）。
+
+**活体**（三端点回路）：save 200（id `mkr_*` + created_at 后端补齐 + 中文 content
+完整）→ list 1 条（as_of/focus 对）→ delete 200 → list 归零。dist chunk 200；
+mobile tsc/28 测试/oxlint 绿。坑复刻：探针中文体又走一次 GBK curl 400（M56 已
+入册——一律 UTF-8 文件 `--data-binary @file`）。

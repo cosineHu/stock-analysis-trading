@@ -3,7 +3,7 @@
 // 本页不涉及）。口径注意：龙虎榜 change/net_rate/buy_value 等为**比例/元**，
 // 竞价对标 auction_pct 为**百分数**、day0_pct/d1_pct 为比例——前端展示
 // 各自换算（比例 ×100）。null 字段如实（d1_pct 次日未到/缺源，ADR-0003）。
-import { apiGet } from './client'
+import { apiDelete, apiGet, apiPost } from './client'
 
 export interface DragonStockItem {
   /** 可转债/B股等无对应 A 股代码时为 **null**（后端缺源如实，ADR-0003）——渲染须判空 */
@@ -78,7 +78,24 @@ export interface AuctionBenchmark {
   items: AuctionItem[]
 }
 
+/** AI 复盘报告（AiReportStore MARKET_RECAP 档；body 自由面——as_of/focus/content） */
+export interface RecapReport {
+  id?: string
+  created_at?: string
+  as_of?: string
+  focus?: string
+  content?: string
+}
+
 export const recapApi = {
+  /** GET /api/market-recap/reports（created_at 倒序，容量后端裁剪） */
+  reports: () => apiGet<{ reports: RecapReport[] }>('/api/market-recap/reports'),
+  /** POST /api/market-recap/reports：保存生成结果（后端补 id/created_at） */
+  saveReport: (report: RecapReport) =>
+    apiPost<{ ok: boolean; report: RecapReport }>('/api/market-recap/reports', report),
+  /** DELETE /api/market-recap/reports/{id} */
+  deleteReport: (id: string) =>
+    apiDelete<{ ok: boolean }>(`/api/market-recap/reports/${encodeURIComponent(id)}`),
   /** GET /api/market-recap/dragon-tiger?date=（缺省=最近交易日） */
   dragonTiger: (date?: string) =>
     apiGet<DragonTiger>(`/market-recap/dragon-tiger${date ? `?date=${date}` : ''}`),

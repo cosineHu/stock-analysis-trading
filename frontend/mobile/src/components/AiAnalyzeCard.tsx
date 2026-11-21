@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { SpinLoading, TextArea } from 'antd-mobile'
 import Markdown from '../components/Markdown'
 import { aiAnalyzeStream } from '../api/analyze'
@@ -25,11 +26,14 @@ export function AiAnalyzeCard({
   path,
   body,
   focusPlaceholder,
+  footer,
 }: {
   path: string
   /** 除 focus 外的请求体（focus 由本组件输入框提供，空白剔除）。 */
   body: Record<string, unknown>
   focusPlaceholder: string
+  /** M64：卡内流状态透出（生成完/出错/中断均触发重渲）——调用方挂「存为报告」等动作。 */
+  footer?: (state: { content: string; err: string | null; streaming: boolean; meta: AiAnalyzeMeta | null }) => ReactNode
 }) {
   const [focus, setFocus] = useState('')
   const [streaming, setStreaming] = useState(false)
@@ -117,6 +121,7 @@ export function AiAnalyzeCard({
       {streaming && !content && (
         <div className="grid place-items-center py-10"><SpinLoading color="primary" /></div>
       )}
+      {footer?.({ content, err, streaming, meta })}
     </div>
   )
 }
