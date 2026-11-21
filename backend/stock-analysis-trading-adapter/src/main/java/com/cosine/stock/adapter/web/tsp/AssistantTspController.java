@@ -18,6 +18,7 @@ import com.cosine.stock.app.market.executor.OverviewQryExe;
 import com.cosine.stock.app.monitor.AbnormalViewExe;
 import com.cosine.stock.app.monitor.LotExe;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
+import com.cosine.stock.app.realtime.executor.MinuteKlineQryExe;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
 import com.cosine.stock.app.research.ResearchArtifactStore;
 import com.cosine.stock.app.strategy.StrategyLibrary;
@@ -26,6 +27,7 @@ import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.watchlist.WatchlistExe;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
 import com.cosine.stock.client.exception.AssistantErrors;
 import com.cosine.stock.infrastructure.config.DataProperties;
@@ -131,6 +133,9 @@ public class AssistantTspController {
     private final BacktestRunsExe backtestRunsExe;
     private final ScreenerHitEvalExe hitEvalExe;
     private final DataProperties dataProperties;
+    /** M56 附图数据面/名称面：透传工具网关（get_stock_quote 分时小图 + instruments 真名）。 */
+    private final MinuteKlineQryExe minuteKlineQryExe;
+    private final ParquetInstrumentsRepository instruments;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
     private final ExecutorService streamExecutor = Executors.newThreadPerTaskExecutor(
@@ -160,6 +165,8 @@ public class AssistantTspController {
                                   ResearchArtifactStore artifactStore,
                                   BacktestRunsExe backtestRunsExe,
                                   ScreenerHitEvalExe hitEvalExe,
+                                  MinuteKlineQryExe minuteKlineQryExe,
+                                  ParquetInstrumentsRepository instruments,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -187,6 +194,8 @@ public class AssistantTspController {
         this.artifactStore = artifactStore;
         this.backtestRunsExe = backtestRunsExe;
         this.hitEvalExe = hitEvalExe;
+        this.minuteKlineQryExe = minuteKlineQryExe;
+        this.instruments = instruments;
         this.dataProperties = dataProperties;
     }
 
@@ -255,7 +264,8 @@ public class AssistantTspController {
                 snapshotCache, snapshotFetchExe, klineDailyQryExe, overviewQryExe, indexQuoteQryExe,
                 watchlistQuoteQryExe, watchlistExe, abnormalViewExe, lotExe, screenerRunExe,
                 factorPanelLoader, dataStatusQryExe, pipelineJobRunner, regimeBuilderExe,
-                strategyLibrary, artifactStore, backtestRunsExe, hitEvalExe);
+                strategyLibrary, artifactStore, backtestRunsExe, hitEvalExe,
+                minuteKlineQryExe, instruments);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 

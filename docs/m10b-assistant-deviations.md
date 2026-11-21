@@ -88,11 +88,18 @@
 （`ModelFactory` 三变量），无 Codex CLI 子系统。前端有 `provider` 字段但只用于展示与
 「不支持工具」文案，不影响功能。
 
-## 五、工具结果不回传 `charts`
+## 五、工具结果回传 `charts`（M56 已补，2026-11-21）
 
-前端 `AssistantChart` 支持 `daily_kline` / `intraday` 两种图（`tool_result.charts`），
-本仓暂无工具产出该字段。要加的话 `get_stock_daily` / 分时工具返回
-`charts:[{kind, symbol, points[]}]` 即可，前端自动附图——留作后续增强。
+前端 `AssistantChart` 支持 `daily_kline` / `intraday` 两种图（`tool_result.charts`）。
+初版本仓不产出该字段（留作后续增强）——M56 回移上游 tools.py 双 payload 后本节原
+「暂无」已失效，现状：
+
+- `get_stock_daily` ≥2 根附 `daily_kline`（封顶 120，[date,o,h,l,c,v]，volume 缺失 null 保留）；
+- `get_stock_quote` 单标的附 `intraday`（封顶 240，[HH:mm,close,volume]，volume 缺失
+  0.0 图元占位——上游同式；prev_close 取快照昨收，分时会话 prevClose M1 恒 null 不作基准）；
+- 本地无分时/查询失败不附不阻断（上游 try/except 同语义）；
+- 消费面：vendor 助手自动渲染；**移动端助手页仍仅足迹卡无图渲染面**（键被安全忽略），
+  移动端出图留独立票。
 
 ## 六、顺带补的 `POST /api/settings/ai/test`
 

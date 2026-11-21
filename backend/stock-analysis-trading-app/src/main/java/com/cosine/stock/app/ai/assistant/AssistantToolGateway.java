@@ -9,6 +9,7 @@ import com.cosine.stock.app.market.executor.OverviewQryExe;
 import com.cosine.stock.app.monitor.AbnormalViewExe;
 import com.cosine.stock.app.monitor.LotExe;
 import com.cosine.stock.app.pipeline.PipelineJobRunner;
+import com.cosine.stock.app.realtime.executor.MinuteKlineQryExe;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.regime.RegimeBuilderExe;
 import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
@@ -22,6 +23,7 @@ import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
 import com.cosine.stock.domain.factor.FactorMatrix;
 import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.infrastructure.config.DataProperties;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -106,6 +108,10 @@ public class AssistantToolGateway {
     private final ResearchArtifactStore artifactStore;
     private final BacktestRunsExe backtestRunsExe;
     private final ScreenerHitEvalExe hitEvalExe;
+    /** M56 附图数据面：分时会话（get_stock_quote 单标的附当日分时小图）。 */
+    private final MinuteKlineQryExe minuteKlineQryExe;
+    /** M56 附图名称面：instruments 真名（缺位省键，vendor 图头 name 缺省渲染空）。 */
+    private final ParquetInstrumentsRepository instruments;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -124,7 +130,9 @@ public class AssistantToolGateway {
                                 DataStatusQryExe dataStatusQryExe, PipelineJobRunner pipelineJobRunner,
                                 RegimeBuilderExe regimeBuilderExe, StrategyLibrary strategyLibrary,
                                 ResearchArtifactStore artifactStore, BacktestRunsExe backtestRunsExe,
-                                ScreenerHitEvalExe hitEvalExe) {
+                                ScreenerHitEvalExe hitEvalExe,
+                                MinuteKlineQryExe minuteKlineQryExe,
+                                ParquetInstrumentsRepository instruments) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -146,6 +154,8 @@ public class AssistantToolGateway {
         this.artifactStore = artifactStore;
         this.backtestRunsExe = backtestRunsExe;
         this.hitEvalExe = hitEvalExe;
+        this.minuteKlineQryExe = minuteKlineQryExe;
+        this.instruments = instruments;
     }
 
     /**
@@ -224,7 +234,43 @@ public class AssistantToolGateway {
         if (quotes.isEmpty()) {
             throw new IllegalStateException("未取到行情数据（上游不可用或代码无效）: " + symbols);
         }
-        return Map.of("quotes", quotes.stream().map(AssistantToolGateway::quoteRow).toList());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("quotes", quotes.stream().map(AssistantToolGateway::quoteRow).toList());
+        // M56 附图（上游 _get_stock_quote 同式）：单只查询附当日分时小图；批量 N 只
+        // 附 N 张图会淹没回答，不附。本地无分钟数据/失败 → 不附（上游 try/except 同义）。
+        if (symbols.size() == 1 && quotes.size() == 1) {
+            Map<String, Object> chart = intradayChart(quotes.get(0));
+            if (chart != null) {
+                out.put("charts", List.of(chart));
+            }
+        }
+        return out;
+    }
+
+    /** M56：当日分时小图（最后一会话）+ 快照昨收基准线；本地无分时返回 null 不阻断。 */
+    private Map<String, Object> intradayChart(SnapshotQuote quote) {
+        try {
+            List<MinuteKlineQryExe.Session> sessions = minuteKlineQryExe.range(quote.symbol(), 1);
+            MinuteKlineQryExe.Session session = sessions.isEmpty()
+                    ? null : sessions.get(sessions.size() - 1);
+            if (session == null || session.rows() == null || session.rows().size() < 2) {
+                return null;
+            }
+            Double prevClose = quote.prevClose() != null ? quote.prevClose() : session.prevClose();
+            return AssistantCharts.intraday(quote.symbol(), nameOf(quote.symbol()),
+                    session.rows(), prevClose);
+        } catch (RuntimeException e) {
+            return null;   // 上游 try/except 同语义：本地无分钟数据不阻断行情回答
+        }
+    }
+
+    /** instruments 真名（M56 附图图头）；缺位 null → payload 省键。 */
+    private String nameOf(String symbol) {
+        try {
+            return instruments.namesBySymbol(List.of(symbol)).get(symbol);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private static Map<String, Object> quoteRow(SnapshotQuote quote) {
@@ -270,11 +316,18 @@ public class AssistantToolGateway {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("symbol", result.symbol());
+        String name = nameOf(result.symbol());
+        out.put("name", name);
         out.put("days", days);
         out.put("count", rows.size());
         out.put("rows", rows);
         if (rows.isEmpty()) {
             out.put("note", "该标的在本地 enriched 分区内无日 K 数据");
+        }
+        // M56 附图（上游 _get_stock_daily 同式）：≥2 根才附日K小图（封顶 120 根）
+        Map<String, Object> chart = AssistantCharts.dailyKline(result.symbol(), name, rows);
+        if (chart != null) {
+            out.put("charts", List.of(chart));
         }
         return out;
     }

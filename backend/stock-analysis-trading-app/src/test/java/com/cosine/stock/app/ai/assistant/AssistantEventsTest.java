@@ -41,6 +41,22 @@ final class AssistantEventsTest {
         assertThat(event).doesNotContainKey("elapsedMs");
     }
 
+    /** M56：charts 非空原样透传、空/缺省键缺（不附空数组）。 */
+    @Test
+    void toolResultCarriesChartsWhenPresentAndOmitsKeyWhenAbsent() {
+        List<Map<String, Object>> charts = List.of(
+                Map.of("kind", "daily_kline", "symbol", "600519.SH",
+                        "points", List.of(List.of("2026-11-19", 10.0, 11.0, 9.9, 10.5, 1.0))));
+        Map<String, Object> withCharts = AssistantEvents.toolResult("c1", "get_stock_daily",
+                true, "5 根", 7L, charts);
+        assertThat(withCharts).containsEntry("charts", charts);
+
+        assertThat(AssistantEvents.toolResult("c1", "get_stock_daily", true, "5 根", 7L, null))
+                .doesNotContainKey("charts");
+        assertThat(AssistantEvents.toolResult("c1", "get_stock_daily", true, "5 根", 7L, List.of()))
+                .doesNotContainKey("charts");
+    }
+
     @Test
     void actionConfirmCarriesAllFiveKeys() {
         Map<String, Object> event = AssistantEvents.actionConfirm("c1", "add_to_watchlist",

@@ -734,7 +734,7 @@ interface AssistantSession { id: string; title: string; createdAt: number; messa
 |---|---|---|
 | `notice` | `message` | 历史截断等提示 |
 | `tool_call` | `call_id` `name` `args` | 工具调用开始（前端足迹卡） |
-| `tool_result` | `call_id` `name` `ok` `summary` `elapsed_ms` | 工具结果（`summary` 一行摘要，不回传原始 JSON） |
+| `tool_result` | `call_id` `name` `ok` `summary` `elapsed_ms` `charts?` | 工具结果（`summary` 一行摘要，不回传原始 JSON）；`charts` 见 M56（get_stock_daily 附日K / get_stock_quote 单标的附分时） |
 | `action_confirm` | `call_id` `name` `label` `risk` `expires_in` | 写操作确认卡（等 decision 端点唤醒，超时 120s 视为拒绝） |
 | `rounds_confirm` | `call_id` `reached` `expires_in` | 连续 N 轮工具调用的检查点（「继续/停止」） |
 | `delta` | `content` | 正文增量（可多次） |
@@ -742,6 +742,11 @@ interface AssistantSession { id: string; title: string; createdAt: number; messa
 | `error` | `kind` `message` `hint?` | `kind ∈ no_key/provider/input_too_long/model/timeout/network` |
 | `done` | — | 本轮结束（含失败）——前端靠它收敛残留确认卡 |
 | `ping` | — | 空闲心跳（前端静默忽略） |
+
+**`tool_result.charts` 附图契约（M56，2026-11-21，上游 tools.py `_daily_kline_chart_payload`/`_intraday_chart_payload` 回移）**：
+- `{"kind":"daily_kline","symbol","name?","points":[[date,open,high,low,close,volume],…]≤120}` —— `get_stock_daily` 结果行 ≥2 根才附；date/open/close 缺失行跳过，volume 缺失 null 保留（不补零）；
+- `{"kind":"intraday","symbol","name?","points":[["HH:mm",close,volume],…]≤240,"prev_close"?}` —— `get_stock_quote` **单标的**查询才附（批量不附，上游同式）；volume 缺失 0.0 占位（分时量面积图元几何，上游同式；分钟行情端点仍 null 保留）；本地无分时/查询失败不附不阻断；
+- 消费面：vendor 助手 DailyChartCard 自动渲染；移动端助手页仅足迹卡无图渲染面（不出错，键被忽略）。
 
 > **命名分域**：`/chat` 事件用 snake_case，`/sessions` 载荷用 **camelCase**（`activeId` /
 > `createdAt`）——因为前端 `client.ts`（手写 NDJSON 解析）与 `store.ts`（localStorage 同形）

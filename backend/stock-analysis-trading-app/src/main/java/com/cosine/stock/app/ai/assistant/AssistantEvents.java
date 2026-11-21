@@ -61,12 +61,26 @@ public final class AssistantEvents {
     /** 工具结果：{@code summary} 是一行摘要（不回传原始大 JSON），{@code ok=false} 时前端标红。 */
     public static Map<String, Object> toolResult(String callId, String name, boolean ok,
                                                  String summary, long elapsedMs) {
+        return toolResult(callId, name, ok, summary, elapsedMs, null);
+    }
+
+    /**
+     * 工具结果（M56 附图形态）：{@code result.charts} 透传进事件（上游 chat_service
+     * 同式）——vendor 助手 DailyChartCard 据此自动附图。charts null/空 → 键缺省
+     * （不附空数组）。
+     */
+    public static Map<String, Object> toolResult(String callId, String name, boolean ok,
+                                                 String summary, long elapsedMs,
+                                                 List<Map<String, Object>> charts) {
         Map<String, Object> event = event("tool_result");
         event.put("call_id", callId);
         event.put("name", name);
         event.put("ok", ok);
         event.put("summary", summary);
         event.put("elapsed_ms", elapsedMs);
+        if (charts != null && !charts.isEmpty()) {
+            event.put("charts", charts);
+        }
         return event;
     }
 

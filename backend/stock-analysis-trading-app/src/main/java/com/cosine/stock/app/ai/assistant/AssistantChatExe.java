@@ -185,9 +185,18 @@ public class AssistantChatExe {
                     }
                 }
                 result = gateway.execute(call.getName(), args);
+                // M56 附图透传（上游 chat_service 同式）：charts 在 execute() 的包装层
+                // {ok, result: body} 的内层 body 上——上游 inner 即工具体，此处对应
+                // result.get("result")。读外层永远 null（首轮探针实证的漏接）。
+                Object innerResult = result.get("result");
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> charts = innerResult instanceof Map<?, ?> inner
+                        && inner.get("charts") instanceof List<?> list
+                        ? (List<Map<String, Object>>) list : null;
                 emit(out, AssistantEvents.toolResult(callId, call.getName(),
                         !Boolean.FALSE.equals(result.get("ok")),
-                        AssistantEvents.summarize(result, elapsedMs(started)), elapsedMs(started)));
+                        AssistantEvents.summarize(result, elapsedMs(started)), elapsedMs(started),
+                        charts));
                 messages.add(new ToolResultMessage(callId, call.getName(), toJson(result)));
             }
         }
