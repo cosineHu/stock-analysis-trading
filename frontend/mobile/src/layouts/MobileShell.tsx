@@ -1,4 +1,5 @@
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import OnlineBanner from '../components/OnlineBanner'
 import { TabBar } from 'antd-mobile'
 import type { LucideIcon } from 'lucide-react'
 import { BellRing, ChartCandlestick, Globe2, Newspaper, UserRound } from 'lucide-react'
@@ -63,6 +64,8 @@ export default function MobileShell() {
       <header className="sticky top-0 z-10 border-b border-slate-800 bg-slate-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
         <h1 className="px-4 py-3 text-base font-semibold">{title}</h1>
       </header>
+      {/* M48：PWA 离线提示（断网黄条，联网自动消失）——壳层一处覆盖全页 */}
+      <OnlineBanner />
 
       <main className="flex-1 px-4 pb-8 pt-3">
         <Outlet />

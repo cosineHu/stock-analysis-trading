@@ -4965,3 +4965,22 @@ index-fJTkKQVB.js（首屏必备防线位置正确）；静态核验 App.tsx 32 
 `element={el(Lazy…)}` 全走工厂、产线 `/m/assets/index-fJTkKQVB.js` 实测含
 「页面加载失败」文案。移动端无测试框架（vitest 只在 vendor 桌面包），未为
 单组件引入全套测试基建——以确定性静态+产线验证代替，在案说明。
+
+## 补记一百二十一（2026-11-21）：M48 PWA 离线提示条——断网与「服务坏了」可分辨
+
+**缺口（PWA 标配对照）**：SW precache 86 entries 已就绪（离线仍可开壳页），
+但全 App **零 `navigator.onLine` 处理**——断网时点数据页，API 失败只显示
+「加载失败」，用户分不清「自己断网」还是「后端故障」；更隐蔽的是壳页能打开
+给人「数据是新的」错觉，实际全是缓存旧值。
+
+**实现**：`OnlineBanner` 组件挂 MobileShell 顶栏下（一处覆盖 31 页登录态
+场景；login 无壳）——初次挂载读 `navigator.onLine`，online/offline 事件
+驱动，离线显示黄条「当前离线 · 页面数据可能不是最新，联网后自动恢复」，
+恢复自动消失；effect 清理移除监听无泄漏；挂载间隙补一次同步读数防漏事件。
+
+**验证**：`npm run build`（tsc -b 真构建）绿；离线文案进入口 chunk
+index-CuzFA4NB.js；产线 `/m/` 实测正服务该 chunk。
+
+**边界说明**：只提示不阻断——离线时用户仍可浏览缓存壳/历史页（PWA 价值），
+横幅仅消歧「为何数据不刷新」。无网络状态测试框架（mobile 包无 vitest），
+以构建产物 + 产线 chunk 验证代替，在案。
