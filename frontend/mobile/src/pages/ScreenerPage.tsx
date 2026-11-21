@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Play, Search, Sparkles, Target } from 'lucide-react'
-import { PullToRefresh, SpinLoading, Toast } from 'antd-mobile'
+import { Button, PullToRefresh, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { screenerApi } from '../api/screener'
 import type { HitStatRow, ScreenerPreset, ScreenerResult, ScreenerRow } from '../api/screener'
@@ -11,14 +11,45 @@ import { fmtPrice, pctTone } from '../lib/format'
 // 选股页（mobile-screener 票）：桌面选股页核心能力的移动形态。
 //  - GET /api/screener/strategies → 25 个预设策略列表（内置/自定义、标签、
 //    适用资产）；
-//  - POST /api/screener/run_preset → 用默认参数跑策略，结果表展示核心指标。
-// 不做的部分：conditions 自定义构建器（重表单，留桌面）——同因子/信号取舍。
+//  - POST /api/screener/run_preset → 用默认参数跑策略，结果表展示核心指标；
+//  - POST /api/screener/run（M46）→ 自定义条件选股：轻量条件构建器（字段+
+//    比较符+阈值，多条件 AND），只列直觉明确的 6 字段，ratio 类按百分数
+//    输入自动 ÷100（DSL 阈值口径：change_pct 0.05=+5%）。不做任意 DSL
+//    表达式（跨列算术/函数）——那是策略引擎面，留桌面。
 // 口径：change_pct/vol_ratio_5d 等为比例/倍数；name 可能 null（后端缺源如
 // 实 null），此时显示代码不造假名（ADR-0003）。
 //
 // M16-P3 命中统计卡：GET /api/screener/hit-stats（策略 × 视野的 n/hit_rate/
 // avg_excess）+ 手动结算按钮。红线：只呈现事实，不构成策略优劣评价、无自动
 // 校准/加权面（免责行固定显示后端 disclaimer 原文）。
+
+// ── M46 自定义条件构建器 ──────────────────────────────────────────
+
+/** DSL 字段白名单（后端 ScreenerFields 支持的直觉明确子集）。ratio=true 表示
+ *  后端阈值是比率（0.05=+5%），UI 收百分数输入后 ÷100 下发。 */
+const CONDITION_FIELDS = [
+  { field: 'change_pct', label: '涨跌幅', ratio: true, hint: '%（如 5 = 涨超5%）' },
+  { field: 'close', label: '收盘价', ratio: false, hint: '元' },
+  { field: 'amount', label: '成交额', ratio: false, hint: '元（如 500000000）' },
+  { field: 'vol_ratio_5d', label: '量比(5日)', ratio: false, hint: '倍' },
+  { field: 'rsi_14', label: 'RSI(14)', ratio: false, hint: '0–100' },
+  { field: 'consecutive_limit_ups', label: '连板数', ratio: false, hint: '整数' },
+] as const
+const OPS = [
+  { op: '>=', label: '≥' }, { op: '<=', label: '≤' },
+  { op: '>', label: '>' }, { op: '<', label: '<' },
+] as const
+
+interface ConditionDraft { field: string; op: string; value: string }
+
+/** 把 UI 草稿转成 DSL 三元式；ratio 类输入 ÷100。无效值返回 null（不造条件）。 */
+function toDsl(draft: ConditionDraft): string | null {
+  const num = Number(draft.value)
+  if (!Number.isFinite(num)) return null
+  const meta = CONDITION_FIELDS.find(f => f.field === draft.field)
+  const value = meta?.ratio ? num / 100 : num
+  return `${draft.field} ${draft.op} ${value}`
+}
 
 // ── M16-P3 命中统计卡 ──────────────────────────────────────────────
 
@@ -158,6 +189,11 @@ export default function ScreenerPage() {
   const [running, setRunning] = useState<string | null>(null)
   const [result, setResult] = useState<ScreenerResult | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  // M46 自定义条件面板
+  const [customOpen, setCustomOpen] = useState(false)
+  const [drafts, setDrafts] = useState<ConditionDraft[]>([
+    { field: 'change_pct', op: '>=', value: '' },
+  ])
 
   const presets = presetsQ.data?.presets ?? []
   const visible = useMemo(() => {
@@ -188,6 +224,35 @@ export default function ScreenerPage() {
     }
   }
 
+  const runCustom = async () => {
+    if (running) return
+    const valid = drafts.map(toDsl).filter((v): v is string => v != null)
+    if (valid.length === 0) {
+      Toast.show({ content: '至少填写一条有效数值条件', position: 'top' })
+      return
+    }
+    setRunning('__custom__')
+    setErr(null)
+    setResult(null)
+    try {
+      const r = await screenerApi.runConditions(valid, {
+        orderBy: '-change_pct', limit: 50,
+        ...(asset !== 'all' ? { assetType: asset } : {}),
+      })
+      setResult(r)
+      if (r.rows.length === 0) Toast.show({ content: '本次无标的命中' })
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.message : '运行失败，请稍后重试'
+      setErr(msg)
+      Toast.show({ content: msg, position: 'top' })
+    } finally {
+      setRunning(null)
+    }
+  }
+
+  const patchDraft = (i: number, patch: Partial<ConditionDraft>) =>
+    setDrafts(prev => prev.map((d, idx) => idx === i ? { ...d, ...patch } : d))
+
   return (
     <PullToRefresh onRefresh={async () => { await presetsQ.refetch() }}>
       <div className="mb-3 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2">
@@ -198,6 +263,77 @@ export default function ScreenerPage() {
           placeholder="搜索策略名称 / 标签"
           className="min-w-0 flex-1 bg-transparent text-sm text-slate-100 outline-none placeholder:text-slate-600"
         />
+      </div>
+
+      {/* M46 自定义条件面板（默认收起，DSL 子集构建器） */}
+      <div className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60">
+        <button
+          type="button"
+          onClick={() => setCustomOpen(v => !v)}
+          className="flex w-full items-center justify-between px-3 py-2.5 text-left"
+        >
+          <span className="text-[13px] font-medium text-slate-200">自定义条件选股</span>
+          <span className="text-[10px] text-sky-400">{customOpen ? '收起 ▲' : '展开 ▼'}</span>
+        </button>
+        {customOpen && (
+          <div className="space-y-2 border-t border-slate-800 px-3 py-2.5">
+            {drafts.map((d, i) => {
+              const meta = CONDITION_FIELDS.find(f => f.field === d.field)
+              return (
+                <div key={i} className="rounded-lg bg-slate-900 px-2 py-2">
+                  <div className="flex gap-1.5">
+                    <select
+                      value={d.field}
+                      onChange={e => patchDraft(i, { field: e.target.value })}
+                      className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-200"
+                    >
+                      {CONDITION_FIELDS.map(f => (
+                        <option key={f.field} value={f.field}>{f.label}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={d.op}
+                      onChange={e => patchDraft(i, { op: e.target.value })}
+                      className="w-12 rounded border border-slate-700 bg-slate-950 px-1 py-1 text-[11px] text-slate-200"
+                    >
+                      {OPS.map(o => <option key={o.op} value={o.op}>{o.label}</option>)}
+                    </select>
+                    <input
+                      value={d.value}
+                      onChange={e => patchDraft(i, { value: e.target.value })}
+                      placeholder={meta?.hint ?? '数值'}
+                      inputMode="decimal"
+                      className="w-24 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 outline-none placeholder:text-slate-700"
+                    />
+                    {drafts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setDrafts(prev => prev.filter((_, idx) => idx !== i))}
+                        className="px-1 text-[11px] text-rose-400"
+                      >×</button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDrafts(prev => [...prev, { field: 'vol_ratio_5d', op: '>=', value: '' }])}
+                className="rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-400"
+              >+ 加条件（AND）</button>
+              <Button
+                size="mini"
+                color="primary"
+                loading={running === '__custom__'}
+                onClick={() => void runCustom()}
+              >运行</Button>
+            </div>
+            <p className="text-[10px] leading-relaxed text-slate-600">
+              多条件 AND 合并；涨跌幅填百分数（5 = +5%，自动换算为 DSL 比率）；空值条件忽略。只呈现事实，不构成投资建议。
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="mb-3 flex gap-1.5">

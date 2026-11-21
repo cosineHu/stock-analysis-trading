@@ -4915,3 +4915,29 @@ symbol + clearInvocations 隔离共享 context 的计数，不依赖测试顺序
 的 600519.SH 请求污染（JUnit 方法顺序不定）；② 次版用 600519.SH 作 second
 key，而 `stockDetailAnonymousZeroShapeHonest` 已用该 symbol 建缓存——若它先跑
 则 verify(times(1)) 假失败。改用两个独有 symbol 后隔离。
+
+## 补记一百一十九（2026-11-21）：M46 移动端自定义条件选股——轻量 DSL 构建器
+
+**缺口**：ScreenerPage 页头明写「不做的部分：conditions 自定义构建器（重
+表单，留桌面）」，但后端 `POST /api/screener/run` 早就在（ScreenerApiFlowTest
+九端点之一覆盖 DSL 语义），桌面 lib/api.ts 也用 `screenerRunCustom`。与桌面
+一致的「后端在、移动端没接」——但这次不做重表单：后端 DSL 是有意收窄的
+「字段+比较符+阈值」三元式（多条件 AND，无任意 SQL/跨列算术），移动端做
+**6 字段轻量构建器**完全可行，任意表达式仍留桌面策略引擎面。
+
+**实现**：
+- `screener.ts` 加 `runConditions(conditions, opts)`（POST /screener/run；
+  order_by/limit/asset_type 可选）；
+- 字段白名单 6 个（涨跌幅/收盘价/成交额/量比5日/RSI14/连板数）+ 四比较符，
+  默认一条「涨跌幅≥」；多条件 AND 可增删；**ratio 单位换算**：DSL 阈值
+  change_pct 是比率（TrendBasicIndicatorCalculator：close/prev−1，0.05=+5%），
+  UI 收百分数输入 ÷100 下发——M36 单位缺陷教训前置防重演；
+- 空值条件忽略、全空 Toast 提示（conditions 空 → 后端 0 行 fail-closed 同
+  语义，不在前端凑条件）；结果复用既有 result 卡；运行期命中统计免责不变。
+
+**验证**：`npx tsc --noEmit` 绿但 **`npm run build`（tsc -b）报 Button 未导入**
+——两种检查口径不一致（noEmit 单文件没走项目引用链），补 `antd-mobile.Button`
+导入后构建绿；新 chunk BD59n8WJ 三处文案全在；产线 `/m/assets/ScreenerPage-
+BD59n8WJ.js` 实测 200 且含新文案；`/api/screener/run` 匿名 401（登录态端点在，
+后端 DSL 已有 ScreenerApiFlowTest 锚点）。**教训固化**：改完前端必须跑真实
+`npm run build`（tsc -b），`tsc --noEmit` 绿灯不足以兜底。
