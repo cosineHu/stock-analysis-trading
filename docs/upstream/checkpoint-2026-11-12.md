@@ -5206,8 +5206,9 @@ for A-share date defaults across APIs and services」为 PARTIAL。Java 已有�
 日期缺省、上游该 commit 未触及），保持不动，留痕。
 
 **验证**：app 模块编译绿；相关单测 16 例绿（BacktestMarketView/FactorBacktest/
-MarketSessions 等）；UTC vs 北京日分歧用独立 Java 小程序实算证明。全 reactor 已在
-补记一百二十七后 BUILD SUCCESS（本改动仅两处等值替换，不重跑全量，CI 门统一补跑）。
+MarketSessions 等）；UTC vs 北京日分歧用独立 Java 小程序实算证明。**M52 提交后
+追加全 reactor 回归：BUILD SUCCESS（8 模块全绿，start 500 tests 0 失败，
+12:19 min，补记一百二十七基线上的重复确认）。**
 
 **未做的扫描副产物**：`check-pull-endpoint-delta.py` 0 缺失（基线 346→当前 394，新增
 48 全有后端实现）；`run_preset` 的 explicit params 覆盖（上游 cf1795344）在双前端与
