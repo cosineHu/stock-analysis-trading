@@ -5213,3 +5213,29 @@ MarketSessions 等）；UTC vs 北京日分歧用独立 Java 小程序实算证�
 **未做的扫描副产物**：`check-pull-endpoint-delta.py` 0 缺失（基线 346→当前 394，新增
 48 全有后端实现）；`run_preset` 的 explicit params 覆盖（上游 cf1795344）在双前端与
 AI 助手均无消费点（grep 零命中），加字段属投机，留独立票待真需求。
+
+## 补记一百二十九（2026-11-21）：M51/M52 产线部署 + 8080 崩溃根因（devtools 撞 jar 中间态实证）
+
+**发现**：巡检发现 8080 已死（health 000）。旧进程 16:59 启动（早于 M51/M52 提交），
+AGENTS.md 警告的场景完整重演：两轮全 reactor（M51 后 12:07 + M52 后 12:19）反复重写
+各模块 target/classes，devtools 监听 classpath 目录触发热重启，撞 jar 重写中间态
+崩溃退出——警告条目从「风险提示」变「实证」。
+
+**部署（M34 建立的两阶段规程）**：
+1. `./mvnw install -DskipTests` 全模块装 ~/.m2（21:12）
+2. jar 内容三标记逐一验证：domain `sell_limit_down`=1（M51 canSell 闸）、app
+   `cnToday`=1（M52）、app `passesNonStockBasicFilter`=1（M51 ETF 闸）——字节级
+   确认装的就是 HEAD
+3. `scripts/dev/local-up.sh`：WSL 唤醒 + pgvector 55432/redis 57379 拉起（各第 1 次
+   探测即通）+ 2h 保活续命 + `.env`/DB_URL/REDIS_PORT/APP_MOBILE_DIST_DIR 环境
+   两阶段 install→`spring-boot:run`
+4. 就绪 ~10s：`/health` 200 `{status:ok}`、`/m/` 壳 200、`/m/login` 深链
+   Accept:text/html 200（curl 默认 */* 的 404 是 SPA fallback 媒体类型门控既有
+   语义，非回归）
+5. 移动端 dist 平价：served `index-ihOEJgNy.js` == `frontend/mobile/dist`（19:42
+   M50 构建），四条 M50 标题映射（`"/lab":\`实验室战报\`` 等反引号压缩形）逐一
+   grep 在案
+
+**M51/M52 三修复 + M50 标题自此全部产线可见**。此前「CI 权威门 + 产线」双挂账
+收口一件。注意：本次 8080 期间（约 21:12 健康检查后至拉起前）存在分钟级空窗，
+属本地 dev/prod 单机实例的固有特性，无外部 SLA 承诺。
