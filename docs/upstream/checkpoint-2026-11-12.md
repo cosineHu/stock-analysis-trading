@@ -5331,3 +5331,7 @@ PLAIN_B 创业板 20% 判定价 18.295（板别口径）；PLAIN_A 主板 10% �
 
 **过程**：`parseListingDate` 包私有 → public（M53/M54 跨包共享）；hieroglyph import
 手误（AssetM unmist）即时修正。
+
+**M54 产线部署**：固化规程一次走通——kill（netstat Windows PID 13508）→ install
+→ jar 标记 `attachLimitPrices`=1 → local-up 拉起 ~15s 就绪（/health 200、/m/ 200）。
+vendor watchlist 涨跌停价列自此有数据源。
