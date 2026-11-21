@@ -45,10 +45,13 @@ async function call(base, path, { method = 'GET', body, timeoutMs = 30_000 } = {
 async function main() {
   console.log(`E2E mobile @ backend=${BACKEND} mobile=${MOBILE || '(未提供—PWA 校验跳过)'}`)
 
-  // ── 登录链（九页共同前置）
-  await call(BACKEND, '/api/auth/login', { method: 'POST', body: { username: 'admin', password: 'lightup-19-pass' } })
-  if (sessionCookie) pass_('登录链（cookie 会话）')
-  else { fail_('登录链'); return finish() }
+  // ── 登录链（九页共同前置）。固定 e2e 账号 + register-ignore-400（Java 侧
+  // Api.loginClient 同惯例）：硬编码 admin 密码对真实部署都是猜测（实测 401），
+  // 九页探针从未能在当前环境走通；注册已存在则忽略、登录用同密码。
+  const reg = await call(BACKEND, '/api/auth/register', { method: 'POST', body: { username: 'e2e_mobile', password: 'secret123' } })
+  const login = await call(BACKEND, '/api/auth/login', { method: 'POST', body: { username: 'e2e_mobile', password: 'secret123' } })
+  if (sessionCookie && login.status === 200) pass_('登录链（cookie 会话）', `register=${reg.status}`)
+  else { fail_('登录链', `register=${reg.status} login=${login.status}`); return finish() }
 
   // ── 九页 API 面逐页可达 + 关键键
   const pages = [

@@ -5385,3 +5385,18 @@ real sealed」逐位一致，更早历史板/炸亦从 M53 信号列直接推导
 groups/alerts/monitor_rules/ai_usage_logs/backtest_runs 级联核查全 0）；用户明确
 保留的 m13row/m14api 未触碰。
 
+
+## 补记一百三十三（2026-11-21）：e2e-mobile 九页探针修复——硬编码 admin 401 → register-ignore 惯例
+
+**发现**：`scripts/dev/e2e-mobile.mjs` 登录链硬编码 `admin/lightup-19-pass`——对任意
+真实部署都是猜测（本轮实测 401），九页 API 面探针（M9-07 建立以来）从未能在当前
+环境走通，属功能测试工具链的真实缺口。
+
+**修复**：改用 Java 侧 `Api.loginClient` 同惯例——固定 `e2e_mobile/secret123`
+register-ignore-400 + 登录断言 200；PASS 行附 register 状态码，登录失败 FAIL 行附
+register/login 双码便于诊断。
+
+**活体**：对 8080 实跑 **12/12 PASS**（登录链 + 看盘/行情/自选组/监控提醒/告警/
+AI 日报/Agent 会话/策略观察/事件日历/热力图/设置数据源 11 页全 200 + 关键键形状）。
+探针账号用后即清（DELETE id=112，watchlist 级联核查 0）——下次运行 register 200
+重建，无状态残留。
