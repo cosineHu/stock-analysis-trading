@@ -4834,3 +4834,31 @@ unported LIVE 0 / check-endpoint-coverage 0）。
 
 **结果**：`backend endpoints: 484 ↔ doc pairs: 489`，doc-rot 0 / doc-gap 0 /
 基线外 0——**契约文档与后端面对账齐平**，审计脚本 exit 0。
+
+## 补记一百一十六（2026-11-21）：M43 个股详情三块真数据接通——「只画降级卡」静默丢弃真值
+
+**发现路径**：扫「暂未接通」占位文案——StockDetailPage 头注仍写「财务/资金
+流向/机构持仓/资讯四区块无已接数据源」，但财务（M36 前已接）与本次活体证明
+后端 `StockDetailQryExe.fundFlow/institution/news` 三块**全部 available=true 有
+真数据**（东财 push2his 资金流 / datacenter 十大流通股东 / 公告 top8）。
+前端渲染逻辑 `!available → Pending`、available=true 时**一块都不渲染**——
+真数据被静默丢弃（M37/M39 同款「后端有真值、前端未接线」，但更隐蔽：页面不是
+死胡同也不是占位提示，而是看起来「没数据」）。
+
+**实现（只渲染真值，不造值）**：
+- 资金流向：日期/近 N 日 + 六格（主力净额/5日主力/净占比/超大单/大单/小单，
+  元→亿 fmtAmountYi，pctTone 红涨绿跌）；
+- 机构持仓：报告期/家数/合计占比 + Top8 行（名称/机构类型/持股比例%/持仓市值
+  亿元）；
+- 最新公告：Top8（日期 + 标题，art_code 仅作 key 不展示）。
+三块 available=false 时仍走原 Pending note（fail-closed 不变）；财务块原逻辑
+原样保留。stockdetail.ts 类型 M36 早已齐全，零改动。
+
+**活体样本与口径**：600519.SH 机构 500 行（后端全量回吐，前端 slice(0,8) 截
+尾不隐瞒 count）、报告期 2026-09-30、合计 70.74%；公告 8 条；资金流向随东财
+可用性在 true/false 间漂移——抓到 false 时如实显示「东财资金流暂不可用
+（网络/上游失败）——不臆造」，**不补零不造值**（零编造纪律）。curl 终端中文
+乱码是显示层编码问题（响应 UTF-8），浏览器正常。
+
+**验证**：tsc 0 错 + vite 构建过（新 chunk Bn4P4ObZ 四组文案全在）；纯前端
+零后端改动，不跑全 reactor（M40 终验为基线）；产线 dist 下次刷新即得。

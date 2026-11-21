@@ -15,8 +15,9 @@ import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 // 股票详情页（stock-detail-groups 票，参考「行情小助手」/stock/detail 面）：
 // GET /api/stock/detail 单请求聚合——快照卡（价/涨跌/量/额/换手/高低/开收）+
 // 技术指标（MA5-60/量比/连板）+ 所属概念热度（fuyao THS 概念口径）；财务/资金
-// 流向/机构持仓/资讯四区块无已接数据源——available=false 如实"暂未接通"卡
-// （零编造，接通后自动点亮）。成交量/额万手/亿元人性化显示。
+// 流向/机构持仓/资讯四区块按后端 available 分形：true 渲染真数据（M43 接通
+// 资金流向/机构持仓/资讯——后端东财面早有真数据、此前前端只画降级卡把真值
+// 静默丢弃），false 如实"暂未接通"卡（零编造）。成交量/额万手/亿元人性化。
 
 function errText(e: unknown): string {
   if (e instanceof ApiError) return e.code ? `${e.message}（${e.code}）` : e.message
@@ -450,14 +451,62 @@ function DetailBody({ d }: { d: StockDetail }) {
 
       {/* 降级注记（数据源失败时如实标注，不补零） */}
       <SectionCard title="更多数据">
-        <div className="space-y-1.5">
-          {!d.fund_flow?.available && (
+        <div className="space-y-3">
+          {d.fund_flow?.available ? (
+            <div>
+              <div className="mb-1 text-[11px] font-medium text-slate-400">
+                资金流向 <span className="font-normal text-slate-600">· {d.fund_flow.trade_date ?? '—'} · 近 {d.fund_flow.days ?? '—'} 日</span>
+              </div>
+              <Grid items={[
+                ['主力净额', fmtAmountYi(d.fund_flow.main_net), pctTone(d.fund_flow.main_net)],
+                ['5日主力', fmtAmountYi(d.fund_flow.main_net_5d), pctTone(d.fund_flow.main_net_5d)],
+                ['净占比', d.fund_flow.main_net_ratio == null ? '—' : `${d.fund_flow.main_net_ratio.toFixed(2)}%`, pctTone(d.fund_flow.main_net_ratio)],
+                ['超大单', fmtAmountYi(d.fund_flow.super_large_net), pctTone(d.fund_flow.super_large_net)],
+                ['大单', fmtAmountYi(d.fund_flow.large_net), pctTone(d.fund_flow.large_net)],
+                ['小单', fmtAmountYi(d.fund_flow.small_net), pctTone(d.fund_flow.small_net)],
+              ]} />
+            </div>
+          ) : (
             <Pending note={`资金流向：${d.fund_flow?.note ?? '暂未接通'}`} />
           )}
-          {!d.institution?.available && (
+          {d.institution?.available ? (
+            <div>
+              <div className="mb-1 text-[11px] font-medium text-slate-400">
+                机构持仓 <span className="font-normal text-slate-600">· {d.institution.report_date ?? '—'} · {d.institution.count ?? 0} 家 · 合计 {d.institution.free_ratio_sum == null ? '—' : `${d.institution.free_ratio_sum.toFixed(2)}%`}</span>
+              </div>
+              <div className="space-y-1">
+                {(d.institution.holders ?? []).slice(0, 8).map((h, i) => (
+                  <div key={`${h.name}-${i}`} className="flex items-center gap-2 text-[11px]">
+                    <span className="min-w-0 flex-1 truncate text-slate-300">{h.name}</span>
+                    <span className="shrink-0 text-[10px] text-slate-600">{h.org_type || '—'}</span>
+                    <span className="w-14 shrink-0 text-right font-mono text-slate-200">
+                      {h.free_ratio_pct == null ? '—' : `${h.free_ratio_pct.toFixed(2)}%`}
+                    </span>
+                    <span className="w-14 shrink-0 text-right font-mono text-slate-500">
+                      {h.hold_value == null ? '—' : fmtAmountYi(h.hold_value)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
             <Pending note={`机构持仓：${d.institution?.note ?? '暂未接通'}`} />
           )}
-          {!d.news?.available && (
+          {d.news?.available ? (
+            <div>
+              <div className="mb-1 text-[11px] font-medium text-slate-400">最新公告</div>
+              <div className="space-y-1">
+                {(d.news.items ?? []).map((n, i) => (
+                  <div key={`${n.art_code}-${i}`} className="flex items-start gap-2 text-[11px]">
+                    <span className="shrink-0 font-mono text-[10px] text-slate-600">
+                      {n.notice_date ?? '—'}
+                    </span>
+                    <span className="min-w-0 flex-1 text-slate-300">{n.title}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
             <Pending note={`最新资讯：${d.news?.note ?? '暂未接通'}`} />
           )}
           {d.finance?.available ? (
