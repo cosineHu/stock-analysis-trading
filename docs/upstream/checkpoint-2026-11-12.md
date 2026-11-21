@@ -5511,3 +5511,38 @@ Top N（FactorMatrix 积木有、排名面无）——工具面自此 24/上游 
 上游回测锁标志矩阵同样不排除新股无涨跌幅窗口（enriched/streak 路径才排除）。Java
 `LimitLockFlags` 不接 listingDate 是对上游的忠实镜像而非漏移植；是否给回测矩阵加
 新股豁免属上游产品决策，本仓不单方面偏离口径。留此结案注记，避免后续再被当缺口翻出。
+
+## 补记一百三十七（2026-11-22）：M59——助手工具面收口（get_financials + ext-table 双工具）
+
+**动机**：M58 对账后上游 22 缺口剩 4，其中 3 个的数据面实际已具备——deviations
+初稿「FuyaoClient 连资产负债表都无方法」早已过时（financialIndicators/income/
+balanceSheets/cashFlow 四方法在案，FinancialSyncExe FIN-501 落库 +
+`FinancialTableStore.latestBySymbol` 查询面现成）；ext 数据面 ExtDataStore 直读
+（list/readRows/latestDataDate/get 均 public，app 层可合法直用，无需重构 adapter）。
+
+**转正 3 工具**：
+- `get_financials(symbol, table=metrics, periods=1-8)`：复用 latestBySymbol
+  （symbol 过滤 + period_end 倒序），不回源；空态两分支如实 note（全库无该表 /
+  有表无该标的，上游同文）；行逐行 null 键缺省（gateway 惯例，偏差登记）。
+- `list_ext_tables`：store.list() + latestDataDate → id/label/mode/description/
+  fields schema/has_data；有数据排前（上游同排序）；market_level 本仓无此键不伪造。
+- `query_ext_table(table, date?, filter?, sort?, limit≤100)`：未知表 fail-closed；
+  filter=字段:值1|值2 / sort=字段[:desc] 在网关内轻实现（助手只取样例行，比 rows
+  端点 20000 严——上游工具面同限 100）；表 id 校验用 ExtDataStore.VALID_ID
+  （单测抓 requiredSymbol 行情正则拒下划线的误用）。
+
+**单测**：AssistantToolCatalogTest 18→21（+get_financials 空库 note / 非法 table
+fail-closed / ext 空清单+未知表 fail-closed 3 例；构造器 null 位统一 25 个单行化）。
+app Assistant* **50/50**。全 reactor：499/500——唯一失败
+`MiningSidecarProcessBoundaryTest` worker exit **-1073741819**（0xC0000005）=
+补记一百三十同款 Python sidecar 原生崩溃（环境性 flake，与 Java 改动无关），单测
+重试 **2/2 绿**。
+
+**活体**（deepseek-flash，一次通过）：`get_financials metrics/periods=4` → ok=True
++ 「本地暂无财务数据」如实空态（模型明说需数据页同步，零编造）；`list_ext_tables`
+→ 真实 2 张表（ext_gn_ths/ext_hy_ths，最新数据日 2026-09-12，字段 schema 逐条对）。
+部署三标记：Gateway getFinancials=1/queryExtTable=2/applyRowFilter=1。
+
+**工具面收口账**：27 工具 = 上游 22 中的 **20** + 7 本仓扩展；上游剩余缺口仅
+`create_strategy`（完整 Python 策略生成，本仓 fail-closed 决策不接）与因子排名
+Top N（FactorMatrix 积木有、排名面无）——前者 documented divergence，后者留票。

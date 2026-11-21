@@ -1,6 +1,8 @@
 package com.cosine.stock.app.ai.assistant;
 
 import com.cosine.stock.infrastructure.config.DataProperties;
+import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
+import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.agentscope.core.model.ToolSchema;
@@ -195,6 +197,7 @@ final class AssistantToolCatalogTest {
                 "get_backtest_runs",
                 "get_signal_stats",
                 "get_stock_analysis", "get_sector_rotation", "list_signals", "get_sync_status",
+                "get_financials", "list_ext_tables", "query_ext_table",
                 "add_to_watchlist", "create_signal_strategy", "sync_data");
         List<String> declared = AssistantToolCatalog.schemas().stream()
                 .map(ToolSchema::getName).toList();
@@ -209,8 +212,9 @@ final class AssistantToolCatalogTest {
         // 而 guarded() 会把异常收敛成 {ok:false, error}——正是要断言的语义。
         AssistantToolGateway gateway = new AssistantToolGateway("tester", 1L,
                 new DataProperties(),
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null,
+                null);
         Map<String, Object> result = gateway.execute("nope_tool", Map.of());
         assertThat(result).containsEntry("ok", false);
         assertThat(String.valueOf(result.get("error"))).contains("未知工具");
@@ -225,8 +229,9 @@ final class AssistantToolCatalogTest {
         props.setDir(tempDir.toString());
         AssistantToolGateway gateway = new AssistantToolGateway("tester", 7L,
                 props,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null,
+                null);
         Path dir = tempDir.resolve("user_data/custom_signals/7");
         Files.createDirectories(dir);
         // 合法条目（create_signal_strategy 写出的同形 JSON）
@@ -261,12 +266,67 @@ final class AssistantToolCatalogTest {
         props.setDir(tempDir.toString());
         AssistantToolGateway gateway = new AssistantToolGateway("tester", 9L,
                 props,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null,
+                null);
         Map<String, Object> result = gateway.execute("list_signals", Map.of());
         @SuppressWarnings("unchecked")
         Map<String, Object> body = (Map<String, Object>) result.get("result");
         assertThat(body).containsEntry("count", 0);
         assertThat(String.valueOf(body.get("note"))).contains("还没有自定义信号");
+    }
+    /** M59 空库活体：无财务落盘 → 如实「本地暂无财务数据」note（不回源不造数）。 */
+    @Test
+    void getFinancialsEmptyStoreCarriesNote() {
+        DataProperties props = new DataProperties();
+        props.setDir(tempDir.toString());
+        AssistantToolGateway gateway = gatewayForM59(props);
+        Map<String, Object> result = gateway.execute("get_financials",
+                Map.of("symbol", "600519.SH"));
+        assertThat(result).containsEntry("ok", true);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) result.get("result");
+        assertThat(body).containsEntry("table", "metrics").containsEntry("rows", List.of());
+        assertThat(String.valueOf(body.get("note"))).contains("本地暂无财务数据");
+    }
+
+    /** M59：非法 table fail-closed 报错（上游同式，不静默回落 metrics）。 */
+    @Test
+    void getFinancialsUnknownTableFailsClosed() {
+        DataProperties props = new DataProperties();
+        props.setDir(tempDir.toString());
+        AssistantToolGateway gateway = gatewayForM59(props);
+        Map<String, Object> result = gateway.execute("get_financials",
+                Map.of("symbol", "600519.SH", "table", "nope"));
+        assertThat(result).containsEntry("ok", false);
+        assertThat(String.valueOf(result.get("error"))).contains("table 必须是");
+    }
+
+    /** M59：无扩展表 → 空清单 + note；未知表查询 fail-closed。 */
+    @Test
+    void extTableToolsFailClosedAndEmptyHonest() {
+        DataProperties props = new DataProperties();
+        props.setDir(tempDir.toString());
+        AssistantToolGateway gateway = gatewayForM59(props);
+
+        Map<String, Object> list = gateway.execute("list_ext_tables", Map.of());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> listBody = (Map<String, Object>) list.get("result");
+        assertThat(listBody).containsEntry("tables", List.of()).containsEntry("count", 0);
+        assertThat(String.valueOf(listBody.get("note"))).contains("还没有配置任何扩展数据表");
+
+        Map<String, Object> query = gateway.execute("query_ext_table",
+                Map.of("table", "north_flow"));
+        assertThat(query).containsEntry("ok", false);
+        assertThat(String.valueOf(query.get("error"))).contains("扩展表不存在");
+    }
+
+    /** M59 网关构造捷径：新增三依赖传 null（本地存储走 DataProperties 实盘路径）。 */
+    private AssistantToolGateway gatewayForM59(DataProperties props) {
+        return new AssistantToolGateway("tester", 7L,
+                props,
+null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null,
+                new FinancialTableStore(props), new ExtDataStore(props.getDir()));
     }
 }

@@ -29,6 +29,8 @@ import com.cosine.stock.app.realtime.executor.SnapshotFetchExe;
 import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.watchlist.WatchlistExe;
+import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
+import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.pipeline.PipelineJobStore;
 import com.cosine.stock.app.watchlist.WatchlistQuoteQryExe;
@@ -143,6 +145,9 @@ public class AssistantTspController {
     private final StockLevelsQryExe stockLevelsQryExe;
     private final SectorRotationExe sectorRotationExe;
     private final PipelineJobStore jobStore;
+    /** M59：透传工具网关（财务本地表 + 扩展数据表）。 */
+    private final FinancialTableStore financialTableStore;
+    private final ExtDataStore extDataStore;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
     private final ExecutorService streamExecutor = Executors.newThreadPerTaskExecutor(
@@ -177,6 +182,8 @@ public class AssistantTspController {
                                   StockLevelsQryExe stockLevelsQryExe,
                                   SectorRotationExe sectorRotationExe,
                                   PipelineJobStore jobStore,
+                                  FinancialTableStore financialTableStore,
+                                  ExtDataStore extDataStore,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -209,6 +216,8 @@ public class AssistantTspController {
         this.stockLevelsQryExe = stockLevelsQryExe;
         this.sectorRotationExe = sectorRotationExe;
         this.jobStore = jobStore;
+        this.financialTableStore = financialTableStore;
+        this.extDataStore = extDataStore;
         this.dataProperties = dataProperties;
     }
 
@@ -279,7 +288,8 @@ public class AssistantTspController {
                 factorPanelLoader, dataStatusQryExe, pipelineJobRunner, regimeBuilderExe,
                 strategyLibrary, artifactStore, backtestRunsExe, hitEvalExe,
                 minuteKlineQryExe, instruments,
-                stockLevelsQryExe, sectorRotationExe, jobStore);
+                stockLevelsQryExe, sectorRotationExe, jobStore,
+                financialTableStore, extDataStore);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 

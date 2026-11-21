@@ -174,6 +174,33 @@ public final class AssistantToolCatalog {
                         + "（隔几秒再查，不要高频轮询；任务单飞，重复触发只会复用）。",
                 props(), List.of()));
 
+        // ── M59 三工具（上游缺口 8 → 剩 2）：财务本地表 + 扩展数据表。
+        map.put("get_financials", schema("get_financials",
+                "查个股财务报表数据（本地已同步的最近几个报告期，不回源）。"
+                        + "table: metrics(核心指标)/income(利润)/balance_sheet(资产负债)/"
+                        + "cash_flow(现金流)/shares(股本)。本地暂无数据时如实返回空，"
+                        + "可提示用户在数据页同步财务表。",
+                merge(props("symbol", string("600519.SH"), "标的代码"),
+                        props("table", string("metrics"), "报表类型，缺省 metrics"),
+                        props("periods", integer(4), "最近 N 个报告期，1-8，缺省 4")),
+                List.of("symbol")));
+
+        map.put("list_ext_tables", schema("list_ext_tables",
+                "列出用户配置的扩展数据表（模式/字段/说明/最新数据日）。"
+                        + "回答「我上传/拉取过哪些扩展数据」或为 query_ext_table 选表时用。",
+                props(), List.of()));
+
+        map.put("query_ext_table", schema("query_ext_table",
+                "读一张扩展数据表的行。filter=字段:值1|值2 等值过滤，sort=字段:desc 排序，"
+                        + "date 指定快照日（时序表可省略取最新），limit 封顶 100。"
+                        + "先用 list_ext_tables 拿表 id 与字段名。",
+                merge(props("table", string("north_flow"), "扩展表 id"),
+                        props("date", string("2026-11-19"), "快照日 YYYY-MM-DD，缺省最新"),
+                        props("filter", string("board:主板"), "字段:值1|值2 等值过滤"),
+                        props("sort", string("amount:desc"), "字段[:asc|desc] 排序"),
+                        props("limit", integer(20), "行数上限，1-100，缺省 20")),
+                List.of("table")));
+
         // M11-P4：市场环境（情绪周期）工具——regime 数据面已 Java 主干轨落地
         // （RegimeBuilderExe + /api/regime/*），从「未接入」清单迁入工具面。
         map.put("get_market_regime", schema("get_market_regime",
