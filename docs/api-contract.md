@@ -1482,6 +1482,13 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `GET /api/analysis-menus/{}` | SettingsTabsTspController |
 | `POST /api/analysis-menus/{}` | SettingsTabsTspController |
 
+### /api/analysis-strategies（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/analysis-strategies` | AnalysisStrategyTspController |
+| `GET /api/analysis-strategies/{}` | AnalysisStrategyTspController |
+
 ### /api/app（1）
 
 | 条目 | 控制器 |
@@ -1504,7 +1511,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `POST /api/auth/token/refresh` | AuthTokenController |
 | `POST /api/auth/token/revoke` | AuthTokenController |
 
-### /api/backtest（54）
+### /api/backtest（56）
 
 | 条目 | 控制器 |
 |---|---|
@@ -1562,6 +1569,8 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `POST /api/backtest/walkforward/cancel` | BacktestTspController |
 | `GET /api/backtest/walkforward/preview` | BacktestTspController |
 | `GET /api/backtest/walkforward/stream` | BacktestTspController |
+| `GET /api/backtest/runs` | BacktestTspController |
+| `GET /api/backtest/runs/{}` | BacktestTspController |
 
 ### /api/capabilities（2）
 
@@ -1776,7 +1785,9 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | `GET /api/fund/profile` | FundController |
 | `GET /api/fund/snapshot` | FundController |
 
-### /api/health（1）
+### /health（1）
+
+存活探针（URL 无 /api 前缀——vendor api.ts health() 与 WebSecurityConfig 白名单同按 /health；FastAPI 三键形状 M33 钉死）。
 
 | 条目 | 控制器 |
 |---|---|
@@ -1855,11 +1866,13 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | `POST /api/lots` | LotTspController |
 | `DELETE /api/lots/{}` | LotTspController |
 
-### /api/m（1）
+### /m（1）
+
+移动壳入口（URL 无 /api 前缀；`/m/` 尾斜杠同义，二者 forward /m/index.html——M34 尾斜杠 401 修复、M35 深链回退语义见 GuestPublicAccessFlowTest）。
 
 | 条目 | 控制器 |
 |---|---|
-| `GET /api/m` | MobileRootController |
+| `GET /m` | MobileRootController |
 
 ### /api/market（2）
 
@@ -1953,6 +1966,21 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | `GET /api/regime/phases` | RegimeTspController |
 | `POST /api/regime/recompute` | RegimeTspController |
 | `GET /api/regime/states` | RegimeTspController |
+
+### /api/research-artifacts（4）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/research-artifacts` | ResearchArtifactTspController |
+| `GET /api/research-artifacts/{}` | ResearchArtifactTspController |
+| `POST /api/research-artifacts` | ResearchArtifactTspController |
+| `GET /api/research-artifacts/{}/export` | ResearchArtifactTspController |
+
+### /api/retrospect（1）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/retrospect` | RetrospectTspController |
 
 ### /api/rps（2）
 

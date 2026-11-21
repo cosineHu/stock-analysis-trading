@@ -4813,3 +4813,24 @@ fail-closed 正确姿态，无需行动。
 **结果**：GuestPublicAccess 6/6 绿；零覆盖 134→133（/m 翻绿，幽灵键除名），
 flow-covered 325→326；--emit 再生；三守卫复核通过（contract-doc-audit /
 unported LIVE 0 / check-endpoint-coverage 0）。
+
+## 补记一百一十五（2026-11-21）：M42 契约文档对账齐平——四族入册 + 托管路由如实化
+
+**入口**：contract-doc-audit 报 9 条 doc-gap（后端真实、`docs/api-contract.md`
+未载、且基线外）——M41 提取器修正让对账面变诚实后，文档漂移第一次完整显形
+（此前部分条目藏在提取器盲区里）。
+
+**四族入册**（端点清单表，控制器均实证）：
+- `/api/analysis-strategies`（2，M12-P1 分析策略框架库，StrategyAiApiFlowTest 锚）；
+- `/api/backtest/runs` + `/runs/{}`（M14-P2 回测留痕读面，run_key 404 不泄漏
+  存在性；backtest 族计数 54→56）；
+- `/api/research-artifacts`（4，研究产物存档/导出，ResearchArtifactTspController）；
+- `/api/retrospect`（1，事实回看并置，RetrospectApiFlowTest 锚）。
+
+**托管路由如实化**（M41 幽灵根因的文档侧余波）：`/api/m` 族头改 `/m`
+（壳入口真 URL 无 /api 前缀；注记移出表格单元——单元内括注破坏配对提取）；
+`/api/health` 族头改 `/health`；contract-doc-audit 的 doc 白名单从 `/health`
+扩到 `{/health, /m, /m/}`。
+
+**结果**：`backend endpoints: 484 ↔ doc pairs: 489`，doc-rot 0 / doc-gap 0 /
+基线外 0——**契约文档与后端面对账齐平**，审计脚本 exit 0。

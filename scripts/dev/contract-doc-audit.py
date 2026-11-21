@@ -75,7 +75,7 @@ def doc_pairs() -> set[tuple[str, str]]:
             continue
         for m in re.finditer(r'`(GET|POST|PUT|DELETE|PATCH)\s+(/[A-Za-z0-9_/${}.*?=&-]+)`', ln):
             path = m.group(2)
-            if not (path.startswith('/api/') or path == '/health'):
+            if not (path.startswith('/api/') or path in ('/health', '/m', '/m/')):
                 continue
             pairs.add((m.group(1).upper(), norm(path)))
     return pairs
