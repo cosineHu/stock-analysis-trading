@@ -1,6 +1,7 @@
 import { Suspense, lazy, type ComponentType, type ReactNode } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import MobileShell from './layouts/MobileShell'
+import PageErrorBoundary from './components/PageErrorBoundary'
 import { SpinLoading } from 'antd-mobile'
 
 // 路由级代码分包（checkpoint 2026-11-12 补记·十九）：全部页面 lazy 化后，
@@ -43,17 +44,21 @@ const LazyBacktestPage = lazy(() => import('./pages/BacktestPage'))
 
 // 懒加载页统一 fallback：antd-mobile 已随壳（TabBar）进入口 chunk，
 // 这里复用 SpinLoading 不引入新依赖。
+// M47：每页再包一层 PageErrorBoundary——渲染异常给「重试/返回市场」出口而非
+// 白屏；边界在 Suspense 外侧，lazy 加载失败与渲染失败都能兜住。
 function page(children: ReactNode) {
   return (
-    <Suspense
-      fallback={
-        <div className="grid place-items-center py-24">
-          <SpinLoading color="primary" />
-        </div>
-      }
-    >
-      {children}
-    </Suspense>
+    <PageErrorBoundary>
+      <Suspense
+        fallback={
+          <div className="grid place-items-center py-24">
+            <SpinLoading color="primary" />
+          </div>
+        }
+      >
+        {children}
+      </Suspense>
+    </PageErrorBoundary>
   )
 }
 

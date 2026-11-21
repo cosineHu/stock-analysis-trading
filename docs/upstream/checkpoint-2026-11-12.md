@@ -4941,3 +4941,27 @@ key，而 `stockDetailAnonymousZeroShapeHonest` 已用该 symbol 建缓存——
 BD59n8WJ.js` 实测 200 且含新文案；`/api/screener/run` 匿名 401（登录态端点在，
 后端 DSL 已有 ScreenerApiFlowTest 锚点）。**教训固化**：改完前端必须跑真实
 `npm run build`（tsc -b），`tsc --noEmit` 绿灯不足以兜底。
+
+## 补记一百二十（2026-11-21）：M47 移动端页面级错误边界——补上市面 App 标配防线
+
+**缺口（市面优秀设计对照）**：32 个页面、72 处 SpinLoading，**零 ErrorBoundary**
+——任一组件渲染期抛错（后端畸形数据、null 解引用、echarts 图表异常）即整页
+白屏，用户只能杀 App 重开。React 生产实践的标配防线本仓完全缺失。
+
+**设计（为什么是页面级而非壳级）**：边界包在**每页**（App.tsx 的 el() 工厂，
+一处覆盖 31 路由 + login）而非 MobileShell 外层——单页崩溃时 TabBar 仍在，
+用户可切走；error 状态随页面卸载自然消失。边界置于 Suspense **外侧**，lazy
+chunk 加载失败与渲染失败都能兜住。
+
+**组件三出口**：重试（清 error 重新挂载 children，对渲染期错误有效）/ 返回
+市场（Link to="/"）/ 技术详情折叠（stack 前 8 行，供反馈用）；错误文案 +
+componentDidCatch console.error 留痕（不吞错）。**边界的边界**：只捕获渲染/
+生命周期错误，事件处理器异常由调用方 catch（本仓 API 层抛 ApiError、页面
+Toast 呈现，本就不依赖此边界）；lazy 模块 import 失败 React 缓存 rejected
+promise，重试不会重下载——「返回市场」出口如实兜底。
+
+**验证**：`npm run build`（tsc -b 真构建，M46 教训）绿，边界进入口 chunk
+index-fJTkKQVB.js（首屏必备防线位置正确）；静态核验 App.tsx 32 处
+`element={el(Lazy…)}` 全走工厂、产线 `/m/assets/index-fJTkKQVB.js` 实测含
+「页面加载失败」文案。移动端无测试框架（vitest 只在 vendor 桌面包），未为
+单组件引入全套测试基建——以确定性静态+产线验证代替，在案说明。
