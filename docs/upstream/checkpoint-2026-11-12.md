@@ -5309,3 +5309,25 @@ devtools 撞 jar 中间态崩溃（install 重写运行中 JVM 的 classpath jar
 **路径勘误**：此前 M51/M52 的 jar 标记验证用了含冗余 `stock/` 段的坐标仍打印 1，
 系 Git Bash 路径解析巧合（真实坐标 `com/cosine/<artifact>` 无 stock 段）；本轮
 以正确坐标复核，M53 双标记确认。既有部署不受影响（local-up 自带两阶段 install）。
+
+## 补记一百三十一（2026-11-21）：M54——watchlist 自选行涨跌停判定价列回移（M53 Phase 2）
+
+**范围**：上游 51be43e95「自选行新增涨停价/跌停价列（交易所整数分半进位，仅股票）」。
+vendor watchlist-columns.ts 的 builtin 涨停价/跌停价列（默认隐藏可开）即消费方。
+M53 的 `LimitStreakCalculator.signalRows` 单源 walk 直接复用——domain 零改动。
+
+**实现**：`WatchlistEnrichedQryExe` 注入 `AssetTypeResolver`（本仓规范路由，与 daily
+exe 同源）+ `ParquetAdjFactorRepository`（stock 面）。stock 行键恒在（判定价不可判
+→ null 保留，LEFT JOIN null 行同语义；无行情的 MISSING 行亦 null）；ETF/index 行
+不出键（上游「仅股票」）。窗口（ScreenerMarketView LOOKBACK 深历史）自带末日
+prevRef 连续性；ST 名称/上市日取 instruments 当前档。上游只出两列判定价，四信号
+布尔不随行（vendor 列定义即两列）。
+
+**验证**：`WatchlistApiFlowTest` 15/15——STREAK 行判定价 12.095/9.905（prev 11.0
+手算对拍）且 **walk 重算连板 == 落盘 streak 2**（同一 walk 双路径一致的活体证据）；
+PLAIN_B 创业板 20% 判定价 18.295（板别口径）；PLAIN_A 主板 10% 判定价 8.905
+（整数分半进位 8.10→8.91）；MISSING 行键 null 保留。全 reactor **BUILD SUCCESS**
+（8 模块，start 500/0，11:38 min——M53/M54 连续两轮干净全绿）。
+
+**过程**：`parseListingDate` 包私有 → public（M53/M54 跨包共享）；hieroglyph import
+手误（AssetM unmist）即时修正。

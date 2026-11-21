@@ -403,6 +403,13 @@ interface WatchlistGroup { id: string; name: string; color: WatchlistGroupColor 
 interface Quote { symbol: string; price?: number; pct?: number; close?: number; change_pct?: number; [key: string]: any }
 ```
 - `GET /api/watchlist/enriched` — Query: `ext_columns?: string` → `{ rows: any[]; as_of: string | null; elapsed_ms: number }`（rows 为 any[]，源码未约束）[M2]
+  - [M54]（2026-11-21，上游 51be43e95 回移）：**stock 行**附加 `limit_up_price` /
+    `limit_down_price`（当日涨跌停判定价，交易所整数分半进位 ±0.005 容差烘焙——与
+    daily 端点 M53 同一 `LimitStreakCalculator.signalRows` 单源 walk；ST 名称/上市日
+    取 instruments 当前档；无昨收参考/无涨跌幅日 → null 保留，LEFT JOIN null 行同
+    语义）。**ETF/index 行不出键**（与上游「仅股票」一致）；vendor watchlist 涨跌停
+    价 builtin 列（默认隐藏）即消费此块。判定价列不随行四信号布尔（vendor 列定义
+    即两列）。
 - `GET /api/watchlist/ocr-status` → `{ provider: string; available: boolean }` [M6+]
 - `POST /api/watchlist/import-image` — multipart FormData `file` → `WatchlistImportResult` [M6+]
 - `POST /api/watchlist/import-csv` — multipart FormData `file` → `WatchlistImportResult` [M6+]

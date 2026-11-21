@@ -564,12 +564,32 @@ class WatchlistApiFlowTest {
                 || (streakRow.get("name").isTextual() && !streakRow.get("name").asText().isBlank()))
                 .isTrue();
 
+        // M54 涨跌停判定价列（上游 51be43e95 仅股票；与 M53 daily 同一 walk 单源）：
+        // STREAK 末日 prevRef=11.0 → 涨停判定价 12.10−0.005、跌停 9.90+0.005；
+        // walk 重算连板 = 落盘 streak（同源不漂移的活体证据）
+        assertThat(streakRow.get("limit_up_price").asDouble())
+                .isCloseTo(12.10 - 0.005, within(1e-9));
+        assertThat(streakRow.get("limit_down_price").asDouble())
+                .isCloseTo(9.90 + 0.005, within(1e-9));
+        // PLAIN_B 创业板 20%：prev 15.25 → 18.30 → 18.295（板别口径正确性）
+        JsonNode plainB = rows.get(2);
+        assertThat(plainB.get("symbol").asText()).isEqualTo(PLAIN_B);
+        assertThat(plainB.get("limit_up_price").asDouble())
+                .isCloseTo(18.30 - 0.005, within(1e-9));
+        // PLAIN_A 主板 10%：prev 8.10（序列 8.02..8.12）→ 8.91（整数分半进位）→ 8.905
+        JsonNode plainA = rows.get(3);
+        assertThat(plainA.get("symbol").asText()).isEqualTo(PLAIN_A);
+        assertThat(plainA.get("limit_up_price").asDouble())
+                .isCloseTo(8.91 - 0.005, within(1e-9));
         // 自选为主表：不在 enriched 的标的照出行、指标 null（前端渲染 —）
         JsonNode missingRow = rows.get(1);
         assertThat(missingRow.get("symbol").asText()).isEqualTo(MISSING);
         assertThat(missingRow.get("date").isNull()).isTrue();
         assertThat(missingRow.get("close").isNull()).isTrue();
         assertThat(missingRow.get("ma5").isNull()).isTrue();
+        // stock 行判定价键恒在（LEFT JOIN null 行语义）：无行情 → null 保留
+        assertThat(missingRow.get("limit_up_price").isNull()).isTrue();
+        assertThat(missingRow.get("limit_down_price").isNull()).isTrue();
 
         // ext_columns 白名单：估值列放行（无观测 null）；未知列 fail-closed 400
         JsonNode valuation = Api.call(port, alice, "GET", "/api/watchlist/enriched?ext_columns=pe_ttm", null);

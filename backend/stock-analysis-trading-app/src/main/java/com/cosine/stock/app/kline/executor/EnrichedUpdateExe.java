@@ -106,8 +106,8 @@ public class EnrichedUpdateExe {
     }
 
     /** instruments listing_date 列值 → date（ISO 前 10 位；上游 parse_listing_date 同容错）。
-     *  M53：包内共享（KlineDailyQryExe 读侧信号 walk 同口径解析）。 */
-    static LocalDate parseListingDate(String value) {
+     *  M53/M54：共享（KlineDailyQryExe 读侧 + WatchlistEnrichedQryExe 自选行 walk 同口径解析）。 */
+    public static LocalDate parseListingDate(String value) {
         if (value == null || value.isEmpty()) {
             return null;
         }

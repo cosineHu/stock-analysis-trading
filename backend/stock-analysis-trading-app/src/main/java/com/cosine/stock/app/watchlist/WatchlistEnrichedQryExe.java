@@ -1,14 +1,24 @@
 package com.cosine.stock.app.watchlist;
 
+import com.cosine.stock.app.kline.executor.AssetTypeResolver;
+import com.cosine.stock.app.kline.executor.EnrichedUpdateExe;
 import com.cosine.stock.app.screener.ScreenerFields;
 import com.cosine.stock.app.screener.ScreenerMarketView;
 import com.cosine.stock.app.screener.ScreenerRows;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.valuation.ValuationQueryExe;
 import com.cosine.stock.client.exception.WatchlistErrors;
+import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.indicator.LimitSignalRow;
+import com.cosine.stock.domain.indicator.LimitStreakCalculator;
+import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.MarketSessions;
+import com.cosine.stock.domain.market.PriceLimits;
+import com.cosine.stock.domain.market.Thscode;
+import com.cosine.stock.domain.market.adjustment.AdjustmentFactor;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyWindow;
+import com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.watchlist.WatchlistRepository;
 
@@ -45,17 +55,24 @@ public class WatchlistEnrichedQryExe {
     private final ParquetInstrumentsRepository instruments;
     private final ScreenerMarketView marketView;
     private final ValuationQueryExe valuationQuery;
+    /** M54 涨跌停判定价 walk 的资产面路由与因子面（仅 stock 行出列，与 daily exe 同源）。 */
+    private final AssetTypeResolver assetTypeResolver;
+    private final ParquetAdjFactorRepository adjFactorRepository;
 
     public WatchlistEnrichedQryExe(WatchlistRepository repository,
                                    UserContextResolver userContext,
                                    ScreenerMarketView marketView,
                                    ValuationQueryExe valuationQuery,
-            ParquetInstrumentsRepository instruments) {
+            ParquetInstrumentsRepository instruments,
+            AssetTypeResolver assetTypeResolver,
+            ParquetAdjFactorRepository adjFactorRepository) {
         this.repository = repository;
         this.userContext = userContext;
         this.instruments = instruments;
         this.marketView = marketView;
         this.valuationQuery = valuationQuery;
+        this.assetTypeResolver = assetTypeResolver;
+        this.adjFactorRepository = adjFactorRepository;
     }
 
     /** {rows, as_of, dates, elapsed_ms}（api-contract §2.4 + 上游 dates/added_at 契约）。 */
@@ -74,8 +91,14 @@ public class WatchlistEnrichedQryExe {
         LocalDate day = symbols.isEmpty() ? null : marketView.latestDate().orElse(null);
         if (day != null) {
             Map<String, List<StrategyBar>> windows = marketView.loadWindows(symbols, day);
+            Map<String, ParquetInstrumentsRepository.InstrumentRow> instrumentBySymbol =
+                    instruments.all();
             for (String symbol : symbols) {
-                rows.add(rowOf(symbol, windows.get(symbol), day));
+                Map<String, Object> row = rowOf(symbol, windows.get(symbol), day);
+                // M54（上游 51be43e95 自选行涨停价/跌停价列回移）：仅 stock 面
+                attachLimitPrices(row, symbol, windows.get(symbol), day,
+                        instrumentBySymbol.get(symbol));
+                rows.add(row);
             }
         } else {
             for (String symbol : symbols) {
@@ -176,6 +199,64 @@ public class WatchlistEnrichedQryExe {
             row.put(column, null);
         }
         return row;
+    }
+
+    /**
+     * M54：自选行涨跌停判定价（上游 watchlist.py 51be43e95 同键，仅股票）——
+     * 与 daily 端点（M53）同一 {@link LimitStreakCalculator#signalRows} 单源 walk
+     * （窗口自带 LOOKBACK 深历史，末日 prevRef 连续；ST 名称/上市日取 instruments
+     * 当前档，缺行退化写侧同语义）。非 stock 面（ETF/index）不出键；stock 行
+     * 键恒在、判定价不可判时 null 保留（LEFT JOIN null 行同语义）。上游只出两列
+     * 判定价，信号布尔不随行（vendor watchlist 列定义即两列）。
+     */
+    private void attachLimitPrices(Map<String, Object> row, String symbol,
+                                   List<StrategyBar> bars, LocalDate day,
+                                   ParquetInstrumentsRepository.InstrumentRow instrument) {
+        String thscode;
+        try {
+            thscode = Thscode.normalize(symbol);
+        } catch (IllegalArgumentException e) {
+            return;   // 非法代码：行已照出（自选为主表），判定价不适用
+        }
+        if (!AssetTypeResolver.STOCK.equals(assetTypeResolver.resolve(thscode))) {
+            return;
+        }
+        row.put("limit_up_price", null);
+        row.put("limit_down_price", null);
+        if (bars == null || bars.size() < 2) {
+            return;   // 无昨收参考 → 判定价 null 保留（不臆造）
+        }
+        List<KlineRow> rawRows = new ArrayList<>(bars.size());
+        List<KlineRow> adjustedRows = new ArrayList<>(bars.size());
+        for (StrategyBar bar : bars) {
+            EnrichedRow e = bar.enriched();
+            KlineRow adjusted = new KlineRow(thscode, e.date(), e.open(), e.high(),
+                    e.low(), e.close(), e.volume(), e.amount());
+            adjustedRows.add(adjusted);
+            // 种子条件不引用 raw open——open 以 raw_close 占位（M53 同注记）
+            rawRows.add(new KlineRow(thscode, e.date(), e.rawClose(), e.rawHigh(),
+                    e.rawLow(), e.rawClose(), e.volume(), e.amount()));
+        }
+        boolean riskWarning = instrument != null
+                && PriceLimits.isRiskWarningName(instrument.name());
+        LocalDate listingDate = EnrichedUpdateExe.parseListingDate(
+                instrument == null ? null : instrument.listingDate());
+        List<LimitSignalRow> signals = LimitStreakCalculator.signalRows(
+                rawRows, adjustedRows, adjFactorRepository.read(thscode),
+                riskWarning, listingDate);
+        for (int i = 0; i < rawRows.size(); i++) {
+            if (!rawRows.get(i).date().equals(day)) {
+                continue;
+            }
+            LimitSignalRow sig = signals.get(i);
+            if (sig.limitUpPrice() != null) {
+                row.put("limit_up_price", sig.limitUpPrice());
+            }
+            if (sig.limitDownPrice() != null) {
+                row.put("limit_down_price", sig.limitDownPrice());
+            }
+            return;
+        }
     }
 
     /** 请求的估值列装饰（票 M2-08 同源；无观测 null 保留，不臆造分位）。 */
