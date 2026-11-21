@@ -5381,5 +5381,7 @@ real sealed」逐位一致，更早历史板/炸亦从 M53 信号列直接推导
 移动端呈现 × 官方矩阵三方闭环。
 
 **测试账号**：本轮 m55probe（id=111，注册+登录+自选两条 600519/510300.SH）为
-探针临时账号，与历史惯例一致按需清理；m13row/m14api 未触碰。
+探针临时账号，验证完成后已按惯例清理（`DELETE users id=111` → watchlist_items/
+groups/alerts/monitor_rules/ai_usage_logs/backtest_runs 级联核查全 0）；用户明确
+保留的 m13row/m14api 未触碰。
 
