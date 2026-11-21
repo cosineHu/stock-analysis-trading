@@ -4907,6 +4907,10 @@ symbol + clearInvocations 隔离共享 context 的计数，不依赖测试顺序
 3/3 绿、全 reactor BUILD SUCCESS **11:35 min**（2123 例零失败，start 499→500
 = 本轮新用例）——实测缓存生效。
 
+**生产活体证据（重启加载 M45 后）**：同 symbol 600519.SH 连续两次
+`GET /api/stock/detail`——第一次 **6.45s**（三东财外呼 + 本地聚合）、第二次
+**3.95s**（外呼 TTL 命中省掉、只剩本地计算），**2.5s 实测提速**；health 200。
+
 **坑（写测试时两次自查拦下）**：① 初版用 anyString() 总数断言，会被其他用例
 的 600519.SH 请求污染（JUnit 方法顺序不定）；② 次版用 600519.SH 作 second
 key，而 `stockDetailAnonymousZeroShapeHonest` 已用该 symbol 建缓存——若它先跑
