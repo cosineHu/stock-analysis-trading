@@ -5671,3 +5671,22 @@ AiAnalyzeCard footer 泛化（M61 内联实现进共享组件后的第二个挂�
 完整）→ list 1 条（as_of/focus 对）→ delete 200 → list 归零。dist chunk 200；
 mobile tsc/28 测试/oxlint 绿。坑复刻：探针中文体又走一次 GBK curl 400（M56 已
 入册——一律 UTF-8 文件 `--data-binary @file`）。
+
+## 补记一百四十三（2026-11-22）：M65——e2e-mobile 页面 API 面覆盖扩容（11 → 39 项）
+
+**动机**（目标「继续推进功能测试」的直接落点）：e2e-mobile 九页探针自 M9-07 建立
+后只覆盖 11 个 API 面，移动端 31 页中 ~20 页零 e2e 覆盖——页面 API 回归（路径漂移/
+键改名/权限面变化）只有手点才能发现。
+
+**波次二（24 页面面，全部 2026-11-22 对 8080 逐面实测形状后写断言）**：大盘/连板
+梯队/异动双面/复盘三面（龙虎榜/竞价/报告历史）/环境最新+覆盖/个股详情+关键价位/
+轮动/分析策略/因子/决策信号（空转态如实）/ETF 板/挖掘历史/研究档案/信号库+选项/
+策略池/管道作业/知识库/持仓批次。**助手面**：status 四键 + suggests[]。**AI 流协议
+断言**（环境容忍）：POST /api/market-recap/analyze → NDJSON 事件族校验 + 终态可达
+（有 AI → meta 起、done 收敛；CI 无 AI → fail-closed error——两条诚实路径都不依赖
+部署配 key）。
+
+**验证**：39/39 PASS（对 8080 实跑，含真 LLM 流 events=4 首事件=meta）。坑两次：
+探针路径漏 `/api` 前缀整波 404（对照波次一全路径惯例修正）；heredoc `\n` 落真实
+换行（补记七十五第三次，Node 脚本同样须 Edit 直改）。e2e_mobile 固定账号 register-
+ignore 惯例首次实战复用（register=400 已存在 → login 直通）。

@@ -67,10 +67,76 @@ async function main() {
     ['热力图', '/api/heatmap/sectors?tag=industry', (j) => 'sectors' in (j || {}), 180_000],
     ['设置-数据源', '/api/data/status', (j) => j !== undefined],
   ]
-  for (const [name, path, check, timeoutMs] of pages) {
+  // M65 波次二：移动端剩余页面 API 面（形状证据 = 2026-11-22 对 8080 逐面实测）。
+  // 只断言只读 GET 与键族（不触发写/跑批），与波次一同口径。
+  const pages2 = [
+    ['看盘-大盘', '/api/overview/market', (j) => 'breadth' in (j || {})],
+    ['连板梯队', '/api/screener/limit-ladder?direction=up', (j) => 'tiers' in (j || {}) && 'counts' in (j || {})],
+    ['异动-收盘', '/api/abnormal/overview?limit=5', (j) => 'rows' in (j || {})],
+    ['异动-盘中', '/api/abnormal/intraday?limit=5', (j) => j !== undefined],
+    ['复盘-龙虎榜', '/api/market-recap/dragon-tiger', (j) => 'trade_date' in (j || {}) && 'state' in (j || {})],
+    ['复盘-竞价对标', '/api/market-recap/auction-benchmark', (j) => 'items' in (j || {})],
+    ['复盘-报告历史', '/api/market-recap/reports', (j) => 'reports' in (j || {})],
+    ['环境-最新', '/api/regime/latest', (j) => 'row' in (j || {}) && 'suggested_strategies' in (j || {})],
+    ['环境-覆盖', '/api/regime/coverage', (j) => j !== undefined],
+    ['个股-详情', '/api/stock/detail?symbol=600519.SH', (j) => 'indicators' in (j || {}) && 'available' in (j || {})],
+    ['个股-关键价位', '/api/stock-analysis/levels?symbol=600519.SH', (j) => 'levels' in (j || {}) && 'summary' in (j || {})],
+    ['轮动', '/api/rps/rotation?kind=concept', (j) => 'columns' in (j || {}) && 'dates' in (j || {})],
+    ['分析策略', '/api/analysis-strategies', (j) => 'strategies' in (j || {})],
+    ['因子', '/api/factors', (j) => 'factors' in (j || {})],
+    ['决策信号', '/api/decision-signals?limit=5', (j) => 'signals' in (j || {}) && 'stats' in (j || {})],
+    ['ETF 板', '/api/etf/board', (j) => 'rows' in (j || {})],
+    ['挖掘-运行历史', '/api/backtest/mining/runs', (j) => 'items' in (j || {})],
+    ['研究档案', '/api/research-artifacts', (j) => 'subjects' in (j || {})],
+    ['信号库', '/api/custom-signals', (j) => j !== undefined],
+    ['信号库-选项', '/api/custom-signals/options', (j) => 'fields' in (j || {})],
+    ['策略池', '/api/strategies', (j) => 'strategies' in (j || {})],
+    ['管道-作业', '/api/pipeline/jobs?limit=20', (j) => 'jobs' in (j || {})],
+    ['知识库', '/api/knowledge/entries?limit=5', (j) => 'items' in (j || {})],
+    ['持仓批次', '/api/lots', (j) => 'lots' in (j || {})],
+  ]
+  for (const [name, path, check, timeoutMs] of [...pages, ...pages2]) {
     const r = await call(BACKEND, path, { timeoutMs: timeoutMs ?? 60_000 })
     if (r.status === 200 && check(r.json)) pass_(`${name} 200 + 形状`)
     else fail_(`${name}`, `got ${r.status}`)
+  }
+
+  // ── 助手面（M10b 六端点中的只读三面）──
+  const st = await call(BACKEND, '/api/custom/assistant/status')
+  if (st.status === 200 && st.json && ['configured', 'provider', 'model', 'supports_tools'].every(k => k in (st.json.data ?? st.json)))
+    pass_('助手-状态 200 + 四键')
+  else fail_('助手-状态', `got ${st.status}`)
+  const sg = await call(BACKEND, '/api/custom/assistant/suggests')
+  if (sg.status === 200 && Array.isArray((sg.json.data ?? sg.json)?.suggests))
+    pass_('助手-快捷指令 200 + suggests[]')
+  else fail_('助手-快捷指令', `got ${sg.status}`)
+
+  // ── AI 分析流（M61/M62 面）：NDJSON 事件族 + 终态可达。环境容忍断言——
+  // 有 AI key → 首事件 meta、流以 done 收敛；无 AI（CI）→ fail-closed error。
+  // 两者都是诚实路径，断言不依赖部署是否配 key。
+  {
+    // NDJSON 流面：call() 的 JSON 解析不适用，直接裸 fetch
+    const r = await fetch(`${BACKEND}/api/market-recap/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie ?? '' },
+      body: JSON.stringify({ focus: '' }),
+      signal: AbortSignal.timeout(180_000),
+    })
+    if (r.status === 200) {
+      const text = await r.text()
+      const events = text.split('\n').map(l => l.trim()).filter(Boolean)
+        .map(l => { try { return JSON.parse(l) } catch { return null } })
+        .filter(Boolean)
+      const types = events.map(e => e.type)
+      const okFamily = types.every(t => ['meta', 'delta', 'error', 'done', 'ping'].includes(t))
+      const terminal = types.includes('done') || types.includes('error')
+      if (okFamily && terminal && events.length > 0
+        && (types.includes('meta') || types.includes('error')))
+        pass_('AI 复盘流（NDJSON 事件族 + 终态）', `events=${events.length} 首事件=${types[0]}`)
+      else fail_('AI 复盘流', `types=${types.slice(0, 6).join(',')}...`)
+    } else {
+      fail_('AI 复盘流', `got ${r.status}`)
+    }
   }
 
   // ── PWA manifest（mobile dev/preview 提供时校验）
