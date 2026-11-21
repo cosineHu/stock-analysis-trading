@@ -52,6 +52,12 @@ const TITLES: Record<string, string> = {
   '/screener': '智能选股',
   '/paper': '模拟盘',
   '/etf': 'ETF 看板',
+  // 以下四页经「我的 → 更多功能」/市场磁贴/日报可达，但此前漏配——顶栏
+  // 一律回落成「量化工作台」。标题与 MePage MORE 列表逐字一致（M50）。
+  '/regime': '市场环境',
+  '/artifacts': '研究档案',
+  '/lab': '实验室战报',
+  '/backtest': '策略回测',
 }
 
 export default function MobileShell() {

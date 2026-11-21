@@ -5076,3 +5076,50 @@ RegimeComparisonChart 早有同款助手，本族漏用）；转义 `& < > ' "` 
 仍 echarts 5.6.0 / vite 5.4.21 / source-map-js 1.2.1（均低于对应 patched
 版本）。这些是 dev/低危或 major 阻断项，本次只消解真实注入面，不动依赖树
 （vendor 0-diff 纪律 + major 归上游决策维持）。
+
+## 补记一百二十六（2026-11-21）：上游同步工具 YAML 阻塞修复 + 移动端顶栏标题缺陷 + 一致性守卫
+
+**起点**：用户指令「继续推进……上游仓库也可以同步」。先跑文档化的
+`scripts/upstream-sync` 做六上游差异侦察，工具在 `yaml.safe_load` 直接崩溃。
+
+**缺陷一（工具级，真阻塞）**：`docs/upstream/upstream-lock.yaml` 第 16 行
+`dsa.note` 值以 `**已退役不引入**` 开头——YAML plain scalar 不允许以 `*` 起头
+（`*` 是 alias 保留符），`ScannerError: expected alphabetic... found '*'`。
+该行 2026-11-15 由 c38c4470a 写入，此后**文档化的 upstream-sync 每次运行都崩**，
+也被每周一 `upstream-check.yml` 的 `python scripts/upstream-sync --fetch` 调用
+（该 job 11-16 失败经 `gh run view` 确认是**账单/额度不足**未启动 runner，非本缺陷；
+但额度恢复后此缺陷必触发）。修复：note 改 block scalar `|-`，原文逐字保留。
+验证：lock/port-trace/两条 workflow 四条 YAML 全 `safe_load` 通过；upstream-sync
+全新跑通（exit 0），产出 2026-11-21 周报。
+
+**上游差异核对结论（本轮不吸收）**：
+- Tier A/B 六上游全部显示「落后」是 pinned 基线 vs tip 的常态（各自有独立
+  升级门控：VT sidecar 需真环境验 MCP、agentscope 2.0.5→2.1.0-BETA1 为
+  prerelease 不跟、COLA 用私库命名空间分支、financial-api GitHub 404 已迁
+  在线文档站快照无漂移）。
+- Tier B tsp subtree 仅 **3 commits** 落后：`38ab5104/1d0b13c3/362fd69b`，
+  全是 README + docs/sponsors 横幅（1 PNG + 1 SVG），**零代码**——延续 M44
+  「tsp README churn 不跟」决策，vendor 0-diff 纪律维持。
+- Tier C 约 30 条 P0 全是 `classify()` 关键词假阳性：基线 commit 早已陈旧
+  （tsp `54ef03ac7`、backtest `9e91bd6c97d3`），`git diff --name-only` 的
+  **文件路径**里含 `limit`/`financial`/`pit` 等子串即命中 P0_PATTERNS，
+  FuyaoClient 更因 trace 重复登记显示 127 文件。历史 checkpoint 已多轮裁定
+  「trace 基线滞后，非真实口径变更」，本轮复核一致，不回移植。周报留痕
+  （未落盘文件，结论入此）。
+
+**缺陷二（移动端，用户可见）**：`MobileShell.tsx` 的 `TITLES` 手写映射漏了
+4 个真实路由——`/lab` / `/regime` / `/artifacts` / `/backtest`。这四页经
+「我的 → 更多功能」、市场磁贴、日报 deep-link 均可达（MePage MORE 列表里
+标题写得清清楚楚），但顶栏一律回落成通用「量化工作台」。用脚本对账 App.tsx
+路由 vs TITLES 精确定位（30 真实路由，4 漏配），补入标题逐字对齐 MePage。
+`npm run build` 绿。
+
+**防复发守卫（M50）**：新增 `scripts/dev/check-mobile-route-titles.py`
+（stdlib only），双向对账 route-without-title / title-without-route，
+`--check` 有漂移 exit 1；合成输入自测两方向均能捕获。接入 CI `mobile-tsc`
+job（path-filter 到 `frontend/mobile/`，无额外依赖）。这类缺陷构建/tsc/单测
+全绿且用户可见，正是静态守卫的用武之地——与仓内既有 endpoint/contract/e2e
+守卫同族。
+
+**本轮无后端行为变化**：改 YAML（工具配置）+ 移动前端标题 + 守卫脚本 + CI。
+PWA SW 下次 rebuild 带新标题。全仓 main HEAD 待提交。

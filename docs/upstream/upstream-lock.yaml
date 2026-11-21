@@ -13,7 +13,8 @@ sidecars:                        # 运行时容器（本地构建/镜像）
     pinned_commit: 303f4e1c18b7
     integration: [rest://127.0.0.1:8081]
     status: retired                # ADR-0008（2026-09-10）：评估完成，结论「退役/不引入」
-    note: **已退役不引入**（ADR-0008：DSA 价值在 prompt 资产与模板，运行时为负资产；M5 四专家为 Java 移植替代）。代码零运行时依赖（仅 AnalysisReport 等 prompt 移植注释引其名）；remote 仅为 prompt 资产升级跟踪保留。上游 main +94 commits（2026-11-15 巡检）**无需跟进**——2026-11-15 早前注记「升级需真环境验证」系框架错误，撤
+    note: |-
+      **已退役不引入**（ADR-0008：DSA 价值在 prompt 资产与模板，运行时为负资产；M5 四专家为 Java 移植替代）。代码零运行时依赖（仅 AnalysisReport 等 prompt 移植注释引其名）；remote 仅为 prompt 资产升级跟踪保留。上游 main +94 commits（2026-11-15 巡检）**无需跟进**——2026-11-15 早前注记「升级需真环境验证」系框架错误，撤
 
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
