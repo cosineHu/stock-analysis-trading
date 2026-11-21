@@ -560,6 +560,15 @@ function DetailBody({ d }: { d: StockDetail }) {
                   </div>
                 </div>
               )}
+              {/* AI 财务解读（M63）：仅本地财务数据在位时出现——不引导未同步用户
+                  撞「暂无财务数据」空态（financials/analyze 不回源） */}
+              <div className="border-t border-slate-800/60 pt-2">
+                <AiAnalyzeCard
+                  path="/api/financials/analyze"
+                  body={{ symbol: d.symbol }}
+                  focusPlaceholder="可选：关注点（如 盈利质量、现金流）"
+                />
+              </div>
             </div>
           ) : (
             <Pending note={`财务：${d.finance?.note ?? '暂未接通'}`} />

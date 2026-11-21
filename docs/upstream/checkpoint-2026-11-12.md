@@ -5639,3 +5639,18 @@ meta 键族 + delta/error 形态 + 非法行静默 + 非有限数不透传）。
 **消费面总账（M55→M62）**：后端 AI 分析流 4/4 移动可消费（复盘/个股/轮动卡在役，
 财务留票）；K 线涨跌停标注 + 助手附图 + watchlist 判定价——「后端有、移动零消费」
 缺口清单清零。
+
+## 补记一百四十一（2026-11-22）：M63——financials/analyze 移动消费面收口（AI 流 4/4）
+
+**实现**：StockDetailPage 财务区块 available 分支内挂共享 AiAnalyzeCard
+（body {symbol}）——仅本地财务数据在位时出现，不引导未同步用户撞「暂无财务数据」
+空态（该端点不回源，M59 get_financials 同纪律）。
+
+**活体**：/api/financials/analyze {symbol:600519.SH} → 本地无财务落盘 → fail-closed
+error 事件「标的 600519.SH 暂无任何财务数据,请先同步财务表」单行可解析——正是移动
+端卡片 error 红字如实渲染的形态；正路径（真 LLM 解读）与 stock-analysis 同族
+（M62 已活体），事件族一致。dist chunk 200；mobile tsc/28 测试全绿。
+
+**AI 分析流消费面总账**：4/4 流移动可消费（复盘 M61 / 个股+轮动 M62 / 财务 M63），
+事件族统一（meta/delta/error/done/ping），解析器单源（analyzeStream.ts 7 例锁）。
+「后端有、移动端零消费」缺口账彻底清零——剩余全部为裁定/留票项。
