@@ -5030,3 +5030,23 @@ ladder_verify_1121（id=110）完成验证后，**事务内级联 21 张 user_id
 + users 删除**（remaining=0，DELETE 1 惯例同历史）；用户明确保留的
 m13row/m14api（含 m14api 回测留痕）**未触碰**。本轮无代码变更，仅证据+
 记账；生产 8080 未重启。
+
+## 补记一百二十四（2026-11-21）：Dependabot 1-high 核对闭环——撤销告警的假阳性
+
+**授权**：gh web device flow 经本地代理 7897 完成（AA56-BFD3 超时作废 →
+3FAE-2936 授权成功，`gh auth status` = cosineHu，scopes gist/read:org/repo）。
+
+**告警全貌**（`gh api repos/.../dependabot/alerts`）：共 28 条，**27 条 state=fixed**，
+**唯一 open = #32 `picomatch` ≤4.0.7 ReDoS，scope=development、transitive**，
+落点 `frontend/mobile/pnpm-lock.yaml`（版本 4.0.7）。
+
+**定性（不是真漏洞）**：`GHSA-fc5q-39xc-vjpf` 的 `withdrawn_at=2026-11-18T15:38:56Z`
+——上游**已撤销**该 advisory，`first_patched_version=null`（根本无修复版，
+因为漏洞本身不成立）。GitHub 面板仍 open 是撤销告警不自动关闭的已知滞后。
+佐证：本地 `pnpm audit --registry=registry.npmjs.org` 全量 0 漏洞（官方库已
+移除该 advisory）；picomatch 是 vite/glob 系的 dev 传递依赖，不进生产包。
+
+**处置决定**：**不升级依赖**（无修复版可升、无运行时风险）、**暂不 dismiss**
+（dismiss 为 outward-facing 安全面板操作，用户本轮指令是「核对」而非「关闭」；
+建议 reason=false_positive + 说明 withdrawn advisory，待用户拍板）。
+此前「1-high 需 gh 认证核对」挂账由此闭环——结论：假阳性，安全面实际干净。
