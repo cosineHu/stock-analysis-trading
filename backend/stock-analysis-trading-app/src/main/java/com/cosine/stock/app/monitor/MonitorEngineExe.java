@@ -648,10 +648,40 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             // 预算受理后才登记冷却（审查收口：被预算截断的事件不得进入冷却窗，
             // 否则条件持续满足时整个 cooldown 窗内零补发）
             if (budget.accept(thresholdEvent(rule, type, symbol, bar, overlay, snapshots,
-                    asOf, hitSignals))) {
+                    asOf, hitSignals, resolveSignalLabels(signalLibrary, budget.userId, hitSignals)))) {
                 lastFireMs.put(cooldownKey, now);
             }
         }
+    }
+
+    /**
+     * 命中信号字段 → 展示标签（TSP monitor.py `_signal_label` 同语义）：
+     * {@code csg_}/{@code csgi_} 用户自定义信号解析为库内名称，让告警 message
+     * 显示「命中 我的信号名」而非不透明的字段 id；未知/损坏定义 fail-closed
+     * 回落字段原样（与 signalTruth 同口径），builtin signal_ 交给 labelOf。
+     */
+    static List<String> resolveSignalLabels(
+            com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary, long userId,
+            List<String> hitSignals) {
+        if (hitSignals == null || hitSignals.isEmpty()) {
+            return hitSignals;
+        }
+        List<String> labels = new ArrayList<>(hitSignals.size());
+        for (String field : hitSignals) {
+            if (field != null && field.startsWith("csg_") && signalLibrary != null) {
+                try {
+                    CustomSignalLookup.CustomSignal signal = signalLibrary.find(userId, field);
+                    String name = signal != null && signal.definition() != null
+                            ? signal.definition().name() : null;
+                    labels.add(name != null && !name.isBlank() ? name : field);
+                    continue;
+                } catch (RuntimeException ignored) {
+                    // 定义损坏/越界：回落字段原样（fail-closed，不造名）
+                }
+            }
+            labels.add(field);
+        }
+        return labels;
     }
 
     /** price/signal 命中事件（TSP 事件键全集镜像；conditions/logic 随事件透传）。 */
@@ -659,7 +689,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                                                String symbol, StrategyBarLike bar,
                                                Overlay overlay,
                                                Map<String, SnapshotQuote> snapshots,
-                                               LocalDate asOf, List<String> hitSignals) {
+                                               LocalDate asOf, List<String> hitSignals,
+                                               List<String> signalLabels) {
         Double price = overlay != null && overlay.price() != null
                 ? overlay.price() : nanToNull(bar, "close");
         Double changePct = overlay != null && overlay.changePct() != null
@@ -667,7 +698,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         SnapshotQuote snapshot = snapshots.get(symbol);
         String message = text(rule.get("message"), "");
         if (message.isEmpty()) {
-            message = defaultThresholdMessage(rule, price, changePct, hitSignals);
+            message = defaultThresholdMessage(rule, price, changePct, signalLabels);
         }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("ts", clock.millis());

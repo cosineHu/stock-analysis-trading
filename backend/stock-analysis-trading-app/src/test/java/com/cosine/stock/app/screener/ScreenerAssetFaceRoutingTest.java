@@ -46,9 +46,13 @@ class ScreenerAssetFaceRoutingTest {
 
     private static void seed(ParquetEnrichedRepository repo, String symbol, LocalDate date,
                              double close) {
-        // amount = close × 1e7（≥ 0.2e8 basic_filter 门槛，preset 路径候选可见）
+        seed(repo, symbol, date, close, close * 1.0e7);
+    }
+
+    private static void seed(ParquetEnrichedRepository repo, String symbol, LocalDate date,
+                             double close, double amount) {
         KlineRow raw = new KlineRow(symbol, date, close * 0.995, close * 1.01,
-                close * 0.99, close, 1_000_000.0, close * 1.0e7);
+                close * 0.99, close, 1_000_000.0, amount);
         repo.upsert(List.of(EnrichedRow.builder(raw, raw).build()));
     }
 
@@ -65,6 +69,23 @@ class ScreenerAssetFaceRoutingTest {
         var etf = rig.stage1().select(D2, null, ScreenerStage1Exe.ASSET_ETF);
         assertThat(etf.candidates()).extracting(ScreenerStage1Exe.Candidate::symbol)
                 .containsExactly("510300.SH");
+    }
+
+    @Test
+    void lowPriceEtfPassesBasicFilterWhileStockDoesNot() {
+        // TSP #215 / 878c3e511：ETF 单价普遍 0.5~7 元，price_min=3 的股票专属
+        // 价格带会把 ETF 候选在运行期静默清零；非股票面须中和价格界，保留成交额。
+        Rig rig = rig();
+        // 低价 ETF 单价 < 3 但成交额过 0.2 亿门槛 → 应保留（价格带被中和）
+        seed(rig.etfEnriched(), "510300.SH", D2, 1.2, 1.0e8);
+        seed(rig.stockEnriched(), "600001.SH", D2, 1.2, 1.0e8); // 同价个股被股票带过滤
+
+        var etf = rig.stage1().select(D2, null, ScreenerStage1Exe.ASSET_ETF);
+        assertThat(etf.candidates()).extracting(ScreenerStage1Exe.Candidate::symbol)
+                .containsExactly("510300.SH");
+
+        var stock = rig.stage1().select(D2, null, ScreenerStage1Exe.ASSET_STOCK);
+        assertThat(stock.candidates()).isEmpty();
     }
 
     @Test

@@ -5123,3 +5123,67 @@ job（path-filter 到 `frontend/mobile/`，无额外依赖）。这类缺陷构�
 
 **本轮无后端行为变化**：改 YAML（工具配置）+ 移动前端标题 + 守卫脚本 + CI。
 PWA SW 下次 rebuild 带新标题。全仓 main HEAD 待提交。
+
+## 补记一百二十七（2026-11-21）：tsp 全量吸收复核——纠正「假阳性」误判 + 三处真实缺口修补
+
+**用户纠正（本轮口径基准）**：「上游的 tsp 是可以全吸收的因为本就是基于它使用 Java 重构的」。
+据此**推翻补记一百二十六的 Tier C「P0 关键词假阳性」结论**——那是我用 stale baseline
++ 路径名 substring 粗判偷懒，错误定性。Java port 既源自 tsp Python，traced 文件的上游
+commit 语义上就是权威口径，基线落后多少都不是跳过的理由（AGENTS.md 已固化此纪律）。
+README/sponsor 横幅 3 commits 不跟仍是独立决策，与 traced 源码无关。
+
+**方法**：4 代理并行，对 `port-trace.yaml` 58 个 traced 路径逐条 `git show <commit> -- <path>`
+读真实 diff（基线 `54ef03ac7` / `9e91bd6c97d3` → tsp/main `38ab5104f`，1328 commits），
+与 Java 各域逐类对照。结论：**移植远比粗判完整**——涨跌停规则（创业板 302/注册制分界/
+ST 仅主板/新股窗口）、交易日探针三级链、分钟参照去未来、成本模型、Sharpe ddof、
+因子 DSL input_windows、告警命中信号、异动阈值、停牌过滤、T+1 等全部已忠实 port。
+多数「P0」确为路径含 `price_limit`/`limit`/`financial` 子串的粗判，但**必须逐条读 diff
+才能下此结论**，不能像上次那样整批跳过。
+
+**本轮修补的三处真实缺口（均有 TDD 红→绿 + 全 reactor 绿）**：
+
+1. **回测 close_t 收盘封死跌停仍按跌停价卖出**（上游 `16ece4686`，原评级「严重/收益虚高」）。
+   Java 早有买入侧 `close_t && limitUpLocked → buy_limit_up` 镜像，卖出侧 `canSell` 却只拦
+   一字跌停——尾盘封板股按跌停收盘价「成交」，带止损策略的亏损被系统性低估。
+   修复：`BacktestEngine.canSell` 增 `overridePrice==null && exitFill==CLOSE_T && limitDownLocked
+   → sell_limit_down`，经既有 pending_exit 递延；日内风控线（override 盘中价）不拦（上游
+   同语义）。新测试 `closeTLimitLockBlocksTailSealSell` 先红（D1 误卖）后绿，含无锁对照。
+   golden 对拍 `BacktestLimitLockEquivalenceTest`/`BacktestGoldenTest` 10 例全过，fixture
+   未触尾盘封跌停卖，无需改黄金表。
+
+2. **ETF 选股被股票专属价格带静默清零**（上游 `878c3e511` / #215 `_basic_filter_for_asset`）。
+   Java `ScreenerStage1Exe.select(..., assetType)` 对 ETF 同样套 `close ∈ [3,300]`，而 ETF
+   单价普遍 0.5~7 元 → 候选整列归零。修复：非股票面走 `passesNonStockBasicFilter`
+   （跳过价格带，保留停牌 + 成交额闸——成交额 ETF enriched 有真实值，上游也保留
+   `amount_min`）。新测试 `lowPriceEtfPassesBasicFilterWhileStockDoesNot`：1.2 元 ETF
+   （成交额 1 亿）保留、同价个股被过滤，先红后绿。
+
+3. **告警 message 里自定义信号显示成不透明 `csg_xxx` 字段 id**（上游 `c1a650463`
+   `_signal_label`）。`MonitorEngineExe.defaultThresholdMessage` 的 label 全走
+   `MonitorRuleFields.labelOf`（内置字段表），未知 csg_ 原样返回。修复：新增
+   `resolveSignalLabels(signalLibrary, userId, hitSignals)`，csg_ 字段解析为库内
+   `definition().name()`，未知/损坏 fail-closed 回落原字段；仅用于 message，
+   `event.signals` 仍保留原始 id 供前端。新测试 `MonitorSignalLabelTest` 2 例绿。
+
+**评估后未做（范围/风险裁定，留痕）**：
+- **盘中量比 ×240/elapsed + quote_ts 落盘 + 换手率×100**（`18c74379b`/`9c28dd409` 等）：
+  EOD 分母不含今日已 port，但 Java **完全没有盘中增量 enriched 路径**（只算全日 bars），
+  `quoteTs`/`turnoverRate` 是 schema 占位、writer 留 null。属架构级 scope 决策而非行级遗漏，
+  本轮不凭空造一条 live 管道。
+- **新股无涨跌幅窗口进回测矩阵**：`PriceLimits.isNoLimitDay` 在 enriched/streak 路径已用，
+  但 `LimitLockFlags.compute`（喂回测）不接 listingDate，需从 instruments 跨多类 plumbing，
+  且会动 golden 输出，本轮不半对。
+- **自选行 `limit_up_price`/`limit_down_price`、告警 `quote_freshness`**：上游契约列，
+  Java 与双前端均无消费点（grep 零命中），补了也不可见；合约对齐留独立票。
+- **表达式级 Python 因子 / ext 表通用因子**：Java fail-closed 明确拒绝，无 Py 求值面，属
+   documented divergence。
+- `change_pct` 小数制：Java 全链路用百分数且内部自洽，切换需审计所有 consumer，不动。
+
+**验证**：全 reactor `./mvnw test` **BUILD SUCCESS**（8 模块全绿；start 500 tests 0 失败；
+domain/app/testfix 各绿）。testfix golden 10 例绿。CI 权威门仍待下月额度恢复统一补跑。
+
+**测试账号**：用户本轮明示「测试账号你想回测也可以」——`m13row`/`m14api`（含 m14api
+回测留痕）继续保留，可用于后续真数据回测验证，无需清理。
+
+**全仓状态**：main 工作树含本轮 3 修复 + 3 测试 + `AGENTS.md` 纪律 + M50 HEAD 之后的
+checkpoint，待提交推送。

@@ -17,6 +17,7 @@
 - **虚拟线程无 SecurityContext**：异步/Reactor 线程调 `UserContextResolver` 消费方（配额闸/回测作业）前，须桥接 SecurityContext 或固化 userId（M8 EventAnalysisExe.TurnSession 先例）。
 - **公共读端点接入三处同步**：新增「公共市场面」GET 端点（匿名可读）时，`WebSecurityConfig` 的 `requestMatchers(HttpMethod.GET, ...)` 白名单、`docs/user-system.md` 访问矩阵、`GuestPublicAccessFlowTest` 公共循环三处都要跟上——M33 实证 `/api/fund/holdings` 与同族三端点同为 fuyao 公开披露资料，接入时白名单漏配成匿名 401；登录用户无感（天然掩护），只有匿名游客桌面页少一块数据。验证法：FlowTest 里加匿名 HttpClient 直 GET 断言 200。
 - **javadoc 写「待补」≠ 没人做过**：动「已知限制/待办」前先全局 grep 现有实现——票据清偿后 javadoc 常没回写（M35 实证：MobileHostingConfig 写「SPA fallback 待补」，票 08 的 MobileSpaFallbackFilter 早已清偿，我照注释新写 resolver 成了重复建设且永远不被调用——「测试绿」是既有机制在扛）。同理：同路径入口类端点改动前先 grep controller/filter 映射（M34 的 Ambiguous handler 同族教训）。验证法：新机制加打点（日志/断点）证明是**自己**在起作用，再收绿灯。
+- **tsp 上游 diff 默认要全吸收，不得凭基线陈旧判「假阳性」**：本仓 Java 代码是 tsp（tick-stock-panel）Python 源码的重写移植，`port-trace.yaml` 里 traced 文件的上游 commit（哪怕基线 commit 落后上千）语义上直接权威——2026-11-21 用户明确纠正：「上游的 tsp 是可以全吸收的因为本就是基于它使用 Java 重构的」。曾把 `upstream-sync` 的 Tier C P0 一律归为「路径关键词假阳性/陈旧基线」而整批跳过（M50 初稿），这是错误口径。正确做法：逐条 `git show <commit> -- <traced path>` 读真实语义改动（涨跌停规则/交易日探针/量比公式/T+1/因子 DSL/策略阈值…），与 Java port 逐类对照，确认已 port 的标明 file:line、未 port 的按数据口径优先级补进里程碑；只有**确认是纯 refactor/docs/perf/二进制资产 churn**才可跳过并给证据。README/sponsor 横幅类（3 commits）不跟是独立决策，不代表 traced 源码 diff 也不跟。
 
 ## Agent skills
 

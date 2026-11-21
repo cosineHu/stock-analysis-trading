@@ -197,6 +197,45 @@ class BacktestEngineTest {
     }
 
     @Test
+    void closeTLimitLockBlocksTailSealSell() {
+        // close_t 收盘封死跌停（锁标志在但 OHLC 不一致——尾盘封板形态）禁卖：
+        // 旧实现只拦一字板，此处按跌停收盘价「卖出」现实中卖队排不出去，
+        // 带止损策略的亏损被系统性低估（TSP 16ece4686 涨停拒买的镜像修复）。
+        // 日内风控线（override 盘中价）是封板前穿越成交，不受此闸——另行对照。
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        addBar(builder, D0, 10.0, true, false);
+        // D1 卖出信号 + 跌停锁标志，但 OHLC 有振幅（尾盘封板，非一字）
+        builder.addRow("A.SZ", D1, 9.2, 9.3, 8.9, 9.0, 1000.0, null, "甲",
+                false, true, false, true);
+        addBar(builder, D2, 8.8, false, false);
+        addBar(builder, D3, 8.9, false, false);
+        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 0, 0);
+        SimResult result = engine.simulateMarketMatrix(matrix, zeroCostConfig(),
+                SimulationOptions.DEFAULT);
+        // 收盘封死跌停当日不成交，递延到 D2 第一个可卖日
+        assertThat(result.trades()).hasSize(1);
+        TradeRecord trade = result.trades().get(0);
+        assertThat(trade.exitDate()).isEqualTo(D2);
+        assertThat(trade.exitPrice()).isEqualTo(8.8);
+        assertThat(trade.blockedExitDays()).isEqualTo(1);
+        assertThat(result.stats().execution()).containsEntry("sell_limit_down", 1L);
+
+        // 对照：同一形态但无跌停锁标志（正常尾盘回落）→ close_t 当日 D1 即卖出
+        BacktestPanel.Builder plain = BacktestPanel.builder();
+        addBar(plain, D0, 10.0, true, false);
+        plain.addRow("A.SZ", D1, 9.2, 9.3, 8.9, 9.0, 1000.0, null, "甲",
+                false, false, false, true);
+        addBar(plain, D2, 8.8, false, false);
+        addBar(plain, D3, 8.9, false, false);
+        SimResult noLock = engine.simulateMarketMatrix(
+                MarketMatrixBuilder.build(plain.build(), 0, 0), zeroCostConfig(),
+                SimulationOptions.DEFAULT);
+        assertThat(noLock.trades()).hasSize(1);
+        assertThat(noLock.trades().get(0).exitDate()).isEqualTo(D1);
+        assertThat(noLock.trades().get(0).blockedExitDays()).isZero();
+    }
+
+    @Test
     void pendingExitForceClosedAtEndOfCandidates() {
         // independent 路径：卖出信号连续撞一字跌停至候选期末 → 旧实现静默丢弃，
         // 新口径期末按末日价格强制落账（force 跳过可卖性闸门，blocked_exit_days 保留）

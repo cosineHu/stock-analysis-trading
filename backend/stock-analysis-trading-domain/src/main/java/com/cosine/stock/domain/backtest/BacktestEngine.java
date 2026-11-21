@@ -1369,7 +1369,7 @@ public final class BacktestEngine {
         return null;
     }
 
-    /** _can_sell：停牌拒单 → 无效价 → 一字跌停禁卖。 */
+    /** _can_sell：停牌拒单 → 无效价 → close_t 收盘封死跌停禁卖 → 一字跌停禁卖。 */
     private static String canSell(MarketMatrix matrix, MatcherConfig config, int timeId, int assetId,
                                   Double overridePrice) {
         if (!matrix.tradable(timeId, assetId)) {
@@ -1379,6 +1379,15 @@ public final class BacktestEngine {
                 : exitPrice(matrix, config, timeId, assetId);
         if (!validPrice(price)) {
             return "sell_invalid_price";
+        }
+        // close_t 按信号日收盘价卖出：收盘封死跌停（含一字）的卖队排队现实中排不出去，
+        // 拦截并经 pending_exit 递延到下一可卖日——旧实现只拦一字板，尾盘封板股按跌停价
+        // 「卖出」导致亏损被系统性低估（TSP 16ece4686 买入侧涨停拒买的镜像修复）。
+        // 日内风控线（override 盘中价）是封板前穿越成交，不受收盘封板影响。
+        if (overridePrice == null
+                && config.exitFill() == MatcherConfig.FillPolicy.CLOSE_T
+                && matrix.limitDownLocked(timeId, assetId)) {
+            return "sell_limit_down";
         }
         if (onePriceLimit(matrix, timeId, assetId, false)) {
             return "sell_limit_down";

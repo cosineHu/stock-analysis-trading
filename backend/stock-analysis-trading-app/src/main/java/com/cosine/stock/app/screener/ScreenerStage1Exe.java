@@ -111,7 +111,14 @@ public class ScreenerStage1Exe {
 
     /** 同上（asset_type 路由求值资产面）。 */
     public Stage1Result select(LocalDate asOf, Collection<String> pool, String assetType) {
-        return select(asOf, pool, ScreenerStage1Exe::passesBasicFilter, assetType);
+        String normalized = normalizeAssetType(assetType);
+        // TSP _basic_filter_for_asset（878c3e511 / #215）：股票专属价格带 [3,300]
+        // 对 ETF 不可满足（单价普遍 0.5~7 元），套用会把候选静默清零。非股票面
+        // 只保留停牌 + 成交额闸门（ETF enriched 的 amount 是真实值）。
+        Predicate<StrategyBar> gate = ASSET_STOCK.equals(normalized)
+                ? ScreenerStage1Exe::passesBasicFilter
+                : ScreenerStage1Exe::passesNonStockBasicFilter;
+        return select(asOf, pool, gate, normalized);
     }
 
     /**
@@ -175,15 +182,31 @@ public class ScreenerStage1Exe {
         if (!notHalted(bar)) {
             return false;   // exclude_halted（TSP filter_halt_days 同语义）
         }
+        if (!passesStockPriceBand(bar)) {
+            return false;
+        }
+        return passesAmountFloor(bar);
+    }
+
+    /**
+     * 非股票面（ETF）基础闸门（TSP _basic_filter_for_asset / #215）：股票专属
+     * 价格带 [3,300] 与板块/股本/换手率界对 ETF 不可满足，须中和；本仓 Java
+     * 基础闸只有价格带 + 成交额 + 停牌，故这里只跳过价格带，其余保留。
+     */
+    static boolean passesNonStockBasicFilter(StrategyBar bar) {
+        return notHalted(bar) && passesAmountFloor(bar);
+    }
+
+    /** 股票专属价格带 [3,300]（NaN 比较恒 false → 剔除）。 */
+    private static boolean passesStockPriceBand(StrategyBar bar) {
         double close = bar.close();
-        if (!(close >= ScreenerFields.PRICE_MIN && close <= ScreenerFields.PRICE_MAX)) {
-            return false;   // price ∈ [3, 300]（NaN 比较恒 false → 剔除）
-        }
+        return close >= ScreenerFields.PRICE_MIN && close <= ScreenerFields.PRICE_MAX;
+    }
+
+    /** 成交额 ≥ 0.2 亿；null = 未披露 → 剔除（fail-closed）。 */
+    private static boolean passesAmountFloor(StrategyBar bar) {
         Double amount = bar.amount();
-        if (amount == null || amount < ScreenerFields.AMOUNT_MIN) {
-            return false;   // amount ≥ 0.2 亿；null = 未披露 → 剔除（fail-closed）
-        }
-        return true;
+        return amount != null && amount >= ScreenerFields.AMOUNT_MIN;
     }
 
     /** 名称 ST 判定（名称源接入后启用；M2 name 为 null 恒 false）。 */
