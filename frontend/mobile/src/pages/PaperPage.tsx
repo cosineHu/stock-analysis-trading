@@ -8,6 +8,7 @@ import type { PaperOrder } from '../api/paper'
 import { fmtPrice, pctTone } from '../lib/format'
 
 // 模拟盘页（mobile-paper 票）：桌面 custom/paper 单账户核心能力的移动形态。
+// 建户初始化卡（M37，原死胡同「请先在桌面端创建账户」收编移动端）+
 // 总览卡（现金/市值/总资产/总盈亏）+ 持仓（T+1 可卖数量）+ 委托（pending 可撤）
 // + 成交台账 + 下单 Popup（市价/次日开盘/收盘价）。
 // 不做的部分：多账户管理、冻结/删除账户、跟单规则、回合明细（FIFO）、净值
@@ -33,9 +34,66 @@ function fmtMoney(v: number | null | undefined): string {
   return v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+/** M37 建户卡：未初始化时的移动端自足入口（原死胡同「请先在桌面端创建账户」）。
+ *  仅两参——初始资金（必填正数，元）+ 账户名（可选，缺省后端取账户 id）；
+ *  费率三参/排队策略走后端默认（桌面 PaperSettings 管高级项，页尾「不做」边界不变）。 */
+function InitCard(props: {
+  onCreate: (initialCash: number, name: string) => void
+  creating: boolean
+}) {
+  const [cash, setCash] = useState('')
+  const [name, setName] = useState('')
+  const inputCls =
+    'w-full rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500/60'
+  const submit = () => {
+    const n = Number(cash)
+    if (!Number.isFinite(n) || n <= 0) {
+      Toast.show({ content: '初始资金必须是正数（元）', position: 'top' })
+      return
+    }
+    props.onCreate(n, name)
+  }
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+      <p className="text-sm font-semibold text-slate-100">初始化模拟账户</p>
+      <p className="mt-1 text-xs text-slate-500">
+        创建后即可模拟下单（T+1 撮合；费用 = 佣金 + 印花税 + 滑点，走默认费率）
+      </p>
+      <div className="mt-3 space-y-2">
+        <input
+          className={inputCls}
+          value={cash}
+          onChange={e => setCash(e.target.value)}
+          placeholder="初始资金（元），如 100000"
+          inputMode="decimal"
+        />
+        <input
+          className={inputCls}
+          value={name}
+          onChange={e => setName(e.target.value)}
+          placeholder="账户名（可选）"
+          maxLength={20}
+        />
+      </div>
+      <Button
+        block
+        color="primary"
+        size="small"
+        className="mt-3"
+        loading={props.creating}
+        disabled={cash.trim() === ''}
+        onClick={submit}
+      >
+        创建账户
+      </Button>
+    </div>
+  )
+}
+
 export default function PaperPage() {
   const qc = useQueryClient()
   const [orderOpen, setOrderOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [symbol, setSymbol] = useState('')
   const [qty, setQty] = useState('')
@@ -53,6 +111,27 @@ export default function PaperPage() {
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: QK })
+  }
+
+  /** M37 建户：移动端自足初始化 default 账户（费率走后端默认，桌面管高级项）。 */
+  const create = async (initialCash: number, name: string) => {
+    if (creating) return
+    setCreating(true)
+    try {
+      await paperApi.createAccount({
+        initial_cash: initialCash,
+        ...(name.trim() ? { name: name.trim() } : {}),
+      })
+      Toast.show({ content: '账户已创建' })
+      invalidate()
+    } catch (err) {
+      Toast.show({
+        content: err instanceof ApiError ? err.message : '创建失败，请稍后重试',
+        position: 'top',
+      })
+    } finally {
+      setCreating(false)
+    }
   }
 
   const submit = async () => {
@@ -113,9 +192,7 @@ export default function PaperPage() {
       )}
 
       {ov && !ov.initialized && (
-        <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-center text-xs text-slate-500">
-          模拟盘未初始化 · 请先在桌面端创建账户
-        </p>
+        <InitCard onCreate={create} creating={creating} />
       )}
 
       {ov?.initialized && (

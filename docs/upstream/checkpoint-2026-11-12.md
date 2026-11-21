@@ -4697,3 +4697,26 @@ FlowTest 注释里钉死这个边界：后端不替前端做单位决定）。
 reactor BUILD SUCCESS **11:14 min**（2122 例零失败，start 499）；生产移动端
 dist 即时生效（FundPage chunk 实证含 `*100` 换算，静态盘上服务无重启），
 桌面 5173 dev server 下次拉起即得。
+
+## 补记一百一十一（2026-11-21）：M37 移动端模拟盘建户——死胡同入口收编
+
+**缺口**：PaperPage 未初始化态是死文案「模拟盘未初始化 · 请先在桌面端创建
+账户」——移动端用户撞上即死路（既定观察项「建户仅桌面端」，目标口径
+「补充加强移动端」的真缺口）。后端 `POST /api/paper/account` 契约早就在且
+有双 FlowTest 锚点（PaperExecutionFlowTest / PaperFlowTest 各一），纯前端
+缺口，零后端改动。
+
+**实现（两参收敛，边界不变）**：`paper.ts` 补 `createAccount({initial_cash,
+name?})`（费率三参/queue_limit_orders 走后端默认——桌面 PaperSettings 管
+高级项，mobile-paper 票「多账户管理留桌面」的边界声明保持为真）；PaperPage
+死文案换 `InitCard`：初始资金（必填正数，前端先验「必须是正数」）+ 账户名
+（可选，缺省后端取账户 id），创建成功 invalidate 全 QK → 总览即出。错误
+文案 ApiError 原样透出（与下单/撤单同款）。
+
+**验证**：tsc 0 错 + vite 构建过；产线活体 `/m/` 新 index（BwSUqUFd）引用
+新 chunk（Dj7M0vjh）实含建户卡文案；后端零改动不跑全 reactor（上轮 M36
+全绿 11:14/2122 为当前基线）。**插曲（环境）**：夜间 WSL 会话终止 → 容器
+全停 + 8080 掉线（M34 的 Start-Process 保活只 4h 且随会话树终止）——按
+M34 恢复序列 3 步拉起（keepalive → docker start → local-up），57379 新口
+经 WinNAT 排除区迁移后不再中招，秒通。保活时长的钝解：4h 而非 2h，跨夜
+仍会掉——长会话内每次操作前先探 8080，掉了就地拉起（本条即实录）。
