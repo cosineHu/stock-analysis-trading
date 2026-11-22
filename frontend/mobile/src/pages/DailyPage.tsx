@@ -17,6 +17,7 @@ import { Archive, ArrowLeft, FileText, LineChart, RefreshCw } from 'lucide-react
 import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
 import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { aiApi, aiQK, type ReportItem, type ReportProvenance } from '../api/ai'
+import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
 import { cnDateTimeFromUtc } from '../lib/format'
 
 const PAGE_SIZE = 20
@@ -303,6 +304,20 @@ export default function DailyPage() {
           <RefreshCw className="h-3 w-3" />刷新
         </button>
       </div>
+
+      {/* M74 盘前简报（投资科学盘前日报吸收件）：隔夜外盘（腾讯美股指数）+
+          昨日 A 股 + 今日事件窗口 → AI 流式简报。AiAnalyzeCard 共享卡（M62），
+          meta.summary = 外盘速览行；未配 AI / 外盘不可得 = fail-closed 文案原样 */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <h2 className="mb-2 text-[13px] font-medium text-slate-300">
+          盘前简报 · 隔夜外盘 + 昨日复盘 + 今日窗口
+        </h2>
+        <AiAnalyzeCard
+          path="/api/market-recap/premarket"
+          body={{}}
+          focusPlaceholder="可选：今日关注点（如 隔夜重挫后的情绪传导）"
+        />
+      </section>
 
       {listQ.isLoading ? (
         <div className="rounded-xl border border-dashed border-slate-800 px-6 py-12 text-center text-xs text-slate-500">

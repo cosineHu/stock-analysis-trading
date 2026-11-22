@@ -90,6 +90,14 @@ public class AiAnalyzeTspController {
         return ResponseEntity.ok(stream(out -> analyzeExe.streamRecapAnalysis(asOf, focus, out)));
     }
 
+    /** POST /api/market-recap/premarket：盘前简报（M74——隔夜外盘+昨日 A 股+今日窗口，投资科学盘前日报吸收件）。 */
+    @PostMapping(value = "/api/market-recap/premarket", produces = "application/x-ndjson")
+    public ResponseEntity<ResponseBodyEmitter> premarketAnalyze(
+            @RequestBody(required = false) Map<String, Object> body) {
+        String focus = body == null || body.get("focus") == null ? "" : String.valueOf(body.get("focus"));
+        return ResponseEntity.ok(stream(out -> analyzeExe.streamPremarketAnalysis(focus, out)));
+    }
+
     /** POST /api/rps/rotation-analyze：AI 维度轮动分析（RPS-501 撤面）。 */
     @PostMapping(value = "/api/rps/rotation-analyze", produces = "application/x-ndjson")
     public ResponseEntity<ResponseBodyEmitter> rpsRotationAnalyze(

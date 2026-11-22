@@ -120,4 +120,64 @@ public class TencentClient {
             return null;
         }
     }
+
+    // ── 隔夜外盘（M74 盘前简报数据源；用户授权补腾讯数据源）──────────────
+
+    /** 美股指数快照（price/prevClose/涨跌幅%；quotedAt=上游行情时间戳原样）。 */
+    public record OverseasIndex(String code, String name, Double price, Double prevClose,
+                                Double changePct, String quotedAt) {}
+
+    /** 美股指数请求清单（M74 固定三只：道指/纳指/标普）。 */
+    public static final List<String> OVERSEAS_CODES = List.of("usDJI", "usIXIC", "usINX");
+
+    /**
+     * 隔夜美股指数（实测留证 2026-11-22，端点契约快照）：{@code GET
+     * qt.gtimg.cn/q=usDJI,usIXIC,usINX}——GBK 编码；每条
+     * {@code v_usXXX="200~名称~.DJI~最新~昨收~今开~...~时间戳~涨跌额~涨跌幅%~最高~最低~USD~..."}
+     * （字段序 1=名称/2=代码/3=最新价/4=昨收/30=行情时间/32=涨跌幅%）。
+     * 失败/解析空 → null（调用方 fail-closed——盘前简报无外盘段时报 error 如实）。
+     */
+    public List<OverseasIndex> overseasQuotes() {
+        String url = "https://qt.gtimg.cn/q=" + String.join(",", OVERSEAS_CODES);
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) QuantWorkbench/0.1")
+                    .timeout(Duration.ofSeconds(20))
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp =
+                    http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() != 200) {
+                return null;
+            }
+            // 腾讯行情为 GBK 编码（UTF-8 直解会乱码——实测）
+            return parseOverseas(new String(resp.body(), java.nio.charset.Charset.forName("GBK")));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 响应体解析（package-private 供单测锁契约：字段序/GBK 语义/畸形行跳过）。 */
+    static List<OverseasIndex> parseOverseas(String gbkBody) {
+        List<OverseasIndex> out = new ArrayList<>();
+        for (String stmt : gbkBody.split(";")) {
+            int q1 = stmt.indexOf('"');
+            int q2 = stmt.lastIndexOf('"');
+            if (q1 < 0 || q2 <= q1) {
+                continue;
+            }
+            String[] f = stmt.substring(q1 + 1, q2).split("~");
+            if (f.length < 33) {
+                continue;
+            }
+            Double price = parse(f[3]);
+            Double prev = parse(f[4]);
+            Double pct = parse(f[32]);
+            if (price == null || f[1].isBlank()) {
+                continue;
+            }
+            out.add(new OverseasIndex(f[2], f[1], price, prev, pct, f[30]));
+        }
+        return out.isEmpty() ? null : out;
+    }
 }

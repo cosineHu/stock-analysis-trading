@@ -5911,3 +5911,32 @@ e2e-mobile 41/41；探针 gui74probe 用后即清。M72 全项收口。
 （美联储/GDP 类外部日历），本仓 events 面为规则化披露窗口口径（kind=
 earnings_window 等）——接入宏观日历数据源留后续批次候选（东财 datacenter 财经
 日历面未探，需先验证端点契约再立项）。
+
+## 补记一百五十一（2026-11-22）：M74——盘前 AI 简报（新 AI 流第五条，投资科学盘前日报吸收件）
+
+**数据源**：腾讯 qt.gtimg.cn/q=usDJI,usIXIC,usINX（GBK，`~` 分隔字段序 1=名/2=
+代码/3=最新/4=昨收/30=行情时间/32=涨跌幅%，TencentClientParseTest 3 锁）——
+用户授权补数据源；宏观事件日历候选**探针后关闭**（RPT_CPH_FECALENDAR 唯一
+可用报表仅事件名+日期无分类/国家/重要性，不如自有规则窗口，round 名全猜 9501）。
+
+**落地**：AiAnalyzeExe.streamPremarketAnalysis（第五条 NDJSON 流，meta 复用
+metaRecap：as_of=北京今天 + summary=外盘速览）——隔夜外盘段（腾讯）+ 上一交易
+日 A 股指数段（复用 indicesSection，**defensive try/catch**：parquet hadoop Shell
+初始化间歇炸会炸穿 meta 已发出的 emitter，客户端拿到 500 错误体而非 NDJSON
+error——GUI 走查实证后加防御，段落省略兜底）+ 今日事件窗口段（事件日历现算）
++ premarket_system.md（盘前角色纪律：只用输入数据/行情时间以输入为准/不构成
+投资建议/300 字克制）。控制器 POST /api/market-recap/premarket。移动端 DailyPage
+列表顶部盘前简报卡（AiAnalyzeCard 共享卡，meta.summary 外盘速览行）。e2e
+新增盘前流断言（环境容忍同复盘流，41→42）。
+
+**验证**：API 实测 meta+delta 全流（道指 -1.93%/纳指 -5.28%/标普 -3.7% 真实
+外盘 + 昨日 A 股 + 今日无窗口事件如实）；后端 TencentClientParseTest 3/3；移动
+单测 58/58、tsc/build 绿；GUI 走查——简报全文渲染（一句话定调/隔夜外盘解读/
+昨日回顾/今日关注/风险提示五段，数据全真实）；e2e-mobile 42/42。探针 gui75probe
+用后即清。**补记七十五第四次**（python heredoc `\n` 落真实换行炸 e2e 语法——
+统一 Edit 直改）。
+
+**走查坑记录（非产品缺陷）**：gui75probe 登录 CUA 点击未生效（历史首点无效模式
+本轮回合 5 次未中），而页面 GET 落 permitAll 白名单渲染出完整列表掩盖未登录态
+——POST 落 authenticated() 即 401「No message available」。页内 fetch 登录 API
+解决。既有的「AI 分析卡错误文案透传上游错误体 message」行为本身正确。

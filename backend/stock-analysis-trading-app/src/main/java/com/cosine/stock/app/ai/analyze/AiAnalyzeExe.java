@@ -71,12 +71,16 @@ public class AiAnalyzeExe {
     private final PaperLedger paperLedger;
     private final IndexQuoteQryExe indexQuotes;
     private final RpsRotationExe rpsRotation;
+    private final com.cosine.stock.infrastructure.provider.tencent.TencentClient tencent;
+    private final com.cosine.stock.app.event.EventCalendarQryExe eventCalendar;
 
     public AiAnalyzeExe(Model model, KlineDailyQryExe klineQry,
                         ParquetEnrichedRepository enriched, FinancialTableStore financials,
                         PaperAccountStore paperAccounts, PaperLedger paperLedger,
                         IndexQuoteQryExe indexQuotes,
-                        RpsRotationExe rpsRotation) {
+                        RpsRotationExe rpsRotation,
+                        com.cosine.stock.infrastructure.provider.tencent.TencentClient tencent,
+                        com.cosine.stock.app.event.EventCalendarQryExe eventCalendar) {
         this.model = model;
         this.klineQry = klineQry;
         this.enriched = enriched;
@@ -85,6 +89,8 @@ public class AiAnalyzeExe {
         this.paperLedger = paperLedger;
         this.indexQuotes = indexQuotes;
         this.rpsRotation = rpsRotation;
+        this.tencent = tencent;
+        this.eventCalendar = eventCalendar;
     }
 
     // ── 财务分析 ──
@@ -171,6 +177,104 @@ public class AiAnalyzeExe {
             prompt.append('\n').append(focusInstruction);
         }
         runStream(systemPrompt("recap"), prompt.toString(), 0.5, out);
+    }
+
+    // ── 盘前简报（M74；投资科学盘前日报吸收件——隔夜外盘+昨日 A 股+今日窗口）──
+
+    /**
+     * 盘前简报流：隔夜外盘（腾讯美股指数，M74 数据源）+ 上一交易日 A 股指数段
+     * （复用 recap 段）+ 今日披露窗口（事件日历现算）→ prompt → LLM 流。
+     * 外盘不可得 → error 事件 fail-closed（盘前简报无外盘段即无意义，不硬编）；
+     * A 股段/事件段缺失时段落省略（「数据不支持直言」兜底），永不造数。
+     */
+    public void streamPremarketAnalysis(String focus, Consumer<String> out) {
+        List<com.cosine.stock.infrastructure.provider.tencent.TencentClient.OverseasIndex>
+                overseas = tencent.overseasQuotes();
+        if (overseas == null || overseas.isEmpty()) {
+            emit(out, AiAnalyzeEvents.error("隔夜外盘行情暂不可用,请稍后重试"));
+            return;
+        }
+        LocalDate asOf = MarketSessions.cnToday();
+        emit(out, AiAnalyzeEvents.metaRecap(asOf.toString(), null, null, overseasSummary(overseas)));
+
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("# 盘前简报数据 (交易日: ").append(asOf).append(")\n\n");
+        prompt.append("## 隔夜外盘 (美股三大指数)\n");
+        for (var q : overseas) {
+            prompt.append(q.name()).append(": 收盘 ").append(q.price());
+            if (q.changePct() != null) {
+                prompt.append(", 涨跌幅 ").append(q.changePct()).append('%');
+            }
+            if (q.quotedAt() != null && !q.quotedAt().isBlank()) {
+                prompt.append(" (行情时间 ").append(q.quotedAt()).append(')');
+            }
+            prompt.append('\n');
+        }
+        // parquet 读取偶发 hadoop Shell 初始化炸（补记一百三十同族间歇）——
+        // 指数段缺失只省略段落，不炸整条流（meta 已发出后 emitter 破损会让
+        // 客户端拿到 500 错误体而非 NDJSON error 事件）
+        String indices = "";
+        try {
+            indices = indicesSection(latestTradeDate().toString());
+        } catch (Exception e) {
+            log.warn("premarket indices failed: {}", SafeEcho.sanitize(e.toString()));
+        }
+        if (!indices.isEmpty()) {
+            prompt.append("\n## 上一交易日 A 股指数\n").append(indices);
+        }
+        String events = todayEventsSection(asOf);
+        if (!events.isEmpty()) {
+            prompt.append('\n').append(events);
+        }
+        prompt.append("\n(数据缺失的维度直言无法判断,不要编造数字;"
+                + "隔夜外盘时间戳可能为上一交易日收盘,以行情时间为准。)\n");
+        String focusInstruction = AiFocusBuilder.build(focus, "盘前简报");
+        if (!focusInstruction.isEmpty()) {
+            prompt.append('\n').append(focusInstruction);
+        }
+        runStream(systemPrompt("premarket"), prompt.toString(), 0.5, out);
+    }
+
+    private String overseasSummary(List<com.cosine.stock.infrastructure.provider.tencent.TencentClient.OverseasIndex> rows) {
+        StringBuilder sb = new StringBuilder();
+        for (var q : rows) {
+            if (sb.length() > 0) {
+                sb.append(';');
+            }
+            sb.append(q.name());
+            if (q.changePct() != null) {
+                sb.append(' ').append(q.changePct() > 0 ? '+' : "").append(q.changePct()).append('%');
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 上一交易日（enriched 最新分区；空 → 北京今天——盘前语境下回退如实）。 */
+    private LocalDate latestTradeDate() {
+        LocalDate latest = enriched.latestPartitionDate();
+        return latest != null ? latest : MarketSessions.cnToday();
+    }
+
+    /** 今日命中的披露窗口段（事件日历规则现算；无 → ""，段落省略）。 */
+    private String todayEventsSection(LocalDate today) {
+        try {
+            var view = eventCalendar.calendar(today, today);
+            if (view.events().isEmpty()) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder("## 今日事件窗口\n");
+            for (var e : view.events()) {
+                sb.append("- ").append(e.title());
+                if (e.note() != null && !e.note().isBlank()) {
+                    sb.append("（").append(e.note()).append('）');
+                }
+                sb.append('\n');
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            log.warn("premarket events failed: {}", SafeEcho.sanitize(e.toString()));
+            return "";
+        }
     }
 
     // ── 维度轮动分析（RPS-501；上游 concept_rotation_analyzer 直移）──
