@@ -6184,3 +6184,28 @@ tsc 清零；curl 匿名实流全真数据；GUI 双端走查——移动七要�
 时间戳如实「缓存值」标注）。**走查发现即修**：activity_window 子面在
 futuresDaily 抖动期忽有忽无（页内 fetch 实证空对象）→ 窗口子面独立
 last-good 缓存修复，重验持久。探针 gui83probe 用后即清（级联 0）。
+
+## 补记一百六十（2026-11-22）：M83——IF 基差历史分位（wangwang T4/T10 同期限口径近似，M82 遗留候选清偿）
+
+**设计**：wangwang 的「IF 近月基差 T4/T10 分别只与同期限历史比较」在本仓
+无「同期限合约」概念（东财只供主力连续序列）——**近似口径**：实时基差在
+近 4/10 期日收盘基差序列（含今日实时值入池）中的分位，0=历史最贴水、
+100=最升水；序列不足窗口 → 该窗如实缺（不硬算）。口径差异在 UI 注明
+「近 N 期同窗比较」不冒充同期限语义。
+
+**落地**：EastmoneyClient.dailyKline 泛化（secid 全形态——期货 8.x/指数 1.x
+共用 push2his kline 通道，futuresDaily 降为其 8.x 捷径，零行为变更）+
+FuturesViewExe.assemblePercentile（期货/指数日线按日期交集对齐 → 基差序列）
++ basisPercentile 纯函数（rank/pct/samples）+ **分位子面独立 last-good 缓存**
+（日级数据，抖动期回落不钉 null——与窗口子面同模式）+ 双端卡分位行。
+
+**验证**：BasisPercentileTest 4/4（方向/最深贴水=0/样本不足缺窗/末 N 期
+截取）；curl 实流 **T4 0.0% / T10 0.0%（rank1 samples5/11）**——数据自洽
+（当前 -85.57 确为窗口最低，贴水深度创近 10 期极值）；e2e 43/43；移动
+58/58+build；双端 tsc 清零；GUI 双端分位行 T4/T10 渲染实证。探针 gui84probe
+用后即清（级联 0）。
+
+**工具坑（第三次同族，教训升级）**：python heredoc 大段 replace 静默不匹配
+时无报错（本次 PERCENTILE 常量落了但方法块未落，直到编译才暴露）——
+**规则**：heredoc 批量改 Java/TS 后必须 grep 关键字确认落盘再编译，或改用
+Edit 工具精确替换。

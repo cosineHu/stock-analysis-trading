@@ -676,6 +676,12 @@ function IfBasisCard() {
               {d.activity_window.amount_sum_yi.toFixed(0)} 亿
             </p>
           )}
+          {d.basis_percentile && Object.keys(d.basis_percentile).length > 0 && (
+            <p className="mt-1 text-[10px] text-slate-600">
+              基差分位（近 N 期同窗比较，0=最贴水）：
+              {Object.entries(d.basis_percentile).map(([k, v]) => ` T${k.slice(1)} ${v.pct ?? '—'}%`).join(' ·')}
+            </p>
+          )}
           <p className="mt-1.5 px-1 text-[10px] text-slate-600">
             基差 = IF 主力 − 沪深300 实时 · 东财口径 · 无持仓量面（上游不提供）
           </p>

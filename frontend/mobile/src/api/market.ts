@@ -144,6 +144,8 @@ export interface FuturesIfBriefResponse {
   csi300?: { price?: number; change_pct?: number }
   basis?: { points?: number; pct?: number; state?: string }
   activity_window?: { days?: number; volume_sum?: number; amount_sum_yi?: number }
+  /** M83 基差历史分位（t4/t10；空对象 = 序列不足如实缺窗）。 */
+  basis_percentile?: { [window: string]: { samples?: number; rank?: number; pct?: number } }
   quoted_at?: string
 }
 

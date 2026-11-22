@@ -372,13 +372,21 @@ public class EastmoneyClient {
     }
 
     /**
-     * 期货日 K（同 push2his kline 通道，klt=101；push2his 对单 IP 间歇断连为
-     * 已知抖动面——调用方 last-good 平滑同 M72 口径）。lmt 建议 ≤120（活跃度
-     * 区间求和用）。失败/无数据 → null（ADR-0003）。
+     * 期货日 K（M82；{@link #dailyKline} 的市场码 8 捷径，语义同彼处）。
      */
     public List<FuturesDay> futuresDaily(String thscode, int lmt) {
         String code = thscode.contains(".") ? thscode.substring(0, thscode.indexOf('.')) : thscode;
-        String url = PUSH2HIS_BASE + "/api/qt/stock/kline/get?secid=8." + code
+        return dailyKline("8." + code, lmt);
+    }
+
+    /**
+     * 通用日 K（M83 泛化：期货/指数同一 push2his kline 通道，klt=101；secid 形态
+     * {@code 8.040130}=中金所 / {@code 1.000300}=沪市指数。push2his 对单 IP 间歇
+     * 断连为已知抖动面——调用方 last-good 平滑同 M72 口径）。
+     * 失败/无数据 → null（ADR-0003）。
+     */
+    public List<FuturesDay> dailyKline(String secid, int lmt) {
+        String url = PUSH2HIS_BASE + "/api/qt/stock/kline/get?secid=" + secid
                 + "&klt=101&fqt=1&lmt=" + Math.max(1, lmt) + "&end=20500101"
                 + "&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57";
         try {
@@ -388,12 +396,12 @@ public class EastmoneyClient {
             }
             return parseFuturesDaily(JSON.readTree(body));
         } catch (Exception e) {
-            log.warn("futuresDaily fail code={} e={}", code, e.toString());
+            log.warn("dailyKline fail secid={} e={}", secid, e.toString());
             return null;
         }
     }
 
-    /** futuresDaily 解析面（package-private 供契约锁测；空 klines → null）。 */
+    /** dailyKline 解析面（package-private 供契约锁测；空 klines → null）。 */
     static List<FuturesDay> parseFuturesDaily(JsonNode root) {
         JsonNode klines = root.path("data").path("klines");
         if (!klines.isArray() || klines.isEmpty()) {

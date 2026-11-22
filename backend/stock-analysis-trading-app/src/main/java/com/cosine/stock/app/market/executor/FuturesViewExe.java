@@ -33,6 +33,8 @@ public class FuturesViewExe {
     public static final String IF_MAIN = "040130";
     /** 基差分母：沪深300 指数 secid。 */
     public static final String CSI300_SECID = "1.000300";
+    /** 历史分位窗口（wangwang T4/T10 同期限口径近似：近 N 期日收盘基差）。 */
+    public static final int[] PERCENTILE_WINDOWS = {4, 10};
 
     private record Cached(Map<String, Object> body, long atMillis) {
     }
@@ -43,6 +45,8 @@ public class FuturesViewExe {
     private volatile Cached lastGood;
     /** 近 5 日合计子面缓存（日级数据——futuresDaily 走 push2his 抖动面，抖动期回落上次值）。 */
     private volatile Map<String, Object> lastWindow;
+    /** 基差分位子面缓存（同上，日级；分位序列每日收盘才变）。 */
+    private volatile Map<String, Object> lastPercentile;
 
     public FuturesViewExe(EastmoneyClient eastmoney, Clock clock,
                           @Value("${app.futures.last-good-ttl-sec:120}") long lastGoodTtlSec) {
@@ -135,6 +139,13 @@ public class FuturesViewExe {
         // 抖动期回落上次成功值（日级数据无时效风险；首次未成功如实空——前端不渲染行）
         out.put("activity_window", lastWindow != null ? lastWindow : Map.of());
 
+        // M83 基差历史分位（实时基差 vs 近 N 期日收盘基差；窗口序列独立取）
+        Map<String, Object> percentile = assemblePercentile(basis);
+        if (percentile != null) {
+            lastPercentile = percentile;
+        }
+        out.put("basis_percentile", lastPercentile != null ? lastPercentile : Map.of());
+
         Long ts = fut.quotedAt() != null ? fut.quotedAt() : idx.quotedAt();
         if (ts != null) {
             out.put("quoted_at", DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -142,6 +153,62 @@ public class FuturesViewExe {
                     .format(Instant.ofEpochSecond(ts)));
         }
         return out;
+    }
+
+    /**
+     * 基差分位子面（M83；wangwang「T4/T10 分别只与同期限历史比较」口径近似）：
+     * 实时基差在近 4/10 期日收盘基差序列（含今日实时值）中的分位——0=历史最贴水、
+     * 100=最升水。序列不足窗口 → 该窗如实缺（不硬算）。
+     */
+    private Map<String, Object> assemblePercentile(double currentBasis) {
+        List<EastmoneyClient.FuturesDay> futHist = eastmoney.futuresDaily(IF_MAIN, 40);
+        List<EastmoneyClient.FuturesDay> idxHist = eastmoney.dailyKline(CSI300_SECID, 40);
+        if (futHist == null || idxHist == null) {
+            return null;
+        }
+        Map<String, Double> idxClose = new LinkedHashMap<>();
+        for (var d : idxHist) {
+            if (d.close() != null) {
+                idxClose.put(d.date(), d.close());
+            }
+        }
+        List<Double> histBasis = new java.util.ArrayList<>();
+        for (var d : futHist) {
+            Double ic = idxClose.get(d.date());
+            if (d.close() != null && ic != null && ic != 0) {
+                histBasis.add(d.close() - ic);
+            }
+        }
+        return basisPercentile(currentBasis, histBasis, PERCENTILE_WINDOWS);
+    }
+
+    /** 基差分位纯函数（static 供锁测；窗口样本不足 → 该窗如实缺；全缺 → null）。 */
+    static Map<String, Object> basisPercentile(double currentBasis, List<Double> histBasis,
+                                               int[] windows) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (int w : windows) {
+            if (histBasis.size() < w) {
+                continue;
+            }
+            List<Double> recent = histBasis.subList(histBasis.size() - w, histBasis.size());
+            List<Double> pooled = new java.util.ArrayList<>(recent);
+            pooled.add(currentBasis);
+            int below = 0;
+            for (double v : pooled) {
+                if (v < currentBasis) {
+                    below++;
+                }
+            }
+            int rank = below + 1;                       // 1=最贴水
+            int n = pooled.size();
+            double pct = Math.round((rank - 1) * 100.0 / (n - 1) * 10.0) / 10.0;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("samples", n);
+            row.put("rank", rank);
+            row.put("pct", pct);
+            out.put("t" + w, row);
+        }
+        return out.isEmpty() ? null : out;
     }
 
     /** 回落值如实标注 stale=true（数据可能落后，不冒充实时）。 */

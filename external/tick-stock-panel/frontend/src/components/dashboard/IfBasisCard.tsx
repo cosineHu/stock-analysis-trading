@@ -89,6 +89,12 @@ export function IfBasisCard() {
               {fmtYi(d.activity_window.amount_sum_yi)}
             </p>
           )}
+          {d.basis_percentile && Object.keys(d.basis_percentile).length > 0 && (
+            <p className="text-[9px] leading-tight text-muted">
+              基差分位（近 N 期同窗比较，0=最贴水）：
+              {Object.entries(d.basis_percentile).map(([k, v]) => ` T${k.slice(1)} ${v.pct ?? '—'}%`).join(' ·')}
+            </p>
+          )}
           <p className="mt-auto text-[9px] leading-tight text-muted">
             基差 = IF 主力 − 沪深300 实时 · 东财口径 · 无持仓量面（上游不提供）
           </p>
