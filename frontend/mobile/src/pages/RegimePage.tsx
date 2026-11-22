@@ -671,6 +671,24 @@ function EmotionCurve({ rowsAsc }: { rowsAsc: RegimeRow[] }) {
           symbol: 'none',
           lineStyle: { color: '#38bdf8', width: 1.5 },
           itemStyle: { color: '#38bdf8' },
+          // M68 热/冷参考带（投资科学指标页形态）：热 ≥70 红雾 / 冷 ≤30 蓝雾
+          // + 70/30 虚线基准——参考带是读图辅助，不改数据口径。
+          markArea: {
+            silent: true,
+            data: [
+              [{ yAxis: 100, itemStyle: { color: 'rgba(240,68,56,0.14)' } }, { yAxis: 70 }],
+              [{ yAxis: 30, itemStyle: { color: 'rgba(56,189,248,0.14)' } }, { yAxis: 0 }],
+            ],
+          },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            data: [
+              { yAxis: 70, label: { show: true, position: 'insideEndTop', fontSize: 9, color: '#f87171', formatter: '热 70' } },
+              { yAxis: 30, label: { show: true, position: 'insideEndBottom', fontSize: 9, color: '#38bdf8', formatter: '冷 30' } },
+            ],
+            lineStyle: { color: 'rgba(148,163,184,0.6)', type: 'dashed', width: 1.2 },
+          },
         },
         {
           type: 'line',

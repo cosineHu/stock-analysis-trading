@@ -7,6 +7,9 @@ import { ApiError } from '../api/client'
 import { screenerApi } from '../api/screener'
 import type { HitStatRow, ScreenerPreset, ScreenerResult, ScreenerRow } from '../api/screener'
 import { fmtPrice, pctTone } from '../lib/format'
+// M68 今日缓存投影：summary 条目归一 + 交叉命中（纯函数在 lib/screenerCache.ts，
+// node:test 锁）；设计参考投资科学「执行记录」形态——当日结果秒开不再重跑。
+import { crossStrategies, everSymbols, summaryEntries } from '../lib/screenerCache'
 
 // 选股页（mobile-screener 票）：桌面选股页核心能力的移动形态。
 //  - GET /api/screener/strategies → 25 个预设策略列表（内置/自定义、标签、
@@ -152,7 +155,107 @@ function HitStatsCard() {
 
 const ASSET_LABEL: Record<string, string> = { stock: '股票', etf: 'ETF' }
 
-function ResultRow({ row }: { row: ScreenerRow }) {
+// ── M68 今日缓存卡（投资科学「执行记录」形态）：后端每次成功 run 落快照，
+// cached-summary/cached-result 读回（按用户隔离）——点条目秒开当日结果，
+// 不再重跑 30s+。空态如实（当日无运行记录）。 ──────────────────────────
+
+function CachedCard({ expandedKey, onToggle }: { expandedKey: string | null; onToggle: (key: string | null) => void }) {
+  const summaryQ = useQuery({
+    queryKey: ['screener-cached', 'summary'],
+    queryFn: screenerApi.cachedSummary,
+    staleTime: 60_000,
+  })
+  const key = expandedKey
+  const resultQ = useQuery({
+    queryKey: ['screener-cached', 'result', key],
+    queryFn: () => screenerApi.cachedResult(key as string),
+    enabled: key != null,
+    staleTime: 60_000,
+  })
+  const entries = useMemo(() => summaryEntries(summaryQ.data), [summaryQ.data])
+  const cached = resultQ.data
+  const cross = useMemo(() => crossStrategies(cached, key), [cached, key])
+  const ever = useMemo(() => everSymbols(cached), [cached])
+  const updated = summaryQ.data?.updated_at
+
+  return (
+    <section className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <div className="flex items-center justify-between">
+        <p className="text-[13px] font-medium text-slate-200">今日缓存 · 秒开结果</p>
+        {summaryQ.data?.as_of && (
+          <span className="font-mono text-[10px] text-slate-500">
+            {summaryQ.data.as_of}
+            {updated ? ` · ${new Date(updated).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : ''}
+          </span>
+        )}
+      </div>
+      {summaryQ.isPending && (
+        <p className="py-2 text-[11px] text-slate-600">加载缓存…</p>
+      )}
+      {!summaryQ.isPending && entries.length === 0 && (
+        <p className="py-2 text-[11px] leading-relaxed text-slate-500">
+          当日尚无运行记录——跑一次选股（预设或自定义）后，当日结果可在这里秒开
+        </p>
+      )}
+      {entries.length > 0 && (
+        <div className="mt-2 space-y-1">
+          {entries.map(e => (
+            <div key={e.strategyKey}>
+              <button
+                type="button"
+                onClick={() => onToggle(key === e.strategyKey ? null : e.strategyKey)}
+                className="flex w-full items-center justify-between rounded-lg bg-slate-900/70 px-2 py-1.5 text-left active:bg-slate-800"
+              >
+                <span className="min-w-0 truncate font-mono text-[11px] text-slate-300">{e.strategyKey}</span>
+                <span className="ml-2 shrink-0 text-[10px] text-slate-500">
+                  最新 <span className="font-mono text-slate-200">{e.total}</span>
+                  {e.everCount > e.total && (
+                    <> · 当日并集 <span className="font-mono text-amber-300">{e.everCount}</span></>
+                  )}
+                  <span className="ml-1">{key === e.strategyKey ? '▲' : '▼'}</span>
+                </span>
+              </button>
+              {key === e.strategyKey && (
+                <div className="mt-1.5 border-t border-slate-800 pt-1.5">
+                  {resultQ.isPending && <p className="py-2 text-center text-[11px] text-slate-600">读取快照…</p>}
+                  {resultQ.isError && (
+                    <p className="text-[11px] text-rose-400/80">{resultQ.error?.message ?? '读取失败'}</p>
+                  )}
+                  {cached?.result == null && resultQ.isSuccess && (
+                    <p className="py-2 text-[11px] text-slate-500">该策略当日快照已不在缓存（次日或被清理）</p>
+                  )}
+                  {cached?.result && (
+                    <>
+                      <p className="mb-1.5 text-[10px] text-slate-500">
+                        数据日 {cached.result.as_of ?? '—'} · 快照 {cached.result.total} 只 · 命中耗时{' '}
+                        {cached.result.elapsed_ms}ms
+                        {ever.length > cached.result.total && (
+                          <> · 当日并集 {ever.length} 只（含历史运行）</>
+                        )}
+                      </p>
+                      <ul className="space-y-1.5">
+                        {cached.result.rows.slice(0, 50).map(r => (
+                          <ResultRow key={r.symbol} row={r} cross={cross[r.symbol]} />
+                        ))}
+                      </ul>
+                      {cached.result.rows.length > 50 && (
+                        <p className="mt-1.5 text-center text-[10px] text-slate-600">
+                          仅显示前 50 只（快照共 {cached.result.total} 只）
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function ResultRow({ row, cross }: { row: ScreenerRow; cross?: string[] }) {
   const pct = row.change_pct != null ? row.change_pct * 100 : null
   const name = row.name ?? row.symbol.slice(0, 6)
   return (
@@ -177,6 +280,11 @@ function ResultRow({ row }: { row: ScreenerRow }) {
         {row.turnover_rate != null && <span>换手 <span className="font-mono text-slate-300">{(row.turnover_rate * 100).toFixed(2)}%</span></span>}
         {row.rsi_14 != null && <span>RSI14 <span className="font-mono text-slate-300">{row.rsi_14.toFixed(1)}</span></span>}
         {row.consecutive_limit_ups > 0 && <span className="text-red-400">{row.consecutive_limit_ups}连板</span>}
+        {cross?.map(id => (
+          <span key={id} className="rounded border border-amber-500/30 px-1.5 py-px text-[9px] text-amber-300">
+            亦命中 {id}
+          </span>
+        ))}
       </div>
     </li>
   )
@@ -191,6 +299,9 @@ export default function ScreenerPage() {
   const [err, setErr] = useState<string | null>(null)
   // M46 自定义条件面板
   const [customOpen, setCustomOpen] = useState(false)
+  // M68 今日缓存展开的策略 key（null=收起）
+  const [cachedKey, setCachedKey] = useState<string | null>(null)
+  const queryClient = useQueryClient()
   const [drafts, setDrafts] = useState<ConditionDraft[]>([
     { field: 'change_pct', op: '>=', value: '' },
   ])
@@ -215,6 +326,8 @@ export default function ScreenerPage() {
       const r = await screenerApi.runPreset(p.id, at)
       setResult(r)
       if (r.rows.length === 0) Toast.show({ content: '本次无标的命中' })
+      // M68：成功运行落快照 → 缓存卡刷新（prefix 失配 summary 与展开的 result）
+      void queryClient.invalidateQueries({ queryKey: ['screener-cached'] })
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : '运行失败，请稍后重试'
       setErr(msg)
@@ -241,6 +354,8 @@ export default function ScreenerPage() {
       })
       setResult(r)
       if (r.rows.length === 0) Toast.show({ content: '本次无标的命中' })
+      // M68：自定义条件运行同样落快照（ScreenerRunExe persist CUSTOM_KEY）
+      void queryClient.invalidateQueries({ queryKey: ['screener-cached'] })
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : '运行失败，请稍后重试'
       setErr(msg)
@@ -264,6 +379,9 @@ export default function ScreenerPage() {
           className="min-w-0 flex-1 bg-transparent text-sm text-slate-100 outline-none placeholder:text-slate-600"
         />
       </div>
+
+      {/* M68 今日缓存卡（投资科学「执行记录」形态）——在搜索栏与自定义面板之间 */}
+      <CachedCard expandedKey={cachedKey} onToggle={setCachedKey} />
 
       {/* M46 自定义条件面板（默认收起，DSL 子集构建器） */}
       <div className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60">

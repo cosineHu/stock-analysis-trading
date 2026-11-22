@@ -46,6 +46,27 @@ export interface ScreenerResult {
   elapsed_ms: number
 }
 
+// ── M68 今日缓存面（ScreenerQueryExe 读投影镜像）：每次成功 run（含移动端
+// run_preset/run）都落 screener_runs 快照（DB 是事实源），缓存面读回按用户
+// 隔离——选股页「执行记录/秒开结果」形态（投资科学同思路），零后端改动。 */
+
+/** GET /cached-summary：results[today最新] + today_ever_counts[today并集计数]。 */
+export interface ScreenerCachedSummary {
+  as_of: string | null
+  results: Record<string, { total: number; as_of: string | null }>
+  today_ever_counts: Record<string, number>
+  updated_at: string | null
+}
+
+/** GET /cached-result/{strategyId}：result=最新快照（null=当日无运行），
+ *  today_ever_rows=当日任何一次运行命中的并集（symbol → 行），by_symbol=
+ *  symbol → 命中的策略列表（只统计各策略最新一次）。 */
+export interface ScreenerCachedResult {
+  result: ScreenerResult | null
+  today_ever_rows: Record<string, ScreenerRow> | null
+  by_symbol: Record<string, string[]>
+}
+
 export const screenerApi = {
   strategies: () => apiGet<{ presets: ScreenerPreset[] }>('/screener/strategies'),
   runPreset: (strategyId: string, assetType?: string) =>
@@ -70,6 +91,12 @@ export const screenerApi = {
     ),
   settleHitStats: () =>
     apiPost<{ seeded: number; settled: number }>('/screener/hit-stats/settle', {}),
+  // M68 今日缓存读面（只读快照，不触发运行）
+  cachedSummary: () => apiGet<ScreenerCachedSummary>('/screener/cached-summary'),
+  cachedResult: (strategyId: string) =>
+    apiGet<ScreenerCachedResult>(
+      `/screener/cached-result/${encodeURIComponent(strategyId)}`,
+    ),
 }
 
 /** 命中统计行：n 如实（样本不足时前端直说，不修饰）。 */
