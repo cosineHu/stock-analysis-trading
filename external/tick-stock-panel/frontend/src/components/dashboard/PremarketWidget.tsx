@@ -8,11 +8,13 @@ import { useState } from 'react'
 import { Sparkles } from 'lucide-react'
 import { api } from '@/lib/api'
 import { MarkdownRenderer } from '@/components/financials/MarkdownRenderer'
+import { BriefArchive } from './BriefArchive'
 
 export function PremarketWidget() {
   const [focus, setFocus] = useState('')
   const [content, setContent] = useState('')
   const [summary, setSummary] = useState<string | null>(null)
+  const [metaAsOf, setMetaAsOf] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -20,10 +22,14 @@ export function PremarketWidget() {
     setBusy(true)
     setContent('')
     setSummary(null)
+    setMetaAsOf(null)
     setError('')
     try {
       for await (const ev of api.premarketBriefStream(focus)) {
-        if (ev.type === 'meta') setSummary(ev.summary ?? null)
+        if (ev.type === 'meta') {
+          setSummary(ev.summary ?? null)
+          setMetaAsOf(ev.as_of ?? null)
+        }
         else if (ev.type === 'delta') setContent(a => a + (ev.content ?? ''))
         else if (ev.type === 'error') setError(ev.message ?? '生成失败')
         else if (ev.type === 'done') break
@@ -63,6 +69,12 @@ export function PremarketWidget() {
           <MarkdownRenderer content={content} />
         </div>
       )}
+      <BriefArchive
+        kind="premarket"
+        content={busy || error !== '' || content === '' ? null : content}
+        asOf={metaAsOf}
+        summary={summary}
+      />
     </div>
   )
 }

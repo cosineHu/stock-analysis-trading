@@ -255,6 +255,16 @@ export interface AiStockReport {
   created_at: string
 }
 
+/** 市场简报存档条目（MARKET_RECAP 档；M79 桌面适配，kind=premarket/midday）。 */
+export interface MarketRecapReport {
+  id?: string
+  created_at?: string
+  as_of?: string
+  kind?: string
+  summary?: string
+  content?: string
+}
+
 // ===== Kline =====
 export interface MinuteKlineRow {
   datetime: string
@@ -4696,6 +4706,18 @@ export const api = {
       try { yield JSON.parse(buf.trim()) } catch { /* ignore */ }
     }
   },
+
+  // ===== 简报存档（M79 桌面适配; MARKET_RECAP 档 kind=premarket/midday） =====
+  marketRecapReportsList: () =>
+    request<{ reports: MarketRecapReport[] }>('/api/market-recap/reports'),
+
+  marketRecapReportSave: (r: { as_of?: string; content: string; kind: string; summary?: string }) =>
+    request<{ ok: boolean; report: { id?: string } }>('/api/market-recap/reports', {
+      method: 'POST', body: JSON.stringify(r),
+    }),
+
+  marketRecapReportDelete: (reportId: string) =>
+    request<{ ok: boolean }>(`/api/market-recap/reports/${encodeURIComponent(reportId)}`, { method: 'DELETE' }),
 
   // ===== 个股分析 =====
   stockAnalysisLevels: (symbol: string, days = 120) =>
