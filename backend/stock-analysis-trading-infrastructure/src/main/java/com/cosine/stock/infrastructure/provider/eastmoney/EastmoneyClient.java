@@ -142,6 +142,51 @@ public class EastmoneyClient {
 
     public static final String PUSH2HIS_BASE = "https://push2his.eastmoney.com";
     public static final String NP_ANOTICE_BASE = "https://np-anotice-stock.eastmoney.com";
+    public static final String PUSH2_BASE = "https://push2.eastmoney.com";
+
+    /** 板块资金流行（clist f62 排行；主力净流入单位元，占比百分数）。 */
+    public record BoardFlow(String name, String code, Double changePct,
+                            Double mainNet, Double mainNetRatio) {}
+
+    /**
+     * 板块资金流排行（实测留证 2026-11-22，端点契约快照）：{@code GET
+     * push2.eastmoney.com/api/qt/clist/get?fid=f62&po=1&pz=N&pn=1&np=1&fltt=2
+     * &invt=2&fs=m:90+t:2|t:3&fields=f12,f14,f3,f62,f184}——行业板块 t:2（496
+     * 板）/概念板块 t:3（554 板）；diff 行 f12=BK 代码/f14=板块名/f3=涨跌幅/
+     * f62=主力净流入（元）/f184=主力净占比（百分数）。东财板块体系（BK），与
+     * THS 板块不同源。失败/空 → null（调用方 fail-closed，ADR-0003）。
+     */
+    public List<BoardFlow> sectorFlowRank(String type, int limit) {
+        String fs = "industry".equals(type) ? "m:90+t:2"
+                : "concept".equals(type) ? "m:90+t:3" : null;
+        if (fs == null) {
+            return null;
+        }
+        String url = PUSH2_BASE + "/api/qt/clist/get?fid=f62&po=1&pz=" + Math.max(1, limit)
+                + "&pn=1&np=1&fltt=2&invt=2&fs=" + fs + "&fields=f12,f14,f3,f62,f184";
+        try {
+            String body = fetchPage(url);
+            if (body == null) {
+                return null;
+            }
+            JsonNode diff = JSON.readTree(body).path("data").path("diff");
+            if (!diff.isArray() || diff.isEmpty()) {
+                return null;
+            }
+            List<BoardFlow> out = new ArrayList<>();
+            for (JsonNode row : diff) {
+                out.add(new BoardFlow(
+                        text(row, "f14"),
+                        text(row, "f12"),
+                        row.path("f3").isNumber() ? row.path("f3").asDouble() : null,
+                        row.path("f62").isNumber() ? row.path("f62").asDouble() : null,
+                        row.path("f184").isNumber() ? row.path("f184").asDouble() : null));
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     /** 单根 1 分钟 K（klt=1；datetime 形态 "2026-11-21 09:31"；null 字段=上游缺失不补零）。 */
     public record MinuteBar(String datetime, Double open, Double close, Double high, Double low,

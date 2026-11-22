@@ -1,7 +1,7 @@
 // 个股详情 API（stock-detail-groups 票）：GET /api/stock/detail 单请求聚合，
 // 形状 = StockDetailQryExe 投影（snake_case）。无数据源区块 available=false
 // 如实渲染「暂未接通」，绝不补零。
-import { apiGet } from './client'
+import { apiDelete, apiGet, apiPost } from './client'
 
 export interface DetailQuote {
   close: number
@@ -127,4 +127,23 @@ export interface StockDetail {
 export const stockDetailApi = {
   detail: (symbol: string) =>
     apiGet<StockDetail>(`/stock/detail?symbol=${encodeURIComponent(symbol)}`),
+}
+
+// ── M73 个股研报历史（投资科学「股票投研」页吸收件）：/api/stock-analysis/
+// reports 三端点（vendor 桌面在用，移动端此前零消费——与 M64 复盘报告历史
+// 完全同构）。STOCK kind 存 ai_stock_reports.json，后端补 id/created_at。
+export interface StockReport {
+  id?: string
+  as_of?: string
+  symbol?: string
+  content?: string
+  created_at?: string
+}
+
+export const stockReportApi = {
+  reports: () => apiGet<{ reports: StockReport[] }>('/stock-analysis/reports'),
+  save: (report: { as_of?: string; symbol?: string; content: string }) =>
+    apiPost<{ ok: boolean; report: StockReport }>('/stock-analysis/reports', report),
+  remove: (id: string) =>
+    apiDelete<{ ok: boolean }>(`/stock-analysis/reports/${encodeURIComponent(id)}`),
 }

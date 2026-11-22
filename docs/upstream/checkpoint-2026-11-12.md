@@ -5867,3 +5867,29 @@ last-good 内存缓存（30 min 时效上限，超龄不装新鲜）平滑间歇
 
 **不可落地项更新**：ETF 净申赎/份额仍无数据面（东财 f84 仅当前快照、无日序列
 API，wangwang 口径需要历史份额）；盘前/午盘 AI 日报（重后端工程）留后续里程碑。
+
+## 补记一百四十九（2026-11-22）：M72+M73——板块资金流榜 + 个股研报历史（参考站吸收五/六批）
+
+**M72 板块资金流榜**（投资科学「资金流入」列吸收，用户授权补数据源）：东财
+push2 clist f62 排行（行业 m:90+t:2 共 496 板 / 概念 t:3 共 554 板）——**资金
+维度此前全仓缺失**。EastmoneyClient.sectorFlowRank（f12=BK 代码/f14=名/f3=涨跌
+/f62=主力净流入元/f184=占比%）+ BoardFlowQryExe（60s TtlMemo，heatmap 同款礼貌
+口径）+ OverviewTspController `/api/overview/sector-flow`（tag/limit 契约，
+available=false fail-closed 如实降级；东财 BK 板块体系与 THS 不同源——UI 明示）。
+移动端 BoardFlowCard（行业/概念 × 主力净流入 Top10：名 + 涨跌幅 + 净流入亿 + 占
+比，红入绿出）。**验证**：API 真数据实证（印制电路板 +20.39 亿/3.47%…）；e2e
+新增 看盘-资金流（40→41）；GUI 走查渲染逻辑与 SectorRankCard 同构 + 诚实空态
+实证——**数据态截图未竟**：东财 push2 链路本轮断流超 40 分钟（header parser
+received no bytes，诊断日志闭环），后台轮询窗口待补截图（源恢复即亮，卡片与
+e2e 断言均为形状级不依赖数据）。
+
+**M73 个股研报历史**（投资科学「股票投研」页吸收）：/api/stock-analysis/reports
+三端点（vendor 桌面在用）移动端此前零消费——与 M64 完全同构。stockReportApi
+（reports/save/remove）+ StockDetailPage AI 卡 footer（存为报告——AiAnalyzeCard
+M64 footer 拿得到流状态）+ StockReportHistory（本 symbol 过滤折叠列表：as_of +
+created_at，tap 展开 Markdown 全文 + 删除）。**GUI 全环实证**：600036.SH 真实
+LLM 生成（技术分析报告全文）→ 存为报告 → 研报历史(1) 自动展开 → tap 展开
+全文 → 删除 → 空态「该股还没有研报」如实。tsc/build/58 测试绿。
+
+**探针**：gui72probe/gui73probe 用后即清（级联 0）；73 号报告留痕已随删除闭环
+清空。e2e-mobile 41/41。

@@ -114,6 +114,27 @@ export const marketApi = {
   // 如实声明）。rows 的 close/volume 可能 null（上游缺失原样，不补零）。
   indexMinute: (symbol: string) =>
     apiGet<IndexMinuteResponse>(`/index/minute?symbol=${encodeURIComponent(symbol)}`),
+  // M72 板块资金流排行（投资科学「资金流入」列吸收件）：东财 clist f62——
+  // 东财板块体系（BK 代码），与 THS 板块口径不同源。main_net 单位元。
+  sectorFlow: (tag: 'industry' | 'concept', limit = 10) =>
+    apiGet<SectorFlowResponse>(
+      `/overview/sector-flow?tag=${tag}&limit=${limit}`,
+    ),
+}
+
+export interface SectorFlowRow {
+  name: string
+  code: string
+  change_pct: number | null
+  main_net: number | null
+  main_net_ratio: number | null
+}
+
+export interface SectorFlowResponse {
+  tag: 'industry' | 'concept'
+  available: boolean
+  rows: SectorFlowRow[]
+  source: string
 }
 
 export interface IndexMinuteRow {

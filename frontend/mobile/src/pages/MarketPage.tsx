@@ -528,6 +528,73 @@ function SectorRankCard() {
   )
 }
 
+// M72 板块资金流卡（投资科学「资金流入」列吸收件）：东财 clist f62 排行——
+// 主力净流入降序 TopN，资金维度此前全仓缺失。东财板块体系（BK），与 THS
+// 板块口径不同源——卡内如实标注。上游失败 available=false 空态如实。
+function BoardFlowCard() {
+  const [tag, setTag] = useState<'industry' | 'concept'>('industry')
+  const flowQ = useQuery({
+    queryKey: ['sector-flow', tag],
+    queryFn: () => marketApi.sectorFlow(tag, 10),
+    staleTime: 60_000,
+  })
+  const rows = flowQ.data?.rows ?? []
+  return (
+    <SectionCard title="板块资金流 · 主力净流入">
+      <div className="mb-2 flex gap-1">
+        {(['industry', 'concept'] as const).map(t => (
+          <button
+            key={t}
+            onClick={() => setTag(t)}
+            className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
+              tag === t ? 'bg-sky-500/20 text-sky-300' : 'bg-slate-800/60 text-slate-400'
+            }`}
+          >
+            {t === 'industry' ? '行业' : '概念'}
+          </button>
+        ))}
+        <span className="ml-auto self-center text-[10px] text-slate-600">东财口径</span>
+      </div>
+      {flowQ.isPending && <p className="py-2 text-xs text-slate-500">加载资金流…</p>}
+      {flowQ.isError && (
+        <p className="text-[11px] text-rose-400/80">{flowQ.error?.message ?? '加载失败'}</p>
+      )}
+      {!flowQ.isPending && !flowQ.isError && rows.length === 0 && (
+        <p className="py-2 text-xs text-slate-500">资金流数据不可用（数据源未就绪）</p>
+      )}
+      {rows.length > 0 && (
+        <ol className="space-y-1">
+          {rows.map((r, i) => {
+            const net = r.main_net
+            const netYi = net != null ? net / 1e8 : null
+            const inflow = net != null && net > 0
+            return (
+              <li key={r.code} className="flex items-center gap-2 text-xs">
+                <span className="w-4 shrink-0 text-right font-mono text-[10px] text-slate-600">{i + 1}</span>
+                <span className="min-w-0 flex-1 truncate text-slate-200">{r.name}</span>
+                <span className={`shrink-0 font-mono text-[11px] ${pctTone(r.change_pct)}`}>
+                  {r.change_pct != null ? `${r.change_pct > 0 ? '+' : ''}${r.change_pct.toFixed(2)}%` : '—'}
+                </span>
+                <span className={`w-20 shrink-0 text-right font-mono text-[11px] ${net == null ? 'text-slate-500' : inflow ? 'text-red-400' : 'text-emerald-400'}`}>
+                  {netYi == null ? '—' : `${netYi > 0 ? '+' : ''}${netYi.toFixed(2)}亿`}
+                </span>
+                <span className="w-12 shrink-0 text-right font-mono text-[10px] text-slate-600">
+                  {r.main_net_ratio != null ? `${r.main_net_ratio.toFixed(1)}%` : '—'}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+      {rows.length > 0 && (
+        <p className="mt-1.5 px-1 text-[10px] text-slate-600">
+          主力净流入（超大单+大单）· 右侧为占板块成交额比重 · 东财板块体系与热力图 THS 口径不同源
+        </p>
+      )}
+    </SectionCard>
+  )
+}
+
 function BoardStatsCard({ data }: { data: MarketOverview }) {
   const rows = data.boards ?? []
   return (
@@ -870,6 +937,7 @@ export default function MarketPage() {
       <TrendCard data={data} />
       <DistributionCard data={data} />
       <SectorRankCard />
+      <BoardFlowCard />
       <BoardStatsCard data={data} />
       <LadderPreview data={data} />
       <RankSection data={data} />

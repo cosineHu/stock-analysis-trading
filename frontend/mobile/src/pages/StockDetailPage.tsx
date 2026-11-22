@@ -6,9 +6,10 @@ import { Button, Popup, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError, request } from '../api/client'
 import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
-import { stockDetailApi, type StockDetail } from '../api/stockdetail'
+import { stockDetailApi, stockReportApi, type StockReport, type StockDetail } from '../api/stockdetail'
 import { decisionApi, type DecisionSignal } from '../api/decision'
 import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
+import Markdown from '../components/Markdown'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
@@ -23,6 +24,133 @@ import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 function errText(e: unknown): string {
   if (e instanceof ApiError) return e.code ? `${e.message}（${e.code}）` : e.message
   return e instanceof Error ? e.message : String(e)
+}
+
+// ── M73 个股研报历史（投资科学「股票投研」页吸收件）——本 symbol 报告折叠
+// 列表 + 存为报告（footer 注入流状态）。vendor /api/stock-analysis/reports
+// 三端点移动形态；M64 复盘历史同构，仅多 symbol 维度（客户端过滤）。
+
+function StockReportRow({ report, onDeleted }: { report: StockReport; onDeleted: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-900/60">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        className="flex w-full items-center justify-between px-2.5 py-1.5 text-left"
+      >
+        <span className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
+          {report.as_of ?? '—'}
+        </span>
+        <span className="ml-2 shrink-0 text-[10px] text-slate-600">
+          {report.created_at?.slice(0, 16).replace('T', ' ') ?? ''}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-slate-800/60 px-2.5 py-2">
+          <div className="max-h-72 overflow-y-auto text-xs">
+            <Markdown>{report.content ?? ''}</Markdown>
+          </div>
+          <button
+            type="button"
+            disabled={deleting || report.id == null}
+            onClick={async () => {
+              if (report.id == null) return
+              setDeleting(true)
+              try {
+                await stockReportApi.remove(report.id)
+                Toast.show({ content: '已删除' })
+                onDeleted()
+              } catch (e) {
+                Toast.show({ content: e instanceof Error ? e.message : '删除失败' })
+              } finally {
+                setDeleting(false)
+              }
+            }}
+            className="mt-2 rounded border border-rose-500/40 px-2 py-0.5 text-[10px] text-rose-400 active:bg-rose-500/10 disabled:opacity-40"
+          >
+            {deleting ? '删除中…' : '删除'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function StockReportHistory({
+  symbol,
+  saveContent,
+  saveAsOf,
+}: {
+  symbol: string
+  /** 生成完成的正文（null = 无可存状态，不渲染保存按钮） */
+  saveContent: string | null
+  saveAsOf: string | null
+}) {
+  const queryClient = useQueryClient()
+  const reportsQ = useQuery({
+    queryKey: ['stock-reports', symbol],
+    queryFn: stockReportApi.reports,
+    staleTime: 60_000,
+  })
+  const [saving, setSaving] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  // 本 symbol 报告（store 全量按 symbol 过滤；created_at 倒序后端保证）
+  const mine = (reportsQ.data?.reports ?? []).filter(r => r.symbol === symbol)
+
+  const save = async () => {
+    if (saveContent == null) return
+    setSaving(true)
+    try {
+      await stockReportApi.save({ as_of: saveAsOf ?? undefined, symbol, content: saveContent })
+      setHistoryOpen(true)
+      Toast.show({ content: '已存为报告' })
+      void queryClient.invalidateQueries({ queryKey: ['stock-reports'] })
+    } catch (e) {
+      Toast.show({ content: e instanceof Error ? e.message : '保存失败' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 border-t border-slate-800/60 pt-2">
+      {saveContent != null && (
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void save()}
+          className="mb-2 w-full rounded-xl border border-slate-700 py-1.5 text-[11px] text-slate-400 active:bg-slate-800 disabled:opacity-40"
+        >
+          {saving ? '保存中…' : '存为报告'}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => setHistoryOpen(v => !v)}
+        className="w-full text-center text-[11px] text-slate-500 active:text-slate-300"
+      >
+        {historyOpen ? '收起研报历史' : `研报历史${mine.length > 0 ? `（${mine.length}）` : ''}`}
+      </button>
+      {historyOpen && (
+        <div className="mt-1.5 space-y-1.5">
+          {mine.length === 0 && (
+            <p className="rounded-lg bg-slate-800/40 px-3 py-2 text-[11px] text-slate-500">
+              该股还没有研报——生成后点「存为报告」
+            </p>
+          )}
+          {mine.map(r => (
+            <StockReportRow
+              key={r.id}
+              report={r}
+              onDeleted={() => void queryClient.invalidateQueries({ queryKey: ['stock-reports'] })}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 /** 手 → 万手 / 元 → 亿元 人性化（缺料 —）。 */
@@ -283,12 +411,22 @@ function DetailBody({ d }: { d: StockDetail }) {
       <LevelsSection symbol={d.symbol} quoteClose={q?.close ?? null} />
 
       {/* AI 个股分析（M62）：/api/stock-analysis/analyze 流式卡——120 日关键价位
-          + 摘要解读；未配 AI / 无日K = 后端 fail-closed 文案原样透出 */}
+          + 摘要解读；未配 AI / 无日K = 后端 fail-closed 文案原样透出。
+          M73 研报历史（投资科学「股票投研」页吸收件）：生成完可存（as_of/symbol/
+          content——footer 拿得到卡内流状态），本 symbol 报告折叠列表（tap 展开
+          全文 + 删除）；vendor reports 三端点移动形态，与 M64 复盘历史同构。 */}
       <SectionCard title="AI 个股分析">
         <AiAnalyzeCard
           path="/api/stock-analysis/analyze"
           body={{ symbol: d.symbol }}
           focusPlaceholder="可选：关注点（如 破位风险、加仓时机）"
+          footer={(state) => (
+            <StockReportHistory
+              symbol={d.symbol}
+              saveContent={state.content && !state.streaming && !state.err ? state.content : null}
+              saveAsOf={state.meta?.as_of ?? null}
+            />
+          )}
         />
       </SectionCard>
 
