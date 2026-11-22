@@ -496,6 +496,22 @@ export interface ScreenerCachedResult {
   updated_at: number | null
 }
 
+// 板块资金流排行行（M75 桌面适配; 东财 clist f62, BK 板块体系）
+export interface SectorFlowRow {
+  name: string
+  code: string
+  change_pct: number | null
+  main_net: number | null
+  main_net_ratio: number | null
+}
+
+export interface SectorFlowRankData {
+  tag: 'industry' | 'concept'
+  available: boolean
+  rows: SectorFlowRow[]
+  source: string
+}
+
 export interface MarketSnapshotRow {
   symbol: string
   name?: string | null
@@ -3704,6 +3720,10 @@ export const api = {
     request<{ as_of: string | null; rows: MarketSnapshotRow[] }>('/api/screener/market-snapshot'),
   overviewMarket: (asOf?: string) => request<OverviewMarket>(`/api/overview/market${asOf ? `?as_of=${asOf}` : ''}`),
 
+  // 板块资金流排行（M75 桌面适配: 东财 clist f62, BK 板块体系与 THS 口径不同源）
+  sectorFlowRank: (tag: 'industry' | 'concept', limit = 10) =>
+    request<SectorFlowRankData>(`/api/overview/sector-flow?tag=${tag}&limit=${limit}`),
+
   // 概念涨幅轮动矩阵: 每列(日期)各自把所有概念按当天涨幅从高到低排序
   rpsRotation: (days: number, kind?: 'concept' | 'industry', level?: number) =>
     request<RpsRotationData>(`/api/rps/rotation?days=${days}${kind ? `&kind=${kind}` : ''}${level ? `&level=${level}` : ''}`),
@@ -4580,6 +4600,52 @@ export const api = {
       }
     }
     // 处理残余
+    if (buf.trim()) {
+      try { yield JSON.parse(buf.trim()) } catch { /* ignore */ }
+    }
+  },
+
+  // ===== 盘前简报（M75 桌面适配; 隔夜外盘+昨日复盘+今日窗口） =====
+  async *premarketBriefStream(focus?: string): AsyncGenerator<{
+    type: 'meta' | 'delta' | 'error' | 'done' | 'ping'
+    as_of?: string
+    summary?: string
+    content?: string
+    message?: string
+  }> {
+    const res = await fetch('/api/market-recap/premarket', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ focus: focus ?? '' }),
+    })
+    if (!res.ok) {
+      let detail = ''
+      try { const j = JSON.parse(await res.text()); detail = j.detail ?? j.message ?? '' } catch { /* ignore */ }
+      const msg = detail || `${res.status} ${res.statusText}`
+      toast(msg, 'error')
+      throw new Error(msg)
+    }
+    if (!res.body) throw new Error('响应无 body')
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const s = line.trim()
+        if (!s) continue
+        try {
+          yield JSON.parse(s)
+        } catch {
+          // 忽略无法解析的行
+        }
+      }
+    }
     if (buf.trim()) {
       try { yield JSON.parse(buf.trim()) } catch { /* ignore */ }
     }

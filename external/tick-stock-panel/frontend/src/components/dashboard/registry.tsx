@@ -19,6 +19,8 @@ import {
   IndexTicker, BreadthBar, DistributionBars, EmotionRadar, LadderMini, StockList, HotRankCard, MonitorWidget,
   stockListNav, rankNav,
 } from './widgets'
+import { BoardFlowCard } from './BoardFlowCard'
+import { PremarketWidget } from './PremarketWidget'
 import type { DashboardItem, WidgetType } from './layout'
 import { ExternalLinkWidget } from './ExternalLinkWidget'
 
@@ -262,6 +264,15 @@ export const WIDGET_DEFS: WidgetDef[] = [
   {
     id: 'ext-link', label: '外部链接', icon: Link2, minW: 2, minH: 5, defW: 6, defH: 10,
     render: (_ctx, item) => <ExternalLinkWidget title={item.p?.title ?? '外部链接'} url={item.p?.url ?? 'about:blank'} />,
+  },
+  // ── M75 桌面适配（插桩式新增, 不动既有 vendor 逻辑）──
+  {
+    id: 'sector-flow', label: '板块资金流', icon: Coins, minW: 4, minH: 6, defW: 4, defH: 8,
+    render: () => sectionCard(<BoardFlowCard />),
+  },
+  {
+    id: 'premarket', label: '盘前简报', icon: Sparkles, minW: 4, minH: 7, defW: 6, defH: 10,
+    render: () => sectionCard(<PremarketWidget />),
   },
 ]
 

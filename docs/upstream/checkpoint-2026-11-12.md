@@ -5940,3 +5940,27 @@ error——GUI 走查实证后加防御，段落省略兜底）+ 今日事件窗
 本轮回合 5 次未中），而页面 GET 落 permitAll 白名单渲染出完整列表掩盖未登录态
 ——POST 落 authenticated() 即 401「No message available」。页内 fetch 登录 API
 解决。既有的「AI 分析卡错误文案透传上游错误体 message」行为本身正确。
+
+## 补记一百五十二（2026-11-22）：M75——桌面 vendor 树适配（用户授权 0-diff 例外，插桩式新增）
+
+**输入**：用户问「web端和移动端都适配了嘛」并授权桌面 vendor 树补齐（AskUserQuestion
+明示授权）。审计结论：本轮新能力移动端全适配，桌面 vendor 三处缺口（板块资金流榜/
+盘前简报/大盘分时卡）。**大盘分时桌面无需新增**——vendor api.ts 已有 indexMinute
+声明 + Indices.tsx 整页预建（带 kline.minute.batch 付费档能力门，门控语义保持——
+后端面已就绪，档位策略归产品），M74 后端接线即点亮该面数据源。
+
+**插桩式 vendor 新增（新文件 + 注册行, 不动既有 vendor 逻辑）**：
+1. `BoardFlowCard.tsx`（dashboard widget）：板块资金流 Top10（行业/概念 tabs，
+   红/绿涨跌幅 + 净流入亿 + 占比，东财口径注明）——M72 后端面桌面消费。
+2. `PremarketWidget.tsx`（dashboard widget）：盘前简报 AI 流式卡（聚焦输入 +
+   生成/重新生成 + meta 外盘速览 + MarkdownRenderer 流式正文）——M74 后端流
+   桌面消费（api.premarketBriefStream 镜像 financialAnalyzeStream 蓝本）。
+3. registry WIDGET_DEFS 注册（sector-flow/premarket 两 id）+ layout WidgetType
+   union 扩展。vendor api.ts 加 sectorFlowRank/indexMinute… **indexMinute 撤回**
+   ——vendor api.ts:3513 既有同名（Indices.tsx 整页预建），重复声明撞名。
+
+**验证**：vendor tsc 清零（git stash 对照确认无 pre-existing 之外的错）；5173
+GUI 走查——AddWidgetPanel 添加 板块资金流（行业 Top10 真数据渲染：印制电路板
+-0.10% +20.39亿…）+ 盘前简报（真实 AI 流五段简报全文，与移动端同数据同口径）。
+探针 gui76probe 用后即清。**走查坑**：vendor 登录 CUA 首点无效 + permitAll GET
+渲染掩盖未登录态（POST 401「No message available」）——页内 fetch 登录 API 解决。
