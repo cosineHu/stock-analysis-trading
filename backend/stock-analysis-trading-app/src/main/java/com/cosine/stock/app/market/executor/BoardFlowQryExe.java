@@ -1,11 +1,13 @@
 package com.cosine.stock.app.market.executor;
 
-import com.cosine.stock.app.common.TtlMemo;
 import com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 板块资金流排行（M72——投资科学「资金流入」列的资金维度吸收件，用户授权
@@ -13,24 +15,42 @@ import java.util.List;
  * **东财板块体系**（BK 代码，与本仓 THS 板块口径不同源——UI 明示）。
  * 行记录复用 {@link EastmoneyClient.BoardFlow}（client 契约记录，app 不另造）。
  *
- * <p>60s TtlMemo 缓存（heatmap 同款礼貌口径）；上游失败 → null（调用方
- * fail-closed 降级 available=false 如实标注，ADR-0003）。
+ * <p><b>last-good 平滑</b>（M72.1）：东财 push2 对单 IP 间歇性断连/限频
+ * （2026-11-22 实证分钟级抖动——一次成功后连败数分钟自愈）；live 成功刷新
+ * last-good，失败在 maxAgeMs 内回落（60s 内的 fresh 命中不重复取源），无缓存
+ * 或超龄 → null（调用方 fail-closed 降级 available=false 如实标注，ADR-0003）。
+ * 缓存仅内存（重启即空）。TtlMemo 不用的原因：其会把 loader 的 null 钉满 TTL，
+ * 放大抖动期的不可用窗口。
  */
 @Component
 public class BoardFlowQryExe {
 
+    private record Cached(List<EastmoneyClient.BoardFlow> rows, long atMillis) {}
+
     private final EastmoneyClient eastmoney;
     private final Clock clock;
-    private final TtlMemo.Keyed<String, List<EastmoneyClient.BoardFlow>> memo;
+    private final long maxAgeMs;
+    private final Map<String, Cached> lastGood = new ConcurrentHashMap<>();
 
-    public BoardFlowQryExe(EastmoneyClient eastmoney, Clock clock) {
+    public BoardFlowQryExe(EastmoneyClient eastmoney, Clock clock,
+                           @Value("${app.board-flow.last-good-ttl-sec:600}") long lastGoodTtlSec) {
         this.eastmoney = eastmoney;
         this.clock = clock;
-        this.memo = new TtlMemo.Keyed<>(60_000L, clock, 8);
+        this.maxAgeMs = lastGoodTtlSec * 1000L;
     }
 
-    /** 行业/概念板块主力净流入排行（TopN）；上游失败 → null。 */
+    /** 行业/概念板块主力净流入排行（TopN）；上游失败且无有效缓存 → null。 */
     public List<EastmoneyClient.BoardFlow> rank(String tag, int limit) {
-        return memo.get(tag + ":" + limit, k -> eastmoney.sectorFlowRank(tag, limit));
+        String key = tag + ":" + limit;
+        List<EastmoneyClient.BoardFlow> fresh = eastmoney.sectorFlowRank(tag, limit);
+        if (fresh != null) {
+            lastGood.put(key, new Cached(fresh, clock.millis()));
+            return fresh;
+        }
+        Cached cached = lastGood.get(key);
+        if (cached != null && clock.millis() - cached.atMillis() < maxAgeMs) {
+            return cached.rows();
+        }
+        return null;
     }
 }
