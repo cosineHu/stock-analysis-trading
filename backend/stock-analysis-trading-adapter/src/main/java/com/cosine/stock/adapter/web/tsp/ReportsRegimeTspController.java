@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.ai.executor.AiReportStore;
+import com.cosine.stock.client.exception.ReportErrors;
 import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.app.financial.FinancialSyncExe;
 import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
@@ -56,32 +57,36 @@ public class ReportsRegimeTspController {
     private final ParquetMarketIndicatorsRepository marketIndicators;
     private final AiReportStore reportStore;
     private final FinancialSyncExe financialSync;
+    private final com.cosine.stock.app.user.executor.UserContextResolver users;
 
     public ReportsRegimeTspController(
             @Value("${app.data.dir}") String dataDir,
             ParquetMarketIndicatorsRepository marketIndicators,
             AiReportStore reportStore,
-            FinancialSyncExe financialSync) {
+            FinancialSyncExe financialSync,
+            com.cosine.stock.app.user.executor.UserContextResolver users) {
         this.userDataDir = Paths.get(dataDir, "user_data");
         this.financialsDir = Paths.get(dataDir, "financials");
         this.marketIndicators = marketIndicators;
         this.reportStore = reportStore;
         this.financialSync = financialSync;
+        this.users = users;
     }
 
+    /** GET 报告列表三端点：M78 owner 隔离——按当前读者过滤（存量无 owner 仅 admin 可见）。 */
     @GetMapping("/api/market-recap/reports")
     public Map<String, Object> recapReports() {
-        return Map.of("reports", readStore("ai_market_recaps.json"));
+        return Map.of("reports", reportStore.list(AiReportStore.Kind.MARKET_RECAP, users.currentUsername()));
     }
 
     @GetMapping("/api/stock-analysis/reports")
     public Map<String, Object> stockReports() {
-        return Map.of("reports", readStore("ai_stock_reports.json"));
+        return Map.of("reports", reportStore.list(AiReportStore.Kind.STOCK, users.currentUsername()));
     }
 
     @GetMapping("/api/financials/reports")
     public Map<String, Object> financialReports() {
-        return Map.of("reports", readStore("ai_reports.json"));
+        return Map.of("reports", reportStore.list(AiReportStore.Kind.FINANCIAL, users.currentUsername()));
     }
 
     /** GET /api/financials/status：表→行数/覆盖标的；last_sync=各表最新 parquet mtime。 */
@@ -157,35 +162,6 @@ public class ReportsRegimeTspController {
     public Map<String, Object> mainlineRecompute() {
         throw new BizException("REGIME-ML-001",
                 "主线轮动重算依赖 concept/industry rank 面，本部署未接入");
-    }
-
-    /** JsonReportStore 布局读取（数组或 {reports:[...]} 兼容；created_at 降序）。 */
-    @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> readStore(String filename) {
-        Path file = userDataDir.resolve(filename);
-        if (!Files.isRegularFile(file)) {
-            return List.of();
-        }
-        try {
-            String json = Files.readString(file);
-            JsonNode node =
-                    new ObjectMapper().readTree(json);
-            JsonNode arr =
-                    node.isArray() ? node : node.path("reports");
-            if (!arr.isArray()) {
-                return List.of();
-            }
-            List<Map<String, Object>> out = new ArrayList<>();
-            for (JsonNode item : arr) {
-                out.add(new ObjectMapper().convertValue(
-                        item, Map.class));
-            }
-            out.sort((a, b) -> String.valueOf(b.getOrDefault("created_at", ""))
-                    .compareTo(String.valueOf(a.getOrDefault("created_at", ""))));
-            return out;
-        } catch (IOException e) {
-            return List.of();
-        }
     }
 
     // ── 财务数据面（上游 api/financials.py GET 系）─────────────────────────
@@ -348,7 +324,10 @@ public class ReportsRegimeTspController {
 
     private Map<String, Object> saved(AiReportStore.Kind kind,
                                       Map<String, Object> body) {
-        Map<String, Object> report = reportStore.save(kind, body == null ? Map.of() : body);
+        Map<String, Object> row = new java.util.LinkedHashMap<>(body == null ? Map.of() : body);
+        // M78 owner 服务端权威注入（覆盖客户端伪造）；store 侧读写均按 owner 隔离
+        row.put("owner", users.currentUsername());
+        Map<String, Object> report = reportStore.save(kind, row);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
         out.put("report", report);
@@ -357,8 +336,9 @@ public class ReportsRegimeTspController {
 
     private Map<String, Object> deleted(AiReportStore.Kind kind,
                                         String id) {
-        if (!reportStore.delete(kind, id)) {
-            throw new BizException("REPORT-404", "报告不存在: " + id);
+        if (!reportStore.delete(kind, id, users.currentUsername())) {
+            // 他人条目/不存在一律 REPORT-NF→404（不泄漏他人条目存在性，M78）
+            throw ReportErrors.reportNotFound(id);
         }
         return Map.of("ok", true);
     }

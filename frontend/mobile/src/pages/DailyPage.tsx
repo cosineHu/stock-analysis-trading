@@ -11,13 +11,16 @@
 //
 // 布局：单列；列表行点击进入阅读视图（组件内两态切换，同桌面）；无桌面表格（移动单列卡片）。
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
+import { Toast } from 'antd-mobile'
 import { Archive, ArrowLeft, FileText, LineChart, RefreshCw } from 'lucide-react'
 import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
 import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { aiApi, aiQK, type ReportItem, type ReportProvenance } from '../api/ai'
+import { recapApi, type RecapReport } from '../api/recap'
 import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
+import Markdown from '../components/Markdown'
 import { cnDateTimeFromUtc } from '../lib/format'
 
 const PAGE_SIZE = 20
@@ -316,6 +319,14 @@ export default function DailyPage() {
           path="/api/market-recap/premarket"
           body={{}}
           focusPlaceholder="可选：今日关注点（如 隔夜重挫后的情绪传导）"
+          footer={state => (
+            <BriefReportHistory
+              kind="premarket"
+              saveContent={state.streaming || state.err || !state.content ? null : state.content}
+              saveAsOf={state.meta?.as_of ?? null}
+              saveSummary={state.meta?.summary ?? null}
+            />
+          )}
         />
       </section>
 
@@ -329,6 +340,14 @@ export default function DailyPage() {
           path="/api/market-recap/midday"
           body={{}}
           focusPlaceholder="可选：下午关注点（如 资金回流方向）"
+          footer={state => (
+            <BriefReportHistory
+              kind="midday"
+              saveContent={state.streaming || state.err || !state.content ? null : state.content}
+              saveAsOf={state.meta?.as_of ?? null}
+              saveSummary={state.meta?.summary ?? null}
+            />
+          )}
         />
       </section>
 
@@ -381,6 +400,141 @@ export default function DailyPage() {
             </span>
           </div>
         </>
+      )}
+    </div>
+  )
+}
+
+/** M78 简报历史行（MARKET_RECAP 档 kind 过滤面）：as_of + 来源徽章 + 时间，
+ *  tap 展开 Markdown 全文 + 删除（后端 404 静默 Toast）。 */
+function BriefReportRow({ report, onDeleted }: { report: RecapReport; onDeleted: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const badge = report.kind === 'premarket' ? '盘前' : report.kind === 'midday' ? '午盘' : report.kind
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-900/60">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        className="flex w-full items-center justify-between px-2.5 py-1.5 text-left"
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] text-sky-300">
+            {badge ?? '简报'}
+          </span>
+          <span className="min-w-0 truncate text-[11px] text-slate-400">{report.as_of ?? '—'}</span>
+        </span>
+        <span className="ml-2 shrink-0 text-[10px] text-slate-600">
+          {report.created_at?.slice(0, 16).replace('T', ' ') ?? ''}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-slate-800/60 px-2.5 py-2">
+          {report.summary != null && report.summary !== '' && (
+            <p className="mb-1.5 text-[10px] leading-tight text-slate-500">{report.summary}</p>
+          )}
+          <div className="max-h-72 overflow-y-auto text-xs">
+            <Markdown>{report.content ?? ''}</Markdown>
+          </div>
+          <button
+            type="button"
+            disabled={deleting || report.id == null}
+            onClick={async () => {
+              if (report.id == null) return
+              setDeleting(true)
+              try {
+                await recapApi.deleteReport(report.id)
+                Toast.show({ content: '已删除' })
+                onDeleted()
+              } catch (e) {
+                Toast.show({ content: e instanceof Error ? e.message : '删除失败' })
+              } finally {
+                setDeleting(false)
+              }
+            }}
+            className="mt-2 rounded border border-rose-500/40 px-2 py-0.5 text-[10px] text-rose-400 active:bg-rose-500/10 disabled:opacity-40"
+          >
+            {deleting ? '删除中…' : '删除'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** M78 盘前/午盘简报历史（AiAnalyzeCard footer 消费——M64 流状态 + M73 历史折叠同构；
+ *  kind 过滤本卡来源，存档走 /api/market-recap/reports（MARKET_RECAP 档共用，容量后端裁剪）。 */
+function BriefReportHistory({ kind, saveContent, saveAsOf, saveSummary }: {
+  kind: 'premarket' | 'midday'
+  /** 生成完成的正文（null = 无可存状态，不渲染保存按钮） */
+  saveContent: string | null
+  saveAsOf: string | null
+  saveSummary: string | null
+}) {
+  const queryClient = useQueryClient()
+  const reportsQ = useQuery({
+    queryKey: ['market-recap-reports'],
+    queryFn: recapApi.reports,
+    staleTime: 60_000,
+  })
+  const [saving, setSaving] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const mine = (reportsQ.data?.reports ?? []).filter(r => r.kind === kind)
+
+  const save = async () => {
+    if (saveContent == null) return
+    setSaving(true)
+    try {
+      await recapApi.saveReport({
+        as_of: saveAsOf ?? undefined,
+        content: saveContent,
+        kind,
+        summary: saveSummary ?? undefined,
+      })
+      setHistoryOpen(true)
+      Toast.show({ content: '已存为简报' })
+      void queryClient.invalidateQueries({ queryKey: ['market-recap-reports'] })
+    } catch (e) {
+      Toast.show({ content: e instanceof Error ? e.message : '保存失败' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 border-t border-slate-800/60 pt-2">
+      {saveContent != null && (
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void save()}
+          className="mb-2 w-full rounded-xl border border-slate-700 py-1.5 text-[11px] text-slate-400 active:bg-slate-800 disabled:opacity-40"
+        >
+          {saving ? '保存中…' : '存为简报'}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => setHistoryOpen(v => !v)}
+        className="w-full text-center text-[11px] text-slate-500 active:text-slate-300"
+      >
+        {historyOpen ? '收起简报历史' : `简报历史${mine.length > 0 ? `（${mine.length}）` : ''}`}
+      </button>
+      {historyOpen && (
+        <div className="mt-1.5 space-y-1.5">
+          {mine.length === 0 && (
+            <p className="rounded-lg bg-slate-800/40 px-3 py-2 text-[11px] text-slate-500">
+              还没有简报存档——生成后点「存为简报」
+            </p>
+          )}
+          {mine.map(r => (
+            <BriefReportRow
+              key={r.id}
+              report={r}
+              onDeleted={() => void queryClient.invalidateQueries({ queryKey: ['market-recap-reports'] })}
+            />
+          ))}
+        </div>
       )}
     </div>
   )

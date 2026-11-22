@@ -78,13 +78,16 @@ export interface AuctionBenchmark {
   items: AuctionItem[]
 }
 
-/** AI 复盘报告（AiReportStore MARKET_RECAP 档；body 自由面——as_of/focus/content） */
+/** AI 复盘报告（AiReportStore MARKET_RECAP 档；body 自由面——as_of/focus/content。
+ *  M78：kind 区分来源（复盘流旧条目缺失该键；'premarket'/'midday' = 盘前/午盘简报卡），summary = meta 速览行 */
 export interface RecapReport {
   id?: string
   created_at?: string
   as_of?: string
   focus?: string
   content?: string
+  kind?: string
+  summary?: string
 }
 
 export const recapApi = {

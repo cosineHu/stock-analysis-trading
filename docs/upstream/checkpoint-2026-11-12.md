@@ -6036,3 +6036,38 @@ sector-flow 200 恢复，页面心跳自动重连）。
 api.github.com 却通——代理半坏），用户切换节点后推送成功；周一（11-23）
 午盘流真实数据复证因本会话属调度会话无法自建 Cron 任务，改由下个交互会话
 或手动执行（步骤已记 M76 补记一百五十三）。
+
+## 补记一百五十五（2026-11-22）：M78——盘前/午盘简报历史化 + AI 报告存档跨用户泄漏修复（P1）
+
+**M78a 简报历史化（移动端，纯消费接线）**：扫描发现 REPORT_NF 存储面/端点/
+移动 API 全部现成（AiReportStore.Kind.MARKET_RECAP 三端点 + recapApi）——
+M74/M76 简报流此前生成即丢（刷新不回看）。落地：RecapReport 类型 +kind/
+summary 两键；DailyPage 两卡 AiAnalyzeCard footer（M64 流状态面）挂
+BriefReportHistory（M73 StockReportHistory 同构镜像）——生成完成后「存为简报」
+→ POST /api/market-recap/reports（kind=premarket/midday + summary=meta 速览行）
+→ 历史折叠自动展开（kind 徽章 + as_of + created_at）→ tap 展开 Markdown 全文 +
+删除。**GUI 全环实证**：盘前流真实生成（道指 -1.93% 外盘速览 meta 行）→ 存简报
+→ 历史(1) 展开 → tap 全文五段渲染 → 删除 → 空态如实。移动 58/58+tsc+build。
+
+**M78b AI 报告存档跨用户泄漏修复（P1，走查顺带发现）**：AiReportStore 三类
+报告（财务/个股/市场复盘）为全局单文件无 owner 维度——任何登录用户可读/删/
+污染他人存档（注册 OPEN 多用户真实可达；M73/M75/M78 三次走查的探针存档互见
+即实证）。修复三层：①store——save 由控制器注入服务端权威 owner（客户端伪造
+覆盖）；读按读者过滤（存量无 owner 条目仅 LEGACY_VIEWER=admin 可见可清理，
+不静默收编不造 owner，ADR-0003）；删除校验本人（他人/不存在同 false→404 不
+泄漏存在性）；容量裁剪按 owner 分组各自限额（活跃用户不再挤占他人额度）。
+②controller——GET 三端点换 store.list(kind, viewer)，删除绕过面 readStore
+私有直读文件法移除（死代码）；删除失败统一 ReportErrors.reportNotFound
+（REPORT-NF→404，javadoc 旧口径「无用户隔离维度」同步改写）。③测试——
+AiReportStoreTest 6→9（ownerIsolation/perOwnerTrim/delete 签名）+
+ReportOwnerIsolationFlowTest 全链（双用户独立 cookie 会话：A 存 owner 伪造
+覆盖→B 列表不可见→B 删落 404→A 自删成功；per-run @DynamicPropertySource
+隔离 app.data.dir——AiReportStore 本地文件持久面跨测试运行残留会污染断言）。
+
+**验证**：app 9/9 + FlowTest 1/1；全 reactor install + 重启 8080；e2e 43/43
+复归（复盘-报告历史同用户读写不受隔离影响）；探针 gui80probe 用后即清（级联
+0）。**测试坑记录**：子模块 test 忘带 -am 时 clean 过的模块回退 ~/.m2 旧 jar
+（两次失败行号漂移即此混合态）；assertion path 漏 /body 前缀 → B 隔离断言
+假阳性（contains 空串恒过）——at() 断言务必全链路前缀。桌面 vendor 简报卡
+保存按钮未加（需 vendor 授权，留后续批次）；周一 11:40 午盘流真实数据复证
+仍待挂（见补记一百五十三）。

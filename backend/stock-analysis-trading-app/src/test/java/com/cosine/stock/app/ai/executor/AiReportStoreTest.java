@@ -76,9 +76,52 @@ final class AiReportStoreTest {
         var s = store(tmp);
         var a = s.save(AiReportStore.Kind.STOCK, Map.of("content", "A"));
         s.save(AiReportStore.Kind.STOCK, Map.of("content", "B"));
-        assertThat(s.delete(AiReportStore.Kind.STOCK, String.valueOf(a.get("id")))).isTrue();
+        // 无 owner 遗留条目仅 admin 可删（M78 owner 校验）
+        assertThat(s.delete(AiReportStore.Kind.STOCK, String.valueOf(a.get("id")), "admin")).isTrue();
         assertThat(s.list(AiReportStore.Kind.STOCK)).hasSize(1);
-        assertThat(s.delete(AiReportStore.Kind.STOCK, "nope")).isFalse();
+        assertThat(s.delete(AiReportStore.Kind.STOCK, "nope", "admin")).isFalse();
+    }
+
+    /** M78 owner 隔离：B 读不到/删不了 A 的存档；无 owner 遗留仅 admin 可见可清理。 */
+    @Test
+    void ownerIsolation(@TempDir Path tmp) {
+        var s = store(tmp);
+        var mine = s.save(AiReportStore.Kind.STOCK, Map.of("content", "A的报告", "owner", "alice"));
+        s.save(AiReportStore.Kind.STOCK, Map.of("content", "B的报告", "owner", "bob"));
+        s.save(AiReportStore.Kind.STOCK, Map.of("content", "遗留", "created_at", "2025-12-01T00:00:00"));
+
+        assertThat(s.list(AiReportStore.Kind.STOCK, "alice"))
+                .as("A 只见自己的").extracting(r -> r.get("content")).containsExactly("A的报告");
+        assertThat(s.list(AiReportStore.Kind.STOCK, "bob"))
+                .as("B 只见自己的").extracting(r -> r.get("content")).containsExactly("B的报告");
+        assertThat(s.list(AiReportStore.Kind.STOCK, "admin"))
+                .as("admin 仅另见无 owner 遗留条目——他人条目同样不可见（否则即泄漏）")
+                .extracting(r -> r.get("content")).containsExactly("遗留");
+
+        assertThat(s.delete(AiReportStore.Kind.STOCK, String.valueOf(mine.get("id")), "bob"))
+                .as("B 删 A 的 → 拒绝且不泄漏存在性").isFalse();
+        assertThat(s.list(AiReportStore.Kind.STOCK, "alice")).hasSize(1);
+        assertThat(s.delete(AiReportStore.Kind.STOCK, String.valueOf(mine.get("id")), "alice")).isTrue();
+        assertThat(s.delete(AiReportStore.Kind.STOCK, String.valueOf(mine.get("id")), "admin"))
+                .as("已删 id 再删 → false").isFalse();
+    }
+
+    /** M78 容量裁剪按 owner 分组各自限额（活跃用户不挤占他人额度）。 */
+    @Test
+    void perOwnerTrim(@TempDir Path tmp) {
+        var s = store(tmp);
+        int limit = AiReportStore.Kind.STOCK.maxReports;
+        for (int i = 0; i < limit + 1; i++) {
+            s.save(AiReportStore.Kind.STOCK, Map.of("content", "a" + i, "owner", "alice",
+                    "created_at", String.format("2026-01-%02dT00:00:00", i + 1)));
+        }
+        s.save(AiReportStore.Kind.STOCK, Map.of("content", "b0", "owner", "bob",
+                "created_at", "2026-03-01T00:00:00"));
+        var forBob = s.list(AiReportStore.Kind.STOCK, "bob");
+        assertThat(forBob).as("bob 的条目不被 alice 挤占").extracting(r -> r.get("content")).containsExactly("b0");
+        var forAlice = s.list(AiReportStore.Kind.STOCK, "alice");
+        assertThat(forAlice).hasSize(limit);
+        assertThat(forAlice.get(0).get("content")).as("alice 组内超限丢最旧").isEqualTo("a" + limit);
     }
 
     /** 坏 JSON 降级为空表——一份损坏的报告文件不该让整页打不开。 */

@@ -34,11 +34,21 @@ import org.springframework.stereotype.Component;
  *   <li>大盘复盘 → {@code ai_market_recaps.json}</li>
  * </ul>
  *
- * <p><b>不变量</b>：数组按 {@code created_at} 降序、裁剪到上限（超限丢最旧）、
- * 临时文件 + 原子替换（进程中断不会留半截 JSON）、读改写加锁（请求线程与调度线程可能并发）。
+ * <p><b>不变量</b>：数组按 {@code created_at} 降序、裁剪到上限（超限丢最旧，
+ * M78 起按 owner 分组各自限额）、临时文件 + 原子替换（进程中断不会留半截 JSON）、
+ * 读改写加锁（请求线程与调度线程可能并发）。
+ *
+ * <p><b>M78 owner 隔离</b>：本存储此前是全局单文件三类共享——任何登录用户可读/删
+ * 他人存档（注册开放的多用户部署下属跨用户泄漏，M78 走查实证）。修复：save 由
+ * 控制器注入服务端权威 {@code owner}；读按读者过滤（存量无 owner 条目仅 admin
+ * 可见可清理——不静默收编不造 owner，ADR-0003）；删除校验本人（非本人 → false，
+ * 控制器落 404 语义不泄漏存在性）；容量裁剪按 owner 分组互不挤占。
  */
 @Component
 public class AiReportStore {
+
+    /** 存量无 owner 条目的可见者（与 AuthTspController 桥接账号默认名同源）。 */
+    public static final String LEGACY_VIEWER = "admin";
 
     /** 三类报告：文件名 / 上限 / id 前缀 / id 是否带 symbol。 */
     public enum Kind {
@@ -94,6 +104,25 @@ public class AiReportStore {
         }
     }
 
+    /**
+     * 按读者过滤的报告列表（M78 owner 隔离）：只回 owner 与读者一致的条目；
+     * 存量无 owner 条目仅 {@link #LEGACY_VIEWER} 可见（可审计可清理）。
+     */
+    public List<Map<String, Object>> list(Kind kind, String viewer) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : list(kind)) {
+            Object owner = r.get("owner");
+            if (owner == null || String.valueOf(owner).isBlank()) {
+                if (LEGACY_VIEWER.equals(viewer)) {
+                    out.add(r);
+                }
+            } else if (viewer != null && viewer.equals(String.valueOf(owner))) {
+                out.add(r);
+            }
+        }
+        return out;
+    }
+
     /** 新增一条：补 id / created_at，裁剪到上限，原子写回。返回保存后的报告。 */
     public Map<String, Object> save(Kind kind, Map<String, Object> report) {
         synchronized (LOCK) {
@@ -110,23 +139,50 @@ public class AiReportStore {
             reports.add(row);
             reports.sort((a, b) -> String.valueOf(b.getOrDefault("created_at", ""))
                     .compareTo(String.valueOf(a.getOrDefault("created_at", ""))));
-            if (reports.size() > kind.maxReports) {
-                reports = new ArrayList<>(reports.subList(0, kind.maxReports));
-            }
-            atomicWrite(kind, reports);
+            atomicWrite(kind, trimPerOwner(kind, reports));
             return row;
         }
     }
 
-    /** 删除一条；返回是否真的删了。 */
-    public boolean delete(Kind kind, String reportId) {
+    /**
+     * 容量裁剪按 owner 分组各自限额（M78——owner 维度后全局裁剪会让活跃用户
+     * 挤占他人额度；无 owner 的遗留条目自成一组）。入参须已按 created_at 降序。
+     */
+    private List<Map<String, Object>> trimPerOwner(Kind kind, List<Map<String, Object>> sortedDesc) {
+        Map<String, Integer> seen = new java.util.HashMap<>();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : sortedDesc) {
+            String owner = String.valueOf(r.getOrDefault("owner", ""));
+            if (seen.merge(owner, 1, Integer::sum) <= kind.maxReports) {
+                out.add(r);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 删除一条（M78 owner 校验：本人可删；存量无 owner 条目仅 admin 可删）。
+     * 非本人/不存在 → false（控制器落 404 语义，不泄漏他人条目存在性）。
+     */
+    public boolean delete(Kind kind, String reportId, String actor) {
         synchronized (LOCK) {
             List<Map<String, Object>> reports = new ArrayList<>(list(kind));
-            int before = reports.size();
-            reports.removeIf(r -> reportId != null && reportId.equals(String.valueOf(r.get("id"))));
-            if (reports.size() == before) {
+            Map<String, Object> target = reports.stream()
+                    .filter(r -> reportId != null && reportId.equals(String.valueOf(r.get("id"))))
+                    .findFirst()
+                    .orElse(null);
+            if (target == null) {
                 return false;
             }
+            Object owner = target.get("owner");
+            boolean ownerless = owner == null || String.valueOf(owner).isBlank();
+            boolean allowed = ownerless
+                    ? LEGACY_VIEWER.equals(actor)
+                    : actor != null && actor.equals(String.valueOf(owner));
+            if (!allowed) {
+                return false;
+            }
+            reports.remove(target);
             atomicWrite(kind, reports);
             return true;
         }

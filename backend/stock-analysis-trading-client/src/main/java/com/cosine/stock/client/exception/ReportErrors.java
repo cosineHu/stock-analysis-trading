@@ -7,7 +7,8 @@ import com.alibaba.cola.exception.BizException;
  * AI 日报报告域错误码（票 M5-03；与 {@link MiningErrors} 同风格）。
  *
  * <p>HTTP 映射（状态归属见 {@link ErrorHttpStatus} 注册表）：PARAM_INVALID → 400（缺省分支）；
- * REPORT_NOT_FOUND → <b>404</b>（路径定位报告不存在——系统级产物无用户隔离维度，
+ * REPORT_NOT_FOUND → <b>404</b>（路径定位报告不存在；M78 起 AI 报告存档按 owner 隔离，
+ * 删除他人条目与不存在同落此码——不泄漏他人条目存在性，
  * 不存在即 404，{@code MiningErrors.RUN_NOT_FOUND} 同映射面）。
  */
 public final class ReportErrors {
