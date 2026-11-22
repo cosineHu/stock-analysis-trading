@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -70,6 +70,82 @@ function IndexCards({ data }: { data: MarketOverview }) {
         </div>
       ))}
     </div>
+  )
+}
+
+// M71 大盘分时卡：指数 chips（复用 overview.indices 清单）→ /api/index/minute
+// （东财 klt=1 最新会话 live；fail-closed 空态如实）。收价折线 + 昨收虚线
+//（pre_close 缺不画——键缺不造）；option 构建纯函数 lib/indexMinute.ts（锁）。
+function IndexMinuteCard({ data }: { data: MarketOverview }) {
+  const symbols = data.indices.map(i => i.symbol)
+  const [sym, setSym] = useState<string | null>(null)
+  const active = sym ?? symbols[0] ?? null
+  const minuteQ = useQuery({
+    queryKey: ['index-minute', active],
+    queryFn: () => marketApi.indexMinute(active as string),
+    enabled: active != null,
+    staleTime: 60_000,
+  })
+  const ref = useRef<HTMLDivElement>(null)
+  const chartRef = useRef<ECharts | null>(null)
+  useEffect(() => {
+    if (!ref.current) return
+    const chart = init(ref.current)
+    chartRef.current = chart
+    return () => {
+      chart.dispose()
+      chartRef.current = null
+    }
+  }, [])
+  const rows = minuteQ.data?.rows ?? []
+  const preClose = minuteQ.data?.pre_close ?? null
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    const opt = buildIndexMinuteOption(rows, preClose)
+    if (opt == null) {
+      chart.clear()
+      return
+    }
+    chart.setOption(opt as EChartsCoreOption, true)
+    // 高度从 0（无数据）过渡到 180（有数据）后需 resize 才能铺满
+    chart.resize()
+  }, [rows, preClose])
+
+  return (
+    <SectionCard
+      title={`大盘分时${minuteQ.data?.date ? ` · ${minuteQ.data.date}` : ''}`}
+    >
+      <div className="mb-2 flex gap-1 overflow-x-auto">
+        {data.indices.map(i => (
+          <button
+            key={i.symbol}
+            onClick={() => setSym(i.symbol)}
+            className={`shrink-0 rounded-md px-2 py-1 text-[11px] transition-colors ${
+              active === i.symbol
+                ? 'bg-sky-500/20 text-sky-300'
+                : 'bg-slate-800/60 text-slate-400'
+            }`}
+          >
+            {i.name}
+          </button>
+        ))}
+      </div>
+      {minuteQ.isPending && rows.length === 0 && (
+        <p className="py-3 text-center text-[11px] text-slate-600">加载分时…</p>
+      )}
+      {minuteQ.isError && (
+        <p className="text-[11px] text-rose-400/80">{minuteQ.error?.message ?? '加载失败'}</p>
+      )}
+      {/* 容器恒挂载（init effect 依赖 [] 只跑一次——条件渲染会让 ref 永不初始化，
+          M71 走查实证的空 canvas bug）；无数据高度收 0，空态文案如实 */}
+      <div ref={ref} style={{ height: rows.length > 0 ? 180 : 0 }} />
+      {rows.length === 0 && !minuteQ.isPending && !minuteQ.isError && (
+        <p className="py-3 text-center text-[11px] text-slate-500">
+          分时数据不可用（数据源未就绪或非交易会话）
+        </p>
+      )}
+    </SectionCard>
   )
 }
 
@@ -154,6 +230,16 @@ import { aggregateLimitHeat, limitUpSetOf } from '../lib/conceptHeat'
 import { heatmapApi } from '../api/heatmap'
 import type { HeatmapTag } from '../api/heatmap'
 import { topSectors } from '../lib/sectorRank'
+// M71 大盘分时卡（投资科学 daily-watch「上证指数分时」形态）：指数 chips +
+// 收价折线 + 昨收虚线；数据面 /api/index/minute（东财 klt=1 live，fail-closed）
+import { init, use as registerECharts } from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import type { ECharts, EChartsCoreOption } from 'echarts/core'
+import { buildIndexMinuteOption } from '../lib/indexMinute'
+
+registerECharts([LineChart, GridComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
 
 function ThemeHotCard() {
   const ladderQ = useQuery({
@@ -774,6 +860,7 @@ export default function MarketPage() {
         </button>
       </div>
       <IndexCards data={data} />
+      <IndexMinuteCard data={data} />
       <PhaseBanner />
       <BriefingCard data={data} />
       <EmotionStrip data={data} />

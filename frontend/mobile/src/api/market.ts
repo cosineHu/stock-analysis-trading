@@ -109,4 +109,30 @@ export interface MarketOverview {
 
 export const marketApi = {
   overview: () => apiGet<MarketOverview>('/overview/market'),
+  // M71 大盘分时（投资科学「上证指数分时」吸收件）：/api/index/minute——东财
+  // klt=1 最新会话 live；source=eastmoney:kline_klt1 / unavailable（fail-closed
+  // 如实声明）。rows 的 close/volume 可能 null（上游缺失原样，不补零）。
+  indexMinute: (symbol: string) =>
+    apiGet<IndexMinuteResponse>(`/index/minute?symbol=${encodeURIComponent(symbol)}`),
+}
+
+export interface IndexMinuteRow {
+  datetime: string
+  open: number | null
+  close: number | null
+  high: number | null
+  low: number | null
+  volume: number | null
+  amount: number | null
+}
+
+export interface IndexMinuteResponse {
+  symbol: string
+  name: string
+  /** 会话日（东财末根 bar 前缀）；source=unavailable 时为 null */
+  date: string | null
+  /** 昨收（分时基准线用；上游未给为 null——键缺不造） */
+  pre_close: number | null
+  rows: IndexMinuteRow[]
+  source: string
 }

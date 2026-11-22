@@ -71,6 +71,9 @@ async function main() {
   // 只断言只读 GET 与键族（不触发写/跑批），与波次一同口径。
   const pages2 = [
     ['看盘-大盘', '/api/overview/market', (j) => 'breadth' in (j || {})],
+    // M71 指数分时接线（东财 klt=1 live）：形状断言容忍数据源降级——
+    // source ∈ {eastmoney:kline_klt1, unavailable} 都是诚实路径
+    ['看盘-分时', '/api/index/minute?symbol=000001.SH', (j) => 'rows' in (j || {}) && 'source' in (j || {})],
     ['连板梯队', '/api/screener/limit-ladder?direction=up', (j) => 'tiers' in (j || {}) && 'counts' in (j || {})],
     ['异动-收盘', '/api/abnormal/overview?limit=5', (j) => 'rows' in (j || {})],
     ['异动-盘中', '/api/abnormal/intraday?limit=5', (j) => j !== undefined],

@@ -2,7 +2,9 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.cosine.stock.app.kline.executor.IndexDailyQryExe;
 import com.cosine.stock.app.kline.executor.IndexDailySyncExe;
+import com.cosine.stock.app.market.executor.IndexMinuteQryExe;
 import com.cosine.stock.client.exception.MonitorErrors;
+import com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 
 import java.time.LocalDate;
@@ -40,10 +42,13 @@ public class IndexTspController {
 
     private final IndexDailyQryExe indexDailyQry;
     private final IndexDailySyncExe indexDailySync;
+    private final IndexMinuteQryExe indexMinuteQry;
 
-    public IndexTspController(IndexDailyQryExe indexDailyQry, IndexDailySyncExe indexDailySync) {
+    public IndexTspController(IndexDailyQryExe indexDailyQry, IndexDailySyncExe indexDailySync,
+                              IndexMinuteQryExe indexMinuteQry) {
         this.indexDailyQry = indexDailyQry;
         this.indexDailySync = indexDailySync;
+        this.indexMinuteQry = indexMinuteQry;
     }
 
     /** 指数日K（days 或 start/end 二选一；rows 日期升序 + 现算指标列）。 */
@@ -83,18 +88,65 @@ public class IndexTspController {
     }
 
     /**
-     * 指数分钟线：分钟数据源未接线（能力矩阵 full_minute 如实 false）——
-     * 200 空 rows 诚实空面（页面空态渲染），不 404 不造数（ADR-0003）。
+     * 指数分钟线（M71 接线：东财 push2his kline klt=1 最新会话 live 直取）——
+     * 契约键与未接线版逐键一致（symbol/name/date/rows/source），新增 pre_close
+     * （昨收基准线）；date 参数=历史分钟（不在东财 klt=1 供给范围）→ 诚实空面
+     * source=unavailable；网络失败/空数据同款降级，不 404 不造数（ADR-0003）。
      */
     @GetMapping("/minute")
     public Map<String, Object> minute(@RequestParam String symbol,
                                       @RequestParam(required = false) String date) {
+        String thscode = normalizeSymbol(symbol);
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("symbol", normalizeSymbol(symbol));
-        body.put("name", indexDailyQry.displayName(normalizeSymbol(symbol)).orElse(symbol));
-        body.put("date", date == null ? null : date);
-        body.put("rows", List.of());
-        body.put("source", "unavailable");
+        body.put("symbol", thscode);
+        body.put("name", indexDailyQry.displayName(thscode).orElse(symbol));
+        if (date != null && !date.isBlank()) {
+            // 历史分钟未接线（东财 klt=1 只供最新会话，本地分钟分区另面）——
+            // 200 空 rows 诚实空面，不 404 不造数
+            body.put("date", date);
+            body.put("rows", List.of());
+            body.put("source", "unavailable");
+            return body;
+        }
+        IndexMinuteQryExe.Session session = indexMinuteQry.latestSession(thscode);
+        if (session == null || session.series().bars().isEmpty()) {
+            body.put("date", null);
+            body.put("rows", List.of());
+            body.put("source", "unavailable");
+            return body;
+        }
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (EastmoneyClient.MinuteBar b : session.series().bars()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("datetime", b.datetime());
+            row.put("open", b.open());
+            row.put("close", b.close());
+            row.put("high", b.high());
+            row.put("low", b.low());
+            row.put("volume", b.volume());
+            row.put("amount", b.amount());
+            rows.add(row);
+        }
+        body.put("date", session.series().date());
+        // pre_close 双口径：优先源自带（东财 klt=1 实测不回 prePrice；腾讯 qt[4]
+        // 有昨收）；缺失改取 parquet 指数日线里会话日前最后一个收盘——sync_daily
+        // 产物恒可用；日线缺档 → null 如实（UI 不画基准线）
+        Double preClose = session.series().preClose();
+        if (preClose == null) {
+            try {
+                LocalDate sessionDate = LocalDate.parse(session.series().date());
+                for (IndexDailyQryExe.Row r : indexDailyQry.query(thscode, 10).rows()) {
+                    if (r.kline().date().isBefore(sessionDate)) {
+                        preClose = r.kline().close();
+                    }
+                }
+            } catch (Exception ignored) {
+                // 日线解析失败不影响分时主面——pre_close 留 null 如实
+            }
+        }
+        body.put("pre_close", preClose);
+        body.put("rows", rows);
+        body.put("source", session.source());
         return body;
     }
 

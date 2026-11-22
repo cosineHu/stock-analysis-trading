@@ -13,6 +13,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -37,6 +39,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class EastmoneyClient {
+
+    private static final Logger log = LoggerFactory.getLogger(EastmoneyClient.class);
 
     public static final String DEFAULT_BASE_URL = "https://datacenter-web.eastmoney.com";
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -121,8 +125,15 @@ public class EastmoneyClient {
                     .build();
             HttpResponse<String> resp =
                     http.send(request, HttpResponse.BodyHandlers.ofString());
-            return resp.statusCode() == 200 ? resp.body() : null;
+            if (resp.statusCode() == 200) {
+                return resp.body();
+            }
+            // 可诊断性（M71）：非 200 原样落 warn——curl 通而 Java 非 200 这类
+            // 反爬/协议差异，静默 null 会饿死排障
+            log.warn("fetchPage non-200 code={} url={}", resp.statusCode(), url);
+            return null;
         } catch (Exception e) {
+            log.warn("fetchPage error url={} e={}", url, e.toString());
             return null;
         }
     }
@@ -131,6 +142,69 @@ public class EastmoneyClient {
 
     public static final String PUSH2HIS_BASE = "https://push2his.eastmoney.com";
     public static final String NP_ANOTICE_BASE = "https://np-anotice-stock.eastmoney.com";
+
+    /** 单根 1 分钟 K（klt=1；datetime 形态 "2026-11-21 09:31"；null 字段=上游缺失不补零）。 */
+    public record MinuteBar(String datetime, Double open, Double close, Double high, Double low,
+                            Double volume, Double amount) {
+    }
+
+    /** 最新会话分钟序列：date=会话日（由末根 bar 前缀归一，全部同日），preClose=昨收（分时基准线用）。 */
+    public record MinuteSeries(String date, Double preClose, List<MinuteBar> bars) {
+    }
+
+    /**
+     * 指数/个股 1 分钟 K 线·最新会话（实测留证 2026-11-22，端点契约快照）：{@code GET
+     * push2his.eastmoney.com/api/qt/stock/kline/get?secid={1|0}.{code}&klt=1&fqt=1
+     * &lmt=N&end=20500101&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57}
+     * ——klines CSV 序=f51 datetime/f52 open/f53 close/f54 high/f55 low/f56 volume
+     * /f57 amount；data.prePrice=昨收。lmt 取 300 再按日期前缀分组截留**最后一个
+     * 会话日**（跨日请求只回最新交易日，历史分钟不在本客户端范围）。指数与个股
+     * 同构（secid 前缀 SH=1 其余=0，capitalFlow 同款约定）。失败/无数据 → null
+     * （调用方 fail-closed 降级 unavailable 如实声明，不造数——ADR-0003）。
+     */
+    public MinuteSeries minuteKlines(String thscode, int lmt) {
+        String code = thscode.contains(".") ? thscode.substring(0, thscode.indexOf('.')) : thscode;
+        String prefix = thscode.endsWith(".SH") ? "1" : "0";
+        String url = PUSH2HIS_BASE + "/api/qt/stock/kline/get?secid=" + prefix + "." + code
+                + "&klt=1&fqt=1&lmt=" + Math.max(1, lmt) + "&end=20500101"
+                + "&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57";
+        try {
+            String body = fetchPage(url);
+            if (body == null) {
+                return null;
+            }
+            JsonNode root = JSON.readTree(body);
+            JsonNode klines = root.path("data").path("klines");
+            if (!klines.isArray() || klines.isEmpty()) {
+                return null;
+            }
+            List<MinuteBar> all = new ArrayList<>();
+            for (JsonNode line : klines) {
+                String[] f = line.asText().split(",", -1);
+                if (f.length < 7) {
+                    continue;
+                }
+                all.add(new MinuteBar(f[0], num(f[1]), num(f[2]), num(f[3]), num(f[4]),
+                        num(f[5]), num(f[6])));
+            }
+            if (all.isEmpty()) {
+                return null;
+            }
+            // 按 datetime 日期前缀分组截留最后一日（跨日 lmt 只回最新会话）
+            String lastDate = all.get(all.size() - 1).datetime().substring(0, 10);
+            List<MinuteBar> bars = all.stream()
+                    .filter(b -> b.datetime().regionMatches(0, lastDate, 0, 10))
+                    .toList();
+            JsonNode pre = root.path("data").path("prePrice");
+            Double preClose = pre.isNumber() ? pre.asDouble() : null;
+            return new MinuteSeries(lastDate, preClose, bars);
+        } catch (Exception e) {
+            // 可诊断性：fail-closed 返回 null，但异常原因落 warn（静默吞会饿死排障
+            // ——2026-11-22 实证：直连 curl 通而后端 null，无日志无从定位）
+            log.warn("minuteKlines fail thscode={} e={}", thscode, e.toString());
+            return null;
+        }
+    }
 
     /** 单日资金流（单位：元；占比百分数。null 字段=上游缺失原样透传不补零）。 */
     public record FlowDay(String date, Double mainNet, Double superLargeNet, Double largeNet,

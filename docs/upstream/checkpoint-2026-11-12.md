@@ -5827,3 +5827,43 @@ macd_dif/dea/hist、volume 列全在（此前移动端零消费）；instruments
 **wangwang/投资科学不可落地项再确认**：资金流入列（无资金流数据源）、指数分时
 （index/minute unavailable）、盘前/午盘 AI 日报（新 AI 流=重后端工程，留作
 后续里程碑候选）、财务分/估值分（无评分面）、ETF 净申赎（无份额数据源）。
+
+## 补记一百四十八（2026-11-22）：M71——指数分时接线（东财主源 + 腾讯备用源双源互备）
+
+**输入**：用户点名「参考站功能吸收得少了，继续挖掘」并授权补充数据源（腾讯/东财）。
+投资科学 daily-watch「上证指数分时」是剩余最大可落地项——本仓 /api/index/minute
+此前是控制器内诚实空面（「未接线，无分钟数据源」），插桩点现成。
+
+**数据源决策（实证）**：东财 push2his kline/get klt=1 给完整日期时间的 1 分钟 K
+（240 根/会话，OHLC+量额），定为主源；**东财对单 IP 间歇性断连/限频实证**——
+后端、直连 curl、独立 JVM 探针先后出现 `HTTP/1.1 header parser received no bytes`
+（curl 000 空体），数分钟后自愈——按用户授权补**腾讯 minute/query 备用源**
+（同刻 200；「HHMM 价 累计量 累计额」串数组 + date + qt[4]=昨收），双源互备 +
+last-good 内存缓存（30 min 时效上限，超龄不装新鲜）平滑间歇。
+
+**落地**：
+1. EastmoneyClient.minuteKlines（klt=1 最新会话，按日期前缀截留；MinuteBar/
+   MinuteSeries 记录）+ fetchPage/minuteKlines 失败路径 warn 打点（此前静默
+   null 饿死排障——「直连通而后端 null」无日志无从定位的教训）。
+2. TencentClient（provider/tencent 新包，分时价点语义：仅 close 有值，不造
+   OHLC）；IndexMinuteQryExe 双源 fallback + last-good（source 标签如实区分
+   eastmoney:kline_klt1 / tencent:minute）。
+3. IndexTspController.minute 接线：契约键逐键一致（symbol/name/date/rows/
+   source）+ 新增 pre_close（双口径：源自带优先，缺失取 parquet 指数日线
+   会话日前最后一个收盘）；历史分钟 date 参数保持诚实空面。
+4. 移动端：api/market.ts indexMinute + lib/indexMinute.ts option 构建纯函数
+   （收价线 + 昨收虚线 + **y 轴边界并入昨收**——scale:true 只按数据缩放会让
+   基准线形同虚设，4 锁 node:test）+ MarketPage 大盘分时卡（指数 chips 复用
+   overview.indices，容器恒挂载修复「init effect 依赖 [] 但 div 条件渲染导致
+   ref 永不初始化」的空 canvas bug——走查实证抓到）。
+5. e2e-mobile 新增 看盘-分时 断言（形状容忍 source 降级，39→40）。
+
+**验证**：后端 install 绿；三指数 API 实测 240/242 根 + pre_close 本地口径正确
+（3577.618/10583.204/2293.341）；移动单测 58/58、tsc/build 绿；GUI 走查——上证
+分时全程折线 + 深证成指切换（昨收虚线 10583 基准清晰可见于顶部，相对昨收语义
+完整）+ 源间歇窗口诚实空态渲染。e2e-mobile 40/40。探针 gui71probe 用后即清
+（级联 0）。腾讯 fallback 路径由直连响应结构探针 + 代码审阅覆盖（东财恢复期
+未在生产命中，source=tencent:minute 首现即证）。
+
+**不可落地项更新**：ETF 净申赎/份额仍无数据面（东财 f84 仅当前快照、无日序列
+API，wangwang 口径需要历史份额）；盘前/午盘 AI 日报（重后端工程）留后续里程碑。
