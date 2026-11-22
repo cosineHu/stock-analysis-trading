@@ -12,7 +12,12 @@ import type {
 } from 'lightweight-charts'
 import { klineApi } from '../api/watch'
 import type { MinuteKlineSession } from '../api/watch'
+import { regimeApi } from '../api/regime'
 import { LIMIT_MARKER_LEGEND, buildLimitMarkers } from '../lib/limitMarkers'
+// M69 参考站吸收：温度带副图（投资科学 K线+温度形态——环境历史分按日期
+// join K 线轴，红强绿弱五档色）+ 量能分位（汪汪队「成交额分位 · 明显异动」
+// 形态，trailing 窗口纯函数）。纯函数见 lib/regimeBands.ts（node:test 锁）。
+import { buildTempBands, volumePercentile } from '../lib/regimeBands'
 
 // K 线面板（stock-detail-groups 票从 WatchPage 抽出共享）：日 K + 60m/15m
 // 会话对齐重采样，lightweight-charts 蜡烛图（A 股语义红涨绿跌）。
@@ -34,6 +39,8 @@ export function KlinePanel({ symbol }: { symbol: string }) {
   const [period, setPeriod] = useState<Period>('1d')
   // 涨跌停标注开关（默认开：涨停/炸板/跌停/翘板是 A 股看盘第一眼信息）
   const [showLimitMarks, setShowLimitMarks] = useState(true)
+  // M69 温度带开关（默认关：全市场环境分是辅助读图，不抢个股 K 线主体）
+  const [showTempBands, setShowTempBands] = useState(false)
   const dailyQ = useQuery({
     queryKey: ['kline', 'daily', symbol],
     queryFn: () => klineApi.daily(symbol, 120),
@@ -44,11 +51,20 @@ export function KlinePanel({ symbol }: { symbol: string }) {
     queryFn: () => klineApi.minuteRange(symbol, 10),
     enabled: period !== '1d',
   })
+  // 温度带数据面：环境历史（regime history，全市场口径，与个股 K 线按日期 join）
+  const regimeQ = useQuery({
+    queryKey: ['regime-history', 120],
+    queryFn: () => regimeApi.history(120),
+    enabled: period === '1d' && showTempBands,
+    staleTime: 300_000,
+  })
+
+  const dailyRows = dailyQ.data?.rows ?? []
 
   const candles = useMemo<CandlestickData<Time>[]>(() => {
     if (period === '1d') {
       // 日线 time 用业务日字符串 "YYYY-MM-DD"
-      return (dailyQ.data?.rows ?? []).map(r => ({
+      return dailyRows.map(r => ({
         time: r.date as Time,
         open: r.open,
         high: r.high,
@@ -58,6 +74,17 @@ export function KlinePanel({ symbol }: { symbol: string }) {
     }
     return aggregateMinuteCandles(rangeQ.data?.sessions ?? [], period === '60m' ? 60 : 15)
   }, [period, dailyQ.data, rangeQ.data])
+
+  // M69 温度带柱数据：regime∩K线日期交集，缺日无柱（不补零不造数）
+  const tempBands = useMemo(
+    () => buildTempBands(regimeQ.data?.rows ?? [], dailyRows.map(r => r.date)),
+    [regimeQ.data, dailyQ.data],
+  )
+  // M69 量能分位：今日成交量在近 60 日窗口的分位（样本 <20 如实缺徽章）
+  const volPctile = useMemo(
+    () => volumePercentile(dailyRows.map(r => r.volume)),
+    [dailyQ.data],
+  )
 
   // 涨跌停标注（M55）：纯函数对外只出 date/text/position/color，这里补
   // lightweight-charts 的 time/shape/size；日线无 K 行（ETF/index 无该面）
@@ -80,6 +107,8 @@ export function KlinePanel({ symbol }: { symbol: string }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
+  // M69 温度带副图序列（overlay 价格刻度，bottom 25% 区域）
+  const tempSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null)
 
   // 图表生命周期：建一次；StrictMode 双挂载由 cleanup chart.remove() 兜底
   useEffect(() => {
@@ -141,6 +170,38 @@ export function KlinePanel({ symbol }: { symbol: string }) {
     seriesRef.current?.setMarkers(limitMarkers)
   }, [limitMarkers])
 
+  // M69 温度带序列生命周期：开关开且日线 → 建 overlay 柱序列并压缩主图区域；
+  // 关/切分钟周期 → 摘除并还原（cleanup 与 chart.remove() 同级兜底）。
+  useEffect(() => {
+    const chart = chartRef.current
+    const candle = seriesRef.current
+    if (chart == null || candle == null) return
+    if (showTempBands && period === '1d') {
+      if (tempSeriesRef.current == null) {
+        const s = chart.addHistogramSeries({
+          priceScaleId: 'temp',
+          priceLineVisible: false,
+          lastValueVisible: false,
+          base: 0,
+        })
+        chart.priceScale('temp').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
+        candle.priceScale().applyOptions({ scaleMargins: { top: 0.04, bottom: 0.2 } })
+        tempSeriesRef.current = s
+      }
+    } else if (tempSeriesRef.current != null) {
+      chart.removeSeries(tempSeriesRef.current)
+      tempSeriesRef.current = null
+      candle.priceScale().applyOptions({ scaleMargins: { top: 0.2, bottom: 0.1 } })
+    }
+  }, [showTempBands, period])
+
+  // M69 温度带数据更新（序列在位且有柱数据才 set）
+  useEffect(() => {
+    const s = tempSeriesRef.current
+    if (s == null || tempBands.length === 0) return
+    s.setData(tempBands.map(b => ({ time: b.time as Time, value: b.value, color: b.color })))
+  }, [tempBands])
+
   return (
     <div>
       <div className="mb-2 flex items-center gap-1.5">
@@ -159,18 +220,32 @@ export function KlinePanel({ symbol }: { symbol: string }) {
           </button>
         ))}
         {period === '1d' && (
-          <button
-            type="button"
-            aria-pressed={showLimitMarks}
-            onClick={() => setShowLimitMarks(v => !v)}
-            className={`ml-auto rounded-full px-2.5 py-1 text-[11px] transition-colors ${
-              showLimitMarks
-                ? 'bg-amber-500/15 text-amber-300'
-                : 'border border-slate-800 text-slate-500 active:bg-slate-800'
-            }`}
-          >
-            涨跌停标
-          </button>
+          <>
+            <button
+              type="button"
+              aria-pressed={showLimitMarks}
+              onClick={() => setShowLimitMarks(v => !v)}
+              className={`ml-auto rounded-full px-2.5 py-1 text-[11px] transition-colors ${
+                showLimitMarks
+                  ? 'bg-amber-500/15 text-amber-300'
+                  : 'border border-slate-800 text-slate-500 active:bg-slate-800'
+              }`}
+            >
+              涨跌停标
+            </button>
+            <button
+              type="button"
+              aria-pressed={showTempBands}
+              onClick={() => setShowTempBands(v => !v)}
+              className={`rounded-full px-2.5 py-1 text-[11px] transition-colors ${
+                showTempBands
+                  ? 'bg-rose-500/15 text-rose-300'
+                  : 'border border-slate-800 text-slate-500 active:bg-slate-800'
+              }`}
+            >
+              温度带
+            </button>
+          </>
         )}
       </div>
 
@@ -192,6 +267,30 @@ export function KlinePanel({ symbol }: { symbol: string }) {
       {period !== '1d' && (
         <p className="mt-2 text-center text-[11px] text-slate-600">
           最近 10 个分时交易日 · 1 分钟线按 {period === '60m' ? 60 : 15} 分钟重采样
+        </p>
+      )}
+      {/* M69 量能分位（汪汪队形态）：今日量在近 60 日窗口的分位，样本不足不显示 */}
+      {period === '1d' && volPctile && (
+        <p className="mt-1.5 text-center text-[11px] text-slate-500">
+          量能分位{' '}
+          <span
+            className={`font-mono ${
+              volPctile.label === '明显放量'
+                ? 'text-red-400'
+                : volPctile.label === '明显缩量'
+                  ? 'text-emerald-400'
+                  : 'text-slate-300'
+            }`}
+          >
+            {volPctile.pctile}%
+          </span>{' '}
+          · {volPctile.label}（近 {volPctile.window} 日窗口）
+        </p>
+      )}
+      {/* M69 温度带图注：口径说明（全市场环境分，缺日无柱） */}
+      {period === '1d' && showTempBands && (
+        <p className="mt-1 text-center text-[10px] text-slate-600">
+          温度带 = 市场环境综合分（全市场口径 · 当日缺则无柱 · 红高绿低）
         </p>
       )}
       {period === '1d' && showLimitMarks && limitMarkers.length > 0 && (

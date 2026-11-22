@@ -5756,3 +5756,39 @@ watchlist 级联核查 0。
 5 tab（市场/自选/提醒/日报/我的）职责清晰不动；「更多抽屉」等价物已有
 （MePage MORE 列表）；高频工具页入口由时段磁贴承担。dock 重排属产品决策，
 证据不足以支持动核心导航。
+
+## 补记一百四十六（2026-11-22）：M68+M69——参考站功能吸收二、三批（用户点名「吸收得少了，继续深挖」）
+
+**M68（12ee08d34）选股今日缓存秒开面**：投资科学「执行记录」形态。后端每次成功
+run（含移动端）都落 screener_runs 快照（DB 事实源）、cached-summary/cached-result
+读回（按用户隔离）——移动端此前零消费。ScreenerPage 搜索栏下新增「今日缓存 ·
+秒开结果」卡：条目点开直读当日快照（GUI 实测命中耗时 19ms vs 实跑秒级）、
+当日并集计数、交叉命中「亦命中」徽标；run 成功后 invalidate 刷新。纯函数
+lib/screenerCache.ts（summaryEntries total 降序/everSymbols/crossStrategies
+剔除自身，5 锁）。另 RegimePage 情绪历史曲线加 热 ≥70 红雾带 / 冷 ≤30 蓝雾带
++ 70/30 虚线基准（投资科学指标页形态，读图辅助不改口径）。
+
+**M69 参考站吸收三件套**（数据探针先行：heatmap 板块 320/390 行 ✓、指数分钟线
+unavailable ✗ 跳过、日线 volume 119/119 ✓）：
+1. **板块涨跌榜**（投资科学 daily-watch 形态）：MarketPage 涨跌分布之下新增
+   行业/概念 × 领涨/领跌 Top10（name+涨跌幅，tap → 概念库）。数据面
+   /api/heatmap/sectors——member_count/top_gainer 本部署缺源，榜内只呈现
+   名字+涨跌幅（缺=键缺）。纯函数 lib/sectorRank.ts。
+2. **K 线温度带副图**（投资科学 K线+温度带形态）：KlinePanel「温度带」开关
+   （默认关）→ regime history 按日期 join K 线轴 → overlay 柱序列（底部 25%，
+   scoreTone 五档红强绿弱），K 线主图自动压缩让位；缺日无柱不造。
+   纯函数 lib/regimeBands.buildTempBands。
+3. **量能分位徽章**（汪汪队「成交额分位 · 明显异动」形态）：今日量在近 60 日
+   窗口分位 + ≥80 明显放量 / ≤20 明显缩量 / 普通标签；样本 <20 如实不显示。
+   纯函数 lib/regimeBands.volumePercentile（6 锁：分位数学/标签边界/null 剔除/
+   样本不足不造）。
+
+**验证**：单测 48/48（M69 新增 6）、tsc/build 绿；GUI 走查——板块榜 Top10
+（行业领涨：国有大型银行 +2.39%…）+ 002771.SZ 量能分位 16%·明显缩量 + 温度带
+副图（5-8 月绿柱冷 → 9-10 月红柱热）全渲染。探针 gui69probe 用后即清，
+screener_runs/watchlist 级联核查 0。
+
+**wangwang-etf 不可落地项（记录）**：ETF 净申赎/份额融合图（无数据源，etf/board
+仅价量四键）；投资科学不可落地项：盘前/午盘 AI 日报（新 AI 流=重后端工程）、
+财务分/估值分（无评分面）、指数分时（index/minute 本部署 unavailable）、
+国家队持仓（无数据源）。以上均不留票——等数据面接入再议。

@@ -149,6 +149,11 @@ function PromotionBadge() {
 
 // [M21-P3] 属性标签排除与聚合已抽至 lib/conceptHeat.ts（M22 题材库段共用）
 import { aggregateLimitHeat, limitUpSetOf } from '../lib/conceptHeat'
+// M69 板块领涨领跌榜（投资科学「行业/概念涨跌榜」形态）：/api/heatmap/sectors
+// 按涨跌幅排序 TopN——涨跌榜是当日事实排序，非推荐信号（不荐股红线）
+import { heatmapApi } from '../api/heatmap'
+import type { HeatmapTag } from '../api/heatmap'
+import { topSectors } from '../lib/sectorRank'
 
 function ThemeHotCard() {
   const ladderQ = useQuery({
@@ -359,6 +364,80 @@ function TrendCard({ data }: { data: MarketOverview }) {
       <p className="mt-1.5 px-1 text-[10px] text-slate-600">
         高低比 = 新高 ÷（新高+新低）；双零 50% 中性口径（桌面同款）
       </p>
+    </SectionCard>
+  )
+}
+
+// M69 板块涨跌榜（投资科学 daily-watch 形态）：行业/概念两 tab × 领涨/领跌
+// Top10。数据面 /api/heatmap/sectors（板块名+涨跌幅）；member_count/top_gainer
+// 本部署缺源 → 榜内只呈现名字+涨跌幅（缺=键缺）。纯函数 lib/sectorRank.ts。
+function SectorRankCard() {
+  const [tag, setTag] = useState<HeatmapTag>('industry')
+  const [dir, setDir] = useState<'up' | 'down'>('up')
+  const q = useQuery({
+    queryKey: ['heatmap', 'sectors', tag],
+    queryFn: () => heatmapApi.sectors(tag),
+    staleTime: 60_000,
+  })
+  const rows = useMemo(() => topSectors(q.data?.sectors ?? [], { direction: dir, topN: 10 }), [q.data, dir])
+  return (
+    <SectionCard title="板块涨跌榜">
+      <div className="mb-2 flex gap-1">
+        {(['industry', 'concept'] as HeatmapTag[]).map(t => (
+          <button
+            key={t}
+            onClick={() => setTag(t)}
+            className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
+              tag === t ? 'bg-sky-500/20 text-sky-300' : 'bg-slate-800/60 text-slate-400'
+            }`}
+          >
+            {t === 'industry' ? '行业' : '概念'}
+          </button>
+        ))}
+        <span className="mx-1 w-px bg-slate-800" />
+        {(['up', 'down'] as const).map(d => (
+          <button
+            key={d}
+            onClick={() => setDir(d)}
+            className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
+              dir === d ? 'bg-slate-700 text-slate-100' : 'bg-slate-800/60 text-slate-400'
+            }`}
+          >
+            {d === 'up' ? '领涨' : '领跌'}
+          </button>
+        ))}
+      </div>
+      {q.isPending && <p className="py-2 text-xs text-slate-500">加载板块…</p>}
+      {q.isError && <p className="text-[11px] text-rose-400/80">{q.error?.message ?? '加载失败'}</p>}
+      {!q.isPending && !q.isError && rows.length === 0 && (
+        <p className="py-2 text-xs text-slate-500">暂无板块涨跌数据（等待盘后同步）</p>
+      )}
+      {rows.length > 0 && (
+        <ol className="space-y-1">
+          {rows.map((r, i) => (
+            <li key={r.name} className="flex items-center gap-2 text-xs">
+              <span className="w-4 shrink-0 text-right font-mono text-[10px] text-slate-600">{i + 1}</span>
+              <Link
+                to={`/concept-analysis?keyword=${encodeURIComponent(r.name)}`}
+                className="min-w-0 truncate text-slate-200"
+              >
+                {r.name}
+              </Link>
+              <span
+                className={`ml-auto shrink-0 font-mono ${
+                  dir === 'up' ? 'text-red-400' : 'text-emerald-400'
+                }`}
+              >
+                {r.changePct > 0 ? '+' : ''}
+                {r.changePct.toFixed(2)}%
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <Link to="/heatmap" className="mt-2 block text-center text-[11px] text-sky-400 underline-offset-2">
+        板块热力图 →
+      </Link>
     </SectionCard>
   )
 }
@@ -703,6 +782,7 @@ export default function MarketPage() {
       <BreadthCard data={data} />
       <TrendCard data={data} />
       <DistributionCard data={data} />
+      <SectorRankCard />
       <BoardStatsCard data={data} />
       <LadderPreview data={data} />
       <RankSection data={data} />
