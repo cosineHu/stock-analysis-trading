@@ -60,6 +60,9 @@ public final class AssistantToolCatalog {
             // M58：板块轮动引导（get_sector_rotation 已落地转正，原「引导雷区」清单项）
             suggest("sector-rotation", "行情与大盘", "哪些板块在轮动",
                     "帮我看看最近的板块轮动：哪些题材/行业板块在走强，资金在往哪里切？"),
+            // M80：板块资金流引导（get_sector_flow 已落地，盘中资金面方向问题）
+            suggest("sector-flow", "行情与大盘", "资金在流进哪些板块",
+                    "现在主力资金在流进哪些行业板块、流出哪些？各给几个代表板块和金额。"),
             suggest("stock-quote", "个股", "帮我看看这只股票",
                     "帮我查一下 600519.SH 的最新行情和近 20 个交易日的走势。"),
             suggest("stock-kline", "个股", "这只票最近走势",
@@ -115,6 +118,23 @@ public final class AssistantToolCatalog {
         map.put("get_indices", schema("get_indices",
                 "查主要指数行情（上证/深证/创业板/科创50）。不传 symbols 返回核心指数。",
                 props("symbols", array(string("000001.SH")), "指数代码列表，缺省核心指数"),
+                List.of()));
+
+        // M80：盘中新数据面接线（M72 板块资金流 + M71/M76 指数分时会话）
+        map.put("get_sector_flow", schema("get_sector_flow",
+                "查板块主力资金流榜（东财口径，行业/概念板块）。"
+                        + "回答「资金在流进哪些板块」「谁在流出」时优先用它；"
+                        + "数据源抖动时如实返回不可用，不臆造数字。",
+                merge(props("tag", string("industry"), "industry=行业 / concept=概念，缺省 industry"),
+                        props("side", string("inflow"), "inflow=净流入靠前 / outflow=净流出靠前，缺省 inflow"),
+                        props("limit", integer(5), "条数 1-20，缺省 5")),
+                List.of()));
+
+        map.put("get_index_minute", schema("get_index_minute",
+                "查指数当日盘中分时统计（最新价/相对昨收涨跌幅/开盘/最高/最低/累计成交额，"
+                        + "截至末根分钟 bar；非交易时段返回上一会话日并如实标注，"
+                        + "备用数据源仅收盘价序列时开高低/成交额如实缺失）。",
+                props("symbol", string("000001.SH"), "指数代码，缺省上证指数"),
                 List.of()));
 
         map.put("get_watchlist", schema("get_watchlist",

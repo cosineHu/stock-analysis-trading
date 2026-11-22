@@ -287,17 +287,17 @@ public class AiAnalyzeExe {
 
     // ── 午盘简报（M76；M74 盘前同族——盘中指数+板块资金流+今日窗口）──
 
-    /** 午盘指数统计行（由分钟会话现算；null=上游缺失不补零，ADR-0003）。 */
-    record MiddayIndexStats(String name, Double last, Double preClose, Double changePct,
-                            Double open, Double high, Double low, Double amount,
-                            String asOfTime) {}
+    /** 午盘指数统计行（由分钟会话现算；null=上游缺失不补零，ADR-0003；M80 起助手工具复用）。 */
+    public record MiddayIndexStats(String name, Double last, Double preClose, Double changePct,
+                                   Double open, Double high, Double low, Double amount,
+                                   String asOfTime) {}
 
     /**
      * 分钟会话 → 午盘指数统计（纯函数；last=末根收盘，涨跌幅相对昨收）。
      * 东财 klt=1 全 OHLCV+额；腾讯分时仅 close——open/high/low/amount 如实
      * null（不造数）。末根无收盘 → null（会话无可用行情）。
      */
-    static MiddayIndexStats middayStatsOf(String name, EastmoneyClient.MinuteSeries s) {
+    public static MiddayIndexStats middayStatsOf(String name, EastmoneyClient.MinuteSeries s) {
         List<EastmoneyClient.MinuteBar> bars = s.bars();
         if (bars == null || bars.isEmpty()) {
             return null;

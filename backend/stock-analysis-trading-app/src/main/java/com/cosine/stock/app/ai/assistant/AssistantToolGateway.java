@@ -124,6 +124,8 @@ public class AssistantToolGateway {
     /** M59：财务本地表（get_financials）与扩展数据表（list/query_ext_table）。 */
     private final FinancialTableStore financialTableStore;
     private final ExtDataStore extDataStore;
+    private final com.cosine.stock.app.market.executor.BoardFlowQryExe boardFlowQryExe;
+    private final com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -149,7 +151,9 @@ public class AssistantToolGateway {
                                 SectorRotationExe sectorRotationExe,
                                 PipelineJobStore jobStore,
                                 FinancialTableStore financialTableStore,
-                                ExtDataStore extDataStore) {
+                                ExtDataStore extDataStore,
+                                com.cosine.stock.app.market.executor.BoardFlowQryExe boardFlowQryExe,
+                                com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -178,6 +182,8 @@ public class AssistantToolGateway {
         this.jobStore = jobStore;
         this.financialTableStore = financialTableStore;
         this.extDataStore = extDataStore;
+        this.boardFlowQryExe = boardFlowQryExe;
+        this.indexMinuteQryExe = indexMinuteQryExe;
     }
 
     /**
@@ -220,6 +226,8 @@ public class AssistantToolGateway {
             case "query_ext_table" -> queryExtTable(args);
             case "get_market_overview" -> getMarketOverview(args);
             case "get_indices" -> getIndices(args);
+            case "get_sector_flow" -> getSectorFlow(args);
+            case "get_index_minute" -> getIndexMinute(args);
             case "get_watchlist" -> getWatchlist();
             case "get_abnormal" -> getAbnormal(args);
             case "get_lots" -> getLots();
@@ -699,6 +707,67 @@ public class AssistantToolGateway {
                 ? indexQuoteQryExe.quotes(null)
                 : indexQuoteQryExe.quotes(symbols);
         return Map.of("indices", quotes);
+    }
+
+    /** M80：板块主力资金流榜（东财口径；抖动期 last-good，无有效缓存如实不可用）。 */
+    private Object getSectorFlow(Map<String, Object> args) {
+        String tag = text(args.get("tag"), "industry");
+        if (!"industry".equals(tag) && !"concept".equals(tag)) {
+            tag = "industry";
+        }
+        boolean outflow = "outflow".equals(text(args.get("side"), "inflow"));
+        int limit = clampInt(args.get("limit"), 1, 20, 5);
+        var rows = outflow
+                ? boardFlowQryExe.rankLeast(tag, limit)
+                : boardFlowQryExe.rank(tag, limit);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of("available", false,
+                    "note", "资金流数据源暂不可用（网络/上游失败），不臆造数字");
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (var r : rows) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", r.name());
+            row.put("code", r.code());
+            row.put("change_pct", r.changePct());
+            row.put("main_net_yi", r.mainNet() == null ? null : r.mainNet() / 1e8);
+            row.put("main_net_ratio", r.mainNetRatio());
+            items.add(row);
+        }
+        return Map.of("available", true, "tag", tag,
+                "side", outflow ? "outflow" : "inflow", "rows", items);
+    }
+
+    /**
+     * M80：指数盘中分时统计（M76 middayStatsOf 纯函数复用；腾讯兜底源仅
+     * 收盘价序列——open/high/low/amount 如实缺失；会话日非今天如实标注）。
+     */
+    private Object getIndexMinute(Map<String, Object> args) {
+        String symbol = text(args.get("symbol"), "000001.SH");
+        var sess = indexMinuteQryExe.latestSession(symbol);
+        if (sess == null || sess.series() == null || sess.series().bars().isEmpty()) {
+            return Map.of("available", false,
+                    "note", "分时会话暂不可用（非交易时段或数据源失败），不臆造数字");
+        }
+        var stats = com.cosine.stock.app.ai.analyze.AiAnalyzeExe.middayStatsOf(symbol, sess.series());
+        if (stats == null) {
+            return Map.of("available", false,
+                    "note", "分时会话无可用行情，不臆造数字");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", true);
+        out.put("symbol", symbol);
+        out.put("session_date", sess.series().date());
+        out.put("source", sess.source());
+        out.put("last", stats.last());
+        out.put("pre_close", stats.preClose());
+        out.put("change_pct", stats.changePct());
+        out.put("open", stats.open());
+        out.put("high", stats.high());
+        out.put("low", stats.low());
+        out.put("amount", stats.amount());
+        out.put("as_of_time", stats.asOfTime());
+        return out;
     }
 
     private Object getWatchlist() {

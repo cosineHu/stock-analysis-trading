@@ -148,6 +148,8 @@ public class AssistantTspController {
     /** M59：透传工具网关（财务本地表 + 扩展数据表）。 */
     private final FinancialTableStore financialTableStore;
     private final ExtDataStore extDataStore;
+    private final com.cosine.stock.app.market.executor.BoardFlowQryExe boardFlowQryExe;
+    private final com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
     private final ExecutorService streamExecutor = Executors.newThreadPerTaskExecutor(
@@ -184,6 +186,8 @@ public class AssistantTspController {
                                   PipelineJobStore jobStore,
                                   FinancialTableStore financialTableStore,
                                   ExtDataStore extDataStore,
+                                  com.cosine.stock.app.market.executor.BoardFlowQryExe boardFlowQryExe,
+                                  com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -218,6 +222,8 @@ public class AssistantTspController {
         this.jobStore = jobStore;
         this.financialTableStore = financialTableStore;
         this.extDataStore = extDataStore;
+        this.boardFlowQryExe = boardFlowQryExe;
+        this.indexMinuteQryExe = indexMinuteQryExe;
         this.dataProperties = dataProperties;
     }
 
@@ -289,7 +295,8 @@ public class AssistantTspController {
                 strategyLibrary, artifactStore, backtestRunsExe, hitEvalExe,
                 minuteKlineQryExe, instruments,
                 stockLevelsQryExe, sectorRotationExe, jobStore,
-                financialTableStore, extDataStore);
+                financialTableStore, extDataStore,
+                boardFlowQryExe, indexMinuteQryExe);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 

@@ -6101,3 +6101,33 @@ IAB 截图管线本会话间歇超时+拼接伪影（M76 起两轮遇到，几�
 实际正常），本轮以 DOM/elementFromPoint 全环读数作视觉等效证据。探针
 gui81probe 用后即清（级联核查 0）。（本条于 e42bb2b68 后补落档——上一
 提交时 shell cwd 残留致 append 落空，教训：跨目录操作后先显式回根。）
+
+## 补记一百五十七（2026-11-22）：M80——AI 助手工具面扩展（盘中新数据面接线）+ fail-closed 拒绝面 FlowTest
+
+**工具扩展（M71/M72 新数据面进助手，27→29 工具）**：
+- `get_sector_flow`（tag=industry/concept × side=inflow/outflow × limit≤20 →
+  BoardFlowQryExe.rank/rankLeast，抖动期 last-good、无有效缓存如实
+  available=false 不臆造）；
+- `get_index_minute`（symbol → IndexMinuteQryExe.latestSession → 复用
+  AiAnalyzeExe.middayStatsOf 纯函数——record/static 提升为 public 并注明
+  M80 复用面；腾讯兜底源开高低/额如实缺失、会话日非今天如实标注）；
+- SUGGESTS 加「资金在流进哪些板块」引导（只指已实现面纪律）；
+- AssistantTspController/Gateway 构造器 +2 依赖（BoardFlowQryExe/
+  IndexMinuteQryExe）。
+
+**测试**：AssistantToolCatalogTest 21→23（everySchemaIsDispatchable 清单
++2、intradayFacesHaveSchemasAndSuggests 新锁——schema 描述须带如实口径、
+引导语在位）；四处测试内 new AssistantToolGateway null 计数 +2 同步。
+
+**fail-closed 拒绝面 FlowTest（coverage 长尾里的危险面定性后收尾）**：
+config-backup（备份打包/解析/恢复链未建）与 upgrade-guard（无程序目录/
+无归档）端点审计定性为**显式如实拒绝面**（非危险写面）——新建
+FailClosedPanelsFlowTest 锁定：status 200 不虚报（enabled=false+reason+
+空清单）、三写面 400+UPGRADE-GUARD-501、config-backup 三面
+400+PANEL-001，永不 500 永不虚报空备份。
+
+**验证**：app 23/23 + FlowTest 2/2（含 ReportOwnerIsolation 复归）+ 全
+reactor install + 重启 8080 + e2e 43/43。测试坑（第三次确认）：子模块
+test 必带 -am，否则 clean 过的模块回退 ~/.m2 旧 jar——本轮 catalog
+test 三次构造器签名漂移即此混合态产物；错误码断言前先 grep 常量实际值
+（PANEL_DISABLED = "PANEL-001" 非字面猜值）。
