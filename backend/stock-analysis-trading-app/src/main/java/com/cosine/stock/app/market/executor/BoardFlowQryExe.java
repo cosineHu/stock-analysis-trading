@@ -39,10 +39,19 @@ public class BoardFlowQryExe {
         this.maxAgeMs = lastGoodTtlSec * 1000L;
     }
 
-    /** 行业/概念板块主力净流入排行（TopN）；上游失败且无有效缓存 → null。 */
+    /** 行业/概念板块主力净流入排行·降序（TopN）；上游失败且无有效缓存 → null。 */
     public List<EastmoneyClient.BoardFlow> rank(String tag, int limit) {
-        String key = tag + ":" + limit;
-        List<EastmoneyClient.BoardFlow> fresh = eastmoney.sectorFlowRank(tag, limit);
+        return rankOf(tag, limit, false);
+    }
+
+    /** 行业/概念板块主力净流入排行·升序（净流出靠前，M76 午盘简报流出侧）；同 last-good 语义。 */
+    public List<EastmoneyClient.BoardFlow> rankLeast(String tag, int limit) {
+        return rankOf(tag, limit, true);
+    }
+
+    private List<EastmoneyClient.BoardFlow> rankOf(String tag, int limit, boolean ascending) {
+        String key = tag + ":" + limit + (ascending ? ":asc" : "");
+        List<EastmoneyClient.BoardFlow> fresh = eastmoney.sectorFlowRank(tag, limit, ascending);
         if (fresh != null) {
             lastGood.put(key, new Cached(fresh, clock.millis()));
             return fresh;

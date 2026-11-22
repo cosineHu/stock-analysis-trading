@@ -319,6 +319,19 @@ export default function DailyPage() {
         />
       </section>
 
+      {/* M76 午盘简报（M74 同族第六条流）：盘中指数（分钟会话现算）+ 板块
+          资金流两侧 + 今日窗口 → AI 流式简报；非交易时段 = fail-closed 文案 */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <h2 className="mb-2 text-[13px] font-medium text-slate-300">
+          午盘简报 · 盘中指数 + 板块资金流 + 今日窗口
+        </h2>
+        <AiAnalyzeCard
+          path="/api/market-recap/midday"
+          body={{}}
+          focusPlaceholder="可选：下午关注点（如 资金回流方向）"
+        />
+      </section>
+
       {listQ.isLoading ? (
         <div className="rounded-xl border border-dashed border-slate-800 px-6 py-12 text-center text-xs text-slate-500">
           加载中…

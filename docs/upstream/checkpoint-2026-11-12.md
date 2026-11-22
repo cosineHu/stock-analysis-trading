@@ -5964,3 +5964,43 @@ GUI 走查——AddWidgetPanel 添加 板块资金流（行业 Top10 真数据�
 -0.10% +20.39亿…）+ 盘前简报（真实 AI 流五段简报全文，与移动端同数据同口径）。
 探针 gui76probe 用后即清。**走查坑**：vendor 登录 CUA 首点无效 + permitAll GET
 渲染掩盖未登录态（POST 401「No message available」）——页内 fetch 登录 API 解决。
+
+## 补记一百五十三（2026-11-22）：M76——午盘 AI 简报（第六条 AI 流，M74 盘前同族）
+
+**立项**：助手端点计划（早前批次）已清偿（unported LIVE 0）后按循环扫描定批——
+盘前（M74）同族的午盘变体。数据面证据：IndexQuoteQryExe 是 parquet 日线（EOD）
+盘中午间拿不到上午盘面 → 改用 IndexMinuteQryExe 实时分钟会话现算（东财 klt=1
+全 OHLCV+额 / 腾讯分时仅 close，双源 last-good M71 基建）；板块资金流 po=1 固定
+降序拿不到流出侧 → EastmoneyClient.sectorFlowRank 加 ascending 重载（po=0）+
+BoardFlowQryExe.rankLeast（同 last-good，缓存键 +":asc"）。
+
+**落地**：AiAnalyzeExe.streamMiddayAnalysis（构造器 +2 依赖）——三大指数今日
+会话（会话日≠今天跳过，盘前/节假日如实无面）→ middayStatsOf 纯函数（last=末根
+收盘/涨跌幅相对昨收/open 首根/high-low 极值/amount 逐根累计；腾讯源缺列如实
+null 不造数，MiddayStatsTest 4 锁）→ meta.summary 指数速览行 + prompt 四段
+（指数盘中行情截至末根时间戳/板块资金流两侧 Top5 符号过滤防「流出靠前」值为正
+的矛盾/今日事件窗口复用/隔夜外盘 defensive 省略）+ midday_system.md（午盘角色：
+半日定调/指数量能/板块资金面/下午关注/风险提示，300 字克制）。核心数据缺失
+（三指数今日会话全不可得）→ error 事件 fail-closed 同 M74 口径。控制器
+POST /api/market-recap/midday。移动端 DailyPage 盘前卡下方午盘卡（AiAnalyzeCard
+共享卡，按钮触发非自动流）。桌面 vendor 经用户 AskUserQuestion 授权（「授权补齐
+桌面（推荐）」同 M75）插桩三处：api.ts middayBriefStream（镜像
+premarketBriefStream）/MiddayWidget.tsx（镜像 PremarketWidget）/registry+
+layout 注册。
+
+**验证**：app 单测 4/4；e2e 43/43（午盘流断言块 events=1 error=周日非交易时段
+fail-closed 终态，环境容忍同盘前流）；移动 58/58+tsc+build；vendor tsc 清零。
+GUI 走查双端：移动 /m/daily 午盘卡渲染+点击生成 fail-closed 文案如实（探针
+gui77probe）；桌面 5173 AddWidgetPanel「午盘简报」条目添加落格+生成同文案
+（探针 gui78probe）——两探针均用后即清（级联核查 0）。**周日落地注记**：真实
+盘中数据流（指数速览+板块两侧）留待周一交易日 GUI 复证；组装逻辑由
+MiddayStatsTest 纯函数锁定，fail-closed 路径已双端实证。
+
+**走查坑记录（工具链，非产品缺陷）**：IAB 截图管线本会话间歇超时+截图像素
+拼接伪影（同内容横向重复）——DOM 快照/elementFromPoint/getBoundingClientRect
+几何读数裁决页面实际单列正常；vendor 编辑态 react-grid-item 拖拽层盖住 widget
+按钮（elementFromPoint 命中 cursor-grab 容器）——退出编辑态后按钮可点，预期
+行为非缺陷；Playwright click actionability 间歇超时 → dom_cua 节点路径/ref
+与实时 rect CUA 坐标为有效替代通道。**顺带确认**：用户报告的桌面 500 toast=
+后端 M76 重启窗口期轮询打在代理空档（后端日志 0 ERROR，重启后 indices/
+sector-flow 200 恢复，页面心跳自动重连）。

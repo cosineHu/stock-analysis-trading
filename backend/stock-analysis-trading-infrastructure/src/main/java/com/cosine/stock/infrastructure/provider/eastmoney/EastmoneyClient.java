@@ -149,20 +149,30 @@ public class EastmoneyClient {
                             Double mainNet, Double mainNetRatio) {}
 
     /**
-     * 板块资金流排行（实测留证 2026-11-22，端点契约快照）：{@code GET
-     * push2.eastmoney.com/api/qt/clist/get?fid=f62&po=1&pz=N&pn=1&np=1&fltt=2
-     * &invt=2&fs=m:90+t:2|t:3&fields=f12,f14,f3,f62,f184}——行业板块 t:2（496
-     * 板）/概念板块 t:3（554 板）；diff 行 f12=BK 代码/f14=板块名/f3=涨跌幅/
-     * f62=主力净流入（元）/f184=主力净占比（百分数）。东财板块体系（BK），与
-     * THS 板块不同源。失败/空 → null（调用方 fail-closed，ADR-0003）。
+     * 板块资金流排行·主力净流入降序（M72 面）。语义同
+     * {@link #sectorFlowRank(String, int, boolean)} 的 descending 分支。
      */
     public List<BoardFlow> sectorFlowRank(String type, int limit) {
+        return sectorFlowRank(type, limit, false);
+    }
+
+    /**
+     * 板块资金流排行（实测留证 2026-11-22，端点契约快照）：{@code GET
+     * push2.eastmoney.com/api/qt/clist/get?fid=f62&po={1|0}&pz=N&pn=1&np=1&fltt=2
+     * &invt=2&fs=m:90+t:2|t:3&fields=f12,f14,f3,f62,f184}——行业板块 t:2（496
+     * 板）/概念板块 t:3（554 板）；diff 行 f12=BK 代码/f14=板块名/f3=涨跌幅/
+     * f62=主力净流入（元）/f184=主力净占比（百分数）。po=1 降序（净流入靠前）、
+     * po=0 升序（净流出靠前，M76 午盘简报流出侧）。东财板块体系（BK），与
+     * THS 板块不同源。失败/空 → null（调用方 fail-closed，ADR-0003）。
+     */
+    public List<BoardFlow> sectorFlowRank(String type, int limit, boolean ascending) {
         String fs = "industry".equals(type) ? "m:90+t:2"
                 : "concept".equals(type) ? "m:90+t:3" : null;
         if (fs == null) {
             return null;
         }
-        String url = PUSH2_BASE + "/api/qt/clist/get?fid=f62&po=1&pz=" + Math.max(1, limit)
+        String url = PUSH2_BASE + "/api/qt/clist/get?fid=f62&po=" + (ascending ? "0" : "1")
+                + "&pz=" + Math.max(1, limit)
                 + "&pn=1&np=1&fltt=2&invt=2&fs=" + fs + "&fields=f12,f14,f3,f62,f184";
         try {
             String body = fetchPage(url);

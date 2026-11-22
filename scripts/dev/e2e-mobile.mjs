@@ -167,6 +167,30 @@ async function main() {
     }
   }
 
+  // ── 午盘简报流（M76）：NDJSON 事件族 + 终态，环境容忍同盘前流 ──
+  {
+    const r = await fetch(`${BACKEND}/api/market-recap/midday`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie ?? '' },
+      body: JSON.stringify({ focus: '' }),
+      signal: AbortSignal.timeout(180_000),
+    })
+    if (r.status === 200) {
+      const text = await r.text()
+      const events = text.split('\n').map(l => l.trim()).filter(Boolean)
+        .map(l => { try { return JSON.parse(l) } catch { return null } })
+        .filter(Boolean)
+      const types = events.map(e => e.type)
+      const okFamily = types.every(t => ['meta', 'delta', 'error', 'done', 'ping'].includes(t))
+      const terminal = types.includes('done') || types.includes('error')
+      if (okFamily && terminal && events.length > 0)
+        pass_('午盘简报流（NDJSON 事件族 + 终态）', `events=${events.length} 首事件=${types[0]}`)
+      else fail_('午盘简报流', `types=${types.slice(0, 6).join(',')}...`)
+    } else {
+      fail_('午盘简报流', `got ${r.status}`)
+    }
+  }
+
   // ── PWA manifest（mobile dev/preview 提供时校验）
   if (MOBILE) {
     try {

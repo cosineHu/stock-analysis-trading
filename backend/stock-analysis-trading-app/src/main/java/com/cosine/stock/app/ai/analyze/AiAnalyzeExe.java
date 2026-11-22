@@ -1,6 +1,8 @@
 package com.cosine.stock.app.ai.analyze;
 
 import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
+import com.cosine.stock.app.market.executor.BoardFlowQryExe;
+import com.cosine.stock.app.market.executor.IndexMinuteQryExe;
 import com.cosine.stock.app.market.executor.IndexQuoteQryExe;
 import com.cosine.stock.app.market.executor.RpsRotationExe;
 import com.cosine.stock.app.paper.PaperAccountStore;
@@ -12,6 +14,7 @@ import com.cosine.stock.domain.indicator.TrendBasicIndicators;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.MarketSessions;
 import com.cosine.stock.domain.rps.RpsSignals;
+import com.cosine.stock.infrastructure.provider.eastmoney.EastmoneyClient;
 import com.cosine.stock.infrastructure.storage.financial.FinancialTableStore;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -73,6 +76,8 @@ public class AiAnalyzeExe {
     private final RpsRotationExe rpsRotation;
     private final com.cosine.stock.infrastructure.provider.tencent.TencentClient tencent;
     private final com.cosine.stock.app.event.EventCalendarQryExe eventCalendar;
+    private final IndexMinuteQryExe indexMinute;
+    private final BoardFlowQryExe boardFlow;
 
     public AiAnalyzeExe(Model model, KlineDailyQryExe klineQry,
                         ParquetEnrichedRepository enriched, FinancialTableStore financials,
@@ -80,7 +85,8 @@ public class AiAnalyzeExe {
                         IndexQuoteQryExe indexQuotes,
                         RpsRotationExe rpsRotation,
                         com.cosine.stock.infrastructure.provider.tencent.TencentClient tencent,
-                        com.cosine.stock.app.event.EventCalendarQryExe eventCalendar) {
+                        com.cosine.stock.app.event.EventCalendarQryExe eventCalendar,
+                        IndexMinuteQryExe indexMinute, BoardFlowQryExe boardFlow) {
         this.model = model;
         this.klineQry = klineQry;
         this.enriched = enriched;
@@ -91,6 +97,8 @@ public class AiAnalyzeExe {
         this.rpsRotation = rpsRotation;
         this.tencent = tencent;
         this.eventCalendar = eventCalendar;
+        this.indexMinute = indexMinute;
+        this.boardFlow = boardFlow;
     }
 
     // ── 财务分析 ──
@@ -274,6 +282,204 @@ public class AiAnalyzeExe {
         } catch (Exception e) {
             log.warn("premarket events failed: {}", SafeEcho.sanitize(e.toString()));
             return "";
+        }
+    }
+
+    // ── 午盘简报（M76；M74 盘前同族——盘中指数+板块资金流+今日窗口）──
+
+    /** 午盘指数统计行（由分钟会话现算；null=上游缺失不补零，ADR-0003）。 */
+    record MiddayIndexStats(String name, Double last, Double preClose, Double changePct,
+                            Double open, Double high, Double low, Double amount,
+                            String asOfTime) {}
+
+    /**
+     * 分钟会话 → 午盘指数统计（纯函数；last=末根收盘，涨跌幅相对昨收）。
+     * 东财 klt=1 全 OHLCV+额；腾讯分时仅 close——open/high/low/amount 如实
+     * null（不造数）。末根无收盘 → null（会话无可用行情）。
+     */
+    static MiddayIndexStats middayStatsOf(String name, EastmoneyClient.MinuteSeries s) {
+        List<EastmoneyClient.MinuteBar> bars = s.bars();
+        if (bars == null || bars.isEmpty()) {
+            return null;
+        }
+        EastmoneyClient.MinuteBar tail = bars.get(bars.size() - 1);
+        Double last = tail.close();
+        if (last == null) {
+            return null;
+        }
+        Double changePct = s.preClose() != null && s.preClose() != 0
+                ? (last - s.preClose()) / s.preClose() * 100 : null;
+        Double open = null;
+        Double high = null;
+        Double low = null;
+        double amount = 0;
+        boolean anyAmount = false;
+        for (EastmoneyClient.MinuteBar b : bars) {
+            if (b.open() != null && open == null) {
+                open = b.open();
+            }
+            if (b.high() != null) {
+                high = high == null ? b.high() : Math.max(high, b.high());
+            }
+            if (b.low() != null) {
+                low = low == null ? b.low() : Math.min(low, b.low());
+            }
+            if (b.amount() != null) {
+                amount += b.amount();
+                anyAmount = true;
+            }
+        }
+        return new MiddayIndexStats(name, last, s.preClose(), changePct, open, high, low,
+                anyAmount ? amount : null, tail.datetime());
+    }
+
+    /**
+     * 午盘简报流：A 股指数盘中行情（分钟会话现算——东财 klt=1 主源 + 腾讯
+     * 分时兜底，{@link IndexMinuteQryExe} last-good 平滑）+ 板块资金流两侧
+     * （净流入/净流出 Top5）+ 今日披露窗口 + 隔夜外盘（午间背景参照）→
+     * prompt → LLM 流。三大指数今日会话全部不可得 → error 事件 fail-closed
+     * （午盘简报无盘中面即无意义，不硬编）；其余段缺失时段落省略
+     * （「数据不支持直言」兜底），永不造数。
+     */
+    public void streamMiddayAnalysis(String focus, Consumer<String> out) {
+        LocalDate today = MarketSessions.cnToday();
+        List<MiddayIndexStats> stats = new ArrayList<>();
+        String asOfTime = null;
+        for (String symbol : List.of("000001.SH", "399001.SZ", "399006.SZ")) {
+            try {
+                IndexMinuteQryExe.Session sess = indexMinute.latestSession(symbol);
+                if (sess == null || sess.series() == null
+                        || !today.toString().equals(sess.series().date())) {
+                    continue;   // 会话日≠今天（盘前/节假日）→ 本指数无今日盘中面
+                }
+                MiddayIndexStats s = middayStatsOf(
+                        IndexQuoteQryExe.CORE_INDEX_NAMES.getOrDefault(symbol, symbol),
+                        sess.series());
+                if (s != null) {
+                    stats.add(s);
+                    asOfTime = s.asOfTime();
+                }
+            } catch (Exception e) {
+                log.warn("midday index {} failed: {}", symbol,
+                        SafeEcho.sanitize(e.toString()));
+            }
+        }
+        if (stats.isEmpty()) {
+            emit(out, AiAnalyzeEvents.error("今日盘中行情暂不可用,午盘简报需交易时段数据,请稍后重试"));
+            return;
+        }
+        emit(out, AiAnalyzeEvents.metaRecap(today.toString(), null, null, middaySummary(stats)));
+
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("# 午盘简报数据 (交易日: ").append(today).append(")\n\n");
+        prompt.append("## A 股指数盘中行情 (数据截至 ").append(asOfTime).append(")\n");
+        for (MiddayIndexStats s : stats) {
+            prompt.append(s.name()).append(": 最新 ").append(s.last());
+            if (s.changePct() != null) {
+                prompt.append(String.format(", 涨跌幅 %+.2f%%", s.changePct()));
+            }
+            if (s.open() != null) {
+                prompt.append(", 开盘 ").append(s.open());
+            }
+            if (s.high() != null) {
+                prompt.append(", 最高 ").append(s.high());
+            }
+            if (s.low() != null) {
+                prompt.append(", 最低 ").append(s.low());
+            }
+            if (s.amount() != null) {
+                prompt.append(String.format(", 累计成交额 %.0f亿", s.amount() / 1e8));
+            }
+            prompt.append('\n');
+        }
+        String boards = middayBoardSection();
+        if (!boards.isEmpty()) {
+            prompt.append('\n').append(boards);
+        }
+        String events = todayEventsSection(today);
+        if (!events.isEmpty()) {
+            prompt.append('\n').append(events);
+        }
+        // parquet 读取偶发 hadoop Shell 初始化炸（补记一百三十同族间歇）——
+        // 各段失败只省略段落，不炸整条流（meta 已发出后 emitter 破损会让
+        // 客户端拿到 500 错误体而非 NDJSON error 事件）
+        try {
+            var overseas = tencent.overseasQuotes();
+            if (overseas != null && !overseas.isEmpty()) {
+                prompt.append("\n## 隔夜外盘 (美股三大指数,昨夜收盘)\n");
+                for (var q : overseas) {
+                    prompt.append(q.name()).append(": 收盘 ").append(q.price());
+                    if (q.changePct() != null) {
+                        prompt.append(", 涨跌幅 ").append(q.changePct()).append('%');
+                    }
+                    prompt.append('\n');
+                }
+            }
+        } catch (Exception e) {
+            log.warn("midday overseas failed: {}", SafeEcho.sanitize(e.toString()));
+        }
+        prompt.append("\n(数据缺失的维度直言无法判断,不要编造数字;"
+                + "涨跌幅均相对昨日收盘;行情时间以输入为准。)\n");
+        String focusInstruction = AiFocusBuilder.build(focus, "午盘简报");
+        if (!focusInstruction.isEmpty()) {
+            prompt.append('\n').append(focusInstruction);
+        }
+        runStream(systemPrompt("midday"), prompt.toString(), 0.5, out);
+    }
+
+    /** meta.summary 指数速览行（"上证指数 +0.45% · …"，涨跌幅缺失如实 —）。 */
+    private String middaySummary(List<MiddayIndexStats> stats) {
+        StringBuilder sb = new StringBuilder();
+        for (MiddayIndexStats s : stats) {
+            if (sb.length() > 0) {
+                sb.append(" · ");
+            }
+            sb.append(s.name()).append(' ');
+            sb.append(s.changePct() != null
+                    ? String.format("%+.2f%%", s.changePct()) : "—");
+        }
+        return sb.toString();
+    }
+
+    /** 板块资金流段（净流入/净流出两侧 Top5，符号过滤防"流出靠前"值为正的矛盾；两侧皆空 → ""）。 */
+    private String middayBoardSection() {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (String tag : List.of("industry", "concept")) {
+                String label = "industry".equals(tag) ? "行业" : "概念";
+                appendBoardSide(sb, label + "主力净流入 Top", boardFlow.rank(tag, 5), true);
+                appendBoardSide(sb, label + "主力净流出 Top", boardFlow.rankLeast(tag, 5), false);
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            log.warn("midday board flow failed: {}", SafeEcho.sanitize(e.toString()));
+            return "";
+        }
+    }
+
+    private void appendBoardSide(StringBuilder sb, String title,
+                                 List<EastmoneyClient.BoardFlow> rows, boolean positive) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        boolean any = false;
+        for (EastmoneyClient.BoardFlow r : rows) {
+            if (r.mainNet() == null || (positive ? r.mainNet() <= 0 : r.mainNet() >= 0)) {
+                continue;   // 符号不符（如普涨日升序首行仍为正）→ 不硬标流出
+            }
+            if (!any) {
+                sb.append("### ").append(title).append('\n');
+                any = true;
+            }
+            sb.append("- ").append(r.name());
+            if (r.changePct() != null) {
+                sb.append(String.format(" 涨跌幅 %+.2f%%", r.changePct()));
+            }
+            sb.append(String.format(" 主力净流入 %+.2f亿", r.mainNet() / 1e8));
+            if (r.mainNetRatio() != null) {
+                sb.append(String.format(" 占比 %.1f%%", r.mainNetRatio()));
+            }
+            sb.append('\n');
         }
     }
 

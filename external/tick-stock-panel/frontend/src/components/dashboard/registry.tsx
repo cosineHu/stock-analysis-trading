@@ -21,6 +21,7 @@ import {
 } from './widgets'
 import { BoardFlowCard } from './BoardFlowCard'
 import { PremarketWidget } from './PremarketWidget'
+import { MiddayWidget } from './MiddayWidget'
 import type { DashboardItem, WidgetType } from './layout'
 import { ExternalLinkWidget } from './ExternalLinkWidget'
 
@@ -273,6 +274,11 @@ export const WIDGET_DEFS: WidgetDef[] = [
   {
     id: 'premarket', label: '盘前简报', icon: Sparkles, minW: 4, minH: 7, defW: 6, defH: 10,
     render: () => sectionCard(<PremarketWidget />),
+  },
+  // ── M76 桌面适配（插桩式新增, 不动既有 vendor 逻辑）──
+  {
+    id: 'midday', label: '午盘简报', icon: Sparkles, minW: 4, minH: 7, defW: 6, defH: 10,
+    render: () => sectionCard(<MiddayWidget />),
   },
 ]
 
