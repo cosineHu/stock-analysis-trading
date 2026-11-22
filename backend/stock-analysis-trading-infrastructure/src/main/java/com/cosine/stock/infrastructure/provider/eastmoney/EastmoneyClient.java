@@ -312,6 +312,148 @@ public class EastmoneyClient {
     public record AnnItem(String title, String noticeDate, String artCode) {
     }
 
+    // ── 股指期货（M82；wangwang-etf IF 板块吸收件，用户授权补东财数据源）──────
+
+    /** 股指期货实时快照（fltt=2 浮点价；null=上游缺失不补零，ADR-0003）。 */
+    public record FuturesQuote(String code, String name, Double price, Double open,
+                               Double high, Double low, Double prevSettle, Double changePct,
+                               Double volume, Double amount, Long quotedAt) {
+    }
+
+    /**
+     * 中金所期货实时快照（实测留证 2026-11-22，端点契约快照）：{@code GET
+     * push2.eastmoney.com/api/qt/stock/get?secid=8.{code}&fltt=2&invt=2
+     * &fields=f43,f44,f45,f46,f47,f48,f57,f58,f60,f170,f86}——市场码 8=中金所
+     * （clist fs=m:8 实测 72 合约：IF当月连续=040120、IF主力合约=040130）；
+     * f43 最新/f44 高/f45 低/f46 开/f47 成交量（手）/f48 成交额（元）/f60 昨收
+     * （期货语义≈昨结算价）/f170 涨跌幅%/f86 行情时间戳（epoch 秒）。
+     * 注意：get 面无持仓量字段（f108 实测恒 0）——持仓子面不落地。
+     * 失败/无数据 → null（调用方 fail-closed，ADR-0003）。
+     */
+    public FuturesQuote futuresQuote(String thscode) {
+        String code = thscode.contains(".") ? thscode.substring(0, thscode.indexOf('.')) : thscode;
+        String url = PUSH2_BASE + "/api/qt/stock/get?secid=8." + code
+                + "&fltt=2&invt=2&fields=f43,f44,f45,f46,f47,f48,f57,f58,f60,f170,f86";
+        try {
+            String body = fetchPage(url);
+            if (body == null) {
+                return null;
+            }
+            return parseFuturesQuote(JSON.readTree(body));
+        } catch (Exception e) {
+            log.warn("futuresQuote fail code={} e={}", code, e.toString());
+            return null;
+        }
+    }
+
+    /** futuresQuote 解析面（package-private 供契约锁测；data 缺失/f43 空 → null）。 */
+    static FuturesQuote parseFuturesQuote(JsonNode root) {
+        JsonNode data = root.path("data");
+        if (data.isMissingNode() || data.isNull() || data.path("f43").isNull()) {
+            return null;
+        }
+        return new FuturesQuote(
+                data.path("f57").asText(null),
+                data.path("f58").asText(null),
+                numNode(data.get("f43")),
+                numNode(data.get("f46")),
+                numNode(data.get("f44")),
+                numNode(data.get("f45")),
+                numNode(data.get("f60")),
+                numNode(data.get("f170")),
+                numNode(data.get("f47")),
+                numNode(data.get("f48")),
+                data.path("f86").isNumber() ? data.path("f86").asLong() : null);
+    }
+
+    /** 期货日 K 行（klt=101；volume=手、amount=元；null=上游缺失不补零）。 */
+    public record FuturesDay(String date, Double open, Double close, Double high, Double low,
+                             Double volume, Double amount) {
+    }
+
+    /**
+     * 期货日 K（同 push2his kline 通道，klt=101；push2his 对单 IP 间歇断连为
+     * 已知抖动面——调用方 last-good 平滑同 M72 口径）。lmt 建议 ≤120（活跃度
+     * 区间求和用）。失败/无数据 → null（ADR-0003）。
+     */
+    public List<FuturesDay> futuresDaily(String thscode, int lmt) {
+        String code = thscode.contains(".") ? thscode.substring(0, thscode.indexOf('.')) : thscode;
+        String url = PUSH2HIS_BASE + "/api/qt/stock/kline/get?secid=8." + code
+                + "&klt=101&fqt=1&lmt=" + Math.max(1, lmt) + "&end=20500101"
+                + "&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57";
+        try {
+            String body = fetchPage(url);
+            if (body == null) {
+                return null;
+            }
+            return parseFuturesDaily(JSON.readTree(body));
+        } catch (Exception e) {
+            log.warn("futuresDaily fail code={} e={}", code, e.toString());
+            return null;
+        }
+    }
+
+    /** futuresDaily 解析面（package-private 供契约锁测；空 klines → null）。 */
+    static List<FuturesDay> parseFuturesDaily(JsonNode root) {
+        JsonNode klines = root.path("data").path("klines");
+        if (!klines.isArray() || klines.isEmpty()) {
+            return null;
+        }
+        List<FuturesDay> out = new ArrayList<>();
+        for (JsonNode line : klines) {
+            String[] f = line.asText().split(",", -1);
+            if (f.length < 7) {
+                continue;
+            }
+            out.add(new FuturesDay(f[0], num(f[1]), num(f[2]), num(f[3]), num(f[4]),
+                    num(f[5]), num(f[6])));
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    /** 数值节点解析（缺失/非数 → null，不补零）。 */
+    private static Double numNode(JsonNode node) {
+        return node != null && node.isNumber() ? node.asDouble() : null;
+    }
+
+    /** 指数实时快照（基差分母用——M82 IF 基差 = IF主力 − 沪深300 实时）。 */
+    public record IndexRealtime(String code, Double price, Double prevSettle,
+                                Double changePct, Long quotedAt) {
+    }
+
+    /**
+     * 任意东财 secid 实时快照（push2 get，fltt=2 浮点价）：指数 secid 形态
+     * {@code 1.000300}（SH=1）/ {@code 0.399001}（SZ=0）。失败/无数据 → null。
+     */
+    public IndexRealtime indexRealtime(String secid) {
+        String url = PUSH2_BASE + "/api/qt/stock/get?secid=" + secid
+                + "&fltt=2&invt=2&fields=f43,f57,f60,f170,f86";
+        try {
+            String body = fetchPage(url);
+            if (body == null) {
+                return null;
+            }
+            return parseIndexRealtime(JSON.readTree(body));
+        } catch (Exception e) {
+            log.warn("indexRealtime fail secid={} e={}", secid, e.toString());
+            return null;
+        }
+    }
+
+    /** indexRealtime 解析面（package-private 供契约锁测）。 */
+    static IndexRealtime parseIndexRealtime(JsonNode root) {
+        JsonNode data = root.path("data");
+        if (data.isMissingNode() || data.isNull() || data.path("f43").isNull()) {
+            return null;
+        }
+        return new IndexRealtime(
+                data.path("f57").asText(null),
+                numNode(data.get("f43")),
+                numNode(data.get("f60")),
+                numNode(data.get("f170")),
+                data.path("f86").isNumber() ? data.path("f86").asLong() : null);
+    }
+
     /**
      * 个股公告列表（实测留证 2026-09-14）：{@code GET np-anotice-stock.
      * eastmoney.com/api/security/ann?sr=-1&page_size=N&page_index=1&ann_type=A

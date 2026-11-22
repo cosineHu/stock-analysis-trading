@@ -120,6 +120,31 @@ export const marketApi = {
     apiGet<SectorFlowResponse>(
       `/overview/sector-flow?tag=${tag}&limit=${limit}`,
     ),
+  // M82 股指期货简报（wangwang-etf IF 板块吸收件）：IF 主力快照 + 沪深300
+  // 基差 + 活跃度窗口；fail-closed + last-good（stale 如实标注）。无持仓量面。
+  futuresIfBrief: () => apiGet<FuturesIfBriefResponse>('/futures/if-brief'),
+}
+
+/** M82：IF 股指期货简报（available=false = 上游不可得且无 last-good，不臆造）。 */
+export interface FuturesIfBriefResponse {
+  available: boolean
+  note?: string
+  stale?: boolean
+  if?: {
+    code?: string
+    name?: string
+    price?: number
+    change_pct?: number
+    open?: number
+    high?: number
+    low?: number
+    volume?: number
+    amount_yi?: number
+  }
+  csi300?: { price?: number; change_pct?: number }
+  basis?: { points?: number; pct?: number; state?: string }
+  activity_window?: { days?: number; volume_sum?: number; amount_sum_yi?: number }
+  quoted_at?: string
 }
 
 export interface SectorFlowRow {

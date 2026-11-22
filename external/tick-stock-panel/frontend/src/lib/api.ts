@@ -4719,6 +4719,22 @@ export const api = {
   marketRecapReportDelete: (reportId: string) =>
     request<{ ok: boolean }>(`/api/market-recap/reports/${encodeURIComponent(reportId)}`, { method: 'DELETE' }),
 
+  // ===== 股指期货简报（M82 桌面适配; wangwang-etf IF 板块吸收件） =====
+  futuresIfBrief: () =>
+    request<{
+      available: boolean
+      note?: string
+      stale?: boolean
+      if?: {
+        code?: string; name?: string; price?: number; change_pct?: number
+        volume?: number; amount_yi?: number
+      }
+      csi300?: { price?: number; change_pct?: number }
+      basis?: { points?: number; pct?: number; state?: string }
+      activity_window?: { days?: number; volume_sum?: number; amount_sum_yi?: number }
+      quoted_at?: string
+    }>('/api/futures/if-brief'),
+
   // ===== 个股分析 =====
   stockAnalysisLevels: (symbol: string, days = 120) =>
     request<StockLevels>(`/api/stock-analysis/levels?symbol=${encodeURIComponent(symbol)}&days=${days}`),

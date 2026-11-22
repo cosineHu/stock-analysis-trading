@@ -17,6 +17,7 @@
 | | /api/events/calendar\|earnings\|{id} | ✅ | ✅ | 事件日历/财报预约 |
 | | /api/ai/reports[/{id}] | ✅ | ✅ | AI 日报（系统级产物，V24） |
 | | /api/market-recap\|stock-analysis\|financials/reports、/api/regime/coverage | ✅ | ✅ | 报告/状态面 |
+| | /api/futures/if-brief | ✅ | ✅ | 股指期货基差/活跃度（M82，非用户数据） |
 | | /api/data/status | ✅ | ✅ | 存储状态面 |
 | **认证面（写/计算/管理）** | POST/PUT/DELETE 全部 · analyze · fetch · rerun | ❌ 401 | ✅（部分 ADMIN） | 变更与 LLM 成本必须落账到人 |
 | **用户级独立面** | /api/watchlist /api/monitor-rules /api/alerts /api/track/** /api/ai/research/** /api/settings/** /api/custom-signals /api/pipeline/** /api/data/dump/**(ADMIN) /api/admin/**(ADMIN) | ❌ 401 | ✅（按 userId 隔离） | 自选/规则/会话/凭证/偏好归用户 |

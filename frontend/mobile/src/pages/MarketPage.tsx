@@ -595,6 +595,96 @@ function BoardFlowCard() {
   )
 }
 
+
+/** M82 股指期货卡（wangwang-etf IF 板块吸收件）：IF 主力 + 沪深300 基差 +
+ *  活跃度；贴水红/升水绿同涨跌色约定；stale 如实标注「缓存值」。 */
+function IfBasisCard() {
+  const q = useQuery({
+    queryKey: ['futures-if-brief'],
+    queryFn: marketApi.futuresIfBrief,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  })
+  const d = q.data
+  const basisState = d?.basis?.state
+  const basisTone =
+    basisState === '贴水' ? 'text-emerald-400' : basisState === '升水' ? 'text-red-400' : 'text-slate-400'
+  return (
+    <SectionCard title="股指期货 · IF 主力基差">
+      {q.isPending && <p className="py-2 text-xs text-slate-500">加载期货面…</p>}
+      {q.isError && <p className="text-[11px] text-rose-400/80">{q.error?.message ?? '加载失败'}</p>}
+      {!q.isPending && !q.isError && d && !d.available && (
+        <p className="py-2 text-xs text-slate-500">{d.note ?? '期货面暂不可用'}</p>
+      )}
+      {!q.isPending && !q.isError && d?.available && (
+        <>
+          <div className="mb-2 flex items-baseline gap-2">
+            <span className="text-lg font-medium text-slate-100">{d.if?.price?.toFixed(1) ?? '—'}</span>
+            <span className={`font-mono text-xs ${pctTone(d.if?.change_pct)}`}>
+              {d.if?.change_pct != null
+                ? `${d.if.change_pct > 0 ? '+' : ''}${d.if.change_pct.toFixed(2)}%`
+                : '—'}
+            </span>
+            <span className="ml-auto text-[10px] text-slate-600">
+              {d.stale ? '缓存值 · ' : ''}{d.quoted_at ?? ''}
+            </span>
+          </div>
+          <div className="rounded-lg bg-slate-900/60 px-3 py-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-slate-400">期现基差（IF − 沪深300）</span>
+              <span className={`text-xs font-medium ${basisTone}`}>
+                {basisState ?? '—'}
+              </span>
+            </div>
+            <div className="mt-1 flex items-baseline justify-between font-mono">
+              <span className="text-base text-slate-100">
+                {d.basis?.points != null
+                  ? `${d.basis.points > 0 ? '+' : ''}${d.basis.points.toFixed(2)}`
+                  : '—'}
+              </span>
+              <span className={`text-xs ${basisTone}`}>
+                {d.basis?.pct != null
+                  ? `${d.basis.pct > 0 ? '+' : ''}${d.basis.pct.toFixed(2)}%`
+                  : '—'}
+              </span>
+            </div>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded-lg bg-slate-900/60 px-2.5 py-1.5">
+              <p className="text-[10px] text-slate-600">IF 当日</p>
+              <p className="font-mono text-slate-200">
+                量 {d.if?.volume != null ? d.if.volume.toLocaleString('zh-CN') : '—'} 手
+              </p>
+              <p className="font-mono text-slate-200">
+                额 {d.if?.amount_yi != null ? `${d.if.amount_yi.toFixed(0)}亿` : '—'}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-900/60 px-2.5 py-1.5">
+              <p className="text-[10px] text-slate-600">沪深300</p>
+              <p className="font-mono text-slate-200">{d.csi300?.price?.toFixed(2) ?? '—'}</p>
+              <p className={`font-mono ${pctTone(d.csi300?.change_pct)}`}>
+                {d.csi300?.change_pct != null
+                  ? `${d.csi300.change_pct > 0 ? '+' : ''}${d.csi300.change_pct.toFixed(2)}%`
+                  : '—'}
+              </p>
+            </div>
+          </div>
+          {d.activity_window?.amount_sum_yi != null && (
+            <p className="mt-2 text-[10px] text-slate-600">
+              近 {d.activity_window.days ?? 5} 日合计：量{' '}
+              {d.activity_window.volume_sum?.toLocaleString('zh-CN')} 手 · 额{' '}
+              {d.activity_window.amount_sum_yi.toFixed(0)} 亿
+            </p>
+          )}
+          <p className="mt-1.5 px-1 text-[10px] text-slate-600">
+            基差 = IF 主力 − 沪深300 实时 · 东财口径 · 无持仓量面（上游不提供）
+          </p>
+        </>
+      )}
+    </SectionCard>
+  )
+}
+
 function BoardStatsCard({ data }: { data: MarketOverview }) {
   const rows = data.boards ?? []
   return (
@@ -938,6 +1028,7 @@ export default function MarketPage() {
       <DistributionCard data={data} />
       <SectorRankCard />
       <BoardFlowCard />
+      <IfBasisCard />
       <BoardStatsCard data={data} />
       <LadderPreview data={data} />
       <RankSection data={data} />

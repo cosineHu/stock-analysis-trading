@@ -6152,3 +6152,35 @@ FailClosed+Owner FlowTest），数据面 BoardFlow/IndexMinute 在 M72/M76 API
 门控——周一 11:40 午盘流真实数据复证（待交互会话挂 Cron）、CI 全量补跑
 （下月额度）、Guardian 全局池归属校验（P2 产品决策）、coverage 长尾 132
 条（按风险面分批递减，本轮已收定性最关键的拒绝面）。
+
+## 补记一百五十九（2026-11-22）：M82——IF 股指期货简报（wangwang-etf IF 板块吸收件，第八批参考站吸收）
+
+**立项探针（数据源先行，用户授权补东财面第三次行使）**：东财 clist fs=m:8
+实测 72 合约（IF 当月连续=040120/IF 主力=040130）；push2 get fltt=2 浮点价
+全字段通（f43 价/f44-46 高低开/f47 量手/f48 额/f60 昨结算/f170 涨跌幅/f86
+时间戳）；基差可算实证（IF 3869.0 − 沪深300 3954.57 = -85.57 点/-2.16% 贴水）；
+**持仓量面不落地**（get 面无持仓字段——f108 实测恒 0，wangwang 的持仓量/
+持仓变化/前 20 会员子面如实砍掉）；**ETF 份额面维持关闭**（wangwang 主图
+核心的指数×份额融合/净申赎分位依赖 ETF 份额日序列——上游无公开 API，前轮
+已关闭项）。push2his 日 K 对 host curl 000 而后端 Java HttpClient 通——
+host 链路判定不适用于后端侧（M72.1 抖动面已知）。
+
+**落地**：EastmoneyClient.futuresQuote/futuresDaily/indexRealtime（三契约
+面 + parse 抽 package-private static 供锁测）+ FuturesViewExe（基差点/百
+分比/贴水升水 + 当日活跃度 + 近 5 日合计窗口；**last-good 双层**——整体
+120s TTL，活跃度窗口子面独立缓存【日级数据，push2his 抖动期回落上次值，
+不钉 null 不冒充实时】）+ GET /api/futures/if-brief + **公共读端点三处
+同步**（WebSecurityConfig GET 白名单 /api/futures/* + user-system.md 矩阵
+行 + GuestPublicAccessFlowTest 公共循环——AGENTS.md 纪律全流程）。
+
+**双端**：移动 MarketPage IfBasisCard（基差大字块/IF 与 300 两列/窗口行/
+注脚如实「无持仓量面」）+ vendor IfBasisCard（registry/layout 注册，
+「确认项按推荐」授权延伸）。
+
+**验证**：infra 契约锁 5/5（字段序/data:null fail-closed/CSV 序）+ Guest
+6/6（含新公共端点匿名 200）+ e2e 43/43 + 移动 58/58/tsc/build + vendor
+tsc 清零；curl 匿名实流全真数据；GUI 双端走查——移动七要素全渲染（DOM）+
+桌面截图全要素（基差贴水红标/量 103,707 手/额 1201 亿/窗口 4743 亿/上游
+时间戳如实「缓存值」标注）。**走查发现即修**：activity_window 子面在
+futuresDaily 抖动期忽有忽无（页内 fetch 实证空对象）→ 窗口子面独立
+last-good 缓存修复，重验持久。探针 gui83probe 用后即清（级联 0）。

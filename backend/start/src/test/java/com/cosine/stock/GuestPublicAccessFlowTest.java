@@ -201,6 +201,7 @@ class GuestPublicAccessFlowTest {
                 "/api/heatmap/sectors?tag=industry",
                 "/api/fund/profile?code=159915.SZ",
                 "/api/events/calendar",
+                "/api/futures/if-brief",
         }) {
             HttpResponse<String> res = get(guest(), path);
             assertThat(res.statusCode()).as("guest GET %s", path).isEqualTo(200);

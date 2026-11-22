@@ -97,6 +97,8 @@ public class WebSecurityConfig {
                             "/api/market-recap/reports", "/api/stock-analysis/reports",
                             "/api/financials/reports", "/api/financials/status",
                             "/api/regime/coverage",
+                            // M82：股指期货简报（wangwang 吸收件，非用户数据）
+                            "/api/futures/*",
                             "/api/data/status").permitAll()
                     .anyRequest().authenticated())
             .exceptionHandling(handling -> handling

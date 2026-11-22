@@ -22,6 +22,7 @@ import {
 import { BoardFlowCard } from './BoardFlowCard'
 import { PremarketWidget } from './PremarketWidget'
 import { MiddayWidget } from './MiddayWidget'
+import { IfBasisCard } from './IfBasisCard'
 import type { DashboardItem, WidgetType } from './layout'
 import { ExternalLinkWidget } from './ExternalLinkWidget'
 
@@ -279,6 +280,11 @@ export const WIDGET_DEFS: WidgetDef[] = [
   {
     id: 'midday', label: '午盘简报', icon: Sparkles, minW: 4, minH: 7, defW: 6, defH: 10,
     render: () => sectionCard(<MiddayWidget />),
+  },
+  // ── M82 桌面适配（插桩式新增, 不动既有 vendor 逻辑）──
+  {
+    id: 'if-basis', label: '股指期货', icon: Target, minW: 3, minH: 6, defW: 4, defH: 8,
+    render: () => sectionCard(<IfBasisCard />),
   },
 ]
 
