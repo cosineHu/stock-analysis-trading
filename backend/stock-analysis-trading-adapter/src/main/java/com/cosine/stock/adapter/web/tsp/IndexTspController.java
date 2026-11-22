@@ -25,13 +25,15 @@ import org.springframework.web.bind.annotation.RestController;
  *       （kline_index_daily 直读 + 双族指标查询面现算，行形状同 §2.3 KlineRow；
  *        source 如实标注 parquet，不冒充实时源；不臆造 live 拉取面——上游
  *        本地缺失时的 live fallback 属增强，本仓以 sync_daily 管道面承接）
- * GET  /api/index/minute?symbol=&date=                       → 分钟线（未接线，诚实空面）
+ * GET  /api/index/minute?symbol=&date=                       → 分钟线（M71 接线：最新会话
+ *       东财 klt=1 主源 + 腾讯分时兜底，IndexMinuteQryExe last-good 平滑；
+ *       契约键 symbol/name/date/rows/source + pre_close 昨收基准）
  * POST /api/index/sync_instruments                           → 指数标的目录同步
  * POST /api/index/sync_daily?days=365                        → 指数日K同步（上游同形）
  * </pre>
  * 名称/index_info 解析：instruments_index 目录（§三十三 sync_instruments 产物）
- * → 缺档回 symbol 兜底。minute 未接线（无分钟数据源）→ 200 空 rows + source
- * 声明，不 404 不造数（ADR-0003）。
+ * → 缺档回 symbol 兜底。历史分钟（date 参数）→ 200 空 rows + source=unavailable
+ * 如实声明，不 404 不造数（ADR-0003）。
  */
 @RestController
 @RequestMapping("/api/index")

@@ -6004,3 +6004,35 @@ MiddayStatsTest 纯函数锁定，fail-closed 路径已双端实证。
 与实时 rect CUA 坐标为有效替代通道。**顺带确认**：用户报告的桌面 500 toast=
 后端 M76 重启窗口期轮询打在代理空档（后端日志 0 ERROR，重启后 indices/
 sector-flow 200 恢复，页面心跳自动重连）。
+
+## 补记一百五十四（2026-11-22）：M77——上游三仓增量核查（0 语义）+ 指数分时页走查收口 + javadoc 回写
+
+**上游核查（scripts/upstream-sync 2026-11-22 周报，逐 commit 语义判定）**：
+- **tsp**（Tier B subtree 基线 f9cb383c5，落后 4 commits）：`9975dc6a7/38ab5104f/
+  1d0b13c3f/362fd69b1` 四条逐一 `git show --stat` 全为 README/sponsor 资产
+  churn（横幅 +8/-8 一删一回 + sponsor banner 图片）——0 语义差异，subtree
+  不跟（既定独立决策：跟随只产生无意义 diff，vendor 0-diff 纪律保持）。
+- **dsa**（retired ADR-0008）：+3 commits（agents 插件市场 #2588/企业微信机器人
+  Phase 1/chat 通知修复）均运行时/机器人面，非 prompt 模板资产 → 无需跟进。
+- **vt**（sidecar pinned 2026-09-05）：累计 +1894（较上巡检 +173）——钉不动，
+  升级需真实 sidecar 环境重验 M5/M6 消费面（外部条件门控）；MCP 动态注册
+  全量工具，工具面增删不破坏接线（补记·十二口径）。
+- **agentscope-java**（BOM 2.0.5）：+404 commits 无新 stable release——
+  2.1.0-BETA1 prerelease 不跟（既定门控）。cola/financial-api 无漂移。
+
+**指数分时页走查收口（vendor /indices，M74 点亮面）**：探针 gui79probe 实证
+页面真数据渲染（核心四指数报价/日K/MA/量/MACD 全真）+ 分时区门控态如实
+（探针无 kline.minute.batch 能力 → Lock +「分钟K(批量)数据不可用」两行文案，
+档位语义保持——门控归产品决策不动）。vendor indexMinute 调用路径
+`/api/index/minute` 与后端路由逐字对齐 ✓。
+
+**javadoc 回写（「待补≠没做」纪律活例）**：IndexTspController 类头仍写
+「minute 未接线（无分钟数据源）→ 诚实空面」——M71/M74 早已接线（分钟会话
+现算+双源+last-good），注释未随票据清偿回写。本轮改回实况（最新会话双源
+接线 + pre_close 基准 + 历史分钟诚实空面），纯注释零行为变更。
+
+**探针**：gui79probe 用后即清（级联核查 0）。**push 注记**：M76 提交
+5343c3072 曾被本地代理 degraded 状态阻断（github.com 节点 000/直连被重置，
+api.github.com 却通——代理半坏），用户切换节点后推送成功；周一（11-23）
+午盘流真实数据复证因本会话属调度会话无法自建 Cron 任务，改由下个交互会话
+或手动执行（步骤已记 M76 补记一百五十三）。
