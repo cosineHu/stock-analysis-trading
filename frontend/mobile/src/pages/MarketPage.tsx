@@ -23,6 +23,9 @@ import type { MarketPhase } from '../api/regime'
 import { ladderApi } from '../api/ladder'
 import { extDataApi } from '../api/extdata'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
+// M67 市场体检：六维情绪雷达 + 半圆温度仪表（几何镜像桌面 vendor EmotionRadar，
+// 设计参考投资科学的「市场温度」六维呈现）；纯函数在 lib/marketRadar.ts（node:test 锁）
+import { gaugeArc, radarGeometry, scoreTone } from '../lib/marketRadar'
 
 // 市场全景首页（mobile-capabilities 票，tab1）：GET /api/overview/market 单请求
 // 聚合（60s 轮询）。移动布局镜像上游 market_overview_builder 语义——指数条/情绪
@@ -72,35 +75,50 @@ function IndexCards({ data }: { data: MarketOverview }) {
 
 function EmotionStrip({ data }: { data: MarketOverview }) {
   const score = data.emotion?.score ?? null
+  const tone = scoreTone(score)
   const limit = data.limit
   return (
     <SectionCard title={`市场情绪 · ${data.emotion?.label ?? '—'}`}>
-      <div className="mb-2 flex items-center gap-2">
-        <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-800">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-sky-500 via-amber-400 to-rose-500"
-            style={{ width: `${Math.max(0, Math.min(100, score ?? 0))}%` }}
-          />
+      {/* M67：线性条升级为半圆温度仪表（投资科学「市场温度」形态）——0-100
+          左→顶→右，色随分档（scoreTone 红强绿弱）。score 缺料画空轨道如实。 */}
+      <div className="flex items-center gap-3">
+        <svg
+          viewBox="0 0 120 70"
+          className="h-[70px] w-[120px] shrink-0"
+          role="img"
+          aria-label={`市场情绪 ${score ?? '—'} 分`}
+        >
+          <path d={gaugeArc(score, 46, 60, 64, true)} fill="none" stroke="#1e293b" strokeWidth="8" strokeLinecap="round" />
+          {score != null && Number.isFinite(score) && score > 0 && (
+            <path d={gaugeArc(score, 46, 60, 64)} fill="none" stroke={tone} strokeWidth="8" strokeLinecap="round" />
+          )}
+          <text x="60" y="60" textAnchor="middle" style={{ fill: tone, fontSize: 20, fontWeight: 700 }} className="font-mono">
+            {score ?? '—'}
+          </text>
+          <text x="10" y="68" textAnchor="middle" className="fill-slate-600" style={{ fontSize: 8 }}>0</text>
+          <text x="60" y="12" textAnchor="middle" className="fill-slate-600" style={{ fontSize: 8 }}>50</text>
+          <text x="110" y="68" textAnchor="middle" className="fill-slate-600" style={{ fontSize: 8 }}>100</text>
+        </svg>
+        <div className="grid flex-1 grid-cols-2 gap-1.5">
+          <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-center text-[11px] text-red-400">
+            涨停 {limit?.limit_up ?? 0}
+          </span>
+          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-center text-[11px] text-emerald-400">
+            跌停 {limit?.limit_down ?? 0}
+          </span>
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-center text-[11px] text-slate-400">
+            炸板 {limit?.broken ?? 0}
+          </span>
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-center text-[11px] text-slate-400">
+            封板率 {limit?.seal_rate == null ? '—' : `${limit.seal_rate.toFixed(0)}%`}
+          </span>
+          <span className="col-span-2 rounded bg-slate-800 px-1.5 py-0.5 text-center text-[11px] text-slate-400">
+            成交 {fmtAmountYi(data.amount?.total)}
+          </span>
+          <span className="col-span-2 -mt-0.5 text-center">
+            <PromotionBadge />
+          </span>
         </div>
-        <span className="font-mono text-sm text-slate-100">{score ?? '—'}</span>
-      </div>
-      <div className="flex flex-wrap gap-1.5 text-[11px]">
-        <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-400">
-          涨停 {limit?.limit_up ?? 0}
-        </span>
-        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-400">
-          跌停 {limit?.limit_down ?? 0}
-        </span>
-        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
-          炸板 {limit?.broken ?? 0}
-        </span>
-        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
-          封板率 {limit?.seal_rate == null ? '—' : `${limit.seal_rate.toFixed(0)}%`}
-        </span>
-        <PromotionBadge />
-        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
-          成交 {fmtAmountYi(data.amount?.total)}
-        </span>
       </div>
     </SectionCard>
   )
@@ -216,11 +234,164 @@ function BreadthCard({ data }: { data: MarketOverview }) {
             <div className="bg-red-400" style={{ width: `${upPct}%` }} />
             <div className="bg-emerald-400" style={{ width: `${downPct}%` }} />
           </div>
-          <div className="mt-1.5 flex justify-between font-mono text-[11px] text-slate-500">
+          <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-slate-500">
             <span>均值 {fmtPct(b.avg_pct)}</span>
             <span>中位 {fmtPct(b.median_pct)}</span>
           </div>
+          {/* M67：强势/弱势 chips（vendor KpiWidget 口径：涨跌 ≥3% 计数）——
+              breadth 里躺着的键移动端此前零消费 */}
+          <div className="mt-1.5 flex gap-1.5 text-[11px]">
+            <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-400">
+              强势 {b.strong_up}
+            </span>
+            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-400">
+              弱势 {b.strong_down}
+            </span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-500">涨跌 ≥3%</span>
+          </div>
         </>
+      )}
+    </SectionCard>
+  )
+}
+
+// ---- M67 市场体检三卡（后端 overview/market 已返回、移动端此前零消费的键）----
+// radar（六维情绪）/ trend（均线站上统计）/ boards（交易板块涨跌）——全部
+// 如实渲染，缺料空态；radar 几何镜像桌面 vendor EmotionRadar（起点 -90°、
+// 三档网格、中心分数），trend 高低比口径与 vendor TrendWidget 一致。
+
+function RadarCard({ data }: { data: MarketOverview }) {
+  const dims = data.radar ?? []
+  const score = data.emotion?.score ?? null
+  const geo = useMemo(() => radarGeometry(dims), [dims])
+  const tone = scoreTone(score)
+  return (
+    <SectionCard title="情绪雷达 · 六维">
+      {!geo ? (
+        <p className="py-2 text-xs text-slate-500">暂无雷达数据</p>
+      ) : (
+        <svg viewBox="0 0 240 240" className="mx-auto h-56" role="img" aria-label="情绪雷达六维">
+          <defs>
+            <radialGradient id="m67RadarFill" cx="50%" cy="45%" r="70%">
+              <stop offset="0%" stopColor={`${tone}57`} />
+              <stop offset="100%" stopColor={`${tone}1f`} />
+            </radialGradient>
+            <radialGradient id="m67RadarCenter" cx="50%" cy="50%" r="55%">
+              <stop offset="0%" stopColor="#0f172a" stopOpacity="0.95" />
+              <stop offset="68%" stopColor="#0f172a" stopOpacity="0.7" />
+              <stop offset="100%" stopColor="#0f172a" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          {geo.gridPolygons.map((pts, i) => (
+            <polygon
+              key={i}
+              points={pts}
+              fill={i % 2 === 0 ? 'rgba(30,41,59,0.55)' : 'rgba(30,41,59,0.3)'}
+              stroke={i === 0 ? 'rgba(51,65,85,0.9)' : 'rgba(51,65,85,0.5)'}
+              strokeWidth={i === 0 ? 1.2 : 0.8}
+            />
+          ))}
+          {geo.points.map(p => (
+            <line key={`spoke-${p.key}`} x1="120" y1="120" x2={p.gx} y2={p.gy} stroke="rgba(51,65,85,0.4)" />
+          ))}
+          <polygon points={geo.polygon} fill="url(#m67RadarFill)" stroke={tone} strokeWidth="2" />
+          {geo.points.map(p => (
+            <circle key={`dot-${p.key}`} cx={p.x} cy={p.y} r="2.8" fill={tone} stroke="#0f172a" strokeWidth="1" />
+          ))}
+          <circle cx="120" cy="120" r="29" fill="url(#m67RadarCenter)" />
+          <text x="120" y="127" textAnchor="middle" className="fill-slate-100 font-mono text-[24px] font-bold">
+            {score ?? '—'}
+          </text>
+          {geo.points.map(p => (
+            <text
+              key={`lb-${p.key}`}
+              x={p.lx}
+              y={p.ly + 4}
+              textAnchor="middle"
+              className="fill-slate-400 text-[10px] font-medium"
+            >
+              {p.label}
+            </text>
+          ))}
+        </svg>
+      )}
+    </SectionCard>
+  )
+}
+
+function TrendCard({ data }: { data: MarketOverview }) {
+  const t = data.trend ?? {}
+  const num = (k: string): number | null => {
+    const v = t[k]
+    return typeof v === 'number' && Number.isFinite(v) ? v : null
+  }
+  const ma5 = num('above_ma5_pct')
+  const ma20 = num('above_ma20_pct')
+  const ma60 = num('above_ma60_pct')
+  const nh = num('new_high')
+  const nl = num('new_low')
+  // 高低比 vendor TrendWidget 口径：新高÷(新高+新低)；双零 → 50（中性口径，
+  // 桌面同款——非数据伪造，双零时无强弱可判）
+  const hl =
+    nh != null && nl != null ? (nh + nl > 0 ? Math.round((nh / (nh + nl)) * 100) : 50) : null
+  const cells = [
+    { label: '站上MA5', value: ma5 == null ? '—' : `${ma5.toFixed(0)}%`, tone: 'text-sky-300' },
+    { label: '站上MA20', value: ma20 == null ? '—' : `${ma20.toFixed(0)}%`, tone: 'text-sky-300' },
+    { label: '站上MA60', value: ma60 == null ? '—' : `${ma60.toFixed(0)}%`, tone: 'text-sky-300' },
+    { label: '60日新高', value: nh == null ? '—' : String(nh), tone: 'text-red-400' },
+    { label: '60日新低', value: nl == null ? '—' : String(nl), tone: 'text-emerald-400' },
+    {
+      label: '高低比',
+      value: hl == null ? '—' : `${hl}%`,
+      tone: nh != null && nl != null && nh >= nl ? 'text-red-400' : 'text-emerald-400',
+    },
+  ]
+  return (
+    <SectionCard title="趋势强度 · 均线与新高低">
+      <div className="grid grid-cols-3 gap-1.5">
+        {cells.map(c => (
+          <div key={c.label} className="rounded-lg border border-slate-800/60 bg-slate-900/40 px-2 py-1.5">
+            <div className="text-[10px] text-slate-500">{c.label}</div>
+            <div className={`font-mono text-sm ${c.tone}`}>{c.value}</div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-1.5 px-1 text-[10px] text-slate-600">
+        高低比 = 新高 ÷（新高+新低）；双零 50% 中性口径（桌面同款）
+      </p>
+    </SectionCard>
+  )
+}
+
+function BoardStatsCard({ data }: { data: MarketOverview }) {
+  const rows = data.boards ?? []
+  return (
+    <SectionCard title="分板块涨跌">
+      {rows.length === 0 ? (
+        <p className="py-2 text-xs text-slate-500">暂无分区数据（等待盘后同步）</p>
+      ) : (
+        <div className="space-y-1.5">
+          {rows.map(r => (
+            <div key={r.board} className="flex items-center gap-2 text-[11px]">
+              <span className="w-12 shrink-0 text-slate-300">{r.board}</span>
+              <span className="w-16 shrink-0 font-mono">
+                <span className="text-red-400">{r.up}</span>
+                <span className="text-slate-600"> / </span>
+                <span className="text-emerald-400">{r.down}</span>
+              </span>
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-red-400/80"
+                  style={{ width: `${Math.max(0, Math.min(100, r.up_pct))}%` }}
+                />
+              </div>
+              <span className="ml-auto w-16 shrink-0 text-right font-mono text-slate-500">
+                {fmtAmountYi(r.amount)}
+              </span>
+            </div>
+          ))}
+          <p className="px-1 text-[10px] text-slate-600">红条 = 上涨占比 · 右侧成交额</p>
+        </div>
       )}
     </SectionCard>
   )
@@ -527,9 +698,12 @@ export default function MarketPage() {
       <PhaseBanner />
       <BriefingCard data={data} />
       <EmotionStrip data={data} />
+      <RadarCard data={data} />
       <ThemeHotCard />
       <BreadthCard data={data} />
+      <TrendCard data={data} />
       <DistributionCard data={data} />
+      <BoardStatsCard data={data} />
       <LadderPreview data={data} />
       <RankSection data={data} />
       <EntryTiles />
