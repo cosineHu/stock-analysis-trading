@@ -6071,3 +6071,33 @@ ReportOwnerIsolationFlowTest 全链（双用户独立 cookie 会话：A 存 owne
 假阳性（contains 空串恒过）——at() 断言务必全链路前缀。桌面 vendor 简报卡
 保存按钮未加（需 vendor 授权，留后续批次）；周一 11:40 午盘流真实数据复证
 仍待挂（见补记一百五十三）。
+
+## 补记一百五十六（2026-11-22）：M79——user_data 同族安全审计 + 桌面简报存档（vendor 插桩授权延伸）
+
+**同族审计（M78b 后顺延，user_data 文件面逐一核查 owner 隔离）**：
+- AssistantSessionStore（assistant/{userId}/）、ResearchArtifactStore
+  （artifacts/{userId}/）、PaperExecutionStore（userId 子层）、
+  MiningCustomFactorExporter（u{userId}_ 前缀）——**全部 per-user ✓**；
+- GuardianProfileStore（strategy_guardian/{strategy_id}.json 全局池）——
+  runs/runDetail/SSE 已 per-user（registry userId 维度），但 drop/rerun/
+  overview 为全局策略池语义（上游 tick-stock-panel 单用户桌面的移植票面，
+  路由逐条对偶 api/guardian.py）——多用户运营前须产品决策归属校验，**P2
+  记录在案不动**（语义决策归产品，档位门同例）；
+- IntegrityScanExe 为系统数据面（非用户产物）✓。结论：M78b 即最后一处
+  用户产物泄漏面，审计收敛。
+
+**桌面简报存档（vendor 插桩，用户指令「确认项全按推荐」= M75/M76 授权
+先例延伸）**：api.ts 三方法（marketRecapReportsList/Save/Delete + 导出
+MarketRecapReport 类型，镜像 stockAnalysisReport* 蓝本）+ 新文件
+BriefArchive.tsx（盘前/午盘 widget 共享的保存+历史折叠面，移动端
+BriefReportHistory 桌面镜像：kind 徽章行/展开正文/summary/删除）+
+PremarketWidget/MiddayWidget 接线（流完成态传 content/asOf/summary，
+metaAsOf 随 meta 事件捕获）。
+
+**验证**：vendor tsc 清零（TS6133 未用类型导入即时修正）；5173 GUI 全环
+走查（探针 gui81probe）——盘前简报真实生成→存为简报 Toast→历史自动展开
+→行展开（正文五段/summary/删除钮三要素）→删除 Toast→空态回卷。走查注记：
+IAB 截图管线本会话间歇超时+拼接伪影（M76 起两轮遇到，几何读数裁决页面
+实际正常），本轮以 DOM/elementFromPoint 全环读数作视觉等效证据。探针
+gui81probe 用后即清（级联核查 0）。（本条于 e42bb2b68 后补落档——上一
+提交时 shell cwd 残留致 append 落空，教训：跨目录操作后先显式回根。）
