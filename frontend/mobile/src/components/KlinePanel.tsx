@@ -14,10 +14,19 @@ import { klineApi } from '../api/watch'
 import type { MinuteKlineSession } from '../api/watch'
 import { regimeApi } from '../api/regime'
 import { LIMIT_MARKER_LEGEND, buildLimitMarkers } from '../lib/limitMarkers'
-// M69 参考站吸收：温度带副图（投资科学 K线+温度形态——环境历史分按日期
-// join K 线轴，红强绿弱五档色）+ 量能分位（汪汪队「成交额分位 · 明显异动」
-// 形态，trailing 窗口纯函数）。纯函数见 lib/regimeBands.ts（node:test 锁）。
+// M69/M70 参考站吸收：温度带副图（投资科学 K线+温度形态）+ 多副图组
+// （量/MACD/KDJ——投资科学多副图形态，数据来自日线行内已有列，此前移动端
+// 零消费）+ 量能分位（汪汪队「成交额分位 · 明显异动」形态）+ 筹码分布
+// （投资科学/同花顺筹码图形态，近似口径 UI 明示）。纯函数见 lib/。
 import { buildTempBands, volumePercentile } from '../lib/regimeBands'
+import {
+  buildIndicatorLine,
+  buildKdjLines,
+  buildMacdHist,
+  buildVolumeBars,
+} from '../lib/klinePanes'
+import type { PaneRowInput } from '../lib/klinePanes'
+import ChipSection from './ChipSection'
 
 // K 线面板（stock-detail-groups 票从 WatchPage 抽出共享）：日 K + 60m/15m
 // 会话对齐重采样，lightweight-charts 蜡烛图（A 股语义红涨绿跌）。
@@ -29,6 +38,16 @@ import { buildTempBands, volumePercentile } from '../lib/regimeBands'
 
 type Period = '1d' | '60m' | '15m'
 
+// M70 副图选择（互斥单选，点同一枚再点回 none）：投资科学多副图形态的移动收窄
+type Pane = 'none' | 'temp' | 'volume' | 'macd' | 'kdj'
+
+const PANES: { key: Pane; label: string }[] = [
+  { key: 'temp', label: '温度带' },
+  { key: 'volume', label: '量' },
+  { key: 'macd', label: 'MACD' },
+  { key: 'kdj', label: 'KDJ' },
+]
+
 const PERIODS: { key: Period; label: string }[] = [
   { key: '1d', label: '日K' },
   { key: '60m', label: '60分' },
@@ -39,8 +58,9 @@ export function KlinePanel({ symbol }: { symbol: string }) {
   const [period, setPeriod] = useState<Period>('1d')
   // 涨跌停标注开关（默认开：涨停/炸板/跌停/翘板是 A 股看盘第一眼信息）
   const [showLimitMarks, setShowLimitMarks] = useState(true)
-  // M69 温度带开关（默认关：全市场环境分是辅助读图，不抢个股 K 线主体）
-  const [showTempBands, setShowTempBands] = useState(false)
+  // M70 副图选择（默认无副图：不抢个股 K 线主体）
+  const [pane, setPane] = useState<Pane>('none')
+  const [chipOpen, setChipOpen] = useState(false)
   const dailyQ = useQuery({
     queryKey: ['kline', 'daily', symbol],
     queryFn: () => klineApi.daily(symbol, 120),
@@ -55,7 +75,7 @@ export function KlinePanel({ symbol }: { symbol: string }) {
   const regimeQ = useQuery({
     queryKey: ['regime-history', 120],
     queryFn: () => regimeApi.history(120),
-    enabled: period === '1d' && showTempBands,
+    enabled: period === '1d' && pane === 'temp',
     staleTime: 300_000,
   })
 
@@ -107,8 +127,8 @@ export function KlinePanel({ symbol }: { symbol: string }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
-  // M69 温度带副图序列（overlay 价格刻度，bottom 25% 区域）
-  const tempSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null)
+  // M70 副图序列集合（pane 切换时整体摘除重建；overlay 价格刻度，底部 32% 区域）
+  const subSeriesRef = useRef<ISeriesApi<'Histogram' | 'Line'>[]>([])
 
   // 图表生命周期：建一次；StrictMode 双挂载由 cleanup chart.remove() 兜底
   useEffect(() => {
@@ -141,7 +161,7 @@ export function KlinePanel({ symbol }: { symbol: string }) {
     chartRef.current = chart
     seriesRef.current = series
     const ro = new ResizeObserver(() => {
-      chart.applyOptions({ width: el.clientWidth })
+      chart.applyOptions({ width: el.clientWidth, height: el.clientHeight })
     })
     ro.observe(el)
     return () => {
@@ -170,37 +190,86 @@ export function KlinePanel({ symbol }: { symbol: string }) {
     seriesRef.current?.setMarkers(limitMarkers)
   }, [limitMarkers])
 
-  // M69 温度带序列生命周期：开关开且日线 → 建 overlay 柱序列并压缩主图区域；
-  // 关/切分钟周期 → 摘除并还原（cleanup 与 chart.remove() 同级兜底）。
+  // M70 副图生命周期：pane 切换整体摘除重建；副图占底部 ~32%（overlay 刻度），
+  // 主图 K 线压缩让位；none 还原默认边距。cleanup 由 chart.remove() 兜底。
   useEffect(() => {
     const chart = chartRef.current
     const candle = seriesRef.current
     if (chart == null || candle == null) return
-    if (showTempBands && period === '1d') {
-      if (tempSeriesRef.current == null) {
-        const s = chart.addHistogramSeries({
-          priceScaleId: 'temp',
-          priceLineVisible: false,
-          lastValueVisible: false,
-          base: 0,
-        })
-        chart.priceScale('temp').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
-        candle.priceScale().applyOptions({ scaleMargins: { top: 0.04, bottom: 0.2 } })
-        tempSeriesRef.current = s
-      }
-    } else if (tempSeriesRef.current != null) {
-      chart.removeSeries(tempSeriesRef.current)
-      tempSeriesRef.current = null
+    for (const s of subSeriesRef.current) chart.removeSeries(s)
+    subSeriesRef.current = []
+    if (pane === 'none' || period !== '1d') {
       candle.priceScale().applyOptions({ scaleMargins: { top: 0.2, bottom: 0.1 } })
+      return
     }
-  }, [showTempBands, period])
+    candle.priceScale().applyOptions({ scaleMargins: { top: 0.04, bottom: 0.34 } })
+    const scale = `sub-${pane}`
+    const margins = { top: 0.68, bottom: 0 }
+    if (pane === 'temp') {
+      const s = chart.addHistogramSeries({
+        priceScaleId: scale,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        base: 0,
+      })
+      chart.priceScale(scale).applyOptions({ scaleMargins: margins })
+      subSeriesRef.current = [s]
+    } else if (pane === 'volume') {
+      const s = chart.addHistogramSeries({
+        priceScaleId: scale,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        base: 0,
+      })
+      chart.priceScale(scale).applyOptions({ scaleMargins: margins })
+      subSeriesRef.current = [s]
+    } else if (pane === 'macd') {
+      const hist = chart.addHistogramSeries({
+        priceScaleId: scale,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        base: 0,
+      })
+      const dif = chart.addLineSeries({ priceScaleId: scale, color: '#38bdf8', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+      const dea = chart.addLineSeries({ priceScaleId: scale, color: '#f59e0b', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+      chart.priceScale(scale).applyOptions({ scaleMargins: margins })
+      subSeriesRef.current = [hist, dif, dea]
+    } else if (pane === 'kdj') {
+      const k = chart.addLineSeries({ priceScaleId: scale, color: '#38bdf8', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+      const d = chart.addLineSeries({ priceScaleId: scale, color: '#f59e0b', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+      const j = chart.addLineSeries({ priceScaleId: scale, color: '#d946ef', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+      chart.priceScale(scale).applyOptions({ scaleMargins: margins })
+      // KDJ 80/20 超买超卖参考线（K 线上挂价格线，读图辅助不改口径）
+      const mkLine = (price: number, color: string, title: string) =>
+        k.createPriceLine({ price, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title })
+      mkLine(80, 'rgba(248,113,113,0.6)', '')
+      mkLine(20, 'rgba(56,189,248,0.6)', '')
+      subSeriesRef.current = [k, d, j]
+    }
+  }, [pane, period])
 
-  // M69 温度带数据更新（序列在位且有柱数据才 set）
+  // M70 副图数据更新（序列集合在位才 set；各行缺列跳点不造）
   useEffect(() => {
-    const s = tempSeriesRef.current
-    if (s == null || tempBands.length === 0) return
-    s.setData(tempBands.map(b => ({ time: b.time as Time, value: b.value, color: b.color })))
-  }, [tempBands])
+    if (pane === 'none' || period !== '1d') return
+    const rows = dailyRows as PaneRowInput[]
+    const [s0, s1, s2] = subSeriesRef.current
+    if (s0 == null) return
+    if (pane === 'temp') {
+      s0.setData(tempBands.map(b => ({ time: b.time as Time, value: b.value, color: b.color })))
+    } else if (pane === 'volume') {
+      s0.setData(buildVolumeBars(rows).map(b => ({ time: b.time as Time, value: b.value, color: b.color })))
+    } else if (pane === 'macd') {
+      const hist = s0 as ISeriesApi<'Histogram'>
+      hist.setData(buildMacdHist(rows).map(b => ({ time: b.time as Time, value: b.value, color: b.color })))
+      s1?.setData(buildIndicatorLine(rows, r => r.macd_dif).map(p => ({ time: p.time as Time, value: p.value })))
+      s2?.setData(buildIndicatorLine(rows, r => r.macd_dea).map(p => ({ time: p.time as Time, value: p.value })))
+    } else if (pane === 'kdj') {
+      const kdj = buildKdjLines(rows)
+      s0.setData(kdj.k.map(p => ({ time: p.time as Time, value: p.value })))
+      s1?.setData(kdj.d.map(p => ({ time: p.time as Time, value: p.value })))
+      s2?.setData(kdj.j.map(p => ({ time: p.time as Time, value: p.value })))
+    }
+  }, [pane, period, tempBands, dailyQ.data])
 
   return (
     <div>
@@ -225,7 +294,7 @@ export function KlinePanel({ symbol }: { symbol: string }) {
               type="button"
               aria-pressed={showLimitMarks}
               onClick={() => setShowLimitMarks(v => !v)}
-              className={`ml-auto rounded-full px-2.5 py-1 text-[11px] transition-colors ${
+              className={`rounded-full px-2.5 py-1 text-[11px] transition-colors ${
                 showLimitMarks
                   ? 'bg-amber-500/15 text-amber-300'
                   : 'border border-slate-800 text-slate-500 active:bg-slate-800'
@@ -235,21 +304,41 @@ export function KlinePanel({ symbol }: { symbol: string }) {
             </button>
             <button
               type="button"
-              aria-pressed={showTempBands}
-              onClick={() => setShowTempBands(v => !v)}
+              aria-pressed={chipOpen}
+              onClick={() => setChipOpen(v => !v)}
               className={`rounded-full px-2.5 py-1 text-[11px] transition-colors ${
-                showTempBands
-                  ? 'bg-rose-500/15 text-rose-300'
+                chipOpen
+                  ? 'bg-violet-500/15 text-violet-300'
                   : 'border border-slate-800 text-slate-500 active:bg-slate-800'
               }`}
             >
-              温度带
+              筹码
             </button>
+            <span className="ml-auto flex gap-1">
+              {PANES.map(p => (
+                <button
+                  key={p.key}
+                  type="button"
+                  aria-pressed={pane === p.key}
+                  onClick={() => setPane(cur => (cur === p.key ? 'none' : p.key))}
+                  className={`rounded-full px-2 py-1 text-[10px] transition-colors ${
+                    pane === p.key
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'border border-slate-800 text-slate-500 active:bg-slate-800'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </span>
           </>
         )}
       </div>
 
-      <div className="relative h-[280px] overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
+      <div
+        className="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 transition-[height] duration-200"
+        style={{ height: pane !== 'none' && period === '1d' ? 400 : 280 }}
+      >
         <div ref={containerRef} className="h-full w-full" />
         {(loading || err != null || candles.length === 0) && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70 text-sm">
@@ -287,12 +376,24 @@ export function KlinePanel({ symbol }: { symbol: string }) {
           · {volPctile.label}（近 {volPctile.window} 日窗口）
         </p>
       )}
-      {/* M69 温度带图注：口径说明（全市场环境分，缺日无柱） */}
-      {period === '1d' && showTempBands && (
+      {/* M70 副图图注：口径说明（各自数据口径一行，如实标注） */}
+      {period === '1d' && pane === 'temp' && (
         <p className="mt-1 text-center text-[10px] text-slate-600">
           温度带 = 市场环境综合分（全市场口径 · 当日缺则无柱 · 红高绿低）
         </p>
       )}
+      {period === '1d' && pane === 'macd' && (
+        <p className="mt-1 text-center text-[10px] text-slate-600">
+          MACD（12,26,9）：柱正红负绿 · DIF 蓝 / DEA 黄
+        </p>
+      )}
+      {period === '1d' && pane === 'kdj' && (
+        <p className="mt-1 text-center text-[10px] text-slate-600">
+          KDJ：K 蓝 / D 黄 / J 紫 · 虚线 80/20 超买超卖参考
+        </p>
+      )}
+      {/* M70 筹码分布（投资科学/同花顺筹码图形态）：echarts 横向分箱 + 获利比例 */}
+      {period === '1d' && chipOpen && <ChipSection rows={dailyRows} />}
       {period === '1d' && showLimitMarks && limitMarkers.length > 0 && (
         <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10px] text-slate-600">
           {LIMIT_MARKER_LEGEND.map(item => (

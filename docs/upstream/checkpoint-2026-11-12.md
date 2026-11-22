@@ -5792,3 +5792,38 @@ screener_runs/watchlist 级联核查 0。
 仅价量四键）；投资科学不可落地项：盘前/午盘 AI 日报（新 AI 流=重后端工程）、
 财务分/估值分（无评分面）、指数分时（index/minute 本部署 unavailable）、
 国家队持仓（无数据源）。以上均不留票——等数据面接入再议。
+
+## 补记一百四十七（2026-11-22）：M70——K线多副图组 + 筹码分布 + 全局搜标的（参考站吸收第四批）
+
+**输入**：用户再点名「吸收得少了，继续挖掘」。实地走查投资科学 /kline/{symbol}
+（指标行 MA/KDJ/筹码/MACD + dock 搜索/收藏/筹码）与 /hot-concept（K线+量+资金+
+KDJ+筹码+MACD 多副图栈）提炼三件套。数据探针先行：日线行 kdj_k/d/j、
+macd_dif/dea/hist、volume 列全在（此前移动端零消费）；instruments/search 面
+已有（票19，仅自选分组流程在用）。
+
+**落地（纯移动端，零后端改动、零新依赖）**：
+1. **K 线多副图组**：KlinePanel 副图互斥选择器（温度带/量/MACD/KDJ，点同枚
+   取消）——开启时图高 280→400px，主图压至 66%，副图占底部 32%（overlay
+   价格刻度，pane 切换整体摘除重建）。量=涨红跌绿柱；MACD=hist 正红负绿 +
+   DIF 蓝/DEA 黄线；KDJ=三线 + 80/20 虚线参考。缺列跳点不造。
+   纯函数 lib/klinePanes.ts（buildVolumeBars/buildMacdHist/buildIndicatorLine/
+   buildKdjLines）。
+2. **筹码分布**（投资科学/同花顺筹码图形态）：KlinePanel「筹码」开关 →
+   ChipSection（echarts 横向分箱柱：价格纵轴 × 筹码量横轴 + 获利比例 +
+   现价）。近似口径如实标注：本部署日线行无 turnover_rate，老筹码按固定日
+   衰减 0.98 近似老化，UI 明示「各软件筹码口径不一，数值仅供读图参考」。
+   有效样本 <10 日/无量/单价位 → 空态不造。纯函数 lib/chipDistribution.ts
+   （三角分布 + 衰减 + 获利比例，6 锁：对称性数学/衰减单调性/样本不足 null）。
+3. **全局搜标的**（投资科学 dock「搜索」形态）：壳层顶栏右上角常驻搜索图标
+   （/search 自身隐藏）→ SearchPage（instruments/search contains 过滤，≥2 字
+   触发，结果行 name+symbol+资产类型 → 直达 /stock-detail）。此前面板已有但
+   只在自选分组添加流程可达——任意标的查看不再要求先加自选。
+
+**验证**：单测 54/54（M70 新增 6）、tsc/build 绿；GUI 走查——搜索「银行」出
+平安/兰州/宁波等全列表；招商银行详情 MACD 副图（柱红绿+双线）、KDJ 副图
+（三线+80/20 虚线）、筹码分布（横向柱 + 峰聚现价区 + 口径注释）、量能分位
+73%·普通 全渲染。e2e-mobile 39/39 回归绿。探针 gui70probe 用后即清（级联 0）。
+
+**wangwang/投资科学不可落地项再确认**：资金流入列（无资金流数据源）、指数分时
+（index/minute unavailable）、盘前/午盘 AI 日报（新 AI 流=重后端工程，留作
+后续里程碑候选）、财务分/估值分（无评分面）、ETF 净申赎（无份额数据源）。

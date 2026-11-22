@@ -2,7 +2,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import OnlineBanner from '../components/OnlineBanner'
 import { TabBar } from 'antd-mobile'
 import type { LucideIcon } from 'lucide-react'
-import { BellRing, ChartCandlestick, Globe2, Newspaper, UserRound } from 'lucide-react'
+import { BellRing, ChartCandlestick, Globe2, Newspaper, Search, UserRound } from 'lucide-react'
 
 // 布局壳（票 01；tab 重构 mobile-capabilities 票）：顶栏（页面标题）+ 内容区 +
 // 底部 tab（核心 5）。tab1=市场全景（无个人配置也有内容），tab2=自选看盘；
@@ -58,6 +58,8 @@ const TITLES: Record<string, string> = {
   '/artifacts': '研究档案',
   '/lab': '实验室战报',
   '/backtest': '策略回测',
+  // M70 全局搜标的（投资科学 dock「搜索」形态）
+  '/search': '搜标的',
 }
 
 export default function MobileShell() {
@@ -68,7 +70,20 @@ export default function MobileShell() {
   return (
     <div className="flex min-h-full flex-col bg-slate-950 text-slate-100">
       <header className="sticky top-0 z-10 border-b border-slate-800 bg-slate-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
-        <h1 className="px-4 py-3 text-base font-semibold">{title}</h1>
+        <div className="flex items-center justify-between pr-2">
+          <h1 className="px-4 py-3 text-base font-semibold">{title}</h1>
+          {/* M70 全局搜标的入口（登录后有壳页面常驻右上角，投资科学 dock 同思路） */}
+          {pathname !== '/search' && (
+            <button
+              type="button"
+              onClick={() => navigate('/search')}
+              aria-label="搜标的"
+              className="grid h-9 w-9 place-items-center rounded-full text-slate-400 active:bg-slate-800"
+            >
+              <Search size={18} strokeWidth={1.8} />
+            </button>
+          )}
+        </div>
       </header>
       {/* M48：PWA 离线提示（断网黄条，联网自动消失）——壳层一处覆盖全页 */}
       <OnlineBanner />
