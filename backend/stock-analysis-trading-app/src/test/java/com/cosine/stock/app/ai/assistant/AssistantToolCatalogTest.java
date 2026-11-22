@@ -199,7 +199,7 @@ final class AssistantToolCatalogTest {
                 "get_stock_analysis", "get_sector_rotation", "list_signals", "get_sync_status",
                 "get_financials", "list_ext_tables", "query_ext_table",
                 "add_to_watchlist", "create_signal_strategy", "sync_data",
-                "get_sector_flow", "get_index_minute");
+                "get_sector_flow", "get_index_minute", "get_futures_basis");
         List<String> declared = AssistantToolCatalog.schemas().stream()
                 .map(ToolSchema::getName).toList();
         assertThat(declared).as("schema 与分派表必须一一对应（漏一个则模型调用即 500）")
@@ -215,7 +215,7 @@ final class AssistantToolCatalogTest {
                 new DataProperties(),
 null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+                null, null, null, null);
         Map<String, Object> result = gateway.execute("nope_tool", Map.of());
         assertThat(result).containsEntry("ok", false);
         assertThat(String.valueOf(result.get("error"))).contains("未知工具");
@@ -232,7 +232,7 @@ null, null, null, null, null, null, null, null, null, null, null, null,
                 props,
 null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+                null, null, null, null);
         Path dir = tempDir.resolve("user_data/custom_signals/7");
         Files.createDirectories(dir);
         // 合法条目（create_signal_strategy 写出的同形 JSON）
@@ -269,7 +269,7 @@ null, null, null, null, null, null, null, null, null, null, null, null,
                 props,
 null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+                null, null, null, null);
         Map<String, Object> result = gateway.execute("list_signals", Map.of());
         @SuppressWarnings("unchecked")
         Map<String, Object> body = (Map<String, Object>) result.get("result");
@@ -325,13 +325,13 @@ null, null, null, null, null, null, null, null, null, null, null, null,
     /** M80：盘中新数据面工具 schema 在位 + 引导语只指已实现面。 */
     @Test
     void intradayFacesHaveSchemasAndSuggests() {
-        for (String name : List.of("get_sector_flow", "get_index_minute")) {
+        for (String name : List.of("get_sector_flow", "get_index_minute", "get_futures_basis")) {
             ToolSchema schema = AssistantToolCatalog.schema(name);
             assertThat(schema).as("%s 需要有 schema", name).isNotNull();
             assertThat(schema.getDescription()).as("%s 描述须带如实口径", name).contains("如实");
         }
         assertThat(AssistantToolCatalog.SUGGESTS.stream().map(s -> s.get("id")))
-                .as("资金流引导语在位").contains("sector-flow");
+                .as("资金流/期货引导语在位").contains("sector-flow", "futures-basis");
     }
 
     /** M59 网关构造捷径：新增三依赖传 null（本地存储走 DataProperties 实盘路径）。 */
@@ -341,6 +341,6 @@ null, null, null, null, null, null, null, null, null, null, null, null,
 null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null,
                 new FinancialTableStore(props), new ExtDataStore(props.getDir()),
-                null, null);
+                null, null, null);
     }
 }

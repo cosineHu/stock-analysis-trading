@@ -6209,3 +6209,24 @@ FuturesViewExe.assemblePercentile（期货/指数日线按日期交集对齐 →
 时无报错（本次 PERCENTILE 常量落了但方法块未落，直到编译才暴露）——
 **规则**：heredoc 批量改 Java/TS 后必须 grep 关键字确认落盘再编译，或改用
 Edit 工具精确替换。
+
+## 补记一百六十一（2026-11-22）：M84——IF 基差面进 AI 助手（工具 29→30）+ M82/M83 双批状态盘点
+
+**落地**：`get_futures_basis`（第 30 个工具）——IF 主力价/沪深300/基差点与
+百分比（贴水升水）/当日量额/近 5 日合计/基差 T4·T10 同窗分位；fail-closed
+如实不可用（不臆造）。SUGGESTS 加「期货贴水多少」引导（14 条，只指已实现
+面纪律）。Gateway/Controller 构造器 +1 依赖（FuturesViewExe）。
+
+**测试**：CatalogTest 22/22（dispatchable +1、schema 描述锁含新工具、
+引导语断言 sector-flow + futures-basis 双在位；四处构造点 null 计数同步——
+本轮三处同形块批量补 + gatewayForM59 单补）。
+
+**验证**：全 reactor install + 重启 8080 + suggests 实流（14 条，两条新引导
+逐条可见）+ e2e 43/43；探针 gui85probe 用后即清（级联 0）。
+
+**本轮循环状态（M82–M84 三批连发）**：M82 IF 期货简报（e6a47398a）→ M83
+基差分位（788ef3e3c）→ M84 助手工具。参考站吸收至此：touzikexue 投研/看盘/
+选股/指标四面 + wangwang IF 板块（含分位近似）均已落地；wangwang 份额面
+（指数×份额融合/净申赎分位）维持关闭（上游无公开份额日序列 API，数据源
+层面无解）；持仓量/前 20 会员（东财不供）如实砍。剩余门控项不变（周一午盘
+复证/Guardian P2/CI 补跑）。

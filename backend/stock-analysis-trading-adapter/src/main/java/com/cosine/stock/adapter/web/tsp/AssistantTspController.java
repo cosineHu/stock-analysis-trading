@@ -150,6 +150,7 @@ public class AssistantTspController {
     private final ExtDataStore extDataStore;
     private final com.cosine.stock.app.market.executor.BoardFlowQryExe boardFlowQryExe;
     private final com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe;
+    private final com.cosine.stock.app.market.executor.FuturesViewExe futuresViewExe;
 
     private final Map<String, AtomicLong> openStreams = new ConcurrentHashMap<>();
     private final ExecutorService streamExecutor = Executors.newThreadPerTaskExecutor(
@@ -188,6 +189,7 @@ public class AssistantTspController {
                                   ExtDataStore extDataStore,
                                   com.cosine.stock.app.market.executor.BoardFlowQryExe boardFlowQryExe,
                                   com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe,
+                                  com.cosine.stock.app.market.executor.FuturesViewExe futuresViewExe,
                                   DataProperties dataProperties) {
         this.modelProvider = modelProvider;
         // 与 AiPingQryExe 同口径：直读 env，三变量齐备才算配置（agentscope starter 在
@@ -224,6 +226,7 @@ public class AssistantTspController {
         this.extDataStore = extDataStore;
         this.boardFlowQryExe = boardFlowQryExe;
         this.indexMinuteQryExe = indexMinuteQryExe;
+        this.futuresViewExe = futuresViewExe;
         this.dataProperties = dataProperties;
     }
 
@@ -296,7 +299,7 @@ public class AssistantTspController {
                 minuteKlineQryExe, instruments,
                 stockLevelsQryExe, sectorRotationExe, jobStore,
                 financialTableStore, extDataStore,
-                boardFlowQryExe, indexMinuteQryExe);
+                boardFlowQryExe, indexMinuteQryExe, futuresViewExe);
         AssistantChatExe chatExe = new AssistantChatExe(
                 modelProvider.getIfAvailable(), aiConfigured, pendingActions);
 

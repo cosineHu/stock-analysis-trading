@@ -63,6 +63,9 @@ public final class AssistantToolCatalog {
             // M80：板块资金流引导（get_sector_flow 已落地，盘中资金面方向问题）
             suggest("sector-flow", "行情与大盘", "资金在流进哪些板块",
                     "现在主力资金在流进哪些行业板块、流出哪些？各给几个代表板块和金额。"),
+            // M84：股指期货基差引导（get_futures_basis 已落地）
+            suggest("futures-basis", "行情与大盘", "期货贴水多少",
+                    "IF 股指期货现在相对沪深300 贴水多少？基差在近期处于什么水平，期货活跃度如何？"),
             suggest("stock-quote", "个股", "帮我看看这只股票",
                     "帮我查一下 600519.SH 的最新行情和近 20 个交易日的走势。"),
             suggest("stock-kline", "个股", "这只票最近走势",
@@ -136,6 +139,15 @@ public final class AssistantToolCatalog {
                         + "备用数据源仅收盘价序列时开高低/成交额如实缺失）。",
                 props("symbol", string("000001.SH"), "指数代码，缺省上证指数"),
                 List.of()));
+
+        // M84：IF 股指期货基差面（M82/M83 数据面进助手）
+        map.put("get_futures_basis", schema("get_futures_basis",
+                "查 IF 股指期货主力合约的期现基差与活跃度：IF 最新价、沪深300 现价、"
+                        + "基差点数与百分比（贴水/升水）、当日量额、近 5 日合计、"
+                        + "基差在近 4/10 期同窗的历史分位（0=最贴水）。"
+                        + "回答「期货贴水多少」「基差处于什么位置」「期货活跃度」时优先用它；"
+                        + "数据源抖动时如实返回不可用，不臆造数字。",
+                props(), List.of()));
 
         map.put("get_watchlist", schema("get_watchlist",
                 "查当前用户自选列表及其实时行情。",

@@ -126,6 +126,7 @@ public class AssistantToolGateway {
     private final ExtDataStore extDataStore;
     private final com.cosine.stock.app.market.executor.BoardFlowQryExe boardFlowQryExe;
     private final com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe;
+    private final com.cosine.stock.app.market.executor.FuturesViewExe futuresViewExe;
 
     /**
      * 超时 join 的载体：工具调用本身阻塞，虚拟线程轻量可 per-task 新建；
@@ -153,7 +154,8 @@ public class AssistantToolGateway {
                                 FinancialTableStore financialTableStore,
                                 ExtDataStore extDataStore,
                                 com.cosine.stock.app.market.executor.BoardFlowQryExe boardFlowQryExe,
-                                com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe) {
+                                com.cosine.stock.app.market.executor.IndexMinuteQryExe indexMinuteQryExe,
+                                com.cosine.stock.app.market.executor.FuturesViewExe futuresViewExe) {
         this.ownerUsername = ownerUsername;
         this.ownerUserId = ownerUserId;
         this.dataProperties = dataProperties;
@@ -184,6 +186,7 @@ public class AssistantToolGateway {
         this.extDataStore = extDataStore;
         this.boardFlowQryExe = boardFlowQryExe;
         this.indexMinuteQryExe = indexMinuteQryExe;
+        this.futuresViewExe = futuresViewExe;
     }
 
     /**
@@ -228,6 +231,7 @@ public class AssistantToolGateway {
             case "get_indices" -> getIndices(args);
             case "get_sector_flow" -> getSectorFlow(args);
             case "get_index_minute" -> getIndexMinute(args);
+            case "get_futures_basis" -> getFuturesBasis();
             case "get_watchlist" -> getWatchlist();
             case "get_abnormal" -> getAbnormal(args);
             case "get_lots" -> getLots();
@@ -768,6 +772,17 @@ public class AssistantToolGateway {
         out.put("amount", stats.amount());
         out.put("as_of_time", stats.asOfTime());
         return out;
+    }
+
+    /** M84：IF 股指期货基差面（M82/M83 数据面——fail-closed 如实不可用）。 */
+    private Object getFuturesBasis() {
+        Map<String, Object> brief = futuresViewExe.ifBrief();
+        if (!Boolean.TRUE.equals(brief.get("available"))) {
+            return Map.of("available", false,
+                    "note", String.valueOf(brief.getOrDefault("note",
+                            "期货/指数实时面暂不可用（数据源抖动），不臆造数字")));
+        }
+        return brief;
     }
 
     private Object getWatchlist() {
