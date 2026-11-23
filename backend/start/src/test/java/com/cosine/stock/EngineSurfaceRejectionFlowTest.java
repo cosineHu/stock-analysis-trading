@@ -110,6 +110,9 @@ class EngineSurfaceRejectionFlowTest {
                 "POST:/api/engine-jobs/job_1/retry",
                 "GET:/api/engine-jobs/job_1/reports/node_1",
                 "GET:/api/engine-jobs/job_1/snapshots/node_1",
+                // M105：结果包下载（二进制端点）此前零覆盖——同样是如实拒绝面。
+                // 注意它返回 byte[]，拒绝时抛 BizException 仍走统一错误体。
+                "GET:/api/engine-jobs/job_1/results/node_1.zip",
                 "GET:/api/engine-jobs/schedules/schema",
                 "GET:/api/engine-jobs/schedules/calendar-presets",
                 "GET:/api/engine-jobs/schedules",

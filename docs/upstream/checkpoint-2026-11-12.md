@@ -7181,3 +7181,46 @@ CI 的 mobile-tsc job 路径过滤同时从 `frontend/mobile/` 扩到含
 **验证**：e2e 九套件全绿（或按设计 SKIP）；后端全量回归 532/532（M103 已验）；
 移动端 85/85。e2e 固定账号（e2e_monitor/screener/mining/backtest）保留复用，
 其运行期数据（watchlist/alerts/monitor_rules/backtest_runs/mining_runs）已清空。
+
+## 补记一百八十六（2026-11-23）：M105——验收零覆盖清零（3 → 0）
+
+**动机**：M104 收尾后跑 `acceptance-coverage.py` 复核，仍有 3 个端点零覆盖。
+逐条核查后全部补测，**523 个后端路由现在 100% 有 FlowTest 或 e2e 覆盖**。
+
+| 端点 | 此前的判断 | 实际情况 |
+|---|---|---|
+| `POST /api/backtest/guardian/run` | StrategyWriteSurface 注释写「各自 FlowTest 已有覆盖」 | GuardianFlowTest 只测了 `{id}/rerun`（单档案），`/run`（全档案）从未调用 |
+| `POST /api/strategies/run-all` | 同上，注释写「e2e 已有覆盖」 | e2e 跑的是 `/api/screener/run_all`（**明细面**），与 `/strategies/run-all`（**摘要面**）是两个端点 |
+| `GET /api/engine-jobs/{id}/results/{nodeId}.zip` | EngineSurfaceRejectionFlowTest 测了同族 33 个端点 | 漏了这一个（它是 `byte[]` 返回，抽取器归类时易被跳过） |
+
+**教训（值得记）**：`StrategyWriteSurfaceFlowTest` 的类注释写着「刻意不测，因为
+e2e 与各自 FlowTest 已有覆盖」——这句**乐观估计**让两个端点长期零覆盖而无人
+发现。注释里的「已有覆盖」是断言，不是事实；**验收覆盖工具才是判据**。以后
+写「已有覆盖」必须给出具体测试方法名，否则就是留了个黑洞。
+
+**新增测试**：
+- `GuardianFlowTest.runAllWithoutProfilesStillReturnsRunId`：空体 POST →
+  `{ok, run_id}`；零档案时 run 仍收敛 `succeeded` 且 `summary.checked=0`
+  （覆盖最容易崩的「零档案」路径，不空指针不悬挂）。
+- `StrategyCatalogApiFlowTest.runAllReturnsSummaryForEveryCatalogStrategy`：
+  目录 25 条策略全部出现在 `results`；响应是**摘要**形状（只有 `total`/`as_of`，
+  断言 `rows` **不存在**——明细在 screener/run_all，两面对比才有意义）。
+- `EngineSurfaceRejectionFlowTest` 补一行 `results/node_1.zip`（同族如实拒绝）。
+
+**验证**：`acceptance-coverage.py` → **zero-coverage: 0**（523 端点 / flow 507 /
+e2e 138）；三个测试类 13/7/4 全绿。
+
+### 顺带：M103/M104 改动面的 GUI 走查（浏览器实测，390×844 移动视口）
+
+后端数据面与单元测试都绿，但「页面真的能用吗」只能看渲染。逐页走查本轮改动面：
+
+| 页面 | 观察 |
+|---|---|
+| `/m/login` | 用户名/密码 + 登录/注册双入口，说明「与桌面端共享 session cookie」在位 |
+| `/m/watch`（市场） | 真实盘中数据全量渲染：上证 3577.62/-0.28%、涨停 28/跌停 82、情绪 27 分（冰点）、板块资金流 Top10（电子 +69.21亿）、IF 基差 -42.89（贴水 -1.08%）、连板梯队、涨跌分布直方图 |
+| `/m/me` | **「账号安全 → 修改密码」段在位**（M103 新增），点开 Dialog 三输入框 + 取消/确认；数据源状态真实（daily 157 万行 / 289 交易日 / 覆盖 5546 标的） |
+| `/m/assistant` | `deepseek-flash` 已配置、11 条快捷指令。**实测提问「上证指数现在多少点？」→ 回答 3577.62 / -0.28%，工具足迹 `get_indices · 1 个字段 · 31ms`** —— `31ms` 正是 M103 补的 `elapsed_ms` 展示；Markdown 粗体渲染、「存为研究快照」入口均正常 |
+| `/m/stock-detail?symbol=600519.SH` | **「研报历史」「财务解读历史」两个共享块入口在位**（M103 新增），展开后空态如实：「该股还没有研报——生成后点『存为报告』」 |
+
+走查确认：本轮所有新增 UI 都能在真实渲染里看到并交互，且展示的数据与后端一致
+（市场页与助手回答的 3577.62 互证）。

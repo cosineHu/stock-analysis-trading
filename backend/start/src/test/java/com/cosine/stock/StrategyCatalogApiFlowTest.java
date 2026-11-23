@@ -340,4 +340,38 @@ class StrategyCatalogApiFlowTest {
         assertThat(run.at("/body/rows/0/symbol").asText()).isEqualTo(STREAK_SYMBOL);
         assertThat(run.at("/body/rows/0/consecutive_limit_ups").asInt()).isEqualTo(2);
     }
+
+    /**
+     * M105：{@code POST /api/strategies/run-all} 此前零覆盖。
+     *
+     * <p>{@code StrategyWriteSurfaceFlowTest} 的类注释写「e2e 与各自 FlowTest 已有
+     * 覆盖」，实际核查发现：e2e 跑的是 {@code /api/screener/run_all}（明细面），
+     * 与 {@code /api/strategies/run-all}（摘要面）是**两个不同端点**——后者从来
+     * 没被任何测试或 e2e 调用过。注释的乐观估计掩盖了真实缺口。
+     *
+     * <p>本测试锁两件：① 响应是**摘要**形状（{@code results[strategyId] =
+     * {total, as_of}}，不含 rows——明细走 screener/run_all）；② 目录里的策略
+     * 都出现在结果里（不是只跑一两个）。数据面只有 3 只标的 40 天，扫描很快。
+     */
+    @Test
+    @Order(8)
+    void runAllReturnsSummaryForEveryCatalogStrategy() throws Exception {
+        JsonNode resp = callPost(client, "/api/strategies/run-all", "{}");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        assertThat(resp.at("/body/as_of").asText()).isEqualTo(LAST.toString());
+
+        JsonNode results = resp.at("/body/results");
+        assertThat(results.isObject()).isTrue();
+        // 目录 25 条（research_only 不入目录）——run-all 逐条回摘要
+        assertThat(results.size()).as("results=%s", results).isEqualTo(25);
+        assertThat(results.has("consecutive_limit_ups")).isTrue();
+
+        // 摘要形状：只有 total / as_of，**没有 rows**（明细在 screener/run_all）
+        JsonNode summary = results.get("consecutive_limit_ups");
+        assertThat(summary.has("total")).isTrue();
+        assertThat(summary.has("as_of")).isTrue();
+        assertThat(summary.has("rows")).as("run-all 是摘要面，不该回明细行").isFalse();
+        // 真实数据面：连板股在 LAST 日命中 1 只（与 run_preset 同源结果一致）
+        assertThat(summary.get("total").asInt()).isEqualTo(1);
+    }
 }

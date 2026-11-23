@@ -247,8 +247,31 @@ class GuardianFlowTest {
         assertThat(ok.at("/body/items").isArray()).isTrue();
     }
 
+    /**
+     * M105：{@code POST /guardian/run} 全档复验（无 body）此前零覆盖。
+     *
+     * <p>与 {@code /guardian/{id}/rerun} 的区别：rerun 复验**单个**档案、run 复验
+     * **本人全部**档案。断言两件：① 空体调用返回 run_id（不因缺 strategy_ids 报错
+     * ——那是 rerun 的入参形态）；② 无任何档案时也能成功收敛（不空指针、不挂起）。
+     * 这里不预先 adopt，正是为了覆盖「零档案」这条最容易崩的路径。
+     */
     @Test
     @Order(7)
+    void runAllWithoutProfilesStillReturnsRunId() throws Exception {
+        var res = Api.call(port, client, "POST", "/api/backtest/guardian/run", "{}");
+        assertThat(res.get("status").asInt()).isEqualTo(200);
+        assertThat(res.at("/body/ok").asBoolean()).isTrue();
+        String runId = res.at("/body/run_id").asText();
+        assertThat(runId).isNotBlank();
+
+        // 零档案 → run 仍须收敛到 succeeded（summary 里 checked=0），不悬挂
+        var run = awaitRun(runId);
+        assertThat(run.path("status").asText()).isEqualTo("succeeded");
+        assertThat(run.path("summary").path("checked").asInt()).as("summary=%s", run).isZero();
+    }
+
+    @Test
+    @Order(8)
     void runDetailUnknownIs404() throws Exception {
         var res = Api.call(port, client, "GET", "/api/backtest/guardian/runs/deadbeef");
         assertThat(res.get("status").asInt()).isEqualTo(404);
@@ -256,7 +279,7 @@ class GuardianFlowTest {
     }
 
     @Test
-    @Order(8)
+    @Order(9)
     void combinationCreateCompositeLifecycle() throws Exception {
         // 组合落地全链（票08 真做）：combinations.json 直播建议对（扫描面机制已由
         // Order(9) 覆盖——此处聚焦 create 的 fail-closed 校验 + 幂等 + 入护 +
@@ -395,7 +418,7 @@ class GuardianFlowTest {
     }
 
     @Test
-    @Order(9)
+    @Order(10)
     void combinationScanSucceedsWithHonestEmptySuggestions() throws Exception {
         seedEnrichedDirs(126);
         seedProfile("scan_a", "mining_gate", "2026-01-01", "healthy");
@@ -420,7 +443,7 @@ class GuardianFlowTest {
     }
 
     @Test
-    @Order(10)
+    @Order(11)
     void labReportAggregatesWithHonestEmptySections() throws Exception {
         var res = Api.call(port, client, "GET", "/api/backtest/lab/report");
         assertThat(res.get("status").asInt()).isEqualTo(200);
@@ -442,7 +465,7 @@ class GuardianFlowTest {
     }
 
     @Test
-    @Order(11)
+    @Order(12)
     void eventsStreamReachesTerminal() throws Exception {
         var adopt = Api.call(port, client, "POST",
                 "/api/backtest/guardian/oversold_bounce/adopt", "{}");
@@ -460,7 +483,7 @@ class GuardianFlowTest {
     }
 
     @Test
-    @Order(12)
+    @Order(13)
     void combinationDeleteLifecycle() throws Exception {
         // 组合删除面（checkpoint §二十四，撤 §十二「组合无删除端点」边界——
         // 守护 50 上限 fail-closed 提示清理自此有清理手段）：内置/未知 fail-closed
