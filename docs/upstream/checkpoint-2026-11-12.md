@@ -6667,3 +6667,57 @@ limitMarkers 等），而 `apiFail` 是 client 模块内部函数、依赖 fetch
 
 **与 M95 的关系**：两端（移动/桌面）现在对同一套错误体口径一致——业务错误
 透出 `errMessage`、参数错误透出 PARAM-INVALID 的说明、未处理异常给统一人话。
+
+## 补记一百七十五（2026-11-23）：M89-M96 批次总盘
+
+**11 个提交**（`1f0482edd` → `7fab88afb`），两条主线：
+
+### 主线一：验收覆盖从「不可信」到「可执行」
+
+零覆盖 **133 → 2**（-131），但**真正补的测试只有约 40 条**，其余约 90 条是
+**测量工具假缺口**。这个比例本身就是本批最重要的发现：清单长期把「已测过」
+报成「零覆盖」，会让后续批次去补已经测过的面（M89 差点就这么干）。
+
+五类漏抽的调用形态（`scripts/dev/acceptance-coverage.py` + `e2e-assert-audit.py`）：
+
+| # | 形态 | 例 | 影响的端点量 |
+|---|---|---|---|
+| 1 | 字符串拼接路径 | `".../groups/" + id + "/clear"` | 33 |
+| 2 | e2e 模板串 | ``fetch(`${BACKEND}/api/x`)`` | 5 |
+| 3 | 表驱动单字符串 | `List.of("POST:/api/x")` | 25+ |
+| 4 | 本地 helper 方法名 | `callPost(client, "/api/x")` | 9 |
+| 5 | URI.create 跨行 | `URI.create("http://..." + port\n + "/api/x")` | 1 |
+
+新增测试（约 40 条）：`ReportsKindsFlowTest`(4)、`MaintenanceSurfaceFlowTest`(8)、
+`StrategyWriteSurfaceFlowTest`(8)、`SettingsTabsParityFlowTest` 扩 17 端点、
+`ErrorDisclosureFlowTest`(4)、`PaperFlowTest` +2、e2e 五条 AI 流锚 + 两面报告锚。
+
+### 主线二：错误语义与安全（本批真正的产出）
+
+1. **堆栈泄漏**（M92/M92b）：`spring-boot-devtools` 把
+   `server.error.include-stacktrace` 强制成 `always`，yaml 写 `never` **压不住**
+   （实测重启后仍泄漏）。改在代码层替换 `ErrorAttributes` bean 白名单脱敏。
+   Spring Boot 4 包名变更（`webmvc.error` 而非 `web.servlet.error`）是踩坑点。
+2. **500 语义错位**（M94）：非法 symbol 回 500 让客户端当服务端故障重试。
+   六个入口加 `Thscode.isValid` 边界校验 → 400 + PARAM-INVALID。**不用全局
+   IAE handler**——仓内 288 处 IAE 有一部分表达程序缺陷，吞成 400 会掩盖 bug。
+3. **两端文案**（M95/M96）：脱敏后 5xx 无文案，移动端与桌面 vendor 都显示
+   「500 Internal Server Error」。移动端加人话兜底；vendor 顺带修了「从不读
+   `errMessage`」的旧缺陷（此前所有 COLA 业务错误在桌面都退化成
+   「400 Bad Request」——**这正是用户截图报的两条 500 toast 的形态**）。
+
+### 验证
+
+- 全 reactor：528 tests / 526 绿（2 失败是「测试已改代码未编译」的混合态，
+  非真缺陷）；同次运行证伪了并行双跑导致的 factor 族假失败（13+8 全绿）
+- e2e：49/49；e2e-assert-audit：0 发现；端点对表：前端 398 / 后端 488，
+  **零个「前端调用但后端无端点」**
+- 移动端：tsc 0 错、build 通过、58/58 单测
+- 实测：六入口非法 symbol 全 400、匿名面 400、合法 symbol 200、
+  业务 404 结构化契约保留、堆栈完全消失
+
+### 自我更正一处
+
+M92 初稿把 `/api/kline/daily` 写成「匿名可读公共面」——错（当时用带 cookie
+的 curl 测，把登录态当匿名态）。`/api/kline/*` 不在 GET 白名单，匿名落 401。
+泄漏面是**已登录用户**而非游客，严重性下调一档。已在补记一百六十九原地更正。
