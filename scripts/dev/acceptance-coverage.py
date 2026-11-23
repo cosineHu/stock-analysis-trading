@@ -48,6 +48,36 @@ extract_calls = _eaa.extract_calls
 wildmatch = _eaa.wildmatch
 
 
+def _concat_tail(src: str, pos: int, base: str) -> str:
+    """从 `pos`（首段字面量闭合引号之后）沿 Java 字符串拼接链续拼路径。
+
+    返回**拼好的完整路径**（无拼接时原样返回 `base`）。只认两种续接：
+    `+ "字面量"` 原样拼；`+ 表达式` 归一为一段 `*`。遇到 `+` 之外的字符
+    （逗号/括号/换行后的语句）即停。上限 6 段——防病态输入跑飞；正常端点
+    最多三四段。斜杠去重：base 已以 `/` 结尾时表达式段只补 `*`（否则会出现
+    `groups//*/clear` 这种双斜杠，`norm` 后与后端模板匹配不上）。
+    """
+    acc = base
+    cursor = pos
+    for _ in range(6):
+        m = re.match(r'\s*\+\s*', src[cursor:])
+        if not m:
+            break
+        cursor += m.end()
+        lit = re.match(r'"([^"\\]*)"', src[cursor:])
+        if lit:
+            acc += lit.group(1)
+            cursor += lit.end()
+            continue
+        # 表达式段（变量/方法调用/字符串方法链）→ 一段通配
+        expr = re.match(r'[^+;,)\n]{1,80}', src[cursor:])
+        if not expr:
+            break
+        acc += '*' if acc.endswith('/') else '/*'
+        cursor += expr.end()
+    return acc
+
+
 def flowtest_pairs() -> set[tuple[str, str]]:
     """FlowTest 面：(method, 归一 path)。剥注释后抽 METHOD 相邻 path 对。
 
@@ -72,6 +102,15 @@ def flowtest_pairs() -> set[tuple[str, str]]:
                 r'"(GET|POST|PUT|DELETE|PATCH)"\s*,\s*\n?\s*"(/(?:api/)?[A-Za-z0-9_/{}.$*?=&-]+)"',
                 clean):
             out.add((m.group(1), norm(m.group(2))))
+            # 第五形态（M90）：字符串拼接路径——`"POST", "/api/watchlist/groups/"
+            # + gid + "/members/" + sym`。首段字面量被上一行收成半截模板（
+            # `watchlist/groups`），与后端 `watchlist/groups/*/members/*` 匹配
+            # 不上 → 已测端点被误报成零覆盖（M89 实测：自选分组 members/clear
+            # 三端点其实 WatchlistApiFlowTest 全测过）。沿 `+` 链续拼：字面量段
+            # 原样、表达式段归一为 *，再整体归一。
+            assembled = _concat_tail(clean, m.end(), m.group(2))
+            if assembled != m.group(2):
+                out.add((m.group(1), norm(assembled)))
         for helper, method in (('readNdjsonUntil', 'POST'),
                                ('readSseUntilTerminal', 'GET')):
             for hm in re.finditer(re.escape(helper) + r'\(', clean):

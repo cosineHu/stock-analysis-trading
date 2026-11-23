@@ -6360,3 +6360,43 @@ tsc + build 绿、改动文件 oxlint 0 问题（全仓 1 error 是既有
 
 **未做（如实）**：`GET /api/financials/{income,shares}` 仍零覆盖（同族读取链，
 但需 parquet 夹具才有意义，留待财务同步面批次）。
+
+## 补记一百六十七（2026-11-23）：M90——验收覆盖测量工具修缺陷（零覆盖 125→93）
+
+**发现**：M89 补完三类报告后重跑 acceptance-coverage，看到 `/api/watchlist/
+groups/{id}/members/{symbol}` 三端点仍挂零。但 `WatchlistApiFlowTest` 里
+`deleteGroupCascadesMembershipAndClearGroupKeepsDefinition` 明明测过 clear 与
+members——**是测量工具漏抽，不是真缺口**。
+
+**两处抽取器缺陷**（都是「调用形态没覆盖到」）：
+
+1. **FlowTest 字符串拼接路径**（`acceptance-coverage.py`）——
+   `Api.call(port, alice, "POST", "/api/watchlist/groups/" + gid + "/clear", null)`
+   里首段字面量只到 `/api/watchlist/groups/`，归一成半截模板 `watchlist/groups`，
+   与后端 `watchlist/groups/*/clear` 匹配不上。修法：新增 `_concat_tail()`，
+   沿 `+` 链续拼——字面量段原样、表达式段归一为一段 `*`（base 已以 `/` 结尾
+   时只补 `*`，否则会出现 `groups//*/clear` 双斜杠匹配失败）。上限 6 段防跑飞。
+2. **e2e 模板串路径**（`e2e-assert-audit.py`）——
+   `fetch(\`${BACKEND}/api/market-recap/analyze\`)` 里 `/api/` 前面是插值闭合
+   花括号而非引号，整类调用面抽不到。修法：前缀字符类加 `}`。三条复盘流
+   （analyze/premarket/midday）在覆盖表里长期挂零即此因。
+
+**结果**：flow 覆盖 335→**368**（+33），e2e 覆盖 131→**136**（+5），
+零覆盖 125→**93**（-32）。逐条核对新计入项：抽 `watchlist/groups/*/clear`、
+`strategy-pool/strategies/*/archive`、`upgrade-guard/scan` 三处回源码确认
+确有对应测试调用（不是放宽后误收）；`e2e-assert-audit.py` 防腐审计仍
+**0 发现**（放宽未引入噪音，因为它同一函数被复用）。
+
+**意义**：这个清单是「下次翻真/补验收」的靶子，假缺口会让后续批次去补已经
+测过的面（M89 差点就这么干），真缺口则被稀释。修测量工具比补测试更值。
+
+**修后真实剩余 93 条**，按风险面分档（下批据此排期）：
+- **写面/管理面**（settings 29 条、strategies 9 条、kline 6 条、ext-pages 6 条、
+  definitions 5 条、extension-packages 3 条、import-center 3 条）——多数是
+  桌面管理台专属，移动端无入口；
+- **数据管道写面**（kline sync/rebuild、data valuations/refresh、paper/rebuild）
+  ——跑批类，测试需夹具或桩；
+- **流式面**（`/api/stock-analysis/analyze`）——e2e 只测了另外三条流，这条
+  缺锚（低成本可补）；
+- **只读小面**（paper/auto_rules、research-artifacts/*/export、analysis-menus）
+  ——形状断言即可。

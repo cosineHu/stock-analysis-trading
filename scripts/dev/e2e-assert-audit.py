@@ -86,16 +86,19 @@ def extract_calls(src: str) -> tuple[set[tuple[str, str]], set[str]]:
     explicit: set[tuple[str, str]] = set()
     all_paths: set[str] = set()
     # 方法↔路径紧邻配对：同行 / 跨行先后 / 路径在前 method 在 options（可跨行）
+    # 前缀字符含 `}`（M90）：模板串形态 `fetch(`${BACKEND}/api/x`, {...})` 里
+    # `/api/` 前面是插值闭合花括号而非引号——此前整类调用面抽不到，三条复盘
+    # 流（analyze/premarket/midday）在覆盖表里长期挂零就是此因。
     adj = re.compile(
-        r"['\"](GET|POST|PUT|DELETE|PATCH)['\"],\s*['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)|"
-        r"['\"](GET|POST|PUT|DELETE|PATCH)['\"],?\s*\n\s*['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)|"
-        r"['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)['\"`],?\s*\n?\s*\{[^}]{0,80}?method:\s*['\"](GET|POST|PUT|DELETE|PATCH)['\"]")
+        r"['\"](GET|POST|PUT|DELETE|PATCH)['\"],\s*['\"`}]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)|"
+        r"['\"](GET|POST|PUT|DELETE|PATCH)['\"],?\s*\n\s*['\"`}]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)|"
+        r"['\"`}]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)['\"`],?\s*\n?\s*\{[^}]{0,80}?method:\s*['\"](GET|POST|PUT|DELETE|PATCH)['\"]")
     for m in adj.finditer(clean):
         path = m.group(2) or m.group(4) or m.group(5)
         method = m.group(1) or m.group(3) or m.group(6)
         explicit.add((method, path))
         all_paths.add(path)
-    for p in re.findall(r"['\"`]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)", clean):
+    for p in re.findall(r"['\"`}]((?:/api/)[A-Za-z0-9_/${}().*?=&-]+)", clean):
         all_paths.add(p)
     return explicit, all_paths
 

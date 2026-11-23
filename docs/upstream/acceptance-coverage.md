@@ -5,10 +5,10 @@
 > 「下次翻真 / 补验收」的靶子清单。刷新：`python -I scripts/dev/acceptance-coverage.py --emit`
 
 - 后端端点：**488**
-- e2e 覆盖：131
-- FlowTest 覆盖：335
-- 双面覆盖：103
-- **零验收覆盖：125**（下列）
+- e2e 覆盖：136
+- FlowTest 覆盖：368
+- 双面覆盖：109
+- **零验收覆盖：93**（下列）
 
 ## /api/ai（1）
 
@@ -19,11 +19,10 @@
 - `DELETE /api/analysis-menus/*`
 - `GET /api/analysis-menus/*`
 
-## /api/backtest（7）
+## /api/backtest（6）
 
 - `DELETE /api/backtest/position-policies/*`
 - `GET /api/backtest/guardian/runs/*/events`
-- `GET /api/backtest/mining/runs/*/events`
 - `PATCH /api/backtest/mining/config`
 - `POST /api/backtest/guardian/run`
 - `POST /api/backtest/position-policies`
@@ -76,17 +75,6 @@
 - `POST /api/extension-packages/frontend`
 - `POST /api/extension-packages/install`
 
-## /api/factors（1）
-
-- `POST /api/factors/custom/*/unarchive`
-
-## /api/financials（4）
-
-- `DELETE /api/financials/reports/*`
-- `GET /api/financials/balance-sheet`
-- `GET /api/financials/cash-flow`
-- `GET /api/financials/metrics`
-
 ## /api/import-center（3）
 
 - `POST /api/import-center/inspect`
@@ -102,41 +90,26 @@
 - `POST /api/kline/sync_minute`
 - `POST /api/kline/sync_minute_single`
 
-## /api/market-recap（4）
-
-- `DELETE /api/market-recap/reports/*`
-- `POST /api/market-recap/analyze`
-- `POST /api/market-recap/midday`
-- `POST /api/market-recap/premarket`
-
 ## /api/pages-admin（2）
 
 - `DELETE /api/pages-admin/source-extensions/*`
 - `GET /api/pages-admin/backups/*`
 
-## /api/paper（3）
+## /api/paper（2）
 
-- `DELETE /api/paper/orders/*`
 - `GET /api/paper/auto_rules`
 - `POST /api/paper/rebuild`
-
-## /api/pipeline（2）
-
-- `GET /api/pipeline/jobs/*`
-- `POST /api/pipeline/jobs/*/cancel`
 
 ## /api/research-artifacts（1）
 
 - `GET /api/research-artifacts/*/export`
 
-## /api/settings（35）
+## /api/settings（29）
 
 - `DELETE /api/settings/ai`
 - `DELETE /api/settings/api-tokens/*`
 - `DELETE /api/settings/data-sources/*`
 - `DELETE /api/settings/datasources/*`
-- `DELETE /api/settings/llm/*`
-- `DELETE /api/settings/notify/channels/*`
 - `DELETE /api/settings/plugin-key/*`
 - `DELETE /api/settings/plugins/*/install`
 - `DELETE /api/settings/sound-packs/*`
@@ -152,10 +125,6 @@
 - `POST /api/settings/api-tokens`
 - `POST /api/settings/data-sources`
 - `POST /api/settings/data-sources/test`
-- `POST /api/settings/datasources/*/donate`
-- `POST /api/settings/datasources/*/probe`
-- `POST /api/settings/llm/*/test`
-- `POST /api/settings/notify/channels/*/test`
 - `POST /api/settings/onboarding/complete`
 - `POST /api/settings/plugin-key`
 - `POST /api/settings/plugins/*/install`
@@ -167,15 +136,12 @@
 - `PUT /api/settings/llm/*`
 - `PUT /api/settings/notify/channels/*`
 
-## /api/stock-analysis（2）
+## /api/stock-analysis（1）
 
-- `DELETE /api/stock-analysis/reports/*`
 - `POST /api/stock-analysis/analyze`
 
-## /api/strategies（11）
+## /api/strategies（9）
 
-- `DELETE /api/strategies/config/*`
-- `GET /api/strategies/*`
 - `GET /api/strategies/*/source`
 - `POST /api/strategies/*/publish`
 - `POST /api/strategies/ai/save`
@@ -186,26 +152,7 @@
 - `POST /api/strategies/run`
 - `POST /api/strategies/run-all`
 
-## /api/strategy-pool（4）
-
-- `POST /api/strategy-pool/entries/*`
-- `POST /api/strategy-pool/strategies/*/archive`
-- `POST /api/strategy-pool/strategies/*/group`
-- `POST /api/strategy-pool/strategies/*/unarchive`
-
 ## /api/task-registry（2）
 
 - `DELETE /api/task-registry/*`
 - `PUT /api/task-registry/*`
-
-## /api/upgrade-guard（3）
-
-- `POST /api/upgrade-guard/dismiss-report`
-- `POST /api/upgrade-guard/restore`
-- `POST /api/upgrade-guard/scan`
-
-## /api/watchlist（3）
-
-- `DELETE /api/watchlist/groups/*/members/*`
-- `POST /api/watchlist/groups/*/clear`
-- `POST /api/watchlist/groups/*/members/*`
