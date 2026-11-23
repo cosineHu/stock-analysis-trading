@@ -118,6 +118,8 @@ async function main() {
     // M112：个股财务摘要（桌面未消费、移动端首个消费者——data 是 Map 投影行集，
     // 未同步标的如实空数组）+ 模拟盘净值/账户对比两面（compare 空壳目录已剔除）
     ['个股-财务摘要', '/api/financials/metrics?symbol=600519.SH', (j) => 'data' in (j || {})],
+    // M116：利润表多期（财务趋势单季还原源；统一 date 键与营收/净利列）
+    ['个股-利润表多期', '/api/financials/income?symbol=600519.SH', (j) => 'data' in (j || {})],
     ['模拟盘-净值', '/api/paper/nav', (j) => 'nav' in (j || {})],
     ['模拟盘-账户对比', '/api/paper/compare', (j) => 'accounts' in (j || {})],
     // M113：策略池快照只读镜像（LabPage 池卡数据源；写面在桌面故 USER 读即可）

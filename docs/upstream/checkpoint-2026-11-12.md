@@ -7802,3 +7802,72 @@ install 后必须重启）后实测 `symbols: 5553`。
 
 另修 e2e `FRONTEND_BASE` 默认 3011→5173（vendor vite 实际口；M109 修
 登录链时漏掉的端口失配——本轮桌面全量复跑撞到，裸跑默认必 ECONNREFUSED）。
+
+## 补记一百九十五（2026-11-23）：M116——财务四表全量落表 + 移动端「财务趋势（单季还原）」+ symbols 回归锁
+
+### 财务数据面：四表落表（部署数据态，非代码变更）
+
+链式触发（income→balance_sheet→cash_flow→shares，每轮等单飞释放）实测结果：
+
+| 表 | 行数 | 标的 | 说明 |
+|---|---|---|---|
+| income | 44424 | 5553 | ≈8 期/标的（上游 `_FINANCIAL_HISTORY_PERIODS=8` 首装全历史） |
+| balance_sheet | 44424 | 5553 | 同上 |
+| cash_flow | 44424 | 5553 | 同上 |
+| metrics | 5553 | 5553 | 恒单期（最新披露期） |
+| shares | 0 | 0 | **诚实 no-op**：扶摇无股本接口（上游同语义） |
+
+**财务分析流真数据路径打通**：`POST /api/financials/analyze`（600519.SH）首事件
+由 `error`（"暂无任何财务数据"）变为 `meta{symbol, summary:"metrics: 1期
+(2026-09-30); income: 4期 (...)", periods:5}` → `delta`（真实分析正文）→ `done`。
+正文里 AI 如实写「资产负债表与现金流量表明细未提供」——当时那两表还在同步；
+现已落地，此句自动消失。**这是零编造口径的活证据**：数据缺什么，报告就说缺什么。
+
+### M116 移动端：个股页「财务趋势 · 单季还原」（近 7–8 季）
+
+**为什么需要单季还原**：A 股财务报表是**年初至今累计值**——600519 的
+2026-09-30 营收 1309.7 亿是「前三季度累计」、2026-06-30 的 907 亿是「半年累计」。
+把累计值直接排成柱状/折线会呈现**虚假的季度骤降**（累计单调增，但视觉上像
+「Q3 比 Q2 掉了 30%」）。正确做法是同财年内差分：Q2 单季=半年−Q1，
+Q3=三季−半年，Q4=年报−三季。
+
+- `lib/financialTrend.ts` 纯逻辑 + **8 条 node:test 锁**（117/0 全绿）：
+  季末月份才认（08-30 → null）；Q1=自身、Q2–Q4=差分；**基期缺失 → null
+  不推算**（不拿 0 顶替、不拿跨年同期顶替）；本期累计 null → 该指标 null
+  而另一指标仍可算；同 (财年,季) 修订行取首个不累加/不平均；字符串数值可解析；
+  `latestQuarters` 末尾 n 期且升序；`toYi` null 透传不补 0。
+- 呈现：SVG 双色柱（红=单季营收、蓝=单季归母净利），亿元单位；**只画至少
+  一个指标可还原的季次**——600519 实测 8 期里 24Q4 因缺 24Q3 累计基期而两根柱
+  都为 null，留空槽会被读成「该季营收为 0」，故跳过并让标题自适应「近 7 季」，
+  脚注写明「缺基期的季次不画柱也不补 0」。
+- 实测（8080 真部署，390×844）：标签 25Q1…26Q3，最新 2026Q3 **营收 402.7 亿 /
+  净利 206.8 亿**——手算校验：1309.71−907.03=402.68 亿 ✓，
+  667.17−460.33=206.84 亿 ✓。DOM 校验 14 根柱全为有限正值（无 NaN/无负高）。
+- e2e-mobile 锚 +1（`/api/financials/income?symbol=`）：**PASS 59 → 60**。
+
+### symbols 口径回归锁（M115 的测试补齐）
+
+`FinancialSyncApiFlowTest` 加断言 `tables.income.symbols == 2`（测试桩 2 标的
+× 3 期 = 6 行，而 parquet 只有 1 个 part.parquet）。旧的「文件数」实现会返回
+1，**该断言必红**——这是把 M115 的口径修复从「我改对了」变成「以后改错会红」。
+
+### 工程事故：full115 全 reactor 卡死（WSL 侧 docker 重启）
+
+22:17 前后 WSL 内 dockerd 重启：`restart=unless-stopped` 的 pgvector/redis
+回来了，**Testcontainers 起的临时 PG 容器没有重启策略、全部消失**。此后各
+FlowTest 的 HikariPool 陷入 "Connection refused → retry next interval" 循环，
+运行 40 分钟无新测试产出但进程不退（1139 条 refused）。诊断法：`grep
+"Tests run:.*-- in"` 看是否停止推进 + `docker ps` 看 Testcontainers 容器是否
+还在；确认卡死后 kill 该 JVM 重跑（full116 一次跑通，13:24，539/0/0）。
+**教训**：长跑全 reactor 期间若在 WSL 侧做容器操作/重启，等于把场上所有
+Testcontainers 测试的底座抽掉——先确认 dockerd 稳定再起 reactor。
+
+### 验证
+
+- 全 reactor（full116）：**BUILD SUCCESS 13:24**，start **539 / 0 / 0 / 0**，
+  各模块全绿；`FinancialSyncApiFlowTest` 3/3（含新 symbols 断言）。
+- 移动端：`tsc -b` exit 0、`vite build` 绿、node:test **117**（+8）、
+  lint 基线不变（32 warn + 1 存量 err）、`check-mobile-api-methods` 0、
+  `check-mobile-route-titles` OK、`e2e-assert-audit` 0 发现、`[已脱敏]`
+  字节扫描 0 命中。
+- e2e-mobile **PASS 60**。

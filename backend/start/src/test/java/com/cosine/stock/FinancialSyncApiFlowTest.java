@@ -201,6 +201,11 @@ class FinancialSyncApiFlowTest {
         Resp status = call(user, "GET", "/api/financials/status", null);
         assertThat(status.body().path("available").asBoolean()).isTrue();
         assertThat(status.body().path("tables").path("income").path("rows").asInt()).isEqualTo(6);
+        // symbols 口径 = 去重标的数（2），**不是 parquet 文件数（这里是 1 个
+        // part.parquet）**。M115 实证：曾按文件数估计，真实部署 5553 标的读成 1；
+        // 上游 _status 权威口径 df["symbol"].n_unique()。本断言锁死该语义——
+        // 文件布局变化不该改变「覆盖了多少标的」的回答。
+        assertThat(status.body().path("tables").path("income").path("symbols").asInt()).isEqualTo(2);
         assertThat(status.body().path("syncing").asBoolean()).isFalse();
     }
 

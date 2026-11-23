@@ -219,3 +219,18 @@ export interface FinancialStatus {
 export const financialSyncApi = {
   status: () => apiGet<FinancialStatus>('/financials/status'),
 }
+
+// ── M116 利润表多期（财务趋势单季还原的数据源）：GET /financials/income?symbol=
+// 返回该标的全部已同步期次（首装 8 期）；revenue/net_income 为**年初至今累计**
+// 元值——单季还原在 lib/financialTrend.ts（差分 + 基期在位守卫）。
+export interface IncomeRowLite {
+  period_end?: string | null
+  revenue?: number | string | null
+  net_income?: number | string | null
+  basic_eps?: number | string | null
+}
+
+export const financialIncomeApi = {
+  bySymbol: (symbol: string) =>
+    apiGet<{ data: IncomeRowLite[] }>(`/financials/income?symbol=${encodeURIComponent(symbol)}`),
+}

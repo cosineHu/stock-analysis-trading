@@ -6,13 +6,14 @@ import { Button, Popup, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError, request } from '../api/client'
 import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
-import { stockDetailApi, stockReportApi, financialReportApi, financialMetricsApi, type StockReport, type FinancialReport, type StockDetail } from '../api/stockdetail'
+import { stockDetailApi, stockReportApi, financialReportApi, financialMetricsApi, financialIncomeApi, type StockReport, type FinancialReport, type StockDetail } from '../api/stockdetail'
 import { ReportHistory } from '../components/ReportHistory'
 import { decisionApi, type DecisionSignal } from '../api/decision'
 import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
+import { latestQuarters, toYi } from '../lib/financialTrend'
 
 // 股票详情页（stock-detail-groups 票，参考「行情小助手」/stock/detail 面）：
 // GET /api/stock/detail 单请求聚合——快照卡（价/涨跌/量/额/换手/高低/开收）+
@@ -412,6 +413,9 @@ function DetailBody({ d }: { d: StockDetail }) {
 
       {/* [M112] 财务摘要（/financials/metrics 恒单期一行；上游值为百分数数值） */}
       <FinancialSummarySection symbol={d.symbol} />
+
+      {/* [M116] 财务趋势（利润表 8 期累计 → 单季还原；基期缺失不推算） */}
+      <FinancialTrendSection symbol={d.symbol} />
 
       {/* 分红送股（fuyao 复权因子事件流；除权日降序前 8 条） */}
       {d.dividends?.available ? (
@@ -872,6 +876,83 @@ function TouchRow({ signal }: { signal: DecisionSignal }) {
       )}
     </div>
   )
+}
+
+// ── [M116] 财务趋势：利润表最近 8 个单季（累计差分还原）──
+// 只呈现单季营收/净利两条柱状；缺基期的期次显示「—」而不是 0（差分不成立
+// 就不是 0 收入）。金额单位亿元（元/1e8 两位小数）；eps 不在此处重复
+// （财务摘要卡已有最新期）。
+const TREND_W = 326
+const TREND_H = 88
+
+function FinancialTrendSection({ symbol }: { symbol: string }) {
+  const q = useQuery({
+    queryKey: ['financial-income', symbol],
+    queryFn: () => financialIncomeApi.bySymbol(symbol),
+    staleTime: 10 * 60_000,
+  })
+  const quarters0 = latestQuarters(q.data?.data, 8)
+  // 只画至少有一个可还原值的季次：首季缺基期（如 24Q4 需要 24Q3 累计）时
+  // 两根柱都无值——留空槽会被读成「该季营收为 0」，直接跳过更诚实（脚注说明）
+  const quarters = quarters0.filter(x => x.quarterRevenue != null || x.quarterNetIncome != null)
+  const withData = quarters.filter(x => x.quarterRevenue != null)
+  if (q.isPending) return null
+  if (q.isError || quarters.length === 0) return null
+  const revVals = withData.map(x => toYi(x.quarterRevenue) ?? 0)
+  const niVals = withData.map(x => toYi(x.quarterNetIncome) ?? 0)
+  const max = Math.max(...revVals, ...niVals, 1)
+  const barW = Math.max(6, Math.min(18, (TREND_W - 8) / Math.max(quarters.length, 1) / 3))
+  const slot = TREND_W / Math.max(quarters.length, 1)
+  const latest = quarters[quarters.length - 1]
+  return (
+    <SectionCard title={`财务趋势 · 单季还原（近 ${quarters.length} 季）`}>
+      <svg viewBox={`0 0 ${TREND_W} ${TREND_H}`} className="h-[88px] w-full" role="img"
+        aria-label="单季营收与归母净利柱状图">
+        {quarters.map((pt, i) => {
+          const x = i * slot + slot / 2
+          const rv = toYi(pt.quarterRevenue)
+          const nv = toYi(pt.quarterNetIncome)
+          const rh = rv == null ? 0 : Math.max(1, (rv / max) * (TREND_H - 18))
+          const nh = nv == null ? 0 : Math.max(1, (nv / max) * (TREND_H - 18))
+          return (
+            <g key={pt.label}>
+              {rv != null && (
+                <rect x={x - barW - 0.5} y={TREND_H - 12 - rh} width={barW} height={rh}
+                  fill="#e11d48" opacity="0.85" rx="1" />
+              )}
+              {nv != null && (
+                <rect x={x + 0.5} y={TREND_H - 12 - nh} width={barW} height={nh}
+                  fill="#38bdf8" opacity="0.85" rx="1" />
+              )}
+              <text x={x} y={TREND_H - 2} textAnchor="middle" fontSize="7" fill="#64748b">
+                {pt.label.replace(String(pt.fiscalYear), String(pt.fiscalYear).slice(2))}
+              </text>
+            </g>
+          )
+        })}
+      </svg>
+      <div className="mt-1 flex items-center gap-3 text-[10px] text-slate-500">
+        <span className="flex items-center gap-1">
+          <span className="inline-block h-2 w-2 rounded-sm bg-rose-600" /> 单季营收
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="inline-block h-2 w-2 rounded-sm bg-sky-400" /> 单季归母净利
+        </span>
+        <span className="ml-auto font-mono">
+          最新 {latest.label} · 营收 {fmtYi(toYi(latest.quarterRevenue))} · 净利 {fmtYi(toYi(latest.quarterNetIncome))}
+        </span>
+      </div>
+      <p className="mt-1 text-[9px] leading-relaxed text-slate-600">
+        由累计报表同财年内差分还原（Q2=半年−Q1，Q3=三季−半年，Q4=年报−三季）；
+        缺基期的季次（无法差分）不画柱也不补 0。利润表为年初至今累计口径，直接排
+        累计值会呈现虚假的季度骤降。
+      </p>
+    </SectionCard>
+  )
+}
+
+function fmtYi(v: number | null): string {
+  return v == null ? '—' : `${v.toFixed(1)} 亿`
 }
 
 // ── [M112] 财务摘要（/financials/metrics，恒单期 = 最新披露期一行）──
