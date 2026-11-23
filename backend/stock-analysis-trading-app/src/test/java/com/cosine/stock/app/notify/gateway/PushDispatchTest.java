@@ -264,11 +264,35 @@ class PushDispatchTest {
         assertThat(sender.sentEndpoints).containsExactlyInAnyOrder(
                 "https://push.example.com/dev-1", "https://push.example.com/dev-2");
 
-        // payload 形状：{title, message, eventType}
+        // payload 形状：{title, message, eventType, path}
         JsonNode payload = JSON.readTree(sender.payloads.get(0));
         assertThat(payload.get("title").asText()).isEqualTo("数据质量告警");
         assertThat(payload.get("message").asText()).isEqualTo("复权因子缺失");
         assertThat(payload.get("eventType").asText()).isEqualTo("SYSTEM");
+        // M97：SYSTEM 类落首页（全映射见 mobilePathMappingCoversAllEventTypes）
+        assertThat(payload.get("path").asText()).isEqualTo("/m/");
+    }
+
+    /**
+     * M97：事件类型 → 移动端深链。移动端 SW（push-sw.js 的 notificationclick）
+     * 消费 {@code data.path} 做「点通知跳对应页」——后端此前从不产出该字段，
+     * 所有推送点开都落首页（半截实现：消费端就绪、生产端缺位）。本测试锁全枚举。
+     */
+    @Test
+    void mobilePathMappingCoversAllEventTypes() {
+        assertThat(PushDispatch.mobilePathFor(EventType.MONITOR_HIT)).isEqualTo("/m/alerts");
+        assertThat(PushDispatch.mobilePathFor(EventType.ABNORMAL)).isEqualTo("/m/abnormal");
+        assertThat(PushDispatch.mobilePathFor(EventType.REPORT_READY)).isEqualTo("/m/daily");
+        assertThat(PushDispatch.mobilePathFor(EventType.BACKTEST_DONE)).isEqualTo("/m/lab");
+        assertThat(PushDispatch.mobilePathFor(EventType.SYSTEM)).isEqualTo("/m/");
+        assertThat(PushDispatch.mobilePathFor(EventType.TEST)).isEqualTo("/m/");
+        // null 不抛（推送体构造不该因缺类型失败）
+        assertThat(PushDispatch.mobilePathFor(null)).isEqualTo("/m/");
+        // 全枚举都被覆盖（将来加新事件类型时这条会红，提醒补映射）
+        for (EventType t : EventType.values()) {
+            assertThat(PushDispatch.mobilePathFor(t)).as("事件类型 %s 须有映射", t)
+                    .startsWith("/m/");
+        }
     }
 
     @Test

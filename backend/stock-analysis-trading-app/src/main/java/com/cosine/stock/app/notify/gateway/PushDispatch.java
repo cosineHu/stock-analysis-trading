@@ -2,6 +2,7 @@ package com.cosine.stock.app.notify.gateway;
 
 import com.cosine.stock.app.notify.WebPushFanout;
 import com.cosine.stock.domain.notify.ChannelType;
+import com.cosine.stock.domain.notify.EventType;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -72,18 +73,47 @@ public class PushDispatch implements NotifyGateway {
                 : new SendResult(false, "全部设备投递失败（" + r.failed() + "）", r.latencyMs());
     }
 
-    /** 推送体：{title, message, eventType}（深链等扩展留前端 SW 票）。 */
+    /**
+     * 推送体：{title, message, eventType, path}。
+     *
+     * <p><b>M97：补上 {@code path} 深链</b>。移动端 SW（`public/push-sw.js` 的
+     * {@code notificationclick}）早已消费 {@code data.path} 做「点通知跳对应页」，
+     * 但后端此前从不产出该字段——于是所有推送点开都落到 {@code || '/m/'} 默认值
+     * 即首页。这是半截实现：消费端就绪、生产端缺位。按事件类型映射到移动端路由
+     * （路由清单见 {@code frontend/mobile/src/App.tsx}）。
+     *
+     * <p>映射原则：跳到「能处理这条通知的最相关页面」——
+     * MONITOR_HIT→告警页（阈值命中，看规则与历史）、ABNORMAL→异动雷达、
+     * REPORT_READY→日报页、BACKTEST_DONE→实验室战报、SYSTEM/TEST→首页。
+     * 用 {@code /m/} 前缀：SW 的 navigate/openWindow 走绝对路径，托管面是 /m/。
+     */
     String payloadOf(Delivery delivery) {
+        String path = mobilePathFor(delivery.eventType());
         try {
             return JSON.writeValueAsString(Map.of(
                     "title", delivery.title() == null ? "" : delivery.title(),
                     "message", delivery.message() == null ? "" : delivery.message(),
-                    "eventType", delivery.eventType().name()));
+                    "eventType", delivery.eventType().name(),
+                    "path", path));
         } catch (Exception e) {
             // 序列化不可达（值均为可控字符串）；降级纯文本面
             return "{\"title\":\"通知\",\"message\":\""
                     + (delivery.message() == null ? "" : delivery.message().replace("\"", "'"))
-                    + "\",\"eventType\":\"SYSTEM\"}";
+                    + "\",\"eventType\":\"SYSTEM\",\"path\":\"/m/\"}";
         }
+    }
+
+    /** 事件类型 → 移动端深链（M97；未知/系统类一律首页）。 */
+    static String mobilePathFor(EventType type) {
+        if (type == null) {
+            return "/m/";
+        }
+        return switch (type) {
+            case MONITOR_HIT -> "/m/alerts";
+            case ABNORMAL -> "/m/abnormal";
+            case REPORT_READY -> "/m/daily";
+            case BACKTEST_DONE -> "/m/lab";
+            case SYSTEM, TEST -> "/m/";
+        };
     }
 }

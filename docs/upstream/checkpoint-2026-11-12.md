@@ -6721,3 +6721,32 @@ limitMarkers 等），而 `apiFail` 是 client 模块内部函数、依赖 fetch
 M92 初稿把 `/api/kline/daily` 写成「匿名可读公共面」——错（当时用带 cookie
 的 curl 测，把登录态当匿名态）。`/api/kline/*` 不在 GET 白名单，匿名落 401。
 泄漏面是**已登录用户**而非游客，严重性下调一档。已在补记一百六十九原地更正。
+
+## 补记一百七十六（2026-11-23）：M97——Web Push 深链补全（半截实现收口）
+
+**发现**：移动端 SW（`frontend/mobile/public/push-sw.js`）的 `notificationclick`
+完整实现了深链——读 `notification.data.path`，已开窗口 `client.navigate(path)`
++ 前置，否则 `openWindow(path)`；缺 `path` 时回落 `/m/`。**但后端从不产出
+`path`**：`PushDispatch.payloadOf` 只写 `{title, message, eventType}`，注释
+还写着「深链等扩展留前端 SW 票」——那张票的前端半边早做完了，后端半边没做。
+
+后果：**所有推送点开都落首页**。用户在通知里看到「600519 跌破 1500」，
+点进去回到首页，还得自己找告警页——移动端最高频的触达路径是断的。
+
+**改动**（`PushDispatch`，约 20 行）：
+- `payloadOf` 加 `path` 字段
+- 新增 `static String mobilePathFor(EventType)`：按事件类型映射移动端路由
+  - `MONITOR_HIT` → `/m/alerts`（阈值命中，看规则与历史）
+  - `ABNORMAL` → `/m/abnormal`（异动雷达）
+  - `REPORT_READY` → `/m/daily`（日报页）
+  - `BACKTEST_DONE` → `/m/lab`（实验室战报）
+  - `SYSTEM`/`TEST`/null → `/m/`（无对应页，回首页）
+- 降级分支（序列化异常）同样补 `"path":"/m/"`，保持形状一致
+- 用绝对路径 `/m/...`：SW 的 navigate/openWindow 都走绝对路径
+
+**测试**（`PushDispatchTest` +1，共 7）：`mobilePathMappingCoversAllEventTypes`
+逐枚举断言 + **遍历 `EventType.values()` 要求每条都以 `/m/` 开头**——将来加
+新事件类型时这条会红，提醒补映射（否则新类型静默落首页）。既有 payload 断言
+补上 `path == "/m/"`。
+
+**验证**：PushDispatchTest 7/7。
