@@ -6935,3 +6935,35 @@ e2e-assert-audit **0 发现**。
 
 **验证**：`/api/intraday/indices` 与 `/api/index/minute` 实测均有真实值
 （上证 3577.62 / 分时 3482.47），证明数据面正常，问题纯在外部链路 + 展示层。
+
+## 补记一百八十二（2026-11-23）：M102——vendor v0.4.1 打断 mining sidecar（回归修复）
+
+**发现**：M100 后的全量回归有 **3 个 mining 测试红**（MiningApiFlowTest 2 条、
+MiningSidecarDualRunConsistencyTest 1 条、MiningSidecarProcessBoundaryTest 2 条），
+全部 `worker exit code 1`。
+
+**根因（vendor 升级的真实回归）**：上游 v0.4.1 把回测引擎从 `app.backtest`
+内部模块**拆成 5 个独立 Python 包**（`tivelo-backtest`/`tivelo-data`/
+`tivelo-contracts`/`tivelo-extensions`/`tivelo-market-cn`，`src/` 布局）：
+
+```
+app/backtest/engine.py:15
+  from tivelo_backtest.legacy.simulator import (...)
+ModuleNotFoundError: No module named 'tivelo_backtest'
+```
+
+本仓 mining sidecar（`scripts/sidecar/mining_worker.py`）的 `_bootstrap_vendored()`
+只注入 `backend/` 一个路径——新包找不到，worker 启动即退。
+
+**修法**：`_bootstrap_vendored()` 改为遍历 `_vendored_paths()`：vendored 根 +
+`packages/*/src`（存在才收，旧版 vendor 无 `packages/` 时行为不变）。注入后
+import 链完整（6 条路径），worker 正常进到业务逻辑。
+
+**验证**：`MiningApiFlowTest` 6/6、`MiningSidecarDualRunConsistencyTest` 1/1、
+`MiningSidecarOrchestrationTest` 7/7、`MiningSidecarProcessBoundaryTest` 2/2
+——**16/16 全绿**。
+
+**教训（值得记）**：subtree 升级的回归面不止 Java/TS——**Python sidecar 的
+vendored 依赖布局也可能变**。本轮 M100 只验证了 vendor tsc + build + 后端端点，
+没跑 mining 测试，直到全量回归才暴露。以后 vendor 大版本升级的验证清单应包含
+`-Dtest='Mining*Test'`。

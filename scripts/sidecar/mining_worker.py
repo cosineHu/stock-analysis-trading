@@ -55,10 +55,31 @@ STRATEGY_CUSTOM_SUBDIRS = ("strategies/custom", "strategies/ai", "strategies/com
 
 
 def _bootstrap_vendored() -> None:
-    """sys.path 注入 vendored backend（幂等）——必须先于任何 app.* import。"""
-    text = str(VENDORED_BACKEND)
-    if text not in sys.path:
-        sys.path.insert(0, text)
+    """sys.path 注入 vendored backend + 独立包（幂等）——必须先于任何 app.* import。
+
+    **v0.4.1 起必须注入 packages/***：上游把回测引擎从 `app.backtest` 内部模块
+    拆成了独立 Python 包（`tivelo-backtest`/`tivelo-data`/`tivelo-contracts`/
+    `tivelo-extensions`/`tivelo-market-cn`，`src/` 布局）。`app.backtest.engine`
+    现在 `from tivelo_backtest.legacy.simulator import ...`——只注入 `backend/`
+    会 `ModuleNotFoundError: No module named 'tivelo_backtest'`，worker 直接退出
+    码 1（M100 升级后全量回归 3 个 mining 测试红的根因）。
+    """
+    for path in _vendored_paths():
+        text = str(path)
+        if text not in sys.path:
+            sys.path.insert(0, text)
+
+
+def _vendored_paths() -> list[Path]:
+    """vendored 根 + 独立包 src 目录（存在才收——旧版 vendor 无 packages/）。"""
+    paths = [VENDORED_BACKEND]
+    packages_dir = VENDORED_BACKEND.parent / "packages"
+    if packages_dir.is_dir():
+        for pkg in sorted(packages_dir.iterdir()):
+            src = pkg / "src"
+            if src.is_dir():
+                paths.append(src)
+    return paths
 
 
 def _patch_enriched_scan_compat() -> None:
