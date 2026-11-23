@@ -78,6 +78,7 @@ public class AiAnalyzeExe {
     private final com.cosine.stock.app.event.EventCalendarQryExe eventCalendar;
     private final IndexMinuteQryExe indexMinute;
     private final BoardFlowQryExe boardFlow;
+    private final com.cosine.stock.app.market.executor.FuturesViewExe futuresView;
 
     public AiAnalyzeExe(Model model, KlineDailyQryExe klineQry,
                         ParquetEnrichedRepository enriched, FinancialTableStore financials,
@@ -86,7 +87,8 @@ public class AiAnalyzeExe {
                         RpsRotationExe rpsRotation,
                         com.cosine.stock.infrastructure.provider.tencent.TencentClient tencent,
                         com.cosine.stock.app.event.EventCalendarQryExe eventCalendar,
-                        IndexMinuteQryExe indexMinute, BoardFlowQryExe boardFlow) {
+                        IndexMinuteQryExe indexMinute, BoardFlowQryExe boardFlow,
+                        com.cosine.stock.app.market.executor.FuturesViewExe futuresView) {
         this.model = model;
         this.klineQry = klineQry;
         this.enriched = enriched;
@@ -99,6 +101,7 @@ public class AiAnalyzeExe {
         this.eventCalendar = eventCalendar;
         this.indexMinute = indexMinute;
         this.boardFlow = boardFlow;
+        this.futuresView = futuresView;
     }
 
     // ── 财务分析 ──
@@ -417,6 +420,46 @@ public class AiAnalyzeExe {
             }
         } catch (Exception e) {
             log.warn("midday overseas failed: {}", SafeEcho.sanitize(e.toString()));
+        }
+        // M85：基差段（M82/M83 数据面——盘中期货视角；defensive 同各段口径）
+        try {
+            Map<String, Object> brief = futuresView.ifBrief();
+            if (Boolean.TRUE.equals(brief.get("available"))) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> ifm = (Map<String, Object>) brief.get("if");
+                @SuppressWarnings("unchecked")
+                Map<String, Object> csi = (Map<String, Object>) brief.get("csi300");
+                @SuppressWarnings("unchecked")
+                Map<String, Object> basis = (Map<String, Object>) brief.get("basis");
+                prompt.append("\n## 股指期货基差\n");
+                prompt.append("IF主力合约: ").append(ifm.get("price")).append(" (")
+                        .append(ifm.get("change_pct")).append("%)");
+                if (ifm.get("volume") != null) {
+                    prompt.append(", 成交量 ").append(ifm.get("volume")).append(" 手");
+                }
+                if (ifm.get("amount_yi") != null) {
+                    prompt.append(", 成交额 ").append(String.format("%.0f亿", (Double) ifm.get("amount_yi")));
+                }
+                prompt.append('\n');
+                prompt.append("沪深300: ").append(csi.get("price")).append(" (")
+                        .append(csi.get("change_pct")).append("%)\n");
+                prompt.append("期现基差: ").append(basis.get("points")).append(" 点 (")
+                        .append(basis.get("pct")).append("%, ").append(basis.get("state")).append(")\n");
+                Object pctMap = brief.get("basis_percentile");
+                if (pctMap instanceof Map<?, ?> pm && !pm.isEmpty()) {
+                    StringBuilder line = new StringBuilder("基差分位: ");
+                    for (Map.Entry<?, ?> e2 : pm.entrySet()) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> row = (Map<String, Object>) e2.getValue();
+                        line.append("T").append(String.valueOf(e2.getKey()).substring(1)).append(' ')
+                                .append(row.get("pct")).append("% · ");
+                    }
+                    prompt.append(line.substring(0, line.length() - 3))
+                            .append(" (近4/10期同窗比较, 0=最贴水)\n");
+                }
+            }
+        } catch (Exception e) {
+            log.warn("midday basis failed: {}", SafeEcho.sanitize(e.toString()));
         }
         prompt.append("\n(数据缺失的维度直言无法判断,不要编造数字;"
                 + "涨跌幅均相对昨日收盘;行情时间以输入为准。)\n");

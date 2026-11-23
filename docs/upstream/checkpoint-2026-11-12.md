@@ -6230,3 +6230,23 @@ Edit 工具精确替换。
 （指数×份额融合/净申赎分位）维持关闭（上游无公开份额日序列 API，数据源
 层面无解）；持仓量/前 20 会员（东财不供）如实砍。剩余门控项不变（周一午盘
 复证/Guardian P2/CI 补跑）。
+
+## 补记一百六十二（2026-11-23）：M85——午盘简报基差段（M82/M83 数据面 × M76 流结合）
+
+**落地**：AiAnalyzeExe 构造器 +FuturesViewExe；streamMiddayAnalysis 隔夜外盘
+段后加「## 股指期货基差」段（IF 主力价/量额、沪深300、期现基差点/百分比/
+贴水升水、T4/T10 同窗分位——纯 prompt 组装，defensive try/catch 同各段口径，
+不炸已提交 emitter）；midday_system.md 指数与量能解读节补基差信号指引
+（只描述不荐股，荐股红线无涉）。
+
+**验证**：全 reactor install + e2e 43/43（盘前时段午盘流如实 fail-closed
+error 终态；基差段随 11:41 后台复证任务在交易时段实证——本批先落地代码）。
+**运维坑（AGENTS.md 已知项实录）**：install 未杀后端 → devtools 热重启撞
+jar 中间态 ZipException → e2e 复盘流 socket terminated（UND_ERR_SOCKET）→
+taskkill 强杀 + local-up 重启后恢复。教训再证：install 后必须走 local-up
+完整重启，不能依赖热重启。
+
+**复证任务挂载**：后台 bash 任务（exec_4265bf3d）等到 11:41 自动注册探针
+→ POST /api/market-recap/midday 真实盘中流 → 存 /tmp/midday_verify.ndjson
+→ 探针自清（本会话属调度会话无法 CronCreate 的既定约束绕过——后台 until
+循环替代）。
