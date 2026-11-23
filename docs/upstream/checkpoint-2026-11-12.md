@@ -7777,3 +7777,28 @@ GET vs 移动 api 模块消费集）的字符串匹配三轮全是假阳性/假�
   基线一致、`check-mobile-api-methods` 0、`check-mobile-route-titles` OK、
   `e2e-assert-audit` 0 发现、`[已脱敏]` 字节扫描 0 命中。
 - e2e-mobile **PASS 59**（58+1）。
+
+## 补记一百九十四（2026-11-23）：财务 metrics 首次落表 5553 标的 + status symbols 口径移植缺陷修复
+
+**metrics 同步实测链**：`POST /financials/sync/metrics`（e2e_mobile 会话）→
+收入表反查仅 5 个 `Unknown thscode`（000016/002731/301139/601059/601198——
+经上游 provider.py/client.py 对照：**上游同格式直传、无转换**，失败是扶摇
+侧数据缺口，port 逐标的跳过语义一致）；指标阶段 4 次重试 5003 诚实降级；
+单 `part.parquet` 原子覆写落表 **5553 行 / 5553 标的**（21:33→21:57）。
+未知 index_id 原名透传（`getOrDefault` 同上游「扶摇独有字段以原名透传」）。
+
+**回验闭环**：个股页财务摘要卡有值渲染全对——600519.SH 2026-09-30 期
+营收同比 +2.0%/净利 -0.2%/ROE 24.5%/毛利率 89.6%（与上游夹具 89.5552
+同族真值）/EPS 51.53 元/每股净资产 216.95 元/存货周转 0.22 次，单位
+（%/元/次）全对；同步页状态卡「已同步 · 5553 标的」。
+
+**移植缺陷（上游 diff 纪律抓出）**：`GET /financials/status` 的 `symbols`
+曾按 **parquet 文件数**估计（分区布局残留），单文件全标的布局下 5553
+标的读成 1。上游 `_status` 权威口径 `df["symbol"].n_unique()`——改为
+读行时按 `symbol` 列去重。`FinancialSyncApiFlowTest` 3/3 + ParitySweep 10/10
+绿（两者都没锁 symbols 键——本缺陷靠真实数据落地才暴露，「零编造」的
+另一面是**零数据时连投影口径错了都没人看见**）。8080 重启（mutex 纪律：
+install 后必须重启）后实测 `symbols: 5553`。
+
+另修 e2e `FRONTEND_BASE` 默认 3011→5173（vendor vite 实际口；M109 修
+登录链时漏掉的端口失配——本轮桌面全量复跑撞到，裸跑默认必 ECONNREFUSED）。

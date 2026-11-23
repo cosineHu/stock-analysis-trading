@@ -99,18 +99,25 @@ public class ReportsRegimeTspController {
             try (var dirs = Files.list(financialsDir)) {
                 for (Path table : dirs.filter(Files::isDirectory).toList()) {
                     long rows = 0;
-                    int files = 0;
                     long latest = 0;
+                    Set<String> symbols = new HashSet<>();
                     try (var stream = Files.walk(table)) {
                         for (Path f : stream.filter(p -> p.getFileName().toString().endsWith(".parquet")).toList()) {
-                            files++;
                             try {
                                 try (var reader = AvroParquetReader
                                         .<GenericRecord>builder(
                                                 new LocalInputFile(f))
                                         .build()) {
-                                    while (reader.read() != null) {
+                                    GenericRecord rec;
+                                    while ((rec = reader.read()) != null) {
                                         rows++;
+                                        // symbols 口径 = 上游 df["symbol"].n_unique()（去重标的数）。
+                                        // 本仓 store 是单 part.parquet 全标的布局——曾用「文件数」
+                                        // 估计覆盖标的（分区布局的残留），5553 标的读成 1。
+                                        Object sym = rec.get("symbol");
+                                        if (sym != null) {
+                                            symbols.add(String.valueOf(sym));
+                                        }
                                     }
                                 }
                                 latest = Math.max(latest, Files.getLastModifiedTime(f).toMillis());
@@ -121,10 +128,9 @@ public class ReportsRegimeTspController {
                     } catch (IOException ignored) {
                         // 表目录不可读 → 计零
                     }
-                    int symbolsEstimate = files; // 无 symbol 列扫描的保守估计（空=0）
                     Map<String, Object> t = new LinkedHashMap<>();
                     t.put("rows", rows);
-                    t.put("symbols", symbolsEstimate);
+                    t.put("symbols", symbols.size());
                     tables.put(table.getFileName().toString(), t);
                     if (latest > 0) {
                         lastSync.put(table.getFileName().toString(),
