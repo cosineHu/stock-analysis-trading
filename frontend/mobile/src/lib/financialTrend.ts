@@ -121,3 +121,17 @@ export function fmtSignedYi(v: number | null | undefined, digits = 1): string {
   if (yi < 0) return `-${body} 亿`
   return `${body} 亿`
 }
+
+/**
+ * 五维财务指标值的显示收敛：上游 `value` 是**字符串**且小数位不定
+ * （"1.95948900" / "4.7625" / "713.4505"），原样渲染既难看又暗示虚假精度。
+ * 可解析为有限数 → 固定两位小数；不可解析 → **原样返回**（不猜、不丢信息）。
+ * 不做单位换算：上游指标表只给名称不给单位（同比/比率为百分数、周转/倍数为
+ * 倍数），猜错的 "%" 就是编造事实。
+ */
+export function fmtIndicatorValue(v: string | number | null | undefined): string {
+  if (v == null) return '—'
+  const n = typeof v === 'number' ? v : Number(String(v).trim())
+  if (!Number.isFinite(n)) return String(v)
+  return n.toFixed(2)
+}

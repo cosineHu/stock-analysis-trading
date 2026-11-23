@@ -13,7 +13,7 @@ import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
-import { fmtSignedYi, latestQuarters, toYi } from '../lib/financialTrend'
+import { fmtIndicatorValue, fmtSignedYi, latestQuarters, toYi } from '../lib/financialTrend'
 
 // 股票详情页（stock-detail-groups 票，参考「行情小助手」/stock/detail 面）：
 // GET /api/stock/detail 单请求聚合——快照卡（价/涨跌/量/额/换手/高低/开收）+
@@ -600,7 +600,7 @@ function DetailBody({ d }: { d: StockDetail }) {
           {d.finance?.available ? (
             <div className="space-y-1.5">
               <div className="text-[10px] text-slate-500">
-                报告期 {d.finance.report} · 定期披露口径
+                报告期 {d.finance.report} · 定期披露口径 · 数值为上游原始口径（保留两位小数，未做单位换算）
               </div>
               {(d.finance.groups ?? []).map(g => (
                 <div key={g.key}>
@@ -609,7 +609,9 @@ function DetailBody({ d }: { d: StockDetail }) {
                     {g.items.slice(0, 5).map(i => (
                       <div key={i.label} className="flex justify-between gap-1 text-[10px]">
                         <span className="truncate text-slate-500">{i.label}</span>
-                        <span className="font-mono text-slate-300">{i.value}</span>
+                        {/* 上游 value 是字符串且小数位不定（1.95948900）——收敛两位，
+                            单位不做换算（上游指标表无单位列，猜 % 即编造） */}
+                        <span className="font-mono text-slate-300">{fmtIndicatorValue(i.value)}</span>
                       </div>
                     ))}
                   </div>

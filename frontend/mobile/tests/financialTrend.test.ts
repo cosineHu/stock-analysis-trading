@@ -98,3 +98,14 @@ test('fmtSignedYi 正数冠 +、负数自带 -、0 不冠号、null 透传', asy
   assert.equal(fmtSignedYi(null), '—')
   assert.equal(fmtSignedYi(undefined), '—')
 })
+
+test('fmtIndicatorValue 收敛两位小数；不可解析原样返回；null → —', async () => {
+  const { fmtIndicatorValue } = await import('../src/lib/financialTrend.ts')
+  assert.equal(fmtIndicatorValue('1.95948900'), '1.96')
+  assert.equal(fmtIndicatorValue('4.7625'), '4.76')
+  assert.equal(fmtIndicatorValue('713.4505'), '713.45')
+  assert.equal(fmtIndicatorValue(0), '0.00')
+  assert.equal(fmtIndicatorValue('n/a'), 'n/a', '不可解析不得变成 NaN/null')
+  assert.equal(fmtIndicatorValue(null), '—')
+  assert.equal(fmtIndicatorValue(undefined), '—')
+})
