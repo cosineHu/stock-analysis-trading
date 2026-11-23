@@ -15,6 +15,7 @@
         }
       })()
     </script>
+
     <!-- 桌面终端为键鼠宽屏设计。小屏设备优先跳转 /m/ 移动版（探测 manifest 的
          content-type：dev 无 /m/ 时 vite SPA fallback 返回 text/html → 不跳，
          回退 1280 缩放）；大屏不受影响。 -->
@@ -34,7 +35,8 @@
         } catch (e) { /* 探测失败保持当前页 */ }
       })()
     </script>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=double-quote" />
+
     <meta name="theme-color" content="#8B5CF6" />
     <title>Tick Stock Panel · Quant Terminal</title>
     <!-- 字体已自托管 (@fontsource, 见 main.tsx), 不再引用第三方 CDN 样式表 -->
