@@ -19,7 +19,7 @@ sidecars:                        # 运行时容器（本地构建/镜像）
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
     repo: https://github.com/shy3130/tick-stock-panel
-    pinned_commit: f9cb383c5  # subtree squash 基线（2026-11-14 核账：vendor 树已随 11-13 subtree merge ed5a3fa8f 带到 f9cb383c5/v0.3.37，lock 钉陈旧未更——本轮逐字核对 navLayout.ts 与 VERSION 双一致后补记。f9cb383c5 = a7868b783（v0.3.36：侧栏菜单一级分类 nav_layout/ui_prefs、AI 矩阵策略信号标签兼容）+ c4f4d5109（恢复侧栏底部固定设置入口，Layout/navLayout/navigation/MenuSettings + 测试）+ 144f921b8（pipeline 任务状态轮询不再被长计算阻塞——上游后端自有面，vendor 只读）+ f9cb383c5（v0.3.37 版本号）。pull-delta 新增 46 缺失 0、基线核查 0 新增、vendor tsc 归 CI 探测）
+    pinned_commit: 49a35c0cf  # v0.4.1（2026-11-23 M100 升级；原钉 f9cb383c5/v0.3.37）。上游 11 commits：README/sponsor 4 个按纪律不跟；实质引入三套新子系统——engine-jobs 研究引擎（22 端点 + custom/tivelo 5 页 5075 行）、chart-indicators 指标库（6 端点 + IndicatorManager 599 行）、engine-licenses 授权（7 端点），另 custom/market-regime 独立页 1333 行。三族均依赖独立引擎进程/表达式引擎，本仓无执行面 → 全部「如实拒绝」占位（PANEL-001 语义 400，拒绝优于 404）。subtree 三处冲突：index.html 保留 /m/ 移动分流、api.ts Preferences 双增量合并、StockPreviewDialogContent 以上游版重建仅移植本仓自选 Picker。验证：vendor tsc+build 绿、EngineSurfaceRejectionFlowTest 4/4（33 端点）、未移植 0/0、增量缺失 0、零覆盖 3/523
     verify:
       - vendor 前端 tsc（CI 路径过滤探测——push/PR 触及 external/tick-stock-panel 即跑）
       - python scripts/dev/check-pull-endpoint-delta.py（增量端点对表：pull 新增的前端 /api/* 调用中后端缺失项须为 0——mid-round 两次踩到「vendor 前端已调、后端无端点 → 功能回退」，本脚本把该面机械化为可复现检查）
