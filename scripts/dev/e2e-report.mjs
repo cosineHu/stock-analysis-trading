@@ -27,13 +27,14 @@
  * --app.ai.report.enabled=false 启动，LLM 分支等待超时 → [SKIP-LLM] 窗口未达。
  *
  * 用法: node scripts/dev/e2e-report.mjs
- * 环境: BACKEND_BASE(默认 http://127.0.0.1:8080) FRONTEND_BASE(默认 http://127.0.0.1:3011)
+ * 环境: BACKEND_BASE(默认 http://127.0.0.1:8080) FRONTEND_BASE(默认 http://127.0.0.1:5173——
+ *       vendor vite 无显式端口配置即默认 5173；旧部署曾用 3011，可用 env 覆盖)
  *       E2E_PASSWORD(默认 lightup-19-pass) E2E_REPORT_USER(默认 e2e_report)
  *       AI_API_KEY/AI_BASE_URL/AI_MODEL_NAME（探测同源）
  *       LLM_WAIT_SEC（LLM 分支报告落库等待上限，默认 900）
  */
 const BACKEND = process.env.BACKEND_BASE || 'http://127.0.0.1:8080'
-const FRONTEND = process.env.FRONTEND_BASE || 'http://127.0.0.1:3011'
+const FRONTEND = process.env.FRONTEND_BASE || 'http://127.0.0.1:5173'
 const PASSWORD = process.env.E2E_PASSWORD || 'lightup-19-pass'
 /** 专属固定账号（M109：不借 admin——真实部署是多用户库，admin 密码不可猜）。 */
 const REPORT_USER = process.env.E2E_REPORT_USER || 'e2e_report'

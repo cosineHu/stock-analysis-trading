@@ -2,7 +2,7 @@
 /**
  * E2E: M6 研究 Agent 全链（票 M6-06，e2e-report.mjs SKIP-LLM 模式同款）。
  *
- * 用法：BACKEND_BASE=http://127.0.0.1:8080 FRONTEND_BASE=http://127.0.0.1:3011 node scripts/dev/e2e-research.mjs
+ * 用法：BACKEND_BASE=http://127.0.0.1:8080 FRONTEND_BASE=http://127.0.0.1:5173 node scripts/dev/e2e-research.mjs
  * 可选：LLM_WAIT_SEC（SSE 终态等待上限，缺省 180s）
  *
  * 分支：
@@ -13,7 +13,7 @@
  */
 
 const BACKEND = process.env.BACKEND_BASE || 'http://127.0.0.1:8080'
-const FRONTEND = process.env.FRONTEND_BASE || 'http://127.0.0.1:3011'
+const FRONTEND = process.env.FRONTEND_BASE || 'http://127.0.0.1:5173'
 const LLM_WAIT_SEC = Number(process.env.LLM_WAIT_SEC || 180)
 
 let pass = 0
