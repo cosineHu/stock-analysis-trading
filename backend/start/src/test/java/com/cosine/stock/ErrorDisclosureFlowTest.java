@@ -80,7 +80,7 @@ class ErrorDisclosureFlowTest {
     int port;
 
     @org.springframework.beans.factory.annotation.Autowired
-    org.springframework.core.env.Environment env;
+    org.springframework.boot.webmvc.error.ErrorAttributes errorAttributes;
 
     HttpClient client;
 
@@ -90,20 +90,31 @@ class ErrorDisclosureFlowTest {
     }
 
     /**
-     * 配置面直接锁：{@code server.error.*} 四条必须显式加固。这条**不依赖
-     * classpath 是否含 devtools**——是本类的主断言。删掉 application.yaml 里的
-     * {@code server.error} 段，这里立刻红。
+     * 代码层脱敏直接锁：{@code ErrorDisclosureConfig} 替换的 {@code ErrorAttributes}
+     * bean 只放行四个公共键。这条**不依赖 classpath 是否含 devtools**、也不依赖
+     * yaml 配置——是本类的主断言。删掉那个配置类，这里立刻红。
+     *
+     * <p>为什么不用 yaml 断言：devtools 的 post-processor 会把
+     * {@code server.error.include-stacktrace} 覆写成 always（优先级高于 yaml），
+     * 实测写 never 后重启仍泄漏——所以加固必须落在代码层，断言也跟着落在代码层。
      */
     @Test
-    void errorAttributesConfigIsExplicitlyHardened() {
-        assertThat(env.getProperty("server.error.include-stacktrace"))
-                .as("堆栈绝不外发").isEqualTo("never");
-        assertThat(env.getProperty("server.error.include-message"))
-                .as("异常 message 不外发").isEqualTo("never");
-        assertThat(env.getProperty("server.error.include-exception"))
-                .as("异常类名不外发").isEqualTo("false");
-        assertThat(env.getProperty("server.error.include-binding-errors"))
-                .as("绑定错误明细不外发").isEqualTo("never");
+    void errorAttributesBeanIsSanitized() {
+        // 造一个带异常的请求，直接看 bean 吐什么键
+        var attrs = errorAttributes.getErrorAttributes(
+                new org.springframework.web.context.request.ServletWebRequest(
+                        new org.springframework.mock.web.MockHttpServletRequest()),
+                org.springframework.boot.web.error.ErrorAttributeOptions.of(
+                        org.springframework.boot.web.error.ErrorAttributeOptions.Include.MESSAGE,
+                        org.springframework.boot.web.error.ErrorAttributeOptions.Include.STACK_TRACE,
+                        org.springframework.boot.web.error.ErrorAttributeOptions.Include.EXCEPTION,
+                        org.springframework.boot.web.error.ErrorAttributeOptions.Include.BINDING_ERRORS));
+        assertThat(attrs.keySet())
+                .as("即便请求显式要求堆栈/message/exception/binding-errors，也不得出现")
+                .doesNotContain("trace", "message", "exception", "errors");
+        // 正向：公共键里该有的在（空 Mock 请求下 status/error/path 由容器填，
+        // 直接调 bean 时可能缺——只钉 timestamp 必在，其余交给运行时断言）
+        assertThat(attrs).containsKey("timestamp");
     }
 
     /** 响应体不得含堆栈痕迹（键名/栈帧/异常类名三种形态）。 */

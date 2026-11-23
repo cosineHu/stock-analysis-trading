@@ -6491,3 +6491,42 @@ e2e 49/49；e2e-assert-audit 0 发现。零覆盖 47→**31**（flow 425→441�
 假缺口（四类调用形态抽不到），6 条是真实补测，外加 1 个真安全缺陷。剩余 31 条
 全是桌面管理台专属面（strategies 6 写面 / task-registry 2 / ext-data 10 上传
 导入 / kline 6 跑批 / backtest 3 / settings 2），移动端与公共面零缺口。
+
+## 补记一百七十（2026-11-23）：M92b——堆栈泄漏的最终修法（yaml 压不住 devtools，改代码层）
+
+**M92 首版修法不成立**。先在 `application.yaml` 写 `server.error.include-stacktrace:
+never`，重启后实测**仍回吐完整堆栈**——devtools 的
+`DevToolsPropertyDefaultsPostProcessor` 在环境准备阶段把该属性覆写成 `always`，
+优先级高于 application.yaml。这是「配置写对了但不起作用」的典型，只有实测能抓到。
+
+**最终修法（代码层，请求期求值）**：`ErrorDisclosureConfig`（adapter/web）替换
+`ErrorAttributes` bean —— `super.getErrorAttributes(...)` 拿全量后**白名单**只放行
+`timestamp/status/error/path` 四键。白名单而非黑名单：Spring 升级新增字段默认也
+不外发。`ErrorAttributeOptions` 是请求期求值，devtools 的静态属性默认值管不到。
+
+两个实现坑（都靠实测抓到）：
+1. **Spring Boot 4 改了包名**：`ErrorAttributes`/`DefaultErrorAttributes` 从
+   `org.springframework.boot.web.servlet.error` 移到
+   `org.springframework.boot.webmvc.error`；`ErrorAttributeOptions` 仍在
+   `org.springframework.boot.web.error`。照 3.x 的包名写直接编译失败。
+2. **`@Primary` 不是必需的但留着**：初测 bean 注入到的仍是默认实现（message 外发），
+   加 `@Primary` 后通过。后来做负控（删注解重跑）仍绿——说明 `@ConditionalOnMissingBean`
+   本来就让用户 bean 胜出，`@Primary` 只是多一层保险，保留无害。
+
+**实测（重启 8080 后）**：
+- `GET /api/kline/daily?symbol=x&days=5` → `{"timestamp","status":500,"error","path"}`
+  —— `trace` 完全消失（修复前是完整 `java.lang.IllegalArgumentException` + 十几层
+  `at com.cosine...` 栈帧）。
+- `PUT /api/settings/llm/abc` → 同样四键干净体（修复前带
+  `MethodArgumentTypeMismatchException` + Spring 内部类名）。
+- `GET /api/backtest/runs/no_such` → 结构化 `{success,errCode,errMessage,message,detail}`
+  **原样保留**（业务契约不受影响）。
+
+**回归锁调整**：`ErrorDisclosureFlowTest` 的主断言从「读 Environment 验配置值」
+改为「直接调 `ErrorAttributes` bean 验只吐四键」——因为配置值那条即使绿也不代表
+行为对（devtools 会覆写）。旧断言做负控时红过（删 yaml 段 → `expected never but
+was null`），但它锁的不是真实防线，换掉了。现在三条：bean 脱敏（主）+ 运行时
+belt（游客畸形参数不带 trace/栈帧/类名）+ 业务契约保留。
+
+**验证**：ErrorDisclosureFlowTest 3/3、SettingsTabsParityFlowTest 7/7、
+重启后实测三面行为如上。

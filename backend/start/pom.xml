@@ -37,6 +37,13 @@
             <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>
         <!--统一认证链（§12.1：TSP 兼容端点同样走登录体系）-->
+        <!-- M92 备注：devtools 的 DevToolsPropertyDefaultsPostProcessor 会把
+             server.error.include-stacktrace 强制成 always（优先级高于
+             application.yaml）——本地 spring-boot:run 时 /error 曾回吐完整堆栈。
+             脱敏已改在代码层（ErrorDisclosureConfig 的 ErrorAttributes bean，
+             请求期求值，devtools 管不到），故保留 devtools 不影响安全。
+             fat jar 侧 spring-boot-maven-plugin 默认 excludeDevtools=true，
+             生产包本就不含它。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-devtools</artifactId>
