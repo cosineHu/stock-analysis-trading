@@ -79,11 +79,20 @@ function redirectToLogin(): void {
 function apiFail(
   body: (ColaEnvelope & Record<string, unknown>) | null,
   fallback: string,
+  status?: number,
 ): ApiError {
   const msg = [body?.errMessage, body?.message, body?.detail].find(
     (v): v is string => typeof v === 'string' && v.length > 0,
   ) ?? fallback
-  return new ApiError(msg, typeof body?.errCode === 'string' ? body.errCode : '')
+  const code = typeof body?.errCode === 'string' ? body.errCode : ''
+  // M95：无 errCode 的 5xx 是 Spring 兜底体（M92 脱敏后只有
+  // {timestamp,status,error,path} 四键，没有可展示的文案）。此时 fallback
+  // 「500 Internal Server Error」对用户毫无意义——给一句人话，并明确是
+  // 服务端问题（不是用户操作错了），避免用户反复重试同一个请求。
+  if (!code && status != null && status >= 500) {
+    return new ApiError('服务端处理失败（已记录），请稍后重试或联系管理员', code)
+  }
+  return new ApiError(msg, code)
 }
 
 async function readJson(res: Response): Promise<(ColaEnvelope & Record<string, unknown>) | null> {
@@ -152,7 +161,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const body = await readJson(res)
-  const fail = (fallback: string): ApiError => apiFail(body, fallback)
+  const fail = (fallback: string): ApiError => apiFail(body, fallback, res.status)
   if (!res.ok) throw fail(`${res.status} ${res.statusText}`)
   // COLA success=false（HTTP 200 携带业务失败）分支
   if (body && body.success === false) throw fail('业务处理失败')

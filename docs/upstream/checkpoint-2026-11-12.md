@@ -6623,3 +6623,24 @@ bug，让真缺陷以「用户输入错误」的形态静默掉。**正确做法
 带 cookie 的 curl 测，把登录态当成了匿名态。泄漏面是**已登录用户**而非游客，
 严重性下调一档（但修复仍必要：堆栈含内部类名/包结构/调用链）。已在补记
 一百六十九原地更正，测试里的匿名面断言改用真在白名单的 `/api/stock/detail`。
+
+## 补记一百七十三（2026-11-23）：M95——移动端 5xx 兜底文案人性化
+
+**背景**：M92 把 Spring 兜底 `/error` 体脱敏成四键
+（`{timestamp,status,error,path}`）——安全对了，但移动端 `apiFail` 找不到
+`errMessage/message/detail` 任何一项，回落成 `${status} ${statusText}`，
+用户看到的是「500 Internal Server Error」。这句对用户毫无意义：既没说是什么
+问题，也没暗示该不该重试。
+
+**改动**（`api/client.ts` 的 `apiFail`，约 8 行）：
+- 加第三个参数 `status`；`fail` 调用点传 `res.status`
+- **无 `errCode` 且 status ≥ 500** → 统一文案「服务端处理失败（已记录），请稍后
+  重试或联系管理员」
+- 有 `errCode` 的错误（业务错误 / PARAM-INVALID）**原样透出**——那些文案本就是
+  给用户看的，不能被这条兜底覆盖
+
+**为何不导出 `apiFail` 加单测**：移动端 tests/ 都是纯函数（analyzeStream /
+limitMarkers 等），而 `apiFail` 是 client 模块内部函数、依赖 fetch 上下文；
+为测试而导出内部符号是坏味道。改为在 checkpoint 记行为约定 + build/tsc 把关。
+
+**验证**：mobile tsc 0 错、build 通过、`npm test` 58/58。
