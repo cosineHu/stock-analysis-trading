@@ -6644,3 +6644,26 @@ limitMarkers 等），而 `apiFail` 是 client 模块内部函数、依赖 fetch
 为测试而导出内部符号是坏味道。改为在 checkpoint 记行为约定 + build/tsc 把关。
 
 **验证**：mobile tsc 0 错、build 通过、`npm test` 58/58。
+
+## 补记一百七十四（2026-11-23）：M96——桌面 vendor 错误体兼容（M92/M94 的配套）
+
+**发现**：`external/tick-stock-panel/frontend/src/lib/api.ts` 的错误路径只读
+`j.detail ?? j.message`，**完全不读 `errCode`/`errMessage`**。这造成两个后果：
+
+1. **M92 脱敏后 5xx 无文案** → 桌面 toast 显示「500 Internal Server Error」。
+   **这正是用户此前截图报的两条 500 toast 的形态**——当时归因为 install 窗口
+   期，但即便不是窗口期，文案也是这句无意义的话。
+2. **M94 的 PARAM-INVALID 也显示不出来** → 所有本仓业务错误（COLA 信封的
+   `errMessage`）在桌面端都退化成 `400 Bad Request`。这是个**一直存在的旧缺陷**
+   （不是本批引入），只是 M94 让「参数错误」变常见后才显形。
+
+**改动**（vendor 树，延续 M76 授权范围）：
+- `raw` 取值链改为 `j.errMessage ?? j.detail ?? j.message ?? ''`
+  ——本仓 COLA 口径优先，上游 FastAPI 的 `detail` 仍兼容（双形态共存）
+- 补 M95 同款兜底：`!detail && status >= 500 && !j.errCode` →
+  「服务端处理失败（已记录），请稍后重试或联系管理员」
+
+**验证**：vendor `tsc --noEmit` 0 错、`npm run build` 通过（13.17s）。
+
+**与 M95 的关系**：两端（移动/桌面）现在对同一套错误体口径一致——业务错误
+透出 `errMessage`、参数错误透出 PARAM-INVALID 的说明、未处理异常给统一人话。

@@ -89,7 +89,14 @@ async function request<T>(path: string, init?: RequestOptions): Promise<T> {
     let detail = ''
     try {
       const j = JSON.parse(await res.text())
-      const raw = j.detail ?? j.message ?? ''
+      // 本仓（Java 后端）错误体三档（docs/api-contract.md §1.2）：
+      //   业务错误 → {success,errCode,errMessage,message,detail}
+      //   参数非法 → 同上，errCode=PARAM-INVALID
+      //   未处理异常 → {timestamp,status,error,path}（M92 脱敏，无任何文案）
+      // 上游 FastAPI 形态仍是 {detail}。errMessage 优先（本仓 COLA 口径），
+      // 再回落 detail/message——不读 errCode 会让本仓所有业务错误退化成
+      // 「400 Bad Request」这种无信息 toast。
+      const raw = j.errMessage ?? j.detail ?? j.message ?? ''
       if (Array.isArray(raw)) {
         // FastAPI 422 校验错误: [{type, loc, msg, input}, ...] → 取 msg 拼接
         detail = raw.map((e: any) => e?.msg || String(e)).join('; ')
@@ -97,6 +104,11 @@ async function request<T>(path: string, init?: RequestOptions): Promise<T> {
         detail = raw
       } else if (raw && typeof raw === 'object') {
         detail = JSON.stringify(raw)
+      }
+      // M95 配套：无 errCode 的 5xx 是 Spring 兜底体（M92 脱敏后只剩四键）——
+      // 没有可展示文案时给一句人话，别让用户看到「500 Internal Server Error」。
+      if (!detail && res.status >= 500 && !j.errCode) {
+        detail = '服务端处理失败（已记录），请稍后重试或联系管理员'
       }
     } catch { /* ignore */ }
     const msg = detail || `${res.status} ${res.statusText}`
