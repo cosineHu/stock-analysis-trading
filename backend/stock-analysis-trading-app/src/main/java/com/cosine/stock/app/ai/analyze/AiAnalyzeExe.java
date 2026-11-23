@@ -377,9 +377,18 @@ public class AiAnalyzeExe {
         prompt.append("# 午盘简报数据 (交易日: ").append(today).append(")\n\n");
         prompt.append("## A 股指数盘中行情 (数据截至 ").append(asOfTime).append(")\n");
         for (MiddayIndexStats s : stats) {
-            prompt.append(s.name()).append(": 最新 ").append(s.last());
+            // M100：last 为 null 时不写「最新 null」（会让 LLM 误读成数据缺失的
+            // 怪值）；改为明说「最新点位不可得」，涨跌幅等其余字段照常按有则写。
+            prompt.append(s.name()).append(": ");
+            if (s.last() != null) {
+                prompt.append("最新 ").append(s.last());
+            } else {
+                prompt.append("最新点位不可得");
+            }
             if (s.changePct() != null) {
                 prompt.append(String.format(", 涨跌幅 %+.2f%%", s.changePct()));
+            } else if (s.preClose() == null) {
+                prompt.append("（无昨收基准，涨跌幅不可得）");
             }
             if (s.open() != null) {
                 prompt.append(", 开盘 ").append(s.open());
@@ -478,8 +487,17 @@ public class AiAnalyzeExe {
                 sb.append(" · ");
             }
             sb.append(s.name()).append(' ');
-            sb.append(s.changePct() != null
-                    ? String.format("%+.2f%%", s.changePct()) : "—");
+            // 有涨跌幅就报涨跌幅（信息密度最高）；否则报最新点位——缺昨收
+            // （腾讯源分时无基准线，AGENTS.md 已记）时 changePct 为 null，但 last
+            // 仍在，只显示「—」等于把已知的点位也丢了（M100 午盘复证实测：东财
+            // 断连回落腾讯后三个指数全显示「—」，其实点位是有的）。
+            if (s.changePct() != null) {
+                sb.append(String.format("%+.2f%%", s.changePct()));
+            } else if (s.last() != null) {
+                sb.append(String.format("%.2f（无昨收基准）", s.last()));
+            } else {
+                sb.append("—");
+            }
         }
         return sb.toString();
     }
