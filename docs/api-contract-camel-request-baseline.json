@@ -1,0 +1,9 @@
+[
+  "DataSourceCmd#apiKey",
+  "LlmConfigCmd#apiKey",
+  "LlmConfigCmd#baseUrl",
+  "LlmConfigCmd#isDefault",
+  "LlmConfigCmd#modelName",
+  "LlmConfigCmd#providerType",
+  "RegisterCmd#inviteCode"
+]

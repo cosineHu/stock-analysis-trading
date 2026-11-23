@@ -7989,3 +7989,57 @@ balance_sheet / cash_flow 各 44424 行真实数据**在移动端零呈现**。�
 - 实测（8080，390×844）：异动雷达加载期显示「数据日加载中…」，5 秒后显示
   「数据日 2026-11-20 · 100 只」；ETF 与概念页查询快，首屏即真实数据。
 - tsc/build 绿、lint 基线不变。
+
+## 补记二百零一（2026-11-24）：M122——请求面契约守卫（M110 类缺陷补防）+ 移动端写流程全链实测
+
+**怎么发现的**：静态守卫 `check-contract-camel.py` 的 roots 是控制器**方法返回类型**
+（AGENTS.md 明文「请求体 / 内部 DTO 不在契约面上，不扫」）——但 M110 恰恰是
+**反序列化方向**的同类缺陷（`event_type` 落到组件 `eventType` 全 null），返回面
+守卫对它零覆盖。本批先做一次性普查（复用同解析器，roots 换 `@RequestBody`），
+再把它固化进守卫。
+
+**普查结果**：`@RequestBody` roots 28 类 / 递归展开 26 record / 违规 7 处＝3 record：
+
+| record | 键 | 判定 |
+|---|---|---|
+| `RegisterCmd` | inviteCode | **两端自洽 camel**：移动端 `auth.ts` register 发的就是 `inviteCode`，改名即破在用注册链路 |
+| `LlmConfigCmd` | providerType/baseUrl/modelName/isDefault/apiKey | 票16 API 面，无前端消费者；与 `LlmConfigVO`（返回面已登记欠债）同族全 camel 自洽 |
+| `DataSourceCmd` | apiKey | 票18 API 面，同上与 `DataSourceVO` 同族 |
+
+结论：**无活跃缺陷**（M110 修复后请求面没有再进过新的 camel 组件），3 record 进
+独立基线 `docs/api-contract-camel-request-baseline.json`（7 键）——「只减不增」
+按档生效，不与返回面 53 条欠债混算。
+
+**守卫固化（M122）**：
+- `controller_request_types_text()`：`@RequestBody` 类型抽取（`required=false`
+  属性不挡抽取——自测用例钉住该形态，首版正则就在这里漏）。
+- `scan()` 返回双面违规；`check_side()` 单面基线棘轮共用口径，`--check` 双面
+  分别裁决（exit 取 max）。CI 命令不变（同一脚本同一参数）。
+- 返回面基线字节级不变（`--write-baseline` 后 53 → 53）。
+- 自测 8 → **13/13**（roots 抽取/请求面 camel 报告/注解放行/snake 静默/Map 体静默）。
+
+**移动端写流程全链实测（真部署 8080，临时账号 probe_w123，页面同款请求体）**：
+批次建仓（upsert+读回+删除）、自选增删/持仓标记/分组建删/组指派、模拟盘开户+市价单
++撤单、研究存档（artifacts 建档带证据条）、个股研报/复盘报告/财务研报三报告保存+删除、
+监控规则创建+删除——**12 条链全绿**（请求体 snake 键逐链核对）。实测途中两个假信号
+澄清：① Windows Git Bash 内联中文 `-d` 会以本地码页发字节 → Jackson 解析失败裸 400，
+**shell 编码问题不是应用缺陷**（`--data-binary @file` UTF-8 即过；浏览器 fetch 恒 UTF-8）；
+② `#38bdf8` hex 色 400 是守了**调色板 slug**（sky…cyan）的 fail-closed 校验，
+移动端颜色选择器本就发 slug——契约两端对齐。
+
+**插曲（M104/M105 同族复发+自愈）**：实测中途 WSL 空闲回收（keeper 会话过期）→
+dockerd 死 → Redis 6379 不可达 → **全部已登录请求裸 Tomcat 500**（会话过滤器炸，
+连 `/api/auth/me` 都 500）。重开 keeper（`wsl sleep 7200`）→ restart=unless-stopped
+的 redis/pgvector 自愈 → 后端免重启恢复。教训复刻：**keeper 生命周期必须覆盖整个任务**，
+且「全部请求 500 + PID 不变」优先查 WSL/dockerd 而不是应用。
+
+**探针清理（级联核查 0）**：报告×3/批次/自选+分组×3/监控规则走 API 删除（自选组
+`DELETE /groups/{id}`、批次 `DELETE /lots/{id}`；research-artifacts **无 DELETE 端点**——
+归档语义设计如此，`user_data/artifacts/167/` 走文件删除）；模拟盘执行文件按 userId
+子目录隔离（`PaperExecutionStore.root/{userId}/{accountId}.json`），探针订单已撤、
+账户目录随 `user_data/paper/167/` 删除；DB 删 `audit_logs`×2（USER_REGISTER/USER_LOGIN
+探针痕迹）+ `users` id=167。复查 10 表（users/audit/screener_runs/hit_evals/rules/alerts/
+lots/events/llm_cfg/secrets）全 0。`m13row`/`m14api` 未动。
+
+**守卫绿**：`check-contract-camel.py --check` 双面绿（返回面 53 / 请求面 7）；
+`test_contract_camel.py` 13/13。

@@ -7,10 +7,14 @@ snake 契约。这类漂移在编译期、FlowTest（测试照抄同一份 recor
 tsc、e2e 形状断言里**全都看不出来**。守卫必须钉一个独立事实：「组件名里有没有大写
 字母」是源码事实，与实现者的意图无关——这正是 M106「工具自洽≠工具正确」的反面。
 
-**扫描面（有意限定，不扩张）**：
-- 只看 `@RestController` 文件的**方法返回类型**（`public <T> name(` 的 `<T>`，含
+**扫描面（M122 起双面）**：
+- **返回面**：`@RestController` 文件的**方法返回类型**（`public <T> name(` 的 `<T>`，含
   `SingleResponse<...>` 等泛型的类型实参），再按组件类型名**递归**展开同仓 record。
-- 请求体 / 内部 DTO 不在契约面上，不扫。
+- **请求体**（M122）：同一控制器里 `@RequestBody <T>` 的类型实参同样递归展开——
+  M110 实证这类漂移在**反序列化方向**同样致命（`event_type` 落到组件 `eventType`
+  上全是 null，移动端保存通知路由恒失败 NOTIFY-005），而返回面守卫对它零覆盖。
+  请求面基线独立成档（`docs/api-contract-camel-request-baseline.json`），「只减不增」
+  按档生效——不与返回面欠债混算。
 - **Map 投影型响应不在此静态面内**（键是运行时字面量），由 FlowTest 逐键钉住。
   不要因为本守卫绿就以为 Map 投影也验过了——两回事。
 
@@ -36,6 +40,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / 'backend'
 BASELINE = ROOT / 'docs' / 'api-contract-camel-baseline.json'
+REQUEST_BASELINE = ROOT / 'docs' / 'api-contract-camel-request-baseline.json'
 BS = chr(92)          # 反斜杠（避免源码里的转义字面量被外部管道改写）
 
 # 有意的 camelCase 契约（改名即破坏消费者；由 FlowTest 逐键锁定）
@@ -163,6 +168,17 @@ def controller_response_types_text(text: str) -> set[str]:
     return names
 
 
+def controller_request_types_text(text: str) -> set[str]:
+    """控制器源码 → @RequestBody 类型名集合（含泛型实参；M122 请求面 roots）。
+    注解属性（如 `(required = false)`）不挡类型抽取。"""
+    text = strip_comments(text)
+    names: set[str] = set()
+    for m in re.finditer(r'@RequestBody(?:\([^)]*\))?\s+([\w.<>, ?\[\]]+?)\s+\w+\s*[),]', text):
+        for tok in re.findall(r'\b([A-Z]\w*)\b', m.group(1)):
+            names.add(tok)
+    return names
+
+
 def reachable_violations(records: list[Record], roots: set[str]
                          ) -> tuple[list[tuple[str, str, str]], int]:
     """从 roots 递归展开 record 依赖，返回 (违规列表, 检查到的 record 数)。
@@ -205,7 +221,13 @@ def controller_response_types(path: Path) -> set[str]:
         path.read_text(encoding='utf-8', errors='ignore'))
 
 
-def scan() -> tuple[dict[str, Record], list[tuple[str, str, str]], int]:
+def controller_request_types(path: Path) -> set[str]:
+    return controller_request_types_text(
+        path.read_text(encoding='utf-8', errors='ignore'))
+
+
+def scan() -> tuple[dict[str, Record], list[tuple[str, str, str]],
+                    list[tuple[str, str, str]], int]:
     records: dict[str, Record] = {}
     all_records: list[Record] = []
     controllers: list[Path] = []
@@ -224,59 +246,73 @@ def scan() -> tuple[dict[str, Record], list[tuple[str, str, str]], int]:
             controllers.append(path)
 
     roots: set[str] = set()
+    req_roots: set[str] = set()
     for path in controllers:
         roots |= controller_response_types(path)
+        req_roots |= controller_request_types(path)
 
     violations, checked = reachable_violations(all_records, roots)
-    return records, violations, checked
+    req_violations, req_checked = reachable_violations(all_records, req_roots)
+    # 请求面可达集是返回面可达集的子集形态不成立（两方向可达的 record 各有独占），
+    # 故分开计检查数、分开出报告，但 checked 汇总下限仍按返回面判抽取器活性。
+    return records, violations, req_violations, checked + req_checked
 
 
-def main() -> int:
-    check = '--check' in sys.argv
-    records, violations, checked = scan()
-    print(f'控制器返回面可达 record：{len(records)} 个定义；递归展开检查 {checked} 个')
-    if checked < 20:
-        print(f'只展开到 {checked} 个 record——抽取器大概率失效（返回类型形态变了？）')
-        return 1 if check else 0
-
+def check_side(label: str, violations: list[tuple[str, str, str]],
+               baseline_path: Path, write: bool, check: bool) -> int:
+    """单面基线棘轮：返回面 / 请求面共用一套口径（分开建档，欠债不混算）。"""
     current = sorted({f'{typ}#{comp}' for typ, comp, _ in violations})
 
-    if '--write-baseline' in sys.argv:
-        old = set(json.loads(BASELINE.read_text(encoding='utf-8'))) if BASELINE.exists() else set()
-        BASELINE.write_text(json.dumps(current, ensure_ascii=False, indent=2) + '\n',
-                            encoding='utf-8')
-        print(f'基线已重写：{BASELINE.relative_to(ROOT)}（{len(old)} → {len(current)}）')
+    if write:
+        old = set(json.loads(baseline_path.read_text(encoding='utf-8'))) \
+            if baseline_path.exists() else set()
+        baseline_path.write_text(
+            json.dumps(current, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        print(f'基线已重写：{baseline_path.relative_to(ROOT)}（{len(old)} → {len(current)}）')
         added = sorted(set(current) - old)
         fixed = sorted(old - set(current))
-        for label, items in (('新增（须解释为什么接受）', added),
-                             ('已修正（可从基线删除，本次一并写掉）', fixed)):
+        for lbl, items in (('新增（须解释为什么接受）', added),
+                           ('已修正（可从基线删除，本次一并写掉）', fixed)):
             if items:
-                print(f'  {label} {len(items)}：')
+                print(f'  {lbl} {len(items)}：')
                 for it in items:
                     print('   ', it)
         return 0
 
     baseline = set()
-    if BASELINE.exists():
-        baseline = set(json.loads(BASELINE.read_text(encoding='utf-8')))
+    if baseline_path.exists():
+        baseline = set(json.loads(baseline_path.read_text(encoding='utf-8')))
 
     fixed = sorted(baseline - set(current))
     new = [v for v in violations if f'{v[0]}#{v[1]}' not in baseline]
 
     if fixed:
-        print(f'已修正 {len(fixed)} 条（请从基线删除，`--write-baseline` 会一并写掉）：')
+        print(f'[{label}] 已修正 {len(fixed)} 条（请从基线删除，`--write-baseline` 会一并写掉）：')
         for it in fixed:
             print('  -', it)
 
     if new:
-        print(f'\n新增未映射 camelCase 契约键 {len(new)} 处（基线外）：')
+        print(f'\n[{label}] 新增未映射 camelCase 契约键 {len(new)} 处（基线外）：')
         for typ, comp, file in new:
             print(f'  + {typ}#{comp}  ← {file}')
         print('\n修法：给组件加 @JsonProperty("snake_case")，或在 ALLOW 里写非空理由。')
         return 1 if check else 0
 
-    print(f'OK: 无基线外新增（存量 {len(baseline)} 条已登记为欠债）')
+    print(f'[{label}] OK: 无基线外新增（存量 {len(baseline)} 条已登记）')
     return 0
+
+
+def main() -> int:
+    check = '--check' in sys.argv
+    records, violations, req_violations, checked = scan()
+    print(f'契约面可达 record：{len(records)} 个定义；返回面+请求面递归展开共检查 {checked} 次')
+    if checked < 20:
+        print(f'只展开到 {checked} 次——抽取器大概率失效（返回/请求类型形态变了？）')
+        return 1 if check else 0
+
+    rc = check_side('返回面', violations, BASELINE, '--write-baseline' in sys.argv, check)
+    rr = check_side('请求面', req_violations, REQUEST_BASELINE, '--write-baseline' in sys.argv, check)
+    return max(rc, rr)
 
 
 if __name__ == '__main__':

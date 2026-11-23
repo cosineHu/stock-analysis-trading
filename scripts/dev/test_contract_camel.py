@@ -112,3 +112,55 @@ public class T {
 '''
     roots = m.controller_response_types_text(src)
     assert 'PoolVO' in roots
+
+# ── M122 请求面（@RequestBody）━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+REQ_CTRL = '''
+@RestController
+public class R {
+    public Object create(@RequestBody ThingCmd cmd) { return null; }
+    public Object optional(@RequestBody(required = false) Map<String, Object> body) { return null; }
+    public Object read() { return null; }
+}
+'''
+
+
+def test_request_body_types_are_roots():
+    """@RequestBody 类型（含 required=false 变体）进 roots；返回类型不混入。"""
+    roots = m.controller_request_types_text(REQ_CTRL)
+    # 口径与返回面一致：泛型实参类型名一并入 roots（String/Object 永不命中 record，
+    # 无害；单类型与 Map 投影两形态都必须被认出）
+    assert {'ThingCmd', 'Map'} <= roots
+    assert 'read' not in {r.lower() for r in roots}
+
+
+def test_request_reachable_camel_component_is_reported():
+    """M110 类缺陷的直接形态：snake 请求体落 camel 组件全 null。"""
+    viol, checked = m.reachable_violations(
+        records_of(REQ_CTRL + '\nrecord ThingCmd(String eventType) { }'),
+        m.controller_request_types_text(REQ_CTRL))
+    assert checked == 1
+    assert ('ThingCmd', 'eventType') in {(t, c) for t, c, _ in viol}
+
+
+def test_request_annotated_component_is_accepted():
+    viol, _ = m.reachable_violations(
+        records_of(REQ_CTRL + '\nrecord ThingCmd(@JsonProperty("event_type") String eventType) { }'),
+        m.controller_request_types_text(REQ_CTRL))
+    assert viol == []
+
+
+def test_request_snake_component_is_silent():
+    """snake 组件（契约正形）不报——请求面只抓 camel。"""
+    viol, _ = m.reachable_violations(
+        records_of(REQ_CTRL + '\nrecord ThingCmd(String event_type) { }'),
+        m.controller_request_types_text(REQ_CTRL))
+    assert viol == []
+
+
+def test_request_map_body_without_record_is_silent():
+    """Map 投影型请求体（键是运行期字面量）不在静态面——零发现。"""
+    viol, _ = m.reachable_violations(
+        records_of(REQ_CTRL),
+        m.controller_request_types_text(REQ_CTRL))
+    assert viol == []
