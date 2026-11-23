@@ -6775,3 +6775,34 @@ M92 初稿把 `/api/kline/daily` 写成「匿名可读公共面」——错（�
 
 **验证**：mobile tsc 0 错、build 通过；`GET /api/auth/token/devices` 实测
 Web 会话下 `[]`（诚实——只有 token 登录才记设备）、未认证 401。
+
+## 补记一百七十八（2026-11-23）：M99——原生壳版本协商（M10a 票02 消费端）
+
+**发现**：`GET /api/app/min-version`（M10a 票02）免认证、专为「App 启动期无凭据
+即可协商版本」设计，`WebSecurityConfig` 白名单里也留着位置——**但两端都没有
+调用方**。原生包是应用商店分发的，装了旧版就永远停在旧版；后端想强制最低版本
+时没有任何通道。
+
+**改动**：
+- `lib/version.ts`（新）：`compareVersion` / `needsUpgrade` 纯函数。
+  **单独成文件的原因**：`api/appVersion.ts` import 了 `./client`（依赖
+  fetch/DOM），`node --experimental-strip-types --test` 加载不了——
+  本仓移动端测试面一贯是纯函数，抽出来才测得动。
+- `api/appVersion.ts`（新）：`appVersionApi.minVersion()` + 从 lib 转出纯函数
+- `main.tsx`：原生壳分支加 `checkAppVersion()`——低于 `min_version` 弹
+  `Dialog.alert` 提示升级。**失败静默**（版本协商是增强面，网络抖动不该在
+  启动期弹错误打断用户）
+- 仅原生壳：Web PWA 走 workbox `autoUpdate`，不存在「留在旧版本」这回事
+
+**测试**（`tests/appVersion.test.ts`，5 条）：逐段数值比较（`1.10 > 1.9` 非字典
+序）、段数不等按 0 补齐、非数字段不抛、`needsUpgrade` 三态、
+**min 缺省 `0.0.0` 永不升级**（这条契约决定「后端不配置就不弹框」，改坏了会
+让所有原生壳启动即被拦）。
+
+**一处自纠**：初版测试断言 `compareVersion('v1.2.3','1.2.3') === 0`（我以为是
+「忽略前缀」），实际 `parseInt('v1')` 得 NaN→0 所以是 -1。改成断言**真实行为**
+并在注释里说明「本仓版本号是纯 x.y.z，不会带 v」——写成相等会是假绿。
+
+**验证**：mobile tsc 0 错、build 通过、`npm test` 58→**63/63**；
+`GET /api/app/min-version` 实测回 `{"min_version":"0.0.0","latest_version":"0.0.0"}`
+（不强制，接入后不弹框）。
