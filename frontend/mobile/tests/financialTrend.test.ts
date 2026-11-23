@@ -89,3 +89,12 @@ test('toYi 元→亿元；null 透传不补 0', () => {
   assert.equal(toYi(undefined), null)
   assert.equal(toYi(Number.NaN), null)
 })
+
+test('fmtSignedYi 正数冠 +、负数自带 -、0 不冠号、null 透传', async () => {
+  const { fmtSignedYi } = await import('../src/lib/financialTrend.ts')
+  assert.equal(fmtSignedYi(84058979832.29), '+840.6 亿')
+  assert.equal(fmtSignedYi(-40316159517.78), '-403.2 亿')
+  assert.equal(fmtSignedYi(0), '0.0 亿')
+  assert.equal(fmtSignedYi(null), '—')
+  assert.equal(fmtSignedYi(undefined), '—')
+})

@@ -6,14 +6,14 @@ import { Button, Popup, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError, request } from '../api/client'
 import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
-import { stockDetailApi, stockReportApi, financialReportApi, financialMetricsApi, financialIncomeApi, type StockReport, type FinancialReport, type StockDetail } from '../api/stockdetail'
+import { stockDetailApi, stockReportApi, financialReportApi, financialMetricsApi, financialIncomeApi, financialTablesApi, type StockReport, type FinancialReport, type StockDetail } from '../api/stockdetail'
 import { ReportHistory } from '../components/ReportHistory'
 import { decisionApi, type DecisionSignal } from '../api/decision'
 import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
-import { latestQuarters, toYi } from '../lib/financialTrend'
+import { fmtSignedYi, latestQuarters, toYi } from '../lib/financialTrend'
 
 // 股票详情页（stock-detail-groups 票，参考「行情小助手」/stock/detail 面）：
 // GET /api/stock/detail 单请求聚合——快照卡（价/涨跌/量/额/换手/高低/开收）+
@@ -416,6 +416,9 @@ function DetailBody({ d }: { d: StockDetail }) {
 
       {/* [M116] 财务趋势（利润表 8 期累计 → 单季还原；基期缺失不推算） */}
       <FinancialTrendSection symbol={d.symbol} />
+
+      {/* [M117] 资产负债（时点余额） + 现金流（年初至今累计）——口径分别标注 */}
+      <BalanceCashSection symbol={d.symbol} />
 
       {/* 分红送股（fuyao 复权因子事件流；除权日降序前 8 条） */}
       {d.dividends?.available ? (
@@ -875,6 +878,80 @@ function TouchRow({ signal }: { signal: DecisionSignal }) {
         <span className="text-slate-500">· {TOUCH_LABEL[block.first_touch] ?? block.first_touch}</span>
       )}
     </div>
+  )
+}
+
+// ── [M117] 资产负债 & 现金流 ──
+// 两个口径必须分开写清：资产负债表是**时点余额**（期末），现金流量表是
+// **年初至今累计**（与利润表同族）。混排成一条时间线会让读者以为可比。
+// 大额单位亿元、两位小数；现金流带 +/− 符号但**不做好坏着色**——投资净额
+// 为正可能只是收回投资，单看一个数没有方向，着色就是替用户下判断。
+function BalanceCashSection({ symbol }: { symbol: string }) {
+  const bsQ = useQuery({
+    queryKey: ['financial-balance', symbol],
+    queryFn: () => financialTablesApi.balanceSheet(symbol),
+    staleTime: 10 * 60_000,
+  })
+  const cfQ = useQuery({
+    queryKey: ['financial-cashflow', symbol],
+    queryFn: () => financialTablesApi.cashFlow(symbol),
+    staleTime: 10 * 60_000,
+  })
+  const bs = (bsQ.data?.data ?? [])[0]
+  const cf = (cfQ.data?.data ?? [])[0]
+  if (bsQ.isPending && cfQ.isPending) return null
+  if (!bs && !cf) return null
+  const yi = (v: number | string | null | undefined) => {
+    const n = typeof v === 'string' ? Number(v) : v
+    return n == null || !Number.isFinite(n) ? null : toYi(n)
+  }
+  const big = (v: number | string | null | undefined) => {
+    const n = yi(v)
+    return n == null ? '—' : `${n.toFixed(1)} 亿`
+  }
+  const signed = (v: number | string | null | undefined) => {
+    const n = typeof v === 'string' ? Number(v) : v
+    return n == null || !Number.isFinite(n) ? '—' : fmtSignedYi(n)
+  }
+  return (
+    <>
+      {bs && (
+        <SectionCard title={`资产负债 · ${bs.period_end ?? '—'}（期末余额）`}>
+          <Grid
+            items={[
+              ['总资产', big(bs.total_assets)],
+              ['总负债', big(bs.total_liabilities)],
+              ['所有者权益', big(bs.total_equity)],
+              ['货币资金', big(bs.cash_and_equivalents)],
+              ['应收账款', big(bs.accounts_receivable)],
+              ['流动资产', big(bs.total_current_assets)],
+            ]}
+          />
+          <p className="mt-1.5 text-[10px] text-slate-600">
+            非流动资产 {big(bs.total_non_current_assets)} · 时点值（该期末余额），
+            与利润表的累计口径不同，不可当作「本期流量」比较。
+          </p>
+        </SectionCard>
+      )}
+      {cf && (
+        <SectionCard title={`现金流 · 截至 ${cf.period_end ?? '—'}（年初至今累计）`}>
+          <Grid
+            items={[
+              ['经营净额', signed(cf.net_operating_cash_flow)],
+              ['投资净额', signed(cf.net_investing_cash_flow)],
+              ['筹资净额', signed(cf.net_financing_cash_flow)],
+              ['现金净增加', signed(cf.net_cash_change)],
+              // 资本开支是**支出**（pay_fixed_assets_etc_cash 本源为付出金额），
+              // 加 "+" 会被读成流入 → 只给幅度不给符号
+              ['资本开支', big(cf.capex)],
+            ]}
+          />
+          <p className="mt-1.5 text-[10px] text-slate-600">
+            累计口径（年初至今），非单季；正负号是现金流方向，不代表经营好坏。
+          </p>
+        </SectionCard>
+      )}
+    </>
   )
 }
 

@@ -108,3 +108,16 @@ export function toYi(v: number | null | undefined): number | null {
   if (v == null || !Number.isFinite(v)) return null
   return v / 1e8
 }
+
+/**
+ * 带符号的亿元文案：正数冠 "+"、负数自带 "-"、0 不冠号（"0.0 亿"）、null → "—"。
+ * 不补 0：现金流缺项就是缺项，不是「零现金流入」。
+ */
+export function fmtSignedYi(v: number | null | undefined, digits = 1): string {
+  const yi = toYi(v ?? null)
+  if (yi == null) return '—'
+  const body = Math.abs(yi).toFixed(digits)
+  if (yi > 0) return `+${body} 亿`
+  if (yi < 0) return `-${body} 亿`
+  return `${body} 亿`
+}

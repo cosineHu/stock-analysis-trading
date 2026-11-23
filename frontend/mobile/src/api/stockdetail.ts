@@ -234,3 +234,33 @@ export const financialIncomeApi = {
   bySymbol: (symbol: string) =>
     apiGet<{ data: IncomeRowLite[] }>(`/financials/income?symbol=${encodeURIComponent(symbol)}`),
 }
+
+// ── M117 资产负债表 / 现金流量表多期（移动端「资产负债 & 现金流」卡的源）──
+// balance_sheet 是**时点值**（期末余额），cash_flow 是**年初至今累计值**——
+// 两者口径不同，卡片里分别标注，不混排成一条曲线。缺列如实 undefined → 「—」。
+export interface BalanceSheetRowLite {
+  period_end?: string | null
+  total_assets?: number | string | null
+  total_liabilities?: number | string | null
+  total_equity?: number | string | null
+  cash_and_equivalents?: number | string | null
+  accounts_receivable?: number | string | null
+  total_current_assets?: number | string | null
+  total_non_current_assets?: number | string | null
+}
+
+export interface CashFlowRowLite {
+  period_end?: string | null
+  net_operating_cash_flow?: number | string | null
+  net_investing_cash_flow?: number | string | null
+  net_financing_cash_flow?: number | string | null
+  capex?: number | string | null
+  net_cash_change?: number | string | null
+}
+
+export const financialTablesApi = {
+  balanceSheet: (symbol: string) =>
+    apiGet<{ data: BalanceSheetRowLite[] }>(`/financials/balance-sheet?symbol=${encodeURIComponent(symbol)}`),
+  cashFlow: (symbol: string) =>
+    apiGet<{ data: CashFlowRowLite[] }>(`/financials/cash-flow?symbol=${encodeURIComponent(symbol)}`),
+}
