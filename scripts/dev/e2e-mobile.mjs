@@ -95,6 +95,10 @@ async function main() {
     ['ETF 板', '/api/etf/board', (j) => 'rows' in (j || {})],
     ['挖掘-运行历史', '/api/backtest/mining/runs', (j) => 'items' in (j || {})],
     ['守护-战报列表', '/api/backtest/guardian/runs?limit=5', (j) => 'items' in (j || {})],
+    // M107：移动端守护 tab 新增的档案分布条读 overview（写面仅 ADMIN——这里
+    // 用的是 e2e_mobile 普通会话，正好顺带证明读面对 USER 开放）
+    ['守护-档案池', '/api/backtest/guardian/overview',
+      (j) => 'items' in (j || {}) && 'config' in (j || {}) && 'active_run' in (j || {})],
     ['期货简报', '/api/futures/if-brief', (j) => 'available' in (j || {})],
     ['研究档案', '/api/research-artifacts', (j) => 'subjects' in (j || {})],
     ['信号库', '/api/custom-signals', (j) => j !== undefined],

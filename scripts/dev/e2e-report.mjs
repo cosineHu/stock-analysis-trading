@@ -28,12 +28,15 @@
  *
  * 用法: node scripts/dev/e2e-report.mjs
  * 环境: BACKEND_BASE(默认 http://127.0.0.1:8080) FRONTEND_BASE(默认 http://127.0.0.1:3011)
- *       E2E_PASSWORD(默认 lightup-19-pass) AI_API_KEY/AI_BASE_URL/AI_MODEL_NAME（探测同源）
+ *       E2E_PASSWORD(默认 lightup-19-pass) E2E_REPORT_USER(默认 e2e_report)
+ *       AI_API_KEY/AI_BASE_URL/AI_MODEL_NAME（探测同源）
  *       LLM_WAIT_SEC（LLM 分支报告落库等待上限，默认 900）
  */
 const BACKEND = process.env.BACKEND_BASE || 'http://127.0.0.1:8080'
 const FRONTEND = process.env.FRONTEND_BASE || 'http://127.0.0.1:3011'
 const PASSWORD = process.env.E2E_PASSWORD || 'lightup-19-pass'
+/** 专属固定账号（M109：不借 admin——真实部署是多用户库，admin 密码不可猜）。 */
+const REPORT_USER = process.env.E2E_REPORT_USER || 'e2e_report'
 const LLM_WAIT_SEC = Number(process.env.LLM_WAIT_SEC || 900)
 
 const results = []            // pass/fail 计数面（SKIP 不入列）
@@ -138,19 +141,23 @@ async function main() {
                      : fail('未登录 /api/ai/reports 200', `status=${r.status}`)
   }
 
-  // ── 2. 登录链（admin；已存在则登录）
+  // ── 2. 登录链（固定账号 register-ignore + login）
+  // M109：此前写死 `admin` + 默认密码——真实部署是**多用户库**，admin 的密码
+  // 不是脚本猜得到的（M104 同族：401 雪崩会把真缺陷埋掉）。本脚本走的每一步
+  // （报告列表公开、订阅键/通知面均按 userId 隔离）都不需要 ADMIN 身份，所以
+  // 用专属固定账号即可，不借 admin。
   {
     await call(BACKEND, '/api/auth/register', {
       method: 'POST', useCookie: false,
-      body: { username: 'admin', password: PASSWORD },
+      body: { username: REPORT_USER, password: PASSWORD },
     })
     const r = await call(BACKEND, '/api/auth/login', {
       method: 'POST', useCookie: false,
-      body: { username: 'admin', password: PASSWORD },
+      body: { username: REPORT_USER, password: PASSWORD },
     })
     const me = r.status === 200 ? await call(BACKEND, '/api/auth/me') : { json: null }
-    ;(r.status === 200 && me.json?.data?.username === 'admin')
-      ? pass('登录链 register→login→/api/auth/me=admin（会话生效）')
+    ;(r.status === 200 && me.json?.data?.username === REPORT_USER)
+      ? pass(`登录链 register→login→/api/auth/me=${REPORT_USER}（会话生效）`)
       : fail('登录链', `login=${r.status} me=${JSON.stringify(me.json)?.slice(0, 120)}`)
     if (r.status !== 200) return process.exit(1)
   }

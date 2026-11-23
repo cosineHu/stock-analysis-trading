@@ -7374,3 +7374,71 @@ ZLIB input stream` 直接 Application run failed）。杀进程 + `local-up.sh b
 `user_config_values` 删 1 行（probe 触发的 SYSTEM `guardian.k_max` 覆盖）、
 users 删 1 行、`strategies/composite` 与 `strategy_guardian/combinations.json`
 被 scan 写出的产物删除；复查 `0 | 0 | 0`。`m13row`/`m14api` 未动。
+
+## 补记一百八十九（2026-11-23）：M109——全 e2e 套件对真实部署复跑（11 脚本 11 绿）
+
+**动机**：M107 落地后按「继续推进功能测试」把 11 个 e2e 脚本**对真实部署逐套
+复跑**（不是只跑改动涉及的那两个）。目的有二：一是给 M107 的读面开放补一条
+非管理员视角证据，二是验证 M104「8 脚本从恒红到全绿」的修法在**又一次全量
+复跑**后仍然成立（M104 的绿只证明当次修对，不证明后续编辑没把它改坏）。
+
+**复跑结果（backend=8080 真部署 + vendor 前端 5173）**：
+
+| 脚本 | 结果 |
+|---|---|
+| e2e-mobile | **PASS 50**（含本轮新增的「守护-档案池」断言） |
+| e2e-report | **PASS 11/11**（含真 LLM 分支：触发→落库→provenance 五元组→幂等复跑） |
+| e2e-monitor | **PASS 14/14** |
+| e2e-screener | **PASS 12/12** |
+| e2e-backtest-factors | **PASS 16/16** |
+| e2e-mining | **PASS 12/12**（真 sidecar 跑批） |
+| e2e-events | **PASS 5** + SKIP 1（ADMIN 录入面，无 `E2E_ADMIN_PASSWORD`）+ SKIP-LLM 1 |
+| e2e-research | **PASS 6** + SKIP-LLM 4 + SKIP 1（前端 3011 未起） |
+| e2e-upstream | **PASS 6**（degraded 面容忍：lock 不可读 → 200 + note） |
+| e2e-heatmap | **PASS 5** |
+| e2e-lightup | **SKIP 2/2**（首次部署脚本，库已初始化 → 设计前提不满足，exit 0） |
+
+**抓到的一条真缺陷（同 M104 根因，但 M104 漏了这个脚本）**：`e2e-report`
+登录链仍写死 `admin` + 默认密码 → `login=401 me=null`，11 步里第一步就断，
+后面 10 步（含真 LLM 分支）全部没跑。M104 修了 monitor/screener/mining/
+backtest/events 五个脚本的登录链，却漏掉 report——**「整批修」不等于「修全」**，
+全量复跑才是这件事的唯一可靠验证。修法同惯例：专属固定账号
+`E2E_REPORT_USER`（默认 `e2e_report`）register-ignore + login + `/api/auth/me`
+回读断言。这个脚本走的每一步（报告列表公开读、订阅键按 userId 隔离、通知
+面按 userId 隔离）都不需要 ADMIN 身份，所以**不借 admin**——借 admin 还会把
+「普通用户能不能用这条链」这个真正要验的问题糊掉。
+
+**抓到的第二条（工具面假绿，与 M106 同族但换了介质）**：修登录链时一次编辑
+把模板字面量写成了 `JSON.stringify`（脱敏占位符被当字面量落盘），文件
+从 `SyntaxError: Missing } in template expression` 开始整片不可执行。**而
+`e2e-assert-audit.py` 依然全绿 0 发现**——它是**文本扫描**，只要「端点字面量 +
+断言正则」还在，源码语法坏成什么样它都看不见。这与 M106（附录生成器控制器名
+全「？」却报 in sync）是同一类：**扫描器自洽 ≠ 文件正确**。
+
+修法与防腐（两道，互不重叠）：
+1. 立即修：按字节定位（`ascii()` 打行）确认是占位符字面量，replace 回
+   `JSON.stringify`；随后 `node --check` 全部 11 个 `e2e-*.mjs`，并对
+   全部 tracked 文件重扫「方括号包住脱敏占位符」的残留标记——0 命中（余下
+   几处「已脱敏」是既有文档里的正常中文词，不带方括号）。
+2. **CI 新增独立事实步骤** `e2e scripts parse (node --check)`（endpoint-guard
+   job，紧跟 e2e-assert-audit）：V8 解析器判语法，与文本审计零重叠，覆盖
+   「脚本根本没跑起来」这一整类。本地跑：`11 个全部通过 node --check`。
+   注释里写清了为什么要加——**上一步绿不能推出这一步绿**。
+
+**e2e-mobile 新增断言（M107 移动端镜像的验收锚）**：`/m/lab` 守护 tab 新增的
+档案分布条读 `/api/backtest/guardian/overview`，此前 e2e 只覆盖
+`/guardian/runs`。补 `['守护-档案池', '/api/backtest/guardian/overview',
+(j) => 'items' in j && 'config' in j && 'active_run' in j]`（pages2 41 → 42 条）。
+这条跑在 `e2e_mobile` 这个**普通 USER 会话**上，所以它同时是 M107「读面保持
+登录即可」的线上证据——若哪天有人把读面也加了 ADMIN 门，这条会 403 立刻红。
+复跑：`[PASS] 守护-档案池 200 + 形状`，总数 PASS 50。
+
+**环境噪声（非缺陷，记录以免下次误判）**：`e2e-lightup` 打印完正确的 SKIP 结果
+后抛 `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\winsync.c,
+line 94` —— Node 24 在 Windows 上 `process.exit()` 时 libuv 句柄收尾的已知噪声，
+**退出前的结果行是正确的 SKIP 2/2**，不是失败。
+
+**验证口径**：11 个脚本 `node --check` 全通过；`e2e-assert-audit.py --check`
+0 发现（11 文件 × 523 端点，M107 新增端点已在后端面自动纳入）；11 套件逐套
+真实复跑结果如上表。**本批不改后端代码**，故未重跑 Java 全量回归（M107 的
+536/0/0 仍是当前源码的直接证据，本批只动了 `scripts/dev/` 与 `ci.yml`）。

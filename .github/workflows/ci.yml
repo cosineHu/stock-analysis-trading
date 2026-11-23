@@ -107,6 +107,18 @@ jobs:
       - name: e2e assertion rot audit
         run: python -I scripts/dev/e2e-assert-audit.py --check
 
+      # M109 语法守线：e2e 脚本的静态审计（上一步）是**文本扫描**，源码被写坏
+      # 也照样扫得出「端点 + 断言」——e2e-report 曾因一次编辑把模板字面量写成
+      # `JSON.stringify`（占位符被当字面量落盘），文件语法已坏而审计全绿，
+      # 直到真跑才 SyntaxError。`node --check` 是独立事实（V8 解析器），与审计
+      # 互不重叠，覆盖「脚本根本没跑起来」这一整类。
+      - name: e2e scripts parse (node --check)
+        run: |
+          for f in scripts/dev/e2e-*.mjs; do
+            node --check "$f" || { echo "语法损坏: $f"; exit 1; }
+          done
+          echo "e2e 脚本 $(ls scripts/dev/e2e-*.mjs | wc -l) 个全部通过 node --check"
+
       # Q2 契约文档覆盖守线（checkpoint 补记·二十一）：api-contract.md 与后端
       # 真实路由面双向对账——文档记载后端已无（rot，如 optimize SSE 有意未移植
       # 需内联标注）/ 后端真实正文未载（gap，由指针级附录兜底）。第一条验证
