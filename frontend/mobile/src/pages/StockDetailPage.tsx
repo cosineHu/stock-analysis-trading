@@ -6,10 +6,10 @@ import { Button, Popup, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError, request } from '../api/client'
 import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
-import { stockDetailApi, stockReportApi, type StockReport, type StockDetail } from '../api/stockdetail'
+import { stockDetailApi, stockReportApi, financialReportApi, type StockReport, type FinancialReport, type StockDetail } from '../api/stockdetail'
+import { ReportHistory } from '../components/ReportHistory'
 import { decisionApi, type DecisionSignal } from '../api/decision'
 import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
-import Markdown from '../components/Markdown'
 import { watchApi, watchQK } from '../api/watch'
 import { KlinePanel } from '../components/KlinePanel'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
@@ -26,58 +26,11 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-// ── M73 个股研报历史（投资科学「股票投研」页吸收件）——本 symbol 报告折叠
-// 列表 + 存为报告（footer 注入流状态）。vendor /api/stock-analysis/reports
-// 三端点移动形态；M64 复盘历史同构，仅多 symbol 维度（客户端过滤）。
+// ── M73 个股研报历史（投资科学「股票投研」页吸收件）/ M89 财务解读历史 ──
+// 两处共用 components/ReportHistory 共享块（M89 从本页 M73 实现抽出，避免第三份
+// 拷贝）。后端 store 按 kind 分文件、无 symbol 过滤参数 → 前端按 symbol 分桶。
 
-function StockReportRow({ report, onDeleted }: { report: StockReport; onDeleted: () => void }) {
-  const [open, setOpen] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-  return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/60">
-      <button
-        type="button"
-        onClick={() => setOpen(v => !v)}
-        className="flex w-full items-center justify-between px-2.5 py-1.5 text-left"
-      >
-        <span className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
-          {report.as_of ?? '—'}
-        </span>
-        <span className="ml-2 shrink-0 text-[10px] text-slate-600">
-          {report.created_at?.slice(0, 16).replace('T', ' ') ?? ''}
-        </span>
-      </button>
-      {open && (
-        <div className="border-t border-slate-800/60 px-2.5 py-2">
-          <div className="max-h-72 overflow-y-auto text-xs">
-            <Markdown>{report.content ?? ''}</Markdown>
-          </div>
-          <button
-            type="button"
-            disabled={deleting || report.id == null}
-            onClick={async () => {
-              if (report.id == null) return
-              setDeleting(true)
-              try {
-                await stockReportApi.remove(report.id)
-                Toast.show({ content: '已删除' })
-                onDeleted()
-              } catch (e) {
-                Toast.show({ content: e instanceof Error ? e.message : '删除失败' })
-              } finally {
-                setDeleting(false)
-              }
-            }}
-            className="mt-2 rounded border border-rose-500/40 px-2 py-0.5 text-[10px] text-rose-400 active:bg-rose-500/10 disabled:opacity-40"
-          >
-            {deleting ? '删除中…' : '删除'}
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
+/** STOCK kind 报告的历史块（symbol 分桶 + as_of 徽章）。 */
 function StockReportHistory({
   symbol,
   saveContent,
@@ -88,68 +41,44 @@ function StockReportHistory({
   saveContent: string | null
   saveAsOf: string | null
 }) {
-  const queryClient = useQueryClient()
-  const reportsQ = useQuery({
-    queryKey: ['stock-reports', symbol],
-    queryFn: stockReportApi.reports,
-    staleTime: 60_000,
-  })
-  const [saving, setSaving] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  // 本 symbol 报告（store 全量按 symbol 过滤；created_at 倒序后端保证）
-  const mine = (reportsQ.data?.reports ?? []).filter(r => r.symbol === symbol)
-
-  const save = async () => {
-    if (saveContent == null) return
-    setSaving(true)
-    try {
-      await stockReportApi.save({ as_of: saveAsOf ?? undefined, symbol, content: saveContent })
-      setHistoryOpen(true)
-      Toast.show({ content: '已存为报告' })
-      void queryClient.invalidateQueries({ queryKey: ['stock-reports'] })
-    } catch (e) {
-      Toast.show({ content: e instanceof Error ? e.message : '保存失败' })
-    } finally {
-      setSaving(false)
-    }
-  }
-
   return (
-    <div className="mt-2 border-t border-slate-800/60 pt-2">
-      {saveContent != null && (
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => void save()}
-          className="mb-2 w-full rounded-xl border border-slate-700 py-1.5 text-[11px] text-slate-400 active:bg-slate-800 disabled:opacity-40"
-        >
-          {saving ? '保存中…' : '存为报告'}
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={() => setHistoryOpen(v => !v)}
-        className="w-full text-center text-[11px] text-slate-500 active:text-slate-300"
-      >
-        {historyOpen ? '收起研报历史' : `研报历史${mine.length > 0 ? `（${mine.length}）` : ''}`}
-      </button>
-      {historyOpen && (
-        <div className="mt-1.5 space-y-1.5">
-          {mine.length === 0 && (
-            <p className="rounded-lg bg-slate-800/40 px-3 py-2 text-[11px] text-slate-500">
-              该股还没有研报——生成后点「存为报告」
-            </p>
-          )}
-          {mine.map(r => (
-            <StockReportRow
-              key={r.id}
-              report={r}
-              onDeleted={() => void queryClient.invalidateQueries({ queryKey: ['stock-reports'] })}
-            />
-          ))}
-        </div>
-      )}
-    </div>
+    <ReportHistory
+      api={stockReportApi}
+      queryKey={['stock-reports']}
+      filter={r => (r as StockReport).symbol === symbol}
+      saveContent={saveContent}
+      savePayload={{ symbol, as_of: saveAsOf ?? undefined }}
+      badgeOf={r => (r as StockReport).as_of ?? '历史'}
+      emptyHint="该股还没有研报——生成后点「存为报告」"
+      collapsedLabel="研报历史"
+    />
+  )
+}
+
+/** FINANCIAL kind 报告的历史块（M89：财务解读此前只有流式卡、无历史存档面）。 */
+function FinancialReportHistory({
+  symbol,
+  name,
+  saveContent,
+  saveSummary,
+}: {
+  symbol: string
+  name?: string
+  saveContent: string | null
+  saveSummary: string | null
+}) {
+  return (
+    <ReportHistory
+      api={financialReportApi}
+      queryKey={['financial-reports']}
+      filter={r => (r as FinancialReport).symbol === symbol}
+      saveContent={saveContent}
+      savePayload={{ symbol, name }}
+      saveSummary={saveSummary}
+      badgeOf={() => '财务'}
+      emptyHint="该股还没有财务解读——生成后点「存为报告」"
+      collapsedLabel="财务解读历史"
+    />
   )
 }
 
@@ -699,12 +628,21 @@ function DetailBody({ d }: { d: StockDetail }) {
                 </div>
               )}
               {/* AI 财务解读（M63）：仅本地财务数据在位时出现——不引导未同步用户
-                  撞「暂无财务数据」空态（financials/analyze 不回源） */}
+                  撞「暂无财务数据」空态（financials/analyze 不回源）。
+                  M89：挂财务解读历史（FINANCIAL kind，与个股研报/复盘历史同构）。 */}
               <div className="border-t border-slate-800/60 pt-2">
                 <AiAnalyzeCard
                   path="/api/financials/analyze"
                   body={{ symbol: d.symbol }}
                   focusPlaceholder="可选：关注点（如 盈利质量、现金流）"
+                  footer={state => (
+                    <FinancialReportHistory
+                      symbol={d.symbol}
+                      name={d.name}
+                      saveContent={state.content && !state.streaming && !state.err ? state.content : null}
+                      saveSummary={state.meta?.summary ?? null}
+                    />
+                  )}
                 />
               </div>
             </div>

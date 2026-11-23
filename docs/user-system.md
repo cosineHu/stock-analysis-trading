@@ -16,7 +16,7 @@
 | | /api/fund/profile\|nav\|snapshot\|holdings | ✅ | ✅ | 基金公开资料（fuyao；M33 补 holdings 白名单漏配） |
 | | /api/events/calendar\|earnings\|{id} | ✅ | ✅ | 事件日历/财报预约 |
 | | /api/ai/reports[/{id}] | ✅ | ✅ | AI 日报（系统级产物，V24） |
-| | /api/market-recap\|stock-analysis\|financials/reports、/api/regime/coverage | ✅ | ✅ | 报告/状态面 |
+| | /api/market-recap\|stock-analysis\|financials/reports、/api/regime/coverage | ✅ | ✅ | 报告/状态面；**M78 起报告列表按 owner 过滤**——匿名/他人只见空数组，写面（POST/DELETE）仍须登录 |
 | | /api/futures/if-brief | ✅ | ✅ | 股指期货基差/活跃度（M82，非用户数据） |
 | | /api/data/status | ✅ | ✅ | 存储状态面 |
 | **认证面（写/计算/管理）** | POST/PUT/DELETE 全部 · analyze · fetch · rerun | ❌ 401 | ✅（部分 ADMIN） | 变更与 LLM 成本必须落账到人 |

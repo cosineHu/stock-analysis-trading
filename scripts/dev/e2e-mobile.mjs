@@ -81,6 +81,9 @@ async function main() {
     ['复盘-龙虎榜', '/api/market-recap/dragon-tiger', (j) => 'trade_date' in (j || {}) && 'state' in (j || {})],
     ['复盘-竞价对标', '/api/market-recap/auction-benchmark', (j) => 'items' in (j || {})],
     ['复盘-报告历史', '/api/market-recap/reports', (j) => 'reports' in (j || {})],
+    // M89：三类 AI 报告存档同构（kind 各写各的 store 文件）——两面锚补齐
+    ['个股-研报历史', '/api/stock-analysis/reports', (j) => 'reports' in (j || {})],
+    ['个股-财务解读历史', '/api/financials/reports', (j) => 'reports' in (j || {})],
     ['环境-最新', '/api/regime/latest', (j) => 'row' in (j || {}) && 'suggested_strategies' in (j || {})],
     ['环境-覆盖', '/api/regime/coverage', (j) => j !== undefined],
     ['个股-详情', '/api/stock/detail?symbol=600519.SH', (j) => 'indicators' in (j || {}) && 'available' in (j || {})],

@@ -147,3 +147,31 @@ export const stockReportApi = {
   remove: (id: string) =>
     apiDelete<{ ok: boolean }>(`/stock-analysis/reports/${encodeURIComponent(id)}`),
 }
+
+// ── M89 财务分析报告历史：/api/financials/reports 三端点（FINANCIAL kind，
+// 存 ai_reports.json；与 M73 个股研报、M64 复盘历史同构，差别是载荷带
+// periods/summary——桌面 vendor 的 AiFinancialReport 字段面）。
+export interface FinancialReport {
+  id?: string
+  symbol?: string
+  name?: string
+  focus?: string
+  periods?: number
+  summary?: string
+  content?: string
+  created_at?: string
+}
+
+export const financialReportApi = {
+  reports: () => apiGet<{ reports: FinancialReport[] }>('/financials/reports'),
+  save: (report: {
+    symbol?: string
+    name?: string
+    focus?: string
+    periods?: number
+    summary?: string
+    content: string
+  }) => apiPost<{ ok: boolean; report: FinancialReport }>('/financials/reports', report),
+  remove: (id: string) =>
+    apiDelete<{ ok: boolean }>(`/financials/reports/${encodeURIComponent(id)}`),
+}

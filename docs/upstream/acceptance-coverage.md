@@ -4,11 +4,11 @@
 > 零覆盖 ≠ 缺陷：UI 消费面由 vendor LIVE 守线与 tsc 探测兜着；本清单是
 > 「下次翻真 / 补验收」的靶子清单。刷新：`python -I scripts/dev/acceptance-coverage.py --emit`
 
-- 后端端点：**484**
-- e2e 覆盖：106
-- FlowTest 覆盖：326
-- 双面覆盖：81
-- **零验收覆盖：133**（下列）
+- 后端端点：**488**
+- e2e 覆盖：131
+- FlowTest 覆盖：335
+- 双面覆盖：103
+- **零验收覆盖：125**（下列）
 
 ## /api/ai（1）
 
@@ -29,20 +29,10 @@
 - `POST /api/backtest/position-policies`
 - `POST /api/backtest/position-policies/validate`
 
-## /api/config-backup（3）
-
-- `GET /api/config-backup/export`
-- `POST /api/config-backup/apply`
-- `POST /api/config-backup/inspect`
-
 ## /api/custom（2）
 
 - `POST /api/custom/source-packages/inspect`
 - `POST /api/custom/source-packages/install`
-
-## /api/custom-signals（1）
-
-- `GET /api/custom-signals/options`
 
 ## /api/data（3）
 
@@ -90,14 +80,12 @@
 
 - `POST /api/factors/custom/*/unarchive`
 
-## /api/financials（6）
+## /api/financials（4）
 
 - `DELETE /api/financials/reports/*`
 - `GET /api/financials/balance-sheet`
 - `GET /api/financials/cash-flow`
 - `GET /api/financials/metrics`
-- `GET /api/financials/reports`
-- `POST /api/financials/reports`
 
 ## /api/import-center（3）
 
@@ -117,9 +105,9 @@
 ## /api/market-recap（4）
 
 - `DELETE /api/market-recap/reports/*`
-- `GET /api/market-recap/reports`
 - `POST /api/market-recap/analyze`
-- `POST /api/market-recap/reports`
+- `POST /api/market-recap/midday`
+- `POST /api/market-recap/premarket`
 
 ## /api/pages-admin（2）
 
@@ -179,12 +167,10 @@
 - `PUT /api/settings/llm/*`
 - `PUT /api/settings/notify/channels/*`
 
-## /api/stock-analysis（4）
+## /api/stock-analysis（2）
 
 - `DELETE /api/stock-analysis/reports/*`
-- `GET /api/stock-analysis/reports`
 - `POST /api/stock-analysis/analyze`
-- `POST /api/stock-analysis/reports`
 
 ## /api/strategies（11）
 

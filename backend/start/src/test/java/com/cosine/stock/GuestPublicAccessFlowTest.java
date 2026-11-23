@@ -195,6 +195,11 @@ class GuestPublicAccessFlowTest {
                 "/api/overview/market",
                 "/api/knowledge/entries",
                 "/api/ai/reports",
+                // M89：三类 AI 报告列表同在白名单（桌面未登录也画这一块）；
+                // 匿名 viewer 与任何真实 owner 不同 → 只回空数组不泄漏
+                "/api/stock-analysis/reports",
+                "/api/financials/reports",
+                "/api/market-recap/reports",
                 "/api/regime/coverage",
                 "/api/data/status",
                 "/api/ext-data",

@@ -6319,3 +6319,44 @@ M86 守护面）✓。
 - 0 skipped 说明没有 @Disabled 残留累积。
 
 **待补**：CI 侧仍等下月额度恢复后统一补跑（覆盖 M67-M88），届时与本表对照。
+
+## 补记一百六十六（2026-11-23）：M89——三类 AI 报告存档补验 + 财务解读历史移动面
+
+**动机**：全 reactor 回归（补记一百六十五）全绿，但 acceptance-coverage 实测
+`/api/stock-analysis/reports`、`/api/financials/reports` 三组六端点仍零覆盖。
+`AiReportStore` 一个类扛三类报告（只差文件名/上限/id 前缀），此前**只有
+MARKET_RECAP 一种 kind 有 FlowTest 实证**——kind 接错是静默缺陷：报告不报错，
+只会串到另一个标签下（保存成功、列表也非空）。id 前缀（`sar_`/`rpt_`/`mkr_`）
+是从 HTTP 面唯一能反推 kind 的可观测量，据此锁路由。
+
+**落地（后端测试面，零生产代码改动）**：
+- `ReportsKindsFlowTest`（新，4 tests）：
+  1. `kindsRouteToTheirOwnStoreAndLists`——STOCK→`sar_`+带 symbol 后缀、
+     FINANCIAL→`rpt_`，两面互不可见（串台检测）+ 落盘文件名各自正确；
+  2. `ownerIsolationForStockAndFinancialKinds`——补齐 M78 只验过 RECAP 的两种
+     kind：owner 服务端覆盖伪造、B 不可见、B 删 A 的 404 不泄漏、A 自删 200；
+  3. `anonymousSeesEmptyListsNotOthersReports`——匿名三面 200（公共读白名单）
+     且看不到登录用户存档，匿名 POST 401；
+  4. `financialTablesReturnEmptyDataNotError`——metrics/balance-sheet/cash-flow
+     无本地 parquet 时回 `{data: []}`（ADR-0003 空态不补零）。
+- `GuestPublicAccessFlowTest` 公共循环补三面（AGENTS.md「三处同步」纪律：
+  白名单早有、矩阵早有，测试侧漏了）。
+
+**落地（移动端，M89 加强）**：
+- `components/ReportHistory.tsx`（新，共享块）——「存为报告 + 折叠历史（tap
+  展开 Markdown + 删除）」抽成一份。此前 M64 复盘在 DailyPage、M73 个股在
+  StockDetailPage 各一份拷贝；M89 挂第三处（财务）前先抽共享件。
+  删除通道显式传 `remove` 参数（初稿用了模块级可变 `deleteImpl`，多实例会
+  互相覆盖——自审即改）。
+- `api/stockdetail.ts` +`FinancialReport`/`financialReportApi`（FINANCIAL kind
+  三端点；载荷带 periods/summary，对齐 vendor `AiFinancialReport`）。
+- `StockDetailPage`：个股研报历史改接共享块（净减 ~60 行）；**财务解读卡挂上
+  历史面**（此前只有流式卡，生成完就丢——这是「加强移动端」的实质缺口）。
+
+**验证**：`ReportsKindsFlowTest` 4/4、`GuestPublicAccessFlowTest` 6/6；mobile
+tsc + build 绿、改动文件 oxlint 0 问题（全仓 1 error 是既有
+`ChipSection.tsx` 顶层 `use()`，非本批引入）；e2e 45→**47/47**
+（加个股研报历史/财务解读历史两面形状锚）。零覆盖 129→125。
+
+**未做（如实）**：`GET /api/financials/{income,shares}` 仍零覆盖（同族读取链，
+但需 parquet 夹具才有意义，留待财务同步面批次）。
