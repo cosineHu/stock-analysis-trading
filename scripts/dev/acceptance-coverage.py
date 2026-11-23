@@ -111,6 +111,34 @@ def flowtest_pairs() -> set[tuple[str, str]]:
             assembled = _concat_tail(clean, m.end(), m.group(2))
             if assembled != m.group(2):
                 out.add((m.group(1), norm(assembled)))
+        # 第六形态（M92）：表驱动 `"METHOD:/api/path"` 单字符串——
+        # SettingsTabsParityFlowTest 把二十多个面板端点写成
+        # `List.of("POST:/api/definitions/smoke", ...)` 后循环 call，
+        # 方法/路径不是两个相邻字面量而是冒号分隔的一个串。此前整批（settings /
+        # definitions / ext-pages / extension-packages / import-center /
+        # pages-admin / custom source-packages / config-backup 共 25+ 端点）
+        # 全被误报零覆盖。
+        for m in re.finditer(
+                r'"(GET|POST|PUT|DELETE|PATCH):(/(?:api/)?[A-Za-z0-9_/{}_.$*-]+)"', clean):
+            out.add((m.group(1), norm(m.group(2))))
+        # 第七形态（M92）：本地方法名 helper——`callPost(client, "/api/x", body)`。
+        # 方法字面量在 helper 定义里（`Api.call(port, client, "POST", path, ...)`），
+        # 调用点是变量名。StrategyCatalogApiFlowTest 的 callGet/callPost/callPatch/
+        # callDelete 四件套即此形态，导致 strategies 族九端点全被误报零覆盖。
+        # 认法：先抽本文件内的 `Name(...) { ... Api.call(..., "METHOD", ...) }` 定义
+        # 建表，再用表把 `Name(..., "/api/x"` 调用点还原成 (METHOD, path)。
+        helpers: dict[str, str] = {}
+        for hm in re.finditer(
+                r'\b(\w+)\s*\([^)]*\)\s*(?:throws[^{]*)?\{([^{}]{0,400})\}', clean):
+            inner = hm.group(2)
+            mm = re.search(r'"(GET|POST|PUT|DELETE|PATCH)"\s*,', inner)
+            if mm:
+                helpers[hm.group(1)] = mm.group(1)
+        for name, method in helpers.items():
+            for cm in re.finditer(
+                    re.escape(name) + r'\s*\([^;]{0,200}?"(/(?:api/)?[A-Za-z0-9_/{}_.$*-]+)"', clean):
+                assembled = _concat_tail(clean, cm.end() - 1, cm.group(1))
+                out.add((method, norm(assembled)))
         for helper, method in (('readNdjsonUntil', 'POST'),
                                ('readSseUntilTerminal', 'GET')):
             for hm in re.finditer(re.escape(helper) + r'\(', clean):

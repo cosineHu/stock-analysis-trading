@@ -6438,3 +6438,56 @@ members——**是测量工具漏抽，不是真缺口**。
 definitions 5 / ext-data 10 / extension-packages 3 / import-center 3 /
 analysis-menus 2 / pages-admin 2 / task-registry 2 / backtest 6 / custom 2 /
 data 3），移动端与公共面已无零覆盖项。
+
+## 补记一百六十九（2026-11-23）：M92——settings/strategies 表驱动覆盖 + **堆栈泄漏安全修复**
+
+**A. 两处抽取器缺陷（第三、四种调用形态）**
+1. **表驱动单字符串**：`List.of("POST:/api/definitions/smoke", ...)` 后循环 call
+   ——方法/路径不是两个相邻字面量而是冒号分隔的一个串。
+   `SettingsTabsParityFlowTest` 用此形态测了 25+ 面板端点，全被误报零覆盖。
+2. **本地方法名 helper**：`callPost(client, "/api/x", body)`——方法字面量在
+   helper 定义里，调用点是变量名。`StrategyCatalogApiFlowTest` 的
+   callGet/callPost/callPatch/callDelete 四件套即此形态，strategies 族全漏。
+   修法：先抽本文件内 `Name(...) { ... Api.call(..., "METHOD", ...) }` 建表，
+   再用表还原调用点。
+
+**B. settings 二级面板真补测（17 端点）**
+`secondaryPanelsReturnHonestEmptyOrRejection`：空态 GET 五条（sound-packs /
+sponsor-models / endpoints / screener-result-columns / emotion-score）+ 键名钉死
+三条 + PANEL-001 语义 400 四条 + 数据源写面两条 + plugin-key（SETTINGS-PLUG-001）
++ tickflow-key 两条 + 端点切换（SETTINGS-EP-001）两条 + 诚实 404 四条 +
+onboarding 真做一条。**错误码分档是本仓既定口径**：「机制未建」PANEL-001 /
+「条目不存在」PANEL-NF / 「AI 由 .env 管理」SETTINGS-AI-001 / 「插件机制未开放」
+SETTINGS-PLUG-001 / 「端点由 env 固定」SETTINGS-EP-001——五种原因五种码，
+测试逐条钉住，防将来被抹平成一个大 400。
+
+**C. 发现并修复堆栈泄漏（本轮最重要）**
+补测时发现 `PUT /api/settings/llm/primary` 回吐完整 Java 堆栈。追下去看到
+`GET /api/kline/daily?symbol=x`（**匿名可读公共面**）同样回吐 `trace`——含内部
+类全名、包结构、完整调用链，任何游客可拿。
+
+- **根因**：`start/pom.xml` 的 `spring-boot-devtools`（runtime/optional）。
+  它的 `DevToolsPropertyDefaultsPostProcessor` 把
+  `server.error.include-stacktrace` 强制成 `always`。
+- **影响面**：`spring-boot:run`（本地/dev）泄漏；fat jar 侧
+  `spring-boot-maven-plugin` 默认 `excludeDevtools=true`，生产 jar 本不含
+  devtools——**但配置不能依赖这个隐含前提**（谁改了 packaging 就漏）。
+- **修复**：`application.yaml` 显式钉死 `server.error.*` 四条
+  （include-stacktrace/include-message/include-binding-errors = never，
+  include-exception = false）。业务错误走 `GlobalExceptionHandler`（结构化
+  errCode/errMessage），不受影响。
+- **回归锁** `ErrorDisclosureFlowTest`（3 tests）：主断言
+  `errorAttributesConfigIsExplicitlyHardened` 直接读 `Environment` 验四条值
+  ——**不依赖测试 classpath 是否含 devtools**（这是关键：测试里默认本就安全，
+  只做运行时断言会假绿）；另两条做运行时 belt（游客畸形参数 500 不得带
+  trace/栈帧/类名；业务 404 仍保留结构化契约）。
+- **负控验证**：删掉 yaml 的 `server.error` 段 → 主断言立刻红
+  （`expected "never" but was null`）。证明这条锁是真的。
+
+**验证**：SettingsTabsParityFlowTest 7/7、ErrorDisclosureFlowTest 3/3（含负控）；
+e2e 49/49；e2e-assert-audit 0 发现。零覆盖 47→**31**（flow 425→441）。
+
+**M90/M91/M92 三批合计**：零覆盖 125→**31**（-94）。其中约 88 条是测量工具
+假缺口（四类调用形态抽不到），6 条是真实补测，外加 1 个真安全缺陷。剩余 31 条
+全是桌面管理台专属面（strategies 6 写面 / task-registry 2 / ext-data 10 上传
+导入 / kline 6 跑批 / backtest 3 / settings 2），移动端与公共面零缺口。

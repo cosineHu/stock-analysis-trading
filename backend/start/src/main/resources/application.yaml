@@ -129,3 +129,18 @@ app:
     data-dir:                      # sidecar DATA_DIR；空 = 沿用 app.data.dir（TSP 兼容同源零拷贝）
     run-timeout-minutes: 30        # 门房超时上限：到期 destroy 进程（worker 协作取消不依赖此值）
     worker-script:                 # worker 脚本覆盖；空 = 仓库 scripts/sidecar/mining_worker.py（测试注入桩用）
+
+# M92 安全加固：Spring 内建 /error 兜底体默认可能回吐完整堆栈（内部类全名、
+# 包结构、调用链）。实测 /api/kline/daily 是**匿名可读**公共面（GET 白名单），
+# 参数畸形即 500 + trace —— 任何游客都能拿到内部结构。三条都钉死：
+#   include-stacktrace=never  堆栈绝不外发（本地排障看日志，不看响应体）
+#   include-message=never     异常 message 可能含 SQL/路径片段，不外发
+#   include-exception=false   不暴露异常类名
+# 只影响 Spring 兜底 /error；业务错误走 GlobalExceptionHandler（BizException →
+# 结构化 errCode/errMessage，那是有意设计的对外契约，不受此配置影响）。
+server:
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-exception: false
+    include-binding-errors: never

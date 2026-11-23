@@ -6,42 +6,20 @@
 
 - 后端端点：**488**
 - e2e 覆盖：138
-- FlowTest 覆盖：372
-- 双面覆盖：110
-- **零验收覆盖：88**（下列）
+- FlowTest 覆盖：441
+- 双面覆盖：122
+- **零验收覆盖：31**（下列）
 
-## /api/analysis-menus（2）
+## /api/backtest（3）
 
-- `DELETE /api/analysis-menus/*`
-- `GET /api/analysis-menus/*`
-
-## /api/backtest（6）
-
-- `DELETE /api/backtest/position-policies/*`
 - `GET /api/backtest/guardian/runs/*/events`
 - `PATCH /api/backtest/mining/config`
 - `POST /api/backtest/guardian/run`
-- `POST /api/backtest/position-policies`
-- `POST /api/backtest/position-policies/validate`
 
-## /api/custom（2）
-
-- `POST /api/custom/source-packages/inspect`
-- `POST /api/custom/source-packages/install`
-
-## /api/data（3）
+## /api/data（2）
 
 - `GET /api/data/schema/*`
 - `GET /api/data/workload`
-- `POST /api/data/valuations/refresh`
-
-## /api/definitions（5）
-
-- `POST /api/definitions/resources/apply`
-- `POST /api/definitions/resources/export`
-- `POST /api/definitions/resources/export/preview`
-- `POST /api/definitions/resources/inspect`
-- `POST /api/definitions/smoke`
 
 ## /api/ext-data（10）
 
@@ -56,27 +34,6 @@
 - `POST /api/ext-data/detect-fields`
 - `POST /api/ext-data/detect-url`
 
-## /api/ext-pages（6）
-
-- `DELETE /api/ext-pages/*`
-- `POST /api/ext-pages/import-source`
-- `POST /api/ext-pages/import-source/from-project`
-- `POST /api/ext-pages/upload`
-- `PUT /api/ext-pages/*/enabled`
-- `PUT /api/ext-pages/*/manifest`
-
-## /api/extension-packages（3）
-
-- `POST /api/extension-packages/*/manage`
-- `POST /api/extension-packages/frontend`
-- `POST /api/extension-packages/install`
-
-## /api/import-center（3）
-
-- `POST /api/import-center/inspect`
-- `POST /api/import-center/page`
-- `POST /api/import-center/project`
-
 ## /api/kline（6）
 
 - `GET /api/kline/minute-gaps`
@@ -86,52 +43,17 @@
 - `POST /api/kline/sync_minute`
 - `POST /api/kline/sync_minute_single`
 
-## /api/pages-admin（2）
+## /api/settings（2）
 
-- `DELETE /api/pages-admin/source-extensions/*`
-- `GET /api/pages-admin/backups/*`
-
-## /api/settings（29）
-
-- `DELETE /api/settings/ai`
-- `DELETE /api/settings/api-tokens/*`
-- `DELETE /api/settings/data-sources/*`
 - `DELETE /api/settings/datasources/*`
-- `DELETE /api/settings/plugin-key/*`
-- `DELETE /api/settings/plugins/*/install`
-- `DELETE /api/settings/sound-packs/*`
-- `DELETE /api/settings/tickflow-key`
-- `GET /api/settings/ai/sponsor-models`
-- `GET /api/settings/data-sources/*`
-- `GET /api/settings/emotion-score/config`
-- `GET /api/settings/endpoints`
 - `GET /api/settings/preferences/limit-ladder-monitor/run`
-- `GET /api/settings/preferences/screener-result-columns`
-- `GET /api/settings/sound-packs`
-- `GET /api/settings/sound-packs/*/file`
-- `POST /api/settings/api-tokens`
-- `POST /api/settings/data-sources`
-- `POST /api/settings/data-sources/test`
-- `POST /api/settings/onboarding/complete`
-- `POST /api/settings/plugin-key`
-- `POST /api/settings/plugins/*/install`
-- `POST /api/settings/sound-packs`
-- `POST /api/settings/switch_endpoint`
-- `POST /api/settings/test_endpoint`
-- `POST /api/settings/tickflow-key`
-- `PUT /api/settings/emotion-score/config`
-- `PUT /api/settings/llm/*`
-- `PUT /api/settings/notify/channels/*`
 
-## /api/strategies（9）
+## /api/strategies（6）
 
-- `GET /api/strategies/*/source`
 - `POST /api/strategies/*/publish`
 - `POST /api/strategies/ai/save`
 - `POST /api/strategies/code/save`
 - `POST /api/strategies/composite/save`
-- `POST /api/strategies/config`
-- `POST /api/strategies/reload`
 - `POST /api/strategies/run`
 - `POST /api/strategies/run-all`
 

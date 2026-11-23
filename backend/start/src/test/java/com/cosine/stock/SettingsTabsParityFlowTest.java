@@ -212,4 +212,133 @@ class SettingsTabsParityFlowTest {
         assertThat(resp.get("status").asInt()).isEqualTo(200);
         assertThat(resp.get("body").has("version")).isTrue();
     }
+
+    /**
+     * M92：二级设置面板的「诚实空态」面（此前零覆盖）。这些端点全在 vendor
+     * 设置页真调用，但本部署没有对应子系统（提示音目录/情绪评分/数据源插件
+     * 密钥/TickFlow Key）——正确行为是**如实回空或如实拒绝**，不是 404 噪音、
+     * 更不是虚报可用。分两类断言：
+     *
+     * <ul>
+     *   <li>空态 GET：200 + 键在位 + 空集（前端据此渲染「无自定义」而非报错）；</li>
+     *   <li>未建机制写/删：语义 400（PANEL-001）或诚实 404（PANEL-NF），
+     *       二者都不得是 500——「机制未建」和「条目不存在」是两件事，错误码区分。</li>
+     * </ul>
+     */
+    @Test
+    void secondaryPanelsReturnHonestEmptyOrRejection() throws Exception {
+        // 空态 GET：200 + 键在位 + 空集（前端据此渲染「无自定义」而非报错）
+        for (String c : List.of(
+                "GET:/api/settings/sound-packs",
+                "GET:/api/settings/ai/sponsor-models",
+                "GET:/api/settings/endpoints",
+                "GET:/api/settings/preferences/screener-result-columns",
+                "GET:/api/settings/emotion-score/config")) {
+            String[] parts = c.split(":", 2);
+            var resp = Api.call(port, client, parts[0], parts[1]);
+            assertThat(resp.get("status").asInt()).as("%s 应 200 空态", c).isEqualTo(200);
+            assertThat(resp.get("body").isObject()).as("%s 应回对象", c).isTrue();
+        }
+        // 空态数组的三条再钉键名（前端按 key 取，键名漂移会静默空渲染）
+        for (String[] c : new String[][]{
+                {"/api/settings/sound-packs", "packs"},
+                {"/api/settings/ai/sponsor-models", "models"},
+                {"/api/settings/endpoints", "endpoints"}}) {
+            var resp = Api.call(port, client, "GET", c[0]);
+            assertThat(resp.get("body").has(c[1]))
+                    .as("GET %s 应含键 %s", c[0], c[1]).isTrue();
+            assertThat(resp.get("body").get(c[1]).isArray())
+                    .as("GET %s 的 %s 应是数组", c[0], c[1]).isTrue();
+        }
+
+        // 未建机制：语义 400（PANEL-001）
+        for (String c : List.of(
+                "POST:/api/settings/sound-packs",
+                "PUT:/api/settings/emotion-score/config",
+                "DELETE:/api/settings/plugins/demo/install",
+                "POST:/api/settings/plugins/demo/install")) {
+            String[] parts = c.split(":", 2);
+            var resp = Api.call(port, client, parts[0], parts[1], "{}");
+            assertThat(resp.get("status").asInt()).as("%s 应语义 400", c).isEqualTo(400);
+            assertThat(resp.get("body").get("errCode").asText())
+                    .as("%s 错误码", c).isEqualTo("PANEL-001");
+        }
+
+        // llm/{id} 与 notify/channels/{id} 的路径参数是 long（渠道/供应商主键）——
+        // 非数字 id 落 Spring 类型转换失败（400），**不是** PANEL 语义。这两条
+        // 同时是 M92 堆栈泄漏面的回归位（响应体不得带 trace，见 ErrorDisclosureFlowTest）。
+        for (String c : List.of(
+                "PUT:/api/settings/llm/not-a-number",
+                "PUT:/api/settings/notify/channels/not-a-number")) {
+            String[] parts = c.split(":", 2);
+            var resp = Api.call(port, client, parts[0], parts[1], "{}");
+            assertThat(resp.get("status").asInt()).as("%s 应 400", c).isEqualTo(400);
+            assertThat(resp.get("body").toString())
+                    .as("%s 响应体不得带堆栈", c).doesNotContain("\"trace\"");
+        }
+
+        // AI 配置面：语义 400 但错误码 SETTINGS-AI-001（AI 由 .env 管理，
+        // 不支持界面清空——与「面板未建」分属不同原因）
+        var delAi = Api.call(port, client, "DELETE", "/api/settings/ai");
+        assertThat(delAi.get("status").asInt()).isEqualTo(400);
+        assertThat(delAi.get("body").get("errCode").asText()).isEqualTo("SETTINGS-AI-001");
+
+        // 数据源写面：POST 与 test 都是「写入面未建」→ PANEL-001
+        for (String c : List.of(
+                "POST:/api/settings/data-sources",
+                "POST:/api/settings/data-sources/test")) {
+            String[] parts = c.split(":", 2);
+            var resp = Api.call(port, client, parts[0], parts[1], "{}");
+            assertThat(resp.get("status").asInt()).as("%s 应语义 400", c).isEqualTo(400);
+        }
+
+        // 插件密钥写面：语义 400 但错误码 SETTINGS-PLUG-001（在 SystemTspController
+        // ——插件数据源机制未开放，与「面板未建」分属不同原因，错误码不同）
+        var plugKey = Api.call(port, client, "POST", "/api/settings/plugin-key", "{}");
+        assertThat(plugKey.get("status").asInt()).isEqualTo(400);
+        assertThat(plugKey.get("body").get("errCode").asText()).isEqualTo("SETTINGS-PLUG-001");
+
+        // TickFlow Key：本部署 local/none 档不消费 → 写/删均 400（SETTINGS-TF-001）
+        for (String c : List.of(
+                "POST:/api/settings/tickflow-key",
+                "DELETE:/api/settings/tickflow-key")) {
+            String[] parts = c.split(":", 2);
+            var resp = Api.call(port, client, parts[0], parts[1], "{}");
+            assertThat(resp.get("status").asInt()).as("%s 应语义 400", c).isEqualTo(400);
+        }
+
+        // 端点切换面：语义 400 但错误码是 SETTINGS-EP-001（端点由 env 固定，
+        // 与「机制未建」是不同原因——可切换端点会真改全局出网地址）
+        for (String c : List.of(
+                "POST:/api/settings/test_endpoint",
+                "POST:/api/settings/switch_endpoint")) {
+            String[] parts = c.split(":", 2);
+            var resp = Api.call(port, client, parts[0], parts[1], "{}");
+            assertThat(resp.get("status").asInt()).as("%s 应语义 400", c).isEqualTo(400);
+            assertThat(resp.get("body").get("errCode").asText())
+                    .as("%s 错误码", c).isEqualTo("SETTINGS-EP-001");
+        }
+
+        // 空集定位：诚实 404（PANEL-NF）——不得 500
+        for (String c : List.of(
+                "DELETE:/api/settings/sound-packs/ding",
+                "GET:/api/settings/sound-packs/ding/file",
+                "GET:/api/settings/data-sources/foo",
+                "DELETE:/api/settings/data-sources/foo")) {
+            String[] parts = c.split(":", 2);
+            var resp = Api.call(port, client, parts[0], parts[1]);
+            assertThat(resp.get("status").asInt()).as("%s 应诚实 404", c).isEqualTo(404);
+        }
+
+        // DELETE plugin-key/{plugin} 是「机制未建」而非「条目不存在」——落 400
+        // PANEL-001（错误码区分这两件事是本仓既定口径）
+        var delPluginKey = Api.call(port, client, "DELETE", "/api/settings/plugin-key/akshare");
+        assertThat(delPluginKey.get("status").asInt()).isEqualTo(400);
+        assertThat(delPluginKey.get("body").get("errCode").asText()).isEqualTo("PANEL-001");
+
+        // onboarding/complete：真做（本地布尔标记），200 + onboarding_completed=true
+        var onboarding = Api.call(port, client, "POST", "/api/settings/onboarding/complete", "{}");
+        assertThat(onboarding.get("status").asInt()).isEqualTo(200);
+        assertThat(onboarding.get("body").get("onboarding_completed").asBoolean()).isTrue();
+    }
 }
