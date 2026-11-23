@@ -6806,3 +6806,43 @@ Web 会话下 `[]`（诚实——只有 token 登录才记设备）、未认证 
 **验证**：mobile tsc 0 错、build 通过、`npm test` 58→**63/63**；
 `GET /api/app/min-version` 实测回 `{"min_version":"0.0.0","latest_version":"0.0.0"}`
 （不强制，接入后不弹框）。
+
+## 补记一百七十九（2026-11-23）：M97-M99 总盘——「后端有、前端无入口」三处补缺
+
+**排查方法**：对表脚本只查「前端调用但后端无端点」这一向；反向（后端实现完整、
+两端都没调用方）是盲区。逐个核后端 GET 端点在两端的引用数，筛出零引用者。
+
+**三处真缺口 + 一处合理不做**：
+
+| 端点 | 性质 | 处置 |
+|---|---|---|
+| `GET /api/auth/token/devices` + `POST /revoke` | 原生壳设备会话管理 | **M98 补** |
+| `GET /api/app/min-version` | 原生壳版本协商（M10a 票02 消费端） | **M99 补** |
+| 推送 payload 的 `path` 字段 | SW 深链（消费端早就绪） | **M97 补** |
+| `GET /api/admin/data-source/pool` | SYSTEM 凭证池管理员只读（ADMIN） | **不做**——运维面，curl 查即可，无 UI 需求 |
+
+**M97 最要紧**：移动端 SW 的 `notificationclick` 完整实现了「点通知跳对应页」
+（读 `notification.data.path`，已开窗口 navigate + 前置），但后端
+`payloadOf` 只写三键、注释还写着「深链留前端 SW 票」——**消费端做完了，生产端
+没做**。后果是所有推送点开都落首页：用户看到「600519 跌破 1500」点进去回首页，
+还得自己找告警页。这是移动端最高频触达路径上的断点。
+
+修法：`mobilePathFor(EventType)` 按事件类型映射（MONITOR_HIT→/m/alerts、
+ABNORMAL→/m/abnormal、REPORT_READY→/m/daily、BACKTEST_DONE→/m/lab、
+SYSTEM/TEST/null→/m/），测试遍历 `EventType.values()` 要求全部有映射
+（将来加新类型漏补会红）。
+
+**M98**：设备会话管理——后端 + `AuthTokenFlowTest` 都在，但用户看不到「我在哪些
+设备上登录着」，手机丢了也踢不掉。接进 MePage（仅 native 渲染），本机显示
+「本机」徽章不显示退出按钮（踢本机=登出，走底部退出登录）。
+
+**M99**：版本协商——原生包应用商店分发，装了旧版就永远停在旧版，后端想强制
+最低版本时没有通道。接进 main.tsx 原生壳分支，低于 min 弹 Dialog；失败静默
+（增强面不阻断启动）。纯函数抽到 `lib/version.ts` 才测得动（`api/appVersion.ts`
+import 了 fetch 依赖的 client）。
+
+**验证**：PushDispatchTest 7/7、PushSubscribeCmdExeTest 8/8、
+PushSettingsFlowTest 6/6、NotifySettingsFlowTest 10/10、KlineApiFlowTest 9/9、
+StockDetailFlowTest 3/3、ErrorDisclosureFlowTest 4/4；mobile 63/63 + tsc + build；
+重启后实测：推送测试如实 total:0（无设备）、kline 非法 symbol 400、
+min-version 200、token/devices 200；e2e 49/49。
