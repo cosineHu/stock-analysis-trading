@@ -92,6 +92,7 @@ async function main() {
     ['ETF 板', '/api/etf/board', (j) => 'rows' in (j || {})],
     ['挖掘-运行历史', '/api/backtest/mining/runs', (j) => 'items' in (j || {})],
     ['守护-战报列表', '/api/backtest/guardian/runs?limit=5', (j) => 'items' in (j || {})],
+    ['期货简报', '/api/futures/if-brief', (j) => 'available' in (j || {})],
     ['研究档案', '/api/research-artifacts', (j) => 'subjects' in (j || {})],
     ['信号库', '/api/custom-signals', (j) => j !== undefined],
     ['信号库-选项', '/api/custom-signals/options', (j) => 'fields' in (j || {})],
