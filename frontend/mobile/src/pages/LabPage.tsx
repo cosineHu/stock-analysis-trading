@@ -4,6 +4,8 @@ import { SpinLoading } from 'antd-mobile'
 import { ArrowLeft, FlaskConical } from 'lucide-react'
 import { miningApi } from '../api/mining'
 import type { MiningCandidate, MiningRunRow } from '../api/mining'
+import { guardianApi } from '../api/guardian'
+import type { GuardianRunRow } from '../api/guardian'
 import { ApiError } from '../api/client'
 
 // 实验室战报页（M12-P4 票）：mining sidecar 批量回测的只读移动面——run 列表
@@ -175,6 +177,7 @@ function RunDetail({ run, onBack }: { run: MiningRunRow; onBack: () => void }) {
 }
 
 export default function LabPage() {
+  const [tab, setTab] = useState<'mining' | 'guardian'>('mining')
   const [openRun, setOpenRun] = useState<MiningRunRow | null>(null)
 
   const runsQ = useQuery({ queryKey: ['mining-runs'], queryFn: miningApi.runs, staleTime: 60_000 })
@@ -188,6 +191,24 @@ export default function LabPage() {
       <h1 className="mb-1 flex items-center gap-1.5 text-[15px] font-medium text-slate-200">
         <FlaskConical className="h-4 w-4" /> 实验室战报
       </h1>
+      {/* M86：守护战报 tab（M11-P4 只读移动面）——挖掘/守护双 tab */}
+      <div className="mb-3 flex gap-1.5">
+        {([['mining', '挖掘战报'], ['guardian', '守护战报']] as const).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setTab(k)}
+            className={`rounded-md px-2.5 py-1 text-[11px] transition-colors ${
+              tab === k ? 'bg-sky-500/20 text-sky-300' : 'bg-slate-800/60 text-slate-400'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'guardian' && <GuardianRuns />}
+      {tab !== 'guardian' && (
+      <>
       <p className="mb-3 text-[10px] leading-relaxed text-slate-600">
         策略 × 因子批量回测的挖掘战报（sidecar 只读镜像）。OOS 指标为样本外
         历史验证，不代表未来收益；不构成荐股。
@@ -234,6 +255,96 @@ export default function LabPage() {
           )
         })}
       </div>
+      </>
+      )}
+    </div>
+  )
+}
+
+// ── M86 守护战报（只读；策略守护 run 列表 + 详情展开）─────────────────
+
+const GUARDIAN_STATUS_CLS: Record<string, string> = {
+  succeeded: 'bg-emerald-500/15 text-emerald-400',
+  failed: 'bg-rose-500/15 text-rose-400',
+  cancelled: 'bg-slate-500/15 text-slate-400',
+}
+
+function GuardianRuns() {
+  const [openId, setOpenId] = useState<string | null>(null)
+  const runsQ = useQuery({ queryKey: ['guardian-runs'], queryFn: () => guardianApi.runs(20), staleTime: 60_000 })
+
+  return (
+    <>
+      <p className="mb-3 text-[10px] leading-relaxed text-slate-600">
+        策略守护复验战报（守护引擎只读镜像——桌面 adopt/drop/发起面之外的历史
+        快照）。守护报告是历史复验统计，不构成荐股。
+      </p>
+      {runsQ.isPending && (
+        <div className="grid place-items-center py-10"><SpinLoading color="primary" /></div>
+      )}
+      {runsQ.isError && (
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+          {errText(runsQ.error)}
+        </p>
+      )}
+      {runsQ.isSuccess && (runsQ.data.items ?? []).length === 0 && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-center text-xs text-slate-500">
+          暂无守护战报 · 在桌面端 adopt/复验后此处只读镜像
+        </div>
+      )}
+      <div className="space-y-2">
+        {(runsQ.data?.items ?? []).map(r => (
+          <GuardianRunCard key={r.run_id} row={r} open={openId === r.run_id}
+            onToggle={() => setOpenId(openId === r.run_id ? null : r.run_id)} />
+        ))}
+      </div>
+    </>
+  )
+}
+
+function GuardianRunCard({ row, open, onToggle }: {
+  row: GuardianRunRow
+  open: boolean
+  onToggle: () => void
+}) {
+  const detailQ = useQuery({
+    queryKey: ['guardian-run', row.run_id],
+    queryFn: () => guardianApi.run(row.run_id),
+    enabled: open && row.status === 'succeeded',
+    staleTime: 5 * 60_000,
+  })
+  const stCls = GUARDIAN_STATUS_CLS[row.status] ?? 'bg-sky-500/15 text-sky-400'
+  const ids = Array.isArray(row.request?.strategy_ids) ? (row.request?.strategy_ids as string[]) : []
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60">
+      <button type="button" onClick={onToggle}
+        className="w-full p-3 text-left active:bg-slate-800/60">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[12px] text-slate-200">{row.run_id.slice(0, 8)}</span>
+          <span className={`rounded px-1.5 py-0.5 text-[9px] ${stCls}`}>{row.status}</span>
+          <span className="ml-auto text-[9px] text-slate-600">{fmtTime(Date.parse(row.created_at ?? ''))}</span>
+        </div>
+        {ids.length > 0 && (
+          <p className="mt-1 truncate text-[9px] text-slate-600">{ids.join(' / ')}</p>
+        )}
+        {row.error && <p className="mt-1 text-[9px] text-rose-400/80">{String(row.error).slice(0, 80)}</p>}
+      </button>
+      {open && (
+        <div className="border-t border-slate-800/60 px-3 py-2">
+          {detailQ.isPending && <p className="py-2 text-[10px] text-slate-500">加载守护报告…</p>}
+          {detailQ.isError && (
+            <p className="text-[10px] text-rose-400/80">{errText(detailQ.error)}</p>
+          )}
+          {detailQ.data?.summary != null && (
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-slate-300">
+              {JSON.stringify(detailQ.data.summary, null, 2)}
+            </pre>
+          )}
+          {detailQ.data?.summary == null && !detailQ.isPending && !detailQ.isError && (
+            <p className="text-[10px] text-slate-500">该 run 无守护报告（未完成或历史行）</p>
+          )}
+        </div>
+      )}
     </div>
   )
 }

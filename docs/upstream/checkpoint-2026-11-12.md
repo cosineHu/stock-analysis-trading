@@ -6250,3 +6250,24 @@ taskkill 强杀 + local-up 重启后恢复。教训再证：install 后必须走
 → POST /api/market-recap/midday 真实盘中流 → 存 /tmp/midday_verify.ndjson
 → 探针自清（本会话属调度会话无法 CronCreate 的既定约束绕过——后台 until
 循环替代）。
+
+## 补记一百六十三（2026-11-23）：M86——守护战报只读移动面（M11-P4 清偿，目标「加强移动端」项）
+
+**目标映射盘点**（本段按恢复的会话目标「做完 P0.5 P1-P4 + 功能测试 + 加强
+移动端」盘点）：M11 决策环 P0.5（管道挂 regime）/P1（市场环境页）/P2（时段
+驾驶舱）/P3（决策简报卡）**全部已落地**（补记七十四/八十七系列 + e2e 决策
+信号/环境锚）；P4 三项中「DSA 策略问股接入 suggests」M12-P1 时已落地
+（strategy-ask 在列）；本轮清偿「TSP 实验室战报只读移动面」——**仅剩
+「VT 式研究工件版本化（两版对比/全史导出）」一项**（留 M87）。
+
+**落地**：mobile api/guardian.ts（runs/runDetail 只读双端点，无 adopt/drop/
+run 写面——设计防漂移「写操作留在桌面」）+ LabPage 双 tab（挖掘战报 |
+守护战报）——守护行（run_id/状态徽章/时间/strategy_ids/error）→ 展开拉
+runDetail summary（JSON pre 滚动渲染；未完成/历史行如实「无守护报告」）。
+client /api 前缀双模式规则沿用。
+
+**验证**：tsc/build 绿（修复过程中 Edit 误替换列表 </div> 为 fragment 闭合
+——heredoc 批改后 build 必跑的第三次实证）；e2e 43/43；GUI 全环走查
+（gui88probe）——tab 切换/空态如实/真实 run 触发（POST /guardian/run，
+probe 无 adopt 档案 → results:[] 空跑如实呈现）/行渲染/succeeded 徽章/
+summary JSON 展开全通过；探针 gui88probe 用后即清（级联 0）。
