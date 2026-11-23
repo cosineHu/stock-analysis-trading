@@ -259,7 +259,9 @@ export default function ConceptPage() {
       ) : (
         <>
           <p className="text-[11px] text-slate-500">
-            数据日期 {config?.latest_sync_date ?? '—'} · {labels.length} 个标签
+            {configsQ.isPending
+              ? '数据日期加载中…'
+              : `数据日期 ${config?.latest_sync_date ?? '—'} · ${labels.length} 个标签`}
             · {rowsQ.data?.total ?? 0} 行
           </p>
           <div className="divide-y divide-slate-800/60 rounded-xl border border-slate-800 bg-slate-900/60">

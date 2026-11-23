@@ -99,7 +99,10 @@ export default function EtfPage() {
       </div>
 
       <p className="mb-2 px-1 text-[11px] text-slate-500">
-        数据日 {q_.data?.as_of ?? '—'} · 共 {q_.data?.total ?? 0} 只{synced > 0 ? `（${synced} 只已有行情）` : '（暂无行情数据）'}
+        {q_.isPending
+          ? '数据日加载中…'
+          : `数据日 ${q_.data?.as_of ?? '—'} · 共 ${q_.data?.total ?? 0} 只`
+            + (synced > 0 ? `（${synced} 只已有行情）` : '（暂无行情数据）')}
         {q || sort !== 'pct_desc' ? ` · 筛出 ${rows.length}` : ''}
       </p>
 

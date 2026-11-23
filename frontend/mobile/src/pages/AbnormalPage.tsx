@@ -189,8 +189,12 @@ export default function AbnormalPage() {
 
       {tab === 'intraday' && (
         <div>
+          {/* pending 期不印「— · 0 只」——那是把「还没加载」说成「当天没有异动」
+              （零编造纪律的加载态面）；失败同理，错误块自会说明 */}
           <p className="mb-2 px-1 text-[11px] text-slate-500">
-            单日强异动（涨停/炸板/新高/放量等信号）· 数据日 {intradayQ.data?.cache_date ?? '—'} · {intradayRows.length} 只
+            {intradayQ.isPending || intradayQ.isError
+              ? '单日强异动（涨停/炸板/新高/放量等信号）· 数据日加载中…'
+              : `单日强异动（涨停/炸板/新高/放量等信号）· 数据日 ${intradayQ.data?.cache_date ?? '—'} · ${intradayRows.length} 只`}
           </p>
           {intradayQ.isPending && (
             <div className="grid place-items-center py-16"><SpinLoading color="primary" /></div>
@@ -214,8 +218,10 @@ export default function AbnormalPage() {
       {tab === 'deviation' && (
         <div>
           <p className="mb-2 px-1 text-[11px] text-slate-500">
-            多日累计涨跌贴近交易所异动线 · 数据日 {overviewQ.data?.cache_date ?? '—'}
-            {counts ? ` · 触线 ${counts.triggered} / 临界 ${counts.edge} / 观察 ${counts.watch}` : ''}
+            {overviewQ.isPending || overviewQ.isError
+              ? '多日累计涨跌贴近交易所异动线 · 数据日加载中…'
+              : `多日累计涨跌贴近交易所异动线 · 数据日 ${overviewQ.data?.cache_date ?? '—'}`
+                + (counts ? ` · 触线 ${counts.triggered} / 临界 ${counts.edge} / 观察 ${counts.watch}` : '')}
           </p>
           {overviewQ.isPending && (
             <div className="grid place-items-center py-16"><SpinLoading color="primary" /></div>
