@@ -320,6 +320,12 @@ class PaperFlowTest {
         assertThat(rule.get("status").asInt()).isEqualTo(200);
         String ruleId = rule.at("/body/rule/id").asText();
         assertThat(ruleId).startsWith("arule_");
+        // M91：GET 列表面此前零覆盖（只测了写面 enabled/delete）——规则建好后
+        // 列表须含它（列表与写面同一 owner 桶，串台/漏写都会在此暴露）。
+        var listed = Api.call(port, client, "GET", "/api/paper/auto_rules");
+        assertThat(listed.get("status").asInt()).isEqualTo(200);
+        assertThat(listed.at("/body/rules").isArray()).isTrue();
+        assertThat(listed.at("/body/rules").toString()).contains(ruleId);
         assertThat(Api.call(port, client, "POST", "/api/paper/auto_rules/" + ruleId + "/enabled?enabled=false")
                 .at("/body/rule/enabled").asBoolean()).isFalse();
         assertThat(Api.call(port, client, "POST", "/api/paper/auto_rules/arule_missing/enabled?enabled=true")
@@ -379,6 +385,24 @@ class PaperFlowTest {
                 .at("/body/initial_cash").asDouble()).isEqualTo(500.0);
         assertThat(Api.call(port, client, "GET", "/api/paper/overview")
                 .at("/body/initial_cash").asDouble()).isEqualTo(1_000_000.0);
+    }
+
+    /**
+     * M91：{@code POST /api/paper/rebuild} 此前零覆盖——按台账重放持仓投影。
+     * 两半都要锁：账户不存在 → 400（诚实拒绝，不静默建空账户）；账户在 → 200 +
+     * {@code symbols} 计数（0 也是合法值：无成交则无持仓，不补零不造数）。
+     */
+    @Test
+    @Order(8)
+    void rebuildRejectsMissingAccountAndCountsPositions() throws Exception {
+        var missing = Api.call(port, client, "POST", "/api/paper/rebuild?account=rebuild_missing");
+        assertThat(missing.get("status").asInt()).isEqualTo(400);
+        assertThat(missing.at("/body/errMessage").asText()).contains("尚未创建");
+
+        var ok = Api.call(port, client, "POST", "/api/paper/rebuild?account=default");
+        assertThat(ok.get("status").asInt()).isEqualTo(200);
+        assertThat(ok.at("/body/symbols").isNumber()).isTrue();
+        assertThat(ok.at("/body/symbols").asInt()).isGreaterThanOrEqualTo(0);
     }
 
     // ── helpers ──

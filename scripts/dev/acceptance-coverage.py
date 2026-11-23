@@ -121,16 +121,24 @@ def flowtest_pairs() -> set[tuple[str, str]]:
                     out.add((method, norm(pm.group(1))))
         # 第四形态：裸 HttpRequest.newBuilder().uri(URI.create(... + "/api/x"))
         # 链式 builder（AiAnalyzeFlowTest/RpsRotationApiFlowTest 等）——方法
-        # 字面量是 .POST(...) 形态，取 uri 行±3 行窗内的 .METHOD(；找不到不猜
+        # 字面量是 .POST(...) 形态，取 uri 行±3 行窗内的 .METHOD(；找不到不猜。
+        # M90 续拼：`"http://127.0.0.1:" + port + "/api/x/{id}/export"` 里首段
+        # 字面量不是路径（是 host），路径在第二段——逐字面量试拼，任一段归一后
+        # 以已知后端族开头即收（ResearchArtifactApiFlowTest export 长期挂零即此因）。
+        # 跨行续拼：URI.create(...) 常把 `+ "/api/..."` 折到下一行
+        # （ResearchArtifactApiFlowTest 形态），故对 i..i+3 拼成一段再找路径。
         lines = clean.splitlines()
         for i, ln in enumerate(lines):
-            for pm in re.finditer(r'"(/api/[A-Za-z0-9/{}_.-]+)"', ln):
-                if 'URI.create' not in ln:
-                    continue
-                window = '\n'.join(lines[i:i + 4])
-                mm = re.search(r'\.(POST|GET|PUT|DELETE|PATCH)\(', window)
-                if mm:
-                    out.add((mm.group(1), norm(pm.group(1))))
+            if 'URI.create' not in ln:
+                continue
+            window = '\n'.join(lines[i:i + 4])
+            mm = re.search(r'\.(POST|GET|PUT|DELETE|PATCH)\(', window)
+            if not mm:
+                continue
+            joined = ' '.join(lines[i:i + 4])
+            for pm in re.finditer(r'"(/(?:api/)?[A-Za-z0-9_/{}_.$*-]+)"', joined):
+                assembled = _concat_tail(joined, pm.end(), pm.group(1))
+                out.add((mm.group(1), norm(assembled)))
     return out
 
 

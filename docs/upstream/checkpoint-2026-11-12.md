@@ -6400,3 +6400,41 @@ members——**是测量工具漏抽，不是真缺口**。
   缺锚（低成本可补）；
 - **只读小面**（paper/auto_rules、research-artifacts/*/export、analysis-menus）
   ——形状断言即可。
+
+## 补记一百六十八（2026-11-23）：M91——流式面补锚 + 抽取器第四形态跨行修复（93→88）
+
+**A. 五条 AI 分析流全部有锚（e2e 47→49）**
+- 三条复盘流（analyze/premarket/midday）此前是三份**逐字重复**的拷贝（约 60 行
+  ×3）；抽成 `checkAnalyzeStream(label, method, path, body)`。
+- 新增两条此前零覆盖的流锚：`/api/stock-analysis/analyze`（个股）、
+  `/api/financials/analyze`（财务）。实测：个股流首事件 meta（AI 已配），财务流
+  首事件 error（本地无财务表）——**两条都是诚实路径**，断言口径（事件族白名单
+  + 终态存在）对两者同样成立。
+- **签名保留 `(method, path)` 两个显式位置参数**（不用对象字面量）：验收覆盖
+  抽取器认「方法字面量紧邻路径字面量」，收进对象或变量会让这五条流从覆盖表里
+  消失——重构时实测 e2e 覆盖 136→133 掉了 3 条，改签名后 138。
+
+**B. 两处真缺口补测**
+- `GET /api/paper/auto_rules`：PaperFlowTest 只测了写面（POST/enabled/DELETE），
+  列表面从未断言。补：规则建好后列表须含其 id（列表与写面同 owner 桶，串台/
+  漏写会在此暴露）。
+- `POST /api/paper/rebuild`：此前零覆盖。补两半——账户不存在 → 400 + 「尚未
+  创建」（诚实拒绝，不静默建空账户）；账户在 → 200 + `symbols` 数值（0 也是
+  合法值：无成交则无持仓，不补零）。PaperFlowTest 7→8 tests。
+
+**C. 抽取器第四形态跨行修复（零覆盖 91→88）**
+`ResearchArtifactApiFlowTest` 的 export 走
+`URI.create("http://127.0.0.1:" + port\n + "/api/research-artifacts/.../export")`
+——路径字面量被折到下一行，而 `_concat_tail` 只在单行内工作，于是
+`research-artifacts/*/export` 长期挂零。修法：第四形态把 `i..i+3` 行先 `' '`
+拼成一段再找路径字面量。
+
+**验证**：PaperFlowTest 8/8；e2e **49/49**；`e2e-assert-audit` **0 发现**；
+零覆盖 93→**88**（flow 369→372、e2e 136→138）。
+
+**M90+M91 两批合计**：零覆盖 125→**88**（-37），其中约 34 条是测量工具假缺口
+（已测过但抽不到），3 条是真实补测。修工具的价值再次高于补测试——清单现在
+只剩桌面管理台专属面（settings 29 / strategies 9 / ext-pages 6 / kline 6 /
+definitions 5 / ext-data 10 / extension-packages 3 / import-center 3 /
+analysis-menus 2 / pages-admin 2 / task-registry 2 / backtest 6 / custom 2 /
+data 3），移动端与公共面已无零覆盖项。

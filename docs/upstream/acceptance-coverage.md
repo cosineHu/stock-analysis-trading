@@ -5,14 +5,10 @@
 > 「下次翻真 / 补验收」的靶子清单。刷新：`python -I scripts/dev/acceptance-coverage.py --emit`
 
 - 后端端点：**488**
-- e2e 覆盖：136
-- FlowTest 覆盖：368
-- 双面覆盖：109
-- **零验收覆盖：93**（下列）
-
-## /api/ai（1）
-
-- `POST /api/ai/ping`
+- e2e 覆盖：138
+- FlowTest 覆盖：372
+- 双面覆盖：110
+- **零验收覆盖：88**（下列）
 
 ## /api/analysis-menus（2）
 
@@ -95,15 +91,6 @@
 - `DELETE /api/pages-admin/source-extensions/*`
 - `GET /api/pages-admin/backups/*`
 
-## /api/paper（2）
-
-- `GET /api/paper/auto_rules`
-- `POST /api/paper/rebuild`
-
-## /api/research-artifacts（1）
-
-- `GET /api/research-artifacts/*/export`
-
 ## /api/settings（29）
 
 - `DELETE /api/settings/ai`
@@ -135,10 +122,6 @@
 - `PUT /api/settings/emotion-score/config`
 - `PUT /api/settings/llm/*`
 - `PUT /api/settings/notify/channels/*`
-
-## /api/stock-analysis（1）
-
-- `POST /api/stock-analysis/analyze`
 
 ## /api/strategies（9）
 

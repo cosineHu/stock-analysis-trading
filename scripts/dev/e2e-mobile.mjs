@@ -123,78 +123,45 @@ async function main() {
   // ── AI 分析流（M61/M62 面）：NDJSON 事件族 + 终态可达。环境容忍断言——
   // 有 AI key → 首事件 meta、流以 done 收敛；无 AI（CI）→ fail-closed error。
   // 两者都是诚实路径，断言不依赖部署是否配 key。
-  {
+  //
+  // M91：五条流此前是三份逐字重复的拷贝，抽成 `checkAnalyzeStream`。个股/财务
+  // 两条是新增锚（此前零覆盖）——它们的 fail-closed 文案不同（"暂无日 K 数据"/
+  // "暂无任何财务数据"），同样落在 error 终态族里，断言口径一致。
+  // 签名保留 (method, path) 两个显式位置参数：验收覆盖抽取器认「方法字面量紧邻
+  // 路径字面量」，收进对象字面量或变量会让这五条流从覆盖表里消失（M90 实测）。
+  const checkAnalyzeStream = async (label, method, path, body) => {
     // NDJSON 流面：call() 的 JSON 解析不适用，直接裸 fetch
-    const r = await fetch(`${BACKEND}/api/market-recap/analyze`, {
-      method: 'POST',
+    const r = await fetch(`${BACKEND}${path}`, {
+      method,
       headers: { 'Content-Type': 'application/json', Cookie: sessionCookie ?? '' },
-      body: JSON.stringify({ focus: '' }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(180_000),
     })
-    if (r.status === 200) {
-      const text = await r.text()
-      const events = text.split('\n').map(l => l.trim()).filter(Boolean)
-        .map(l => { try { return JSON.parse(l) } catch { return null } })
-        .filter(Boolean)
-      const types = events.map(e => e.type)
-      const okFamily = types.every(t => ['meta', 'delta', 'error', 'done', 'ping'].includes(t))
-      const terminal = types.includes('done') || types.includes('error')
-      if (okFamily && terminal && events.length > 0
-        && (types.includes('meta') || types.includes('error')))
-        pass_('AI 复盘流（NDJSON 事件族 + 终态）', `events=${events.length} 首事件=${types[0]}`)
-      else fail_('AI 复盘流', `types=${types.slice(0, 6).join(',')}...`)
-    } else {
-      fail_('AI 复盘流', `got ${r.status}`)
-    }
+    if (r.status !== 200) return fail_(label, `got ${r.status}`)
+    const text = await r.text()
+    const events = text.split('\n').map(l => l.trim()).filter(Boolean)
+      .map(l => { try { return JSON.parse(l) } catch { return null } })
+      .filter(Boolean)
+    const types = events.map(e => e.type)
+    const okFamily = types.every(t => ['meta', 'delta', 'error', 'done', 'ping'].includes(t))
+    const terminal = types.includes('done') || types.includes('error')
+    if (okFamily && terminal && events.length > 0
+      && (types.includes('meta') || types.includes('error')))
+      pass_(label, `events=${events.length} 首事件=${types[0]}`)
+    else fail_(label, `types=${types.slice(0, 6).join(',')}...`)
   }
 
+  await checkAnalyzeStream('AI 复盘流（NDJSON 事件族 + 终态）', 'POST', '/api/market-recap/analyze', { focus: '' })
   // ── 盘前简报流（M74）：NDJSON 事件族 + 终态，环境容忍同复盘流 ──
-  {
-    const r = await fetch(`${BACKEND}/api/market-recap/premarket`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie ?? '' },
-      body: JSON.stringify({ focus: '' }),
-      signal: AbortSignal.timeout(180_000),
-    })
-    if (r.status === 200) {
-      const text = await r.text()
-      const events = text.split('\n').map(l => l.trim()).filter(Boolean)
-        .map(l => { try { return JSON.parse(l) } catch { return null } })
-        .filter(Boolean)
-      const types = events.map(e => e.type)
-      const okFamily = types.every(t => ['meta', 'delta', 'error', 'done', 'ping'].includes(t))
-      const terminal = types.includes('done') || types.includes('error')
-      if (okFamily && terminal && events.length > 0)
-        pass_('盘前简报流（NDJSON 事件族 + 终态）', `events=${events.length} 首事件=${types[0]}`)
-      else fail_('盘前简报流', `types=${types.slice(0, 6).join(',')}...`)
-    } else {
-      fail_('盘前简报流', `got ${r.status}`)
-    }
-  }
-
+  await checkAnalyzeStream('盘前简报流（NDJSON 事件族 + 终态）', 'POST', '/api/market-recap/premarket', { focus: '' })
   // ── 午盘简报流（M76）：NDJSON 事件族 + 终态，环境容忍同盘前流 ──
-  {
-    const r = await fetch(`${BACKEND}/api/market-recap/midday`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie ?? '' },
-      body: JSON.stringify({ focus: '' }),
-      signal: AbortSignal.timeout(180_000),
-    })
-    if (r.status === 200) {
-      const text = await r.text()
-      const events = text.split('\n').map(l => l.trim()).filter(Boolean)
-        .map(l => { try { return JSON.parse(l) } catch { return null } })
-        .filter(Boolean)
-      const types = events.map(e => e.type)
-      const okFamily = types.every(t => ['meta', 'delta', 'error', 'done', 'ping'].includes(t))
-      const terminal = types.includes('done') || types.includes('error')
-      if (okFamily && terminal && events.length > 0)
-        pass_('午盘简报流（NDJSON 事件族 + 终态）', `events=${events.length} 首事件=${types[0]}`)
-      else fail_('午盘简报流', `types=${types.slice(0, 6).join(',')}...`)
-    } else {
-      fail_('午盘简报流', `got ${r.status}`)
-    }
-  }
+  await checkAnalyzeStream('午盘简报流（NDJSON 事件族 + 终态）', 'POST', '/api/market-recap/midday', { focus: '' })
+  // ── 个股分析流（M62）/ 财务分析流（M63）：M91 补锚（此前零覆盖）。
+  // 600519.SH 是本仓探针标的口径；无日K/无财务表时如实 error 终态。
+  await checkAnalyzeStream('个股分析流（NDJSON 事件族 + 终态）', 'POST', '/api/stock-analysis/analyze',
+    { symbol: '600519.SH', focus: '' })
+  await checkAnalyzeStream('财务分析流（NDJSON 事件族 + 终态）', 'POST', '/api/financials/analyze',
+    { symbol: '600519.SH', focus: '' })
 
   // ── PWA manifest（mobile dev/preview 提供时校验）
   if (MOBILE) {
