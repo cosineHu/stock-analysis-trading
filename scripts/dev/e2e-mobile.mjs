@@ -120,6 +120,8 @@ async function main() {
     ['个股-财务摘要', '/api/financials/metrics?symbol=600519.SH', (j) => 'data' in (j || {})],
     ['模拟盘-净值', '/api/paper/nav', (j) => 'nav' in (j || {})],
     ['模拟盘-账户对比', '/api/paper/compare', (j) => 'accounts' in (j || {})],
+    // M113：策略池快照只读镜像（LabPage 池卡数据源；写面在桌面故 USER 读即可）
+    ['策略池-快照', '/api/strategy-pool', (j) => 'pool' in (j || {}) && 'meta' in (j || {}) && 'revision' in (j || {})],
   ]
   for (const [name, path, check, timeoutMs] of [...pages, ...pages2]) {
     const r = await call(BACKEND, path, { timeoutMs: timeoutMs ?? 60_000 })

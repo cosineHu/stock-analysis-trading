@@ -7739,3 +7739,41 @@ GET vs 移动 api 模块消费集）的字符串匹配三轮全是假阳性/假�
   `check-mobile-route-titles` OK、`e2e-assert-audit` 0 发现、
   `[已脱敏]` 字节扫描 0 命中。
 - e2e-mobile **PASS 58**（55+3）。
+
+## 补记一百九十三（2026-11-23）：M113——实验室策略池只读镜像 + 财务数据同步补全启动
+
+**怎么发现的**：M112 后继续逐页实证盘点。抽验三个候选：①
+`/api/backtest/position-policies`——读码后放弃（`SettingsTabsTspController`
+里是诚实空壳面板，存储未建，无数据可镜像）；②`/api/strategy-pool`——真缺口
+（LabPage 候选卡写着「已晋级 {strategy_id}」但池在移动端无处可查）；③财务
+数据面——五表全空是部署态而非产品态，`POST /api/financials/sync/metrics`
+（FIN-501，异步单飞+限速+诚实降级 `{started,reason}`）从未被触发过。
+
+### 策略池只读镜像（LabPage 挖掘 tab 顶部卡）
+
+- 快照形状 = 上游 `_snapshot` 同键（revision/groups/pool/meta）。**pool 与
+  meta 是两个事实**：pool=扫描池（顺序即扫描顺序），meta=库级元数据（含
+  不在池内的已归档记录）。`lib/strategyPool.ts` 纯投影 + 4 条 node:test 锁
+  （109/0 全绿）：在池数只看 pool.length（不与 meta 合并成「共 N 个」）；
+  归档数只数 meta.archived；meta 缺记录不编造 archived=true；池序保持不重排
+  （重排会冒充扫描优先级）。
+- 卡片：池 N 个 / 库存归档 K / rev 游标 / 前 8 条（id+分组 chip）/ 超出
+  「其余 X 个见桌面端」/ 空态「池为空 · 桌面端入池/晋级后此处可见」。
+  写面（入池/出池/归档/分组）在桌面——M107「全局单份池写面收敛 + 移动端
+  零写入口」纪律沿用。
+- 实测（8080，390×844）：「策略池 0 个 · rev 1 · 池为空」——部署池确为空，
+  空态如实。e2e-mobile 锚 +1（快照三键）：**PASS 58 → 59**。
+
+### 财务数据同步补全（部署数据态修正，非代码变更）
+
+- `POST /api/financials/sync/metrics` 以 e2e_mobile 会话触发（curl 裸打
+  401——写面认证正常），返回 `{status:"ok", synced:{started:true}}`，
+  后台虚拟线程限速执行（instruments 全集 × income(1) + indicators 两调用
+  + sleep 节流）。出数后回验 M112a 财务摘要卡有值渲染（本轮挂起项）。
+
+### 验证
+
+- 移动端：`tsc -b` exit 0、`vite build` 绿、node:test **109**（+4）、lint
+  基线一致、`check-mobile-api-methods` 0、`check-mobile-route-titles` OK、
+  `e2e-assert-audit` 0 发现、`[已脱敏]` 字节扫描 0 命中。
+- e2e-mobile **PASS 59**（58+1）。

@@ -6,6 +6,8 @@ import { miningApi } from '../api/mining'
 import type { MiningCandidate, MiningRunRow } from '../api/mining'
 import { guardianApi } from '../api/guardian'
 import type { GuardianRunRow } from '../api/guardian'
+import { strategyPoolApi } from '../api/strategyPool'
+import { poolSummary } from '../lib/strategyPool'
 import { GUARDIAN_STATUSES, statusClass, summarizeProfiles } from '../lib/guardianSummary'
 import { ApiError } from '../api/client'
 
@@ -182,6 +184,9 @@ export default function LabPage() {
   const [openRun, setOpenRun] = useState<MiningRunRow | null>(null)
 
   const runsQ = useQuery({ queryKey: ['mining-runs'], queryFn: miningApi.runs, staleTime: 60_000 })
+  // M113：策略池只读镜像（候选「已晋级」的去向；写面在桌面，M107 纪律）
+  const poolQ = useQuery({ queryKey: ['strategy-pool'], queryFn: strategyPoolApi.snapshot, staleTime: 60_000 })
+  const pool = poolSummary(poolQ.data)
 
   if (openRun) {
     return <RunDetail run={openRun} onBack={() => setOpenRun(null)} />
@@ -214,6 +219,41 @@ export default function LabPage() {
         策略 × 因子批量回测的挖掘战报（sidecar 只读镜像）。OOS 指标为样本外
         历史验证，不代表未来收益；不构成荐股。
       </p>
+
+      {/* [M113] 策略池只读镜像（候选「已晋级」的去向；入池/归档写面在桌面） */}
+      {poolQ.isSuccess && (
+        <div className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[11px] text-slate-300">策略池 {pool.inPool} 个</span>
+            {pool.archived > 0 && (
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-500">
+                库存归档 {pool.archived}
+              </span>
+            )}
+            <span className="ml-auto text-[9px] text-slate-600">rev {poolQ.data.revision}</span>
+          </div>
+          {pool.rows.length > 0 && (
+            <div className="mt-2 space-y-1">
+              {pool.rows.slice(0, 8).map(r => (
+                <div key={r.id} className="flex items-center gap-1.5 text-[10px]">
+                  <span className="truncate font-mono text-slate-300">{r.id}</span>
+                  {r.group && (
+                    <span className="shrink-0 rounded bg-slate-800 px-1 py-px text-[9px] text-slate-500">
+                      {r.group}
+                    </span>
+                  )}
+                </div>
+              ))}
+              {pool.rows.length > 8 && (
+                <p className="text-[9px] text-slate-600">其余 {pool.rows.length - 8} 个见桌面端策略池</p>
+              )}
+            </div>
+          )}
+          {pool.rows.length === 0 && (
+            <p className="mt-1 text-[10px] text-slate-500">池为空 · 桌面端入池/晋级后此处可见</p>
+          )}
+        </div>
+      )}
 
       {runsQ.isPending && (
         <div className="grid place-items-center py-10"><SpinLoading color="primary" /></div>
