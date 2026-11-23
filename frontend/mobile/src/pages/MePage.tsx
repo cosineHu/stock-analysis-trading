@@ -210,10 +210,120 @@ export default function MePage() {
           cookie，设备清单恒空。列出已登录设备 + 踢掉非本机设备。 */}
       {native && <DeviceSessions />}
 
+      {/* M103 修改密码：后端与桌面端都有，移动端原本没有入口 */}
+      <ChangePassword />
+
       <Button block color="danger" fill="outline" size="large" onClick={() => void onLogout()}>
         退出登录
       </Button>
     </div>
+  )
+}
+
+/**
+ * M103 修改密码（移动端原本无入口）。
+ *
+ * <p>后端 `POST /api/auth/change-password` 验旧密码后 BCrypt 换新，并顺带清
+ * `failed_attempts` / `locked_until`（被锁的账号改密即解锁）。桌面端设置页有
+ * 入口，移动端一直没有——手机丢失想改密码自救都做不到，只能去桌面端。
+ *
+ * <p>校验只做「非空 + 两次一致」：长度/复杂度策略在后端，前端重复实现会
+ * 两边不一致（后端没拦的这里拦了，用户莫名其妙）。
+ */
+function ChangePassword() {
+  const [open, setOpen] = useState(false)
+  const [oldPwd, setOldPwd] = useState('')
+  const [newPwd, setNewPwd] = useState('')
+  const [confirmPwd, setConfirmPwd] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const reset = () => {
+    setOldPwd('')
+    setNewPwd('')
+    setConfirmPwd('')
+  }
+
+  const submit = async () => {
+    if (!oldPwd || !newPwd) {
+      Toast.show({ content: '请填写原密码与新密码', position: 'top' })
+      return
+    }
+    if (newPwd !== confirmPwd) {
+      Toast.show({ content: '两次输入的新密码不一致', position: 'top' })
+      return
+    }
+    setBusy(true)
+    try {
+      await authApi.changePassword(oldPwd, newPwd)
+      Toast.show({ icon: 'success', content: '密码已更新' })
+      setOpen(false)
+      reset()
+    } catch (e) {
+      // 后端 AUTH-TSP-006「原密码不正确」等会走这里，原文透出即可
+      Toast.show({ content: e instanceof Error ? e.message : '修改失败', position: 'top' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section>
+      <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
+        账号安全
+      </h2>
+      <List className="rounded-xl border border-slate-800 bg-slate-900/60">
+        <List.Item
+          onClick={() => { reset(); setOpen(true) }}
+          arrow
+          className="text-sm text-slate-200"
+        >
+          修改密码
+        </List.Item>
+      </List>
+      <Dialog
+        visible={open}
+        title="修改密码"
+        content={
+          <div className="space-y-2">
+            <Input
+              type="password"
+              placeholder="原密码"
+              value={oldPwd}
+              onChange={setOldPwd}
+              clearable
+            />
+            <Input
+              type="password"
+              placeholder="新密码"
+              value={newPwd}
+              onChange={setNewPwd}
+              clearable
+            />
+            <Input
+              type="password"
+              placeholder="再次输入新密码"
+              value={confirmPwd}
+              onChange={setConfirmPwd}
+              clearable
+            />
+          </div>
+        }
+        closeOnAction
+        actions={[
+          { key: 'cancel', text: '取消' },
+          {
+            key: 'ok',
+            text: '确认修改',
+            bold: true,
+            onClick: () => { void submit() },
+          },
+        ]}
+        onClose={() => { if (!busy) setOpen(false) }}
+      />
+      <p className="mt-1 px-1 text-xs text-slate-600">
+        修改后其他设备的登录状态不受影响，可在上方「登录设备」逐个踢下线
+      </p>
+    </section>
   )
 }
 

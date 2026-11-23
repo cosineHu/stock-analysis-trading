@@ -7,13 +7,15 @@ import {
   assistantStatus,
   assistantSuggests,
   decideAssistantAction,
-  putAssistantSessions,
+  syncAssistantSessions,
 } from '../api/assistant'
 import type { QuickSuggest } from '../api/assistant'
 import Markdown from '../components/Markdown'
 import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
 import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { Archive } from 'lucide-react'
+import { confirmButtons, confirmCardOf, confirmToast } from '../lib/assistantConfirm'
+import type { ConfirmCard } from '../lib/assistantConfirm'
 import { authApi } from '../api/auth'
 import type { AssistantChartPayload } from '../api/assistant'
 import { AssistantChartCard } from '../components/AssistantChartCard'
@@ -39,15 +41,10 @@ interface Footprint {
   name: string
   ok?: boolean
   summary: string
+  /** 工具执行耗时（后端 tool_result.elapsed_ms）。桌面端展示，移动端此前丢弃。 */
+  elapsedMs?: number
   /** M57：附图随足迹持久（localStorage 同路径，图表点数封顶由后端保证）。 */
   charts?: AssistantChartPayload[]
-}
-
-interface ConfirmCard {
-  callId: string
-  name: string
-  label: string
-  risk: string
 }
 
 interface UiSession {
@@ -142,7 +139,8 @@ export default function AssistantPage() {
       }
     } catch { /* 配额满静默 */ }
     if (owner != null && session.messages.length > 0) {
-      void putAssistantSessions(
+      // 先读远端合并再写（后端 save 是整体覆盖，直接 PUT 会删掉别的设备的会话）
+      void syncAssistantSessions(
         [{ id: session.id, title: session.title, createdAt: session.createdAt,
            messages: session.messages.filter(m => m.content).map(m => ({ role: m.role, content: m.content })) }],
         session.id,
@@ -188,11 +186,16 @@ export default function AssistantPage() {
               name: ev.name ?? '',
               ok: ev.ok,
               summary: ev.summary ?? '',
+              elapsedMs: ev.elapsed_ms,
               charts: ev.charts,
             }],
           }))
-        } else if (ev.type === 'action_confirm' && ev.call_id) {
-          setConfirms(prev => [...prev, { callId: ev.call_id!, name: ev.name ?? '', label: ev.label ?? '', risk: ev.risk ?? '' }])
+        } else if (ev.type === 'action_confirm' || ev.type === 'rounds_confirm') {
+          // 两类确认（写操作 / 轮次检查点）共用一张卡，映射见 lib/assistantConfirm。
+          // rounds_confirm 这一支曾经缺失——后端发检查点后阻塞等决策，移动端
+          // 不认事件就看不到卡，只能干等 120s 超时。
+          const card = confirmCardOf(ev)
+          if (card) setConfirms(prev => [...prev, card])
         } else if (ev.type === 'notice' && ev.message) {
           setSession(prev => ({ ...prev, footprints: [...prev.footprints, { id: uid(), name: 'notice', summary: ev.message! }] }))
         } else if (ev.type === 'error') {
@@ -210,11 +213,11 @@ export default function AssistantPage() {
     }
   }, [sending, status, session.messages])
 
-  const decide = async (callId: string, approve: boolean) => {
+  const decide = async (card: ConfirmCard, approve: boolean) => {
     try {
-      await decideAssistantAction(callId, approve)
-      setConfirms(prev => prev.filter(c => c.callId !== callId))
-      ToastShow(approve ? '已批准，执行中…' : '已拒绝')
+      await decideAssistantAction(card.callId, approve)
+      setConfirms(prev => prev.filter(c => c.callId !== card.callId))
+      ToastShow(confirmToast(card, approve))
     } catch (e) {
       ToastShow(`确认失败：${e instanceof Error ? e.message : '未知'}`)
     }
@@ -283,6 +286,9 @@ export default function AssistantPage() {
               <p key={f.id} className="truncate text-[11px] text-slate-500">
                 <span className={f.ok === false ? 'text-amber-400' : 'text-emerald-400'}>▣</span>{' '}
                 {f.name === 'notice' ? '' : `${f.name} · `}{f.summary}
+                {typeof f.elapsedMs === 'number' && f.elapsedMs > 0 && (
+                  <span className="ml-1 text-slate-600">{f.elapsedMs}ms</span>
+                )}
               </p>
             ))}
             {/* M57：附图卡（有图的足迹渲染在其 summary 行之下，最近 3 张防淹没） */}
@@ -294,12 +300,25 @@ export default function AssistantPage() {
           </div>
         )}
         {confirms.map(c => (
-          <div key={c.callId} className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
-            <p className="text-xs font-medium text-amber-300">{c.label || c.name}</p>
+          <div
+            key={c.callId}
+            className={`rounded-xl border p-3 ${
+              c.kind === 'rounds'
+                ? 'border-sky-500/40 bg-sky-500/10'
+                : 'border-amber-500/40 bg-amber-500/10'
+            }`}
+          >
+            <p className={`text-xs font-medium ${c.kind === 'rounds' ? 'text-sky-300' : 'text-amber-300'}`}>
+              {c.kind === 'rounds' ? `轮次检查点 · ${c.label}` : (c.label || c.name)}
+            </p>
             <p className="mt-1 text-[11px] text-slate-400">{c.risk}</p>
             <div className="mt-2 flex gap-2">
-              <Button size="mini" color="primary" onClick={() => void decide(c.callId, true)}>批准执行</Button>
-              <Button size="mini" fill="outline" onClick={() => void decide(c.callId, false)}>拒绝</Button>
+              <Button size="mini" color="primary" onClick={() => void decide(c, true)}>
+                {confirmButtons(c).approve}
+              </Button>
+              <Button size="mini" fill="outline" onClick={() => void decide(c, false)}>
+                {confirmButtons(c).deny}
+              </Button>
             </div>
           </div>
         ))}

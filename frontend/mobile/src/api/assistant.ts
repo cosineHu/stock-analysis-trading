@@ -1,7 +1,8 @@
 // AI 助手移动面 API（mobile-assistant 票）：AssistantTspController 6 端点协议
 // 镜像（与桌面 custom/assistant/client.ts 同构——移动为独立代码库，不跨库引用，
 // 协议契约为准：NDJSON 逐行事件、sessions camelCase 载荷、未知事件静默忽略）。
-import { apiGet, apiPost } from './client'
+import { apiGet, apiPost, apiPut } from './client'
+import { mergeForSync, pickActiveId } from '../lib/assistantSessions'
 
 export interface AssistantStatus {
   configured: boolean
@@ -77,8 +78,39 @@ export function assistantSessions(): Promise<{ sessions: AssistantSession[]; act
 /** 防抖略过（移动低频直写）；静默降级——同步失败不阻塞本地会话 */
 export async function putAssistantSessions(sessions: AssistantSession[], activeId: string): Promise<void> {
   try {
-    await apiPost('/api/custom/assistant/sessions', { sessions, activeId })
+    // 必须是 PUT：后端 @PutMapping("/sessions")，POST 命中 405。
+    // 历史缺陷：此处曾用 apiPost + catch 静默 → 会话从未真正同步到服务端
+    // （换设备看不到，且本地看起来一切正常）。
+    await apiPut('/api/custom/assistant/sessions', { sessions, activeId })
   } catch { /* 服务端合并面不可用不阻塞本地 */ }
+}
+
+/**
+ * 先读远端、合并、再整体写回。
+ *
+ * <p><b>为什么不能直接 PUT</b>：后端 `save` 是整体覆盖（`REPLACE_EXISTING`），
+ * 传什么就存什么。移动端只持有自己这一条会话，直接 PUT 会把服务端上**其他
+ * 设备写的会话全删掉**。桌面 vendor 用 `sessionsMerge.ts` 处理同一件事，
+ * 移动端在 `lib/assistantSessions.ts` 里有等价实现。
+ *
+ * <p>读失败（离线/未登录）时降级为只写本地这一条——总比完全不写强，且下次
+ * 成功读取时会合并回来。
+ */
+export async function syncAssistantSessions(
+  localSessions: AssistantSession[],
+  localActiveId: string,
+): Promise<void> {
+  let remoteSessions: AssistantSession[] = []
+  let remoteActiveId = ''
+  try {
+    const remote = await assistantSessions()
+    remoteSessions = remote.sessions
+    remoteActiveId = remote.activeId
+  } catch { /* 读不到远端 → 按空处理，只写本地 */ }
+
+  const merged = mergeForSync(remoteSessions, localSessions)
+  const activeId = pickActiveId(merged, localActiveId, remoteActiveId)
+  await putAssistantSessions(merged, activeId)
 }
 
 export async function decideAssistantAction(callId: string, approve: boolean): Promise<void> {

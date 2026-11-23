@@ -136,6 +136,11 @@ interface StrategyAlertEvent {
 #### `POST /api/auth/change-password` [M1]
 - 请求体: `{ old_password: string; new_password: string }`
 - 响应: `{ ok: boolean }`
+- 语义: 验旧密码（BCrypt）→ 换新，并顺带清 `failed_attempts` / `locked_until`
+  （被锁账号改密即解锁）。错误码 `AUTH-TSP-004`（新密码空）/ `AUTH-TSP-005`
+  （用户不存在）/ `AUTH-TSP-006`（原密码不正确）。
+- 消费方: 桌面端设置页 + 移动端「我的 → 账号安全」（M103 补齐——此前移动端无
+  入口，手机丢失无法自行改密自救）。
 
 ---
 

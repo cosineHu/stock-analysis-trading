@@ -187,7 +187,10 @@ jobs:
             fi
             RANGE="${BEFORE}..HEAD"
           fi
-          if git diff --name-only "$RANGE" | grep -q '^frontend/mobile/'; then
+          # M103：后端控制器改动同样要跑——移动端的 apiGet/Post/... 是硬编码
+          # 路径+方法，后端把 @GetMapping 改成 @PutMapping 时前端不会报错，
+          # 只在运行时 405。所以路径过滤必须含 backend 的 adapter 模块。
+          if git diff --name-only "$RANGE" | grep -qE '^(frontend/mobile/|backend/stock-analysis-trading-adapter/)'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -227,3 +230,11 @@ jobs:
       - name: Mobile route-title consistency guard
         if: steps.changed.outputs.changed == 'true'
         run: python -I scripts/dev/check-mobile-route-titles.py --check
+
+      # M103：移动端 API 方法 × 后端路由静态对账。`apiPost('/x')` 打到
+      # `@PutMapping("/x")` 会得 405，而 fire-and-forget 的 catch 会把它吞掉
+      # ——本地看着一切正常，跨设备才暴露（M103 正是这样找出助手会话同步
+      # 从未生效的）。只读源码，不起服务。
+      - name: Mobile API method × backend route guard
+        if: steps.changed.outputs.changed == 'true'
+        run: python -I scripts/dev/check-mobile-api-methods.py --check

@@ -6967,3 +6967,152 @@ import 链完整（6 条路径），worker 正常进到业务逻辑。
 vendored 依赖布局也可能变**。本轮 M100 只验证了 vendor tsc + build + 后端端点，
 没跑 mining 测试，直到全量回归才暴露。以后 vendor 大版本升级的验证清单应包含
 `-Dtest='Mining*Test'`。
+
+## 补记一百八十三（2026-11-23）：DeepSeek 充值后 AI 面全链路活体验证
+
+**背景**：M101 的午盘摘要修复（无昨收时报 `last` 而非「—」）此前只能靠单测
+证明，产线因 DeepSeek 402（Insufficient Balance）无法复证。用户充值后立即实测。
+
+**验证矩阵（全部对 8080 产线，临时账号 m103ai）**：
+
+| 面 | 端点 | 结果 |
+|---|---|---|
+| 连通性 | `POST /api/settings/ai/test` | 200 + `pong 🏓`（deepseek-flash） |
+| 助手状态 | `GET /api/custom/assistant/status` | `configured=true / supports_tools=true` |
+| 快捷指令 | `GET /api/custom/assistant/suggests` | 11 条，含 group 分组 |
+| 只读工具链 | `POST /api/custom/assistant/chat`（问茅台+大盘） | 8 行 NDJSON：2 轮 `tool_call`/`tool_result` + 1 段正文 |
+| 写操作超时 | 同端点（加入自选，不点确认） | `action_confirm` → 8 次 `ping` → 120s 后 `ok:false`「确认超时，未执行」 |
+| 写操作批准 | 并发 `POST /actions/{id}/decision {"approve":true}` | `decision:"approved"` → 工具真执行 → 自选列表实测新增 600519.SH |
+| 未知决策 | `POST /actions/nonexistent/decision` | 404 + `ASSISTANT-ACTION-404` |
+| 会话往返 | `PUT` → `GET /api/custom/assistant/sessions` | `activeId` camelCase 原样回读 |
+| 午盘报告 | `GET /api/ai/reports?period=midday` | 充值后 11:50:38 生成成功（此前 3 次 402 重试失败） |
+
+**M101 产线复证**：午盘报告正文「数据视角」段实际输出
+「趋势：近 5 日收盘 1435.26→1453.9→1457.7→1442.66→1460.21，重心小幅上移，
+但当日收 1444.84 已回落至该区间中部」——点位有值，说明修复在真实链路生效
+（旧版此段会是「—」）。当日成交额 54.59 亿、涨跌 -2.75%，均为真实盘中数据。
+
+**顺带观察（非缺陷）**：`POST /api/settings/ai/test` 报
+`This response_format type is unavailable now`（400）时 agentscope 会回落到
+synthetic tool path 并继续出结果——这是既有的降级链，不是故障。
+
+## 补记一百八十四（2026-11-23）：M103——移动端助手会话三缺陷 + 账号安全入口 + 推送深链
+
+**动机**：AI 面后端全链路实测通过后，逐条核对移动端消费面，发现「后端有、
+移动端没接对」的缺陷族。共同点是**静默失效**——本地看起来完全正常。
+
+### 缺陷一：会话同步从未成功（`POST` vs `@PutMapping`）
+
+`frontend/mobile/src/api/assistant.ts` 的 `putAssistantSessions` 用 `apiPost`
+打 `/api/custom/assistant/sessions`，而后端是 `@PutMapping`。实测：
+
+```
+POST /api/custom/assistant/sessions → 405 Method Not Allowed
+PUT  /api/custom/assistant/sessions → 200 {"ok":true,"sessions":1}
+```
+
+更糟的是该函数 `catch {}` 静默——405 被吞，本地 localStorage 正常写入，
+所以用户看不出异常，只有换设备时才会发现会话没同步过去。
+
+**修法**：改 `apiPut`（`client.ts` 早有该导出），并在注释里写明为什么必须是
+PUT——防止后人「统一成 POST」再踩一次。
+
+### 缺陷二：`rounds_confirm` 无处理分支
+
+后端 `AssistantChatExe.runLoop` 每跑满 `roundCheckpoint`（100）轮工具调用就
+`emit(rounds_confirm)` 并**阻塞等决策**，120s 未决策按「停」处理。移动端
+`AssistantEvent` 类型里声明了 `rounds_confirm`，但事件循环里没有对应分支——
+卡片永不出现，用户只能干等两分钟，且不知道发生过什么。
+
+**修法**：
+- 新增 `src/lib/assistantConfirm.ts`（纯函数）：`confirmCardOf` / `confirmButtons` /
+  `confirmToast`。把两类确认（写操作 `action` / 轮次检查点 `rounds`）统一成
+  `ConfirmCard`，但**按钮文案分开**——轮次卡说「继续/停止」，写操作卡说
+  「批准执行/拒绝」。「批准执行」对「要不要继续跑」是错的说法。
+- `AssistantPage` 改为调纯函数，卡片样式按 kind 分色（action 琥珀 / rounds 天蓝）。
+- 新增 `tests/assistantConfirm.test.ts` 7 例，锁住「rounds_confirm 必须产卡」
+  这条回归点（含缺 `reached` 降级、缺 `call_id` 不产卡、非确认事件不产卡）。
+
+### 顺带：补一个静态对账工具
+
+两处缺陷的共同点是「静态看不出来、只在运行时 405/挂起」。写了
+`.scratch/api_method_scan.py`：抽取后端全部 `@*Mapping`（含类级基路径拼接、
+`{param}` 归一）+ 移动端全部 `apiGet/Post/Put/Delete` 调用（含 `request()` 自动
+补 `/api` 前缀、模板串 `${}` 双语义候选），做 verb × path 交叉比对。
+
+**负控**：把 `apiPut` 改回 `apiPost` 重跑，脚本准确报出
+`POST /api/custom/assistant/sessions METHOD-MISMATCH -> GET,PUT`。修回后 **0 条可疑**
+（136 个移动端调用 × 462 条后端路由）。
+
+**说明**：脚本留在 `.scratch/`（本地工具，未纳入 CI）。若后续要常驻，应挪到
+`scripts/dev/` 并接进 endpoint-guard——本轮先解决实际问题。
+
+**验证**：`tsc -b --force` 绿、oxlint 0 错、`npm test` **70/70**（原 63 + 新增 7）。
+
+### 缺陷三：PUT 整体覆盖 → 会话同步会删掉其他设备的会话
+
+修缺陷一时才发现这个更严重的后果：后端 `AssistantSessionStore.save` 用
+`REPLACE_EXISTING` **整体覆盖**。移动端只持有自己那一条会话，PUT 生效的那一刻
+就会把服务端上其他设备写的会话整批删掉。产线实证：
+
+```
+设备B PUT 2 条 → GET 确认 2 条
+设备A PUT 1 条 → GET 只剩 devA-1（devB-1/devB-2 消失）
+```
+
+**修法**：新增 `frontend/mobile/src/lib/assistantSessions.ts`
+（`mergeForSync` / `pickActiveId` 纯函数）+ `api/assistant.ts` 的
+`syncAssistantSessions()`——先 GET 远端、按 id 合并（同 id 本地优先，不同 id
+全保留）、裁到 20、再整体 PUT。产线复证：合并后 3 条全在。
+
+后端侧补 `AssistantApiFlowTest.sessionsPutIsFullOverwriteNotMerge` 把「整体覆盖」
+这条语义锁住——若将来后端改成增量合并，测试会红，提醒重新评估客户端合并逻辑
+（两套合并互相打架比没有合并更危险）。
+
+### 缺口四：修改密码无移动端入口
+
+后端 `POST /api/auth/change-password`（验旧密码 → BCrypt 换新 + 清
+`failed_attempts`/`locked_until`）与桌面端入口都存在，移动端一直没有——手机
+丢失想改密码自救都做不到。补 `authApi.changePassword` + MePage「账号安全」卡。
+
+前端只校验「非空 + 两次一致」，长度/复杂度策略留在后端——两边重复实现必然不一致。
+
+**产线实测**：错旧密码 → 400 `AUTH-TSP-006`；正确 → 200 `{ok:true}`；新密码可登录。
+
+### 缺口五：推送深链 M97 的后端改动在移动端从未生效
+
+M97 给 `PushDispatch.payloadOf` 补了 `path` 字段，注释写「移动端 SW 早已消费
+`data.path`」。**实际 SW 从未读过它**——只取 `title/message/eventType`，落地
+路径仍由本地 `deepLink(eventType)` 重算，且两表已漂移：
+
+| 事件 | 后端 mobilePathFor | SW deepLink（修复前） |
+|---|---|---|
+| ABNORMAL | `/m/abnormal` | `/m/alerts` ❌ |
+| BACKTEST_DONE | `/m/lab` | `/m/track` ❌ |
+
+即点开「异动」推送落到告警页、点开「回测完成」落到策略观察页。
+
+**修法**：SW 新增 `pickPath(data, eventType)`——后端 `path` 优先，缺失才回落
+本地表；只接受 `/m/` 开头（防被改成外链）。本地表与后端对齐。
+`vite.config.ts` 的 `importScripts` 版本 `v=3`→`v=4`（片段不在 precache 清单，
+不递增浏览器会继续用旧片段）。
+
+### 守卫固化（本批最重要的长期价值）
+
+这几处缺陷的共同点：**构建绿、tsc 绿、单测绿，只在运行时 405 / 跳错页**。
+新增两道静态守卫进 CI：
+
+- `scripts/dev/check-mobile-api-methods.py`（stdlib only）：后端全部 `@*Mapping`
+  （含类级基路径拼接、`{param}` 归一）× 移动端全部 `apiGet/Post/Put/Delete`
+  （含 `request()` 自动补 `/api`、模板串 `${}` 双语义候选）交叉比对。
+  当前 462 路由 × 137 调用 → 0 可疑。负控：改回 `apiPost` 能准确报出。
+- `tests/pushDeepLink.test.ts`（4 例）：直接读 Java 源码与 `push-sw.js` 比对
+  深链映射，不需 JVM。负控：把 `/m/abnormal` 改回 `/m/alerts` 报红。
+
+CI 的 mobile-tsc job 路径过滤同时从 `frontend/mobile/` 扩到含
+`backend/stock-analysis-trading-adapter/`——后端改 verb 时前端不会报错，
+所以后端改动也必须触发这条守卫。
+
+**验证**：`tsc -b --force` 绿、oxlint 0 错、`npm test` **85/85**（原 63 + 确认卡 7 +
+会话合并 11 + 深链 4）。后端 `ScatteredCloseoutFlowTest` 16/16（含 LEVELS-001
+死代码修复）、`AssistantApiFlowTest` 全绿（含新增整体覆盖语义测试）。

@@ -27,8 +27,11 @@ public class StockLevelsTspController {
     @GetMapping("/api/stock-analysis/levels")
     public Map<String, Object> levels(@RequestParam String symbol,
                                       @RequestParam(required = false) Integer days) {
-        // M94：symbol 形状非法 → 400（此前 IAE 未捕获 → 500）
-        if (!Thscode.isValid(symbol)) {
+        // M94：symbol 形状非法 → 400（此前 IAE 未捕获 → 500）。
+        // 空串**不在此拦**：那是「没填」而非「填错」，由 StockLevelsQryExe 抛
+        // LEVELS-001（更具体的语义码）。若在此一并拦成 PARAM-INVALID，
+        // LEVELS-001 就成了永远走不到的死代码。
+        if (!symbol.isBlank() && !Thscode.isValid(symbol)) {
             throw new BizException("PARAM-INVALID",
                     "symbol 非法（须 6 位数字或 000000.SH/.SZ/.BJ）: " + symbol);
         }

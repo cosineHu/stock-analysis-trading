@@ -16,19 +16,39 @@ function logPush(payloadText) {
   }).catch(function () { /* 诊断面失败不影响通知 */ })
 }
 
-// eventType → /m/ 深链（SYSTEM 落首页；新增事件类型时回落首页）
+// eventType → /m/ 深链（兜底表）。
+//
+// 只在后端**没给** `path` 时使用。M97 起后端 PushDispatch.payloadOf 会带
+// `path` 字段（mobilePathFor 的权威映射），SW 应优先用它——见下方 pickPath。
+// 本表保留作旧后端/手工推送的兜底，且必须与后端 mobilePathFor 保持一致
+// （曾经不一致：ABNORMAL 后端 /m/abnormal 而此处 /m/alerts；BACKTEST_DONE
+// 后端 /m/lab 而此处 /m/track——导致 M97 的后端改动在移动端等于没生效）。
 function deepLink(eventType) {
   switch (eventType) {
     case 'MONITOR_HIT':
-    case 'ABNORMAL':
       return '/m/alerts'
+    case 'ABNORMAL':
+      return '/m/abnormal'
     case 'REPORT_READY':
       return '/m/daily'
     case 'BACKTEST_DONE':
-      return '/m/track'
+      return '/m/lab'
     default:
       return '/m/'
   }
+}
+
+/**
+ * 选通知点击的落地路径：后端 `path` 优先，缺失才回落本地表。
+ *
+ * 只接受以 `/m/` 开头的站内路径——推送体来自服务端，但多一道校验不吃亏
+ * （防被篡改成绝对外链后点击跳走）。
+ */
+function pickPath(data, eventType) {
+  if (data && typeof data.path === 'string' && data.path.indexOf('/m/') === 0) {
+    return data.path
+  }
+  return deepLink(eventType)
 }
 
 self.addEventListener('push', function (event) {
@@ -36,12 +56,15 @@ self.addEventListener('push', function (event) {
   var title = '量化工作台'
   var body = ''
   var eventType = 'SYSTEM'
+  var path = '/m/'
   var raw = null
   try {
     var data = event.data.json()
     if (data && typeof data.title === 'string') title = data.title
     if (data && typeof data.message === 'string') body = data.message
     if (data && typeof data.eventType === 'string') eventType = data.eventType
+    // M103：后端给了 path 就用它（权威），没有才按 eventType 兜底查表
+    path = pickPath(data, eventType)
   } catch (e) {
     // 非 JSON（纯文本）面：整段当正文
     body = event.data.text()
@@ -56,7 +79,7 @@ self.addEventListener('push', function (event) {
       badge: '/m/pwa-192x192.png',
       lang: 'zh-CN',
       tag: 'stock-' + eventType, // 同类事件覆盖（通知栏不堆积）
-      data: { path: deepLink(eventType) },
+      data: { path: path },
     }).catch(function (e) {
       // OS 压制显示时 showNotification 可能拒绝：落日志便于诊断，不再上抛
       return logPush('SHOW_FAILED:' + String(e))

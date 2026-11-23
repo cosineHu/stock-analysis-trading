@@ -57,6 +57,17 @@ export const authApi = {
   revokeDevice: (deviceId?: string) =>
     apiPost<Record<string, unknown>>('/auth/token/revoke',
       deviceId == null ? {} : { device_id: deviceId }),
+
+  // ── M103 修改密码 ──────────────────────────────────────────────────
+  // 后端 AuthTspController 早已实现（验旧密码 → BCrypt 换新 + 清 failed_attempts
+  // 与 locked_until），桌面端也有入口，唯独移动端没有——手机丢了想改密码自救
+  // 都没门路。snake_case 载荷（后端按 old_password/new_password 读）。
+  /** POST /api/auth/change-password：{old_password,new_password} → {ok:true}。 */
+  changePassword: (oldPassword: string, newPassword: string) =>
+    apiPost<{ ok: boolean }>('/auth/change-password', {
+      old_password: oldPassword,
+      new_password: newPassword,
+    }),
 }
 
 /** 设备视图（AuthDeviceVO，snake_case——后端 @JsonProperty 显式映射）。

@@ -149,6 +149,46 @@ class AssistantApiFlowTest {
                 .at("/body/sessions").size()).isEqualTo(20);
     }
 
+    /**
+     * PUT 是<b>整体覆盖</b>语义——不是增量合并。
+     *
+     * <p>这条不是「顺手测一下」，而是移动端必须做客户端合并的**前提约束**：
+     * 移动端只持有自己那一条会话，若直接 PUT，服务端上其他设备写的会话会被
+     * 整批删掉（实测：设备 B 存 2 条 → 设备 A PUT 1 条 → 只剩 1 条）。
+     * 客户端侧的对策在 `frontend/mobile/src/lib/assistantSessions.ts`（先读
+     * 远端、合并、再写回），有 11 个单测锁住。
+     *
+     * <p>本测试锁后端语义不变：如果哪天有人把 save 改成增量合并（按 id upsert），
+     * 这条会红——那时客户端的合并逻辑就该重新评估，而不是留着两套合并互相打架。
+     */
+    @Test
+    void sessionsPutIsFullOverwriteNotMerge() throws Exception {
+        // 模拟「设备 B」写入两条
+        Api.call(port, client, "PUT", "/api/custom/assistant/sessions",
+                """
+                {"sessions":[{"id":"devB-1","title":"B1","createdAt":1000,"messages":[]},
+                             {"id":"devB-2","title":"B2","createdAt":2000,"messages":[]}],
+                 "activeId":"devB-1"}
+                """);
+        assertThat(Api.call(port, client, "GET", "/api/custom/assistant/sessions")
+                .at("/body/sessions").size()).isEqualTo(2);
+
+        // 「设备 A」直接 PUT 单条 → 覆盖掉 B 的全部会话
+        var saved = Api.call(port, client, "PUT", "/api/custom/assistant/sessions",
+                """
+                {"sessions":[{"id":"devA-1","title":"A1","createdAt":3000,"messages":[]}],
+                 "activeId":"devA-1"}
+                """);
+        assertThat(saved.at("/body/sessions").asInt()).isEqualTo(1);
+
+        var loaded = Api.call(port, client, "GET", "/api/custom/assistant/sessions").get("body");
+        assertThat(loaded.at("/sessions").size())
+                .as("后端是整体覆盖：B 的两条已被替换（客户端必须自行合并，见 assistantSessions.ts）")
+                .isEqualTo(1);
+        assertThat(loaded.at("/sessions/0/id").asText()).isEqualTo("devA-1");
+        assertThat(loaded.get("activeId").asText()).isEqualTo("devA-1");
+    }
+
     /** 未知/过期 callId → 404（前端据此把确认卡置 denied；200 会让它一直挂着）。 */
     @Test
     void unknownDecisionIs404() throws Exception {

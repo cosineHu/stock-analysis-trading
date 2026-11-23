@@ -65,8 +65,9 @@ export default defineConfig({
         navigateFallback: '/m/',
         navigateFallbackDenylist: [/^\/api\//, /^\/m\/__last-push$/],
         // 票 08：push/notificationclick 监听挂进主 SW（importScripts 共享全局作用域）；
-        // v=N 查询参数让片段更新可被 SW 版本化发现（片段不在 precache 清单）
-        importScripts: ['/m/push-sw.js?v=3'],
+        // v=N 查询参数让片段更新可被 SW 版本化发现（片段不在 precache 清单）。
+        // v4（M103）：片段改为优先消费后端 `path`，深链表与后端对齐。
+        importScripts: ['/m/push-sw.js?v=4'],
       },
       devOptions: {
         enabled: false,
