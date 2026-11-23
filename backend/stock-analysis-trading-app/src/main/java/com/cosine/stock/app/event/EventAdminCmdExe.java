@@ -5,7 +5,6 @@ import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import com.cosine.stock.infrastructure.storage.event.EventRepository;
-import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -51,12 +50,9 @@ public class EventAdminCmdExe {
         return new Created(id);
     }
 
-    /** ADMIN 判定（LiveInputPackSource firstAdminId 同源：role=ADMIN status=ACTIVE）。 */
+    /** ADMIN 判定（{@code UserRepository.isAdminMember} 单点：role=ADMIN status=ACTIVE）。 */
     private void requireAdmin(long userId) {
-        boolean admin = userRepository.findByRoleAndStatusOrderByIdAsc("ADMIN", "ACTIVE").stream()
-                .map(UserEntity::getId)
-                .anyMatch(id -> id != null && id == userId);
-        if (!admin) {
+        if (!userRepository.isAdminMember(userId)) {
             throw EventErrors.forbidden();
         }
     }

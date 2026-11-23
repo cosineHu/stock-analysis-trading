@@ -48,7 +48,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li><b>联动重置</b>——watch≥retire 双双回 0.2/0.5（上游 preferences 历史
  *       行为，非校验拒绝）；</li>
  *   <li><b>空数据诚实路径</b>——无 enriched → adopt 400 指明数据面缺失；
- *       有分区无 parquet → 复验 skipped（不造数）；lab report 恒 200 空统计。</li>
+ *       有分区无 parquet → 复验 skipped（不造数）；lab report 恒 200 空统计；</li>
+ *   <li><b>M107 归属校验</b>——全局单份池的写面仅 ADMIN（7 条逐一点名 403
+ *       GUARDIAN-403 + 403 后池未变），读面对普通用户仍 200。</li>
  * </ol>
  *
  * <p>用例有共享数据面（enriched 分区目录/档案目录），@Order 串行固化状态序；
@@ -98,10 +100,52 @@ class GuardianFlowTest {
     ParquetEnrichedRepository enrichedRepository;
 
     HttpClient client;
+    /** M107 非 ADMIN 会话（首个注册用户 = ADMIN，第二个起 = USER）。 */
+    HttpClient plain;
 
     @BeforeAll
     void login() throws Exception {
         client = Api.loginClient(port, "aguard");
+        plain = Api.loginClient(port, "aguard_plain");
+    }
+
+    @Test
+    @Order(0)
+    void nonAdminWriteSurfaceIs403AndReadSurfaceStaysOpen() throws Exception {
+        // M107 归属校验：档案池/组合/五键配置是全局单份 → 写面仅 ADMIN。
+        // 逐条点名（不抽样）：漏放一条就是「普通用户能删别人的守护档案」。
+        record Case(String method, String path, String body) { }
+        List<Case> writes = List.of(
+                new Case("POST", "/api/backtest/guardian/ma_golden_cross/adopt", "{}"),
+                new Case("POST", "/api/backtest/guardian/ma_golden_cross/drop", null),
+                new Case("POST", "/api/backtest/guardian/ma_golden_cross/rerun", "{}"),
+                new Case("POST", "/api/backtest/guardian/run", "{}"),
+                new Case("POST", "/api/backtest/guardian/combinations/scan", "{}"),
+                new Case("POST", "/api/backtest/guardian/combinations/create",
+                        "{\"a\":\"ma_golden_cross\",\"b\":\"strong_open\"}"),
+                new Case("PATCH", "/api/backtest/guardian/config",
+                        "{\"guardian_k_max\":3}"));
+        for (Case c : writes) {
+            var res = Api.call(port, plain, c.method(), c.path(), c.body());
+            assertThat(res.get("status").asInt()).as("%s %s", c.method(), c.path())
+                    .isEqualTo(403);
+            assertThat(res.at("/body/errCode").asText())
+                    .as("%s %s", c.method(), c.path()).isEqualTo("GUARDIAN-403");
+        }
+        // 读面不受影响（共享分析态，登录即可）：overview / runs / config / lab report
+        for (String path : List.of("/api/backtest/guardian/overview",
+                "/api/backtest/guardian/runs", "/api/backtest/guardian/config",
+                "/api/backtest/lab/report")) {
+            var res = Api.call(port, plain, "GET", path);
+            assertThat(res.get("status").asInt()).as("GET %s", path).isEqualTo(200);
+        }
+        // 未登录仍 401（授权层先于业务闸门，不泄露角色信息）
+        assertThat(Api.call(port, Api.newClient(), "POST",
+                "/api/backtest/guardian/run", "{}").get("status").asInt()).isEqualTo(401);
+        // 403 必须是 fail-closed 前置：非 ADMIN 的 adopt 不得留下档案
+        //（「被拒但仍改池」是最恶劣的形态——状态变了而调用方以为失败）
+        assertThat(dataDir.resolve("user_data").resolve("strategy_guardian")
+                .resolve("ma_golden_cross.json")).doesNotExist();
     }
 
     @Test

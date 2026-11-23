@@ -18,9 +18,36 @@ export interface GuardianRunRow {
   summary?: Record<string, unknown>
 }
 
+/** 守护档案投影子集（overview items；M107 只读镜像只用状态与告警位）。 */
+export interface GuardianProfile {
+  strategy_id: string
+  name?: string | null
+  status?: string
+  status_reason?: string | null
+  status_since?: string | null
+  checks_count?: number
+  consecutive_watch?: number
+  alert?: boolean
+}
+
+export interface GuardianRunLite {
+  run_id: string
+  status: string
+  created_at?: string
+}
+
+export interface GuardianOverview {
+  items?: GuardianProfile[]
+  /** 全局守护配置五键（SYSTEM 层单份；移动端只读展示关键两项） */
+  config?: { guardian_schedule_enabled?: boolean; guardian_watch_pct?: number }
+  active_run?: GuardianRunLite | null
+}
+
 export const guardianApi = {
   runs: (limit = 20) =>
     apiGet<{ items: GuardianRunRow[] }>(`/backtest/guardian/runs?limit=${limit}`),
   run: (id: string) =>
     apiGet<GuardianRunRow>(`/backtest/guardian/runs/${encodeURIComponent(id)}`),
+  /** 档案池 + 配置 + 进行中 run（M107：读面登录即可，写面 ADMIN）。 */
+  overview: () => apiGet<GuardianOverview>('/backtest/guardian/overview'),
 }

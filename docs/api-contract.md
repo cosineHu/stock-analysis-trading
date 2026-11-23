@@ -1410,7 +1410,17 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 - `POST /api/backtest/guardian/combinations/create` — 体 `{a, b}`（策略 id 对）→ `{ok, strategy_id, created}`（票08 真做：composite 组合落地。fail-closed：建议对必须在最近一次扫描结果中（无序对匹配）→ GUARDIAN-001 400「不在最新组合建议中」；enriched 日历锚缺失 → 400；子策略须为在册叶子（嵌套 composite / 未知 id → 400）；幂等（已存在 → created:false）；累计上限 50。落地 = `user_data/strategies/composite/{id}.json` 组合定义（id = `guardian_combo_<sha256 前 16 hex>`，无序对派生幂等；上游 blake2b-8B 的同位替代）+ trailing_reference 基线旁路落（provenance=guardian_combination，objective=sharpe）。组合可跑：回测（`strategy_id=combo` 经 composite 执行语义——children 展开评估、entry 并/交 merge_mode+min_confirm、exit 来源投影 maxHold 封顶 250、score 排名归一加权 ×100；`strategy_info.source=composite`）与选股（`/api/screener/run_preset`，融合分合并）与守护复验轮换；`/api/screener/strategies` 目录含组合条目）
 - `GET/PATCH /api/backtest/guardian/config` → 5 键 `{guardian_schedule_enabled, guardian_watch_pct, guardian_retire_pct, guardian_k_max, guardian_lab_mined_slot_limit}`；PATCH 局部合并，watch≥retire 联动重置 0.2/0.5
 
-错误码：GUARDIAN-NF 404（run 隔离谓词）、GUARDIAN-PF 404（档案定位）、GUARDIAN-ACTIVE 409（全局单飞）、GUARDIAN-OBJ 400（objective 白名单外）。挖掘发布（`/api/backtest/mining/.../publish`）成功后旁路落 mining_gate 基线 + `lab_mined_slot_limit` 名额门（满则发布 409）。
+错误码：GUARDIAN-NF 404（run 隔离谓词）、GUARDIAN-PF 404（档案定位）、GUARDIAN-ACTIVE 409（全局单飞）、GUARDIAN-OBJ 400（objective 白名单外）、**GUARDIAN-403 403（M107 归属校验）**。挖掘发布（`/api/backtest/mining/.../publish`）成功后旁路落 mining_gate 基线 + `lab_mined_slot_limit` 名额门（满则发布 409）。
+
+**M107 归属校验（全局单份池 → 写面仅 ADMIN）**：档案池 `user_data/strategy_guardian/`、combination 定义（`user_data/strategies/composite/`）与 `guardian.*` 五键配置都是**全局单份**（上游单用户桌面的移植票面；档案键是策略 id，策略目录本身全局共享，per-user 子目录会与上游文件面语义分叉）。多用户下写面不设门时，任一普通用户 `drop` 即删他人档案、`PATCH config` 即改全局调度闸 —— 故**写面收敛 ADMIN**（同 EVT-403 / KNOW-403 先例）：
+
+| 面 | 门 | 说明 |
+|---|---|---|
+| adopt / drop / rerun / run / combinations/{scan,create} / config PATCH | **ADMIN** | 非 ADMIN → 403 `GUARDIAN-403`，fail-closed 在改池之前（403 后档案目录不得出现目标档） |
+| overview / runs / runs/{id} / runs/{id}/events / config GET / lab/report | 登录即可 | 共享分析态（同 `/api/ai/reports` 公共只读面口径）；run 本身已按 userId 隔离（GUARDIAN-NF 404 谓词） |
+| 挖掘发布旁路 `onPublished` → mining_gate 基线 | 登录即可（**有意不设门**） | 挖掘是普通用户功能，发布成功建基线是票09 系统行为（幂等、不覆盖历史）；后续 drop/rerun 仍须 ADMIN |
+
+单用户部署（当前唯一形态）下 ADMIN 与功能用户同体，桌面页面无感知差异；前端未做角色隐藏，非 ADMIN 操作会得到 403 文案 toast。
 
 ### 2.16 模拟盘 Paper Trading（.scratch/paper/，2026-11-12 真做）
 

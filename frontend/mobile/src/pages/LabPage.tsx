@@ -6,6 +6,7 @@ import { miningApi } from '../api/mining'
 import type { MiningCandidate, MiningRunRow } from '../api/mining'
 import { guardianApi } from '../api/guardian'
 import type { GuardianRunRow } from '../api/guardian'
+import { GUARDIAN_STATUSES, statusClass, summarizeProfiles } from '../lib/guardianSummary'
 import { ApiError } from '../api/client'
 
 // 实验室战报页（M12-P4 票）：mining sidecar 批量回测的只读移动面——run 列表
@@ -272,6 +273,14 @@ const GUARDIAN_STATUS_CLS: Record<string, string> = {
 function GuardianRuns() {
   const [openId, setOpenId] = useState<string | null>(null)
   const runsQ = useQuery({ queryKey: ['guardian-runs'], queryFn: () => guardianApi.runs(20), staleTime: 60_000 })
+  // M107：档案池只读镜像（状态分布 + 告警数 + 进行中 run）。写面（adopt/drop/
+  // rerun）在桌面且仅 ADMIN——移动端不做写入口，避免 403 文案 toast 干扰。
+  const overviewQ = useQuery({
+    queryKey: ['guardian-overview'],
+    queryFn: () => guardianApi.overview(),
+    staleTime: 60_000,
+  })
+  const summary = summarizeProfiles(overviewQ.data?.items)
 
   return (
     <>
@@ -279,6 +288,50 @@ function GuardianRuns() {
         策略守护复验战报（守护引擎只读镜像——桌面 adopt/drop/发起面之外的历史
         快照）。守护报告是历史复验统计，不构成荐股。
       </p>
+      {overviewQ.isSuccess && (
+        <div className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[11px] text-slate-300">守护中 {summary.total} 个</span>
+            {summary.alerts > 0 && (
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-400">
+                {summary.alerts} 个连续观察告警
+              </span>
+            )}
+            {overviewQ.data?.active_run && (
+              <span className="ml-auto rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] text-sky-300">
+                复验进行中
+              </span>
+            )}
+          </div>
+          {summary.total > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {GUARDIAN_STATUSES.map((status) =>
+                summary[status] > 0 ? (
+                  <span key={status}
+                    className={`rounded px-1.5 py-0.5 text-[9px] ${statusClass(status)}`}>
+                    {status} {summary[status]}
+                  </span>
+                ) : null)}
+              {summary.unknown > 0 && (
+                <span className={`rounded px-1.5 py-0.5 text-[9px] ${statusClass(undefined)}`}>
+                  未知态 {summary.unknown}
+                </span>
+              )}
+            </div>
+          )}
+          {summary.total === 0 && (
+            <p className="mt-1 text-[10px] text-slate-500">档案池为空 · 桌面端 adopt 后此处可见</p>
+          )}
+          {overviewQ.data?.config?.guardian_schedule_enabled !== undefined && (
+            <p className="mt-2 text-[9px] text-slate-600">
+              每日自动复验：{overviewQ.data.config.guardian_schedule_enabled ? '已启用' : '未启用'}
+              {overviewQ.data.config.guardian_watch_pct != null
+                ? ` · 观察阈值 ${(overviewQ.data.config.guardian_watch_pct * 100).toFixed(0)}%`
+                : ''}
+            </p>
+          )}
+        </div>
+      )}
       {runsQ.isPending && (
         <div className="grid place-items-center py-10"><SpinLoading color="primary" /></div>
       )}

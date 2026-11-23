@@ -96,6 +96,9 @@ public final class ErrorHttpStatus {
         register(GuardianErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
         register(GuardianErrors.PROFILE_NOT_FOUND, Status.NOT_FOUND);
         register(GuardianErrors.ACTIVE_RUN_EXISTS, Status.CONFLICT);
+        // M107：全局单份池（档案/组合/五键配置）的写面收敛 ADMIN —— 非 ADMIN
+        // 同 EVT-403 / KNOW-403 先例回 403（读面保持登录即可）
+        register(GuardianErrors.FORBIDDEN, Status.FORBIDDEN);
         // ── 分钟缺口补拉（KlineTspController repair_minute_gaps）：档位无分钟K能力 → 403
         //    （上游 _minute_allowed HTTPException(403) 同语义）；补拉任务单飞行冲突 → 409
         //    （上游「已有数据任务正在运行」同语义）──

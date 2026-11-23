@@ -2,6 +2,7 @@ package com.cosine.stock.adapter.web.tsp;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.adapter.web.realtime.SseBufferPump;
+import com.cosine.stock.app.guardian.GuardianAdminGate;
 import com.cosine.stock.app.guardian.GuardianCheckPolicy;
 import com.cosine.stock.app.guardian.GuardianCombinationExe;
 import com.cosine.stock.app.guardian.GuardianConfigExe;
@@ -60,6 +61,10 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  *       objective 白名单外 400（GUARDIAN-OBJ——本部署 stats 不产的指标不造数）；
  *       combinations/create 真做（票08：composite 执行语义，建议对 fail-closed
  *       校验 + 幂等 + 50 上限 + trailing_reference 基线旁路落）。</li>
+ *   <li><b>M107 归属校验</b>：档案池/组合定义/五键配置是<b>全局单份</b>，
+ *       写面（adopt/drop/rerun/run/combinations 的 scan 与 create/config PATCH）
+ *       过 {@link GuardianAdminGate}（非 ADMIN → 403 GUARDIAN-403）；读面
+ *       （overview/runs/SSE/config GET/lab report）保持登录即可。</li>
  * </ul>
  *
  * <p>snake 契约键：投影 map 直用 snake 字面键（无 camel record 序列化面）。
@@ -79,6 +84,7 @@ public class GuardianTspController {
     private final GuardianProfileStore profiles;
     private final GuardianConfigExe config;
     private final GuardianCombinationExe combinationExe;
+    private final GuardianAdminGate adminGate;
     private final CompositeStrategyStore compositeStore;
     private final UserContextResolver users;
     private final MiningRunIndexRepository miningRuns;
@@ -89,6 +95,7 @@ public class GuardianTspController {
     public GuardianTspController(GuardianRunRegistry registry, GuardianRunExe runExe,
                                  GuardianProfileStore profiles, GuardianConfigExe config,
                                  GuardianCombinationExe combinationExe,
+                                 GuardianAdminGate adminGate,
                                  CompositeStrategyStore compositeStore,
                                  UserContextResolver users, MiningRunIndexRepository miningRuns,
                                  DataProperties dataProperties) {
@@ -97,6 +104,7 @@ public class GuardianTspController {
         this.profiles = profiles;
         this.config = config;
         this.combinationExe = combinationExe;
+        this.adminGate = adminGate;
         this.compositeStore = compositeStore;
         this.users = users;
         this.miningRuns = miningRuns;
@@ -137,6 +145,7 @@ public class GuardianTspController {
     @PostMapping("/guardian/{strategyId}/adopt")
     public Map<String, Object> adopt(@PathVariable String strategyId,
                                      @RequestBody(required = false) Map<String, Object> body) {
+        adminGate.requireAdmin();   // M107：全局档案池写面
         long userId = users.currentUserId();
         String objective = body == null || body.get("objective") == null
                 ? "sharpe" : String.valueOf(body.get("objective"));
@@ -157,6 +166,7 @@ public class GuardianTspController {
     /** POST /guardian/{strategyId}/drop：放弃守护（只删档案不碰策略源码，:182-191）。 */
     @PostMapping("/guardian/{strategyId}/drop")
     public Map<String, Object> drop(@PathVariable String strategyId) {
+        adminGate.requireAdmin();   // M107：drop 删的是全局共享档案
         if (!profiles.drop(strategyId)) {
             throw new BizException(GuardianErrors.PROFILE_NOT_FOUND,
                     "守护档案不存在: " + strategyId);
@@ -167,6 +177,7 @@ public class GuardianTspController {
     /** POST /guardian/{strategyId}/rerun：单策略复验（档案不存在 404，:194-202）。 */
     @PostMapping("/guardian/{strategyId}/rerun")
     public Map<String, Object> rerun(@PathVariable String strategyId) {
+        adminGate.requireAdmin();   // M107：复验的是全局共享档案
         long userId = users.currentUserId();
         if (profiles.find(strategyId).isEmpty()) {
             throw new BizException(GuardianErrors.PROFILE_NOT_FOUND,
@@ -180,6 +191,7 @@ public class GuardianTspController {
     /** POST /guardian/run：全部档案复验（:205-210）。 */
     @PostMapping("/guardian/run")
     public Map<String, Object> runAll() {
+        adminGate.requireAdmin();   // M107：全池复验（消耗全局回测预算）
         long userId = users.currentUserId();
         var run = runExe.submit(userId, Map.of(), "manual", null);
         return Map.of("ok", true, "run_id", run.runId());
@@ -239,6 +251,7 @@ public class GuardianTspController {
     /** POST /guardian/combinations/scan：healthy 两两相关性扫描（票07 真做面）。 */
     @PostMapping("/guardian/combinations/scan")
     public Map<String, Object> scanCombinations() {
+        adminGate.requireAdmin();   // M107：扫描结果落全局 combinations.json
         long userId = users.currentUserId();
         var run = runExe.submit(userId, Map.of("mode", "combinations"), "manual", null);
         return Map.of("ok", true, "run_id", run.runId());
@@ -252,6 +265,7 @@ public class GuardianTspController {
     @PostMapping("/guardian/combinations/create")
     public Map<String, Object> createCombination(@RequestBody(required = false)
                                                  Map<String, Object> body) {
+        adminGate.requireAdmin();   // M107：组合定义落全局 composite 目录
         for (String key : List.of("a", "b")) {
             Object v = body == null ? null : body.get(key);
             if (v == null || String.valueOf(v).isEmpty() || String.valueOf(v).length() > 120) {
@@ -275,6 +289,7 @@ public class GuardianTspController {
     @PatchMapping("/guardian/config")
     public Map<String, Object> patchConfig(@RequestBody(required = false)
                                            Map<String, Object> body) {
+        adminGate.requireAdmin();   // M107：五键是 SYSTEM 层全局单份
         return config.patch(body);
     }
 

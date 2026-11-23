@@ -27,4 +27,20 @@ public interface UserRepository extends CrudRepository<UserEntity, Long> {
                 .filter(u -> u.getId() != null && u.getId() > 0)
                 .findFirst();
     }
+
+    /**
+     * 成员判定：userId 是否为 ACTIVE ADMIN（{@code requireAdmin} 族单点）。
+     *
+     * <p>此前该判定在 {@code EventAdminCmdExe} / {@code KnowledgeExe} 各抄一份
+     * （同族第 3、4 处正在出现时收拢——M107）：抄三遍的语义一旦有哪一处漏掉
+     * {@code status=ACTIVE} 过滤，缺的就只在那条写面静默放开。**与
+     * {@link #firstRealActiveAdmin()} 不可混用**：后者是「借用身份」，刻意
+     * 排除 V39 SYSTEM 哨兵（id=0）；本方法判「是不是管理员」，哨兵属 ADMIN
+     * 是 V39 设计语义（同旧 javadoc 口径）。
+     */
+    default boolean isAdminMember(long userId) {
+        return findByRoleAndStatusOrderByIdAsc("ADMIN", "ACTIVE").stream()
+                .map(UserEntity::getId)
+                .anyMatch(id -> id != null && id == userId);
+    }
 }

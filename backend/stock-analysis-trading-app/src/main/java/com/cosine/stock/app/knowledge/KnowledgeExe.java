@@ -145,12 +145,9 @@ public class KnowledgeExe {
                 has, conclusion);
     }
 
-    /** ADMIN 判定（EventAdminCmdExe 同源：role=ADMIN status=ACTIVE）。 */
+    /** ADMIN 判定（{@code UserRepository.isAdminMember} 单点：role=ADMIN status=ACTIVE）。 */
     private void requireAdmin(long userId) {
-        boolean admin = userRepository.findByRoleAndStatusOrderByIdAsc("ADMIN", "ACTIVE").stream()
-                .map(u -> u.getId())
-                .anyMatch(id -> id != null && id == userId);
-        if (!admin) {
+        if (!userRepository.isAdminMember(userId)) {
             throw new BizException(KnowledgeErrors.FORBIDDEN, "仅 ADMIN 可写入知识库结论");
         }
     }

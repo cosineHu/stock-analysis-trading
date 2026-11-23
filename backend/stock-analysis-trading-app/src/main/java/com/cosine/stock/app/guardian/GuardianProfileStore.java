@@ -48,6 +48,12 @@ import org.springframework.stereotype.Component;
  * </ul>
  *
  * <p>多实例部署的锁语义不在本部署范围（单进程托管，spec 关键决定 11）。
+ *
+ * <p><b>归属语义（M107）</b>：本池是<b>全局单份</b>——键是策略 id，而策略目录
+ * （内建/composite/mined_ 发布件）全局共享，故同一策略只能有一份档案。谁可改
+ * 由 {@link GuardianAdminGate} 在 API 边界收口（写面 ADMIN，读面登录即可），
+ * <b>不在本类内做权限判定</b>：store 也被调度器与挖掘发布旁路调用，那些路径
+ * 没有请求上下文，把角色判断放进 store 会让两条内部链路凭空失败。
  */
 @Component
 public class GuardianProfileStore {

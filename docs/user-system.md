@@ -21,6 +21,7 @@
 | | /api/data/status | ✅ | ✅ | 存储状态面 |
 | **认证面（写/计算/管理）** | POST/PUT/DELETE 全部 · analyze · fetch · rerun | ❌ 401 | ✅（部分 ADMIN） | 变更与 LLM 成本必须落账到人 |
 | **用户级独立面** | /api/watchlist /api/monitor-rules /api/alerts /api/track/** /api/ai/research/** /api/settings/** /api/custom-signals /api/pipeline/** /api/data/dump/**(ADMIN) /api/admin/**(ADMIN) | ❌ 401 | ✅（按 userId 隔离） | 自选/规则/会话/凭证/偏好归用户 |
+| **全局单份池写面** | POST/PATCH /api/backtest/guardian/**（adopt·drop·rerun·run·combinations·config）· PUT /api/events · PUT /api/knowledge/entries/{id}/conclusion | ❌ 401 | ✅（**ADMIN**：GUARDIAN-403 / EVT-403 / KNOW-403） | M107：档案池键=策略 id、配置是 SYSTEM 层单份——写权归 ADMIN，读面（guardian overview/runs/SSE/lab report）登录即可 |
 
 规则口径：
 1. **只放 GET**——公共集全部显式 `HttpMethod.GET`，任何 POST/PUT/DELETE 落

@@ -6082,7 +6082,9 @@ ReportOwnerIsolationFlowTest 全链（双用户独立 cookie 会话：A 存 owne
   runs/runDetail/SSE 已 per-user（registry userId 维度），但 drop/rerun/
   overview 为全局策略池语义（上游 tick-stock-panel 单用户桌面的移植票面，
   路由逐条对偶 api/guardian.py）——多用户运营前须产品决策归属校验，**P2
-  记录在案不动**（语义决策归产品，档位门同例）；
+  记录在案不动**（语义决策归产品，档位门同例）；**【已清偿：补记一百八十八
+  （M107）——写面收敛 ADMIN（7 条映射逐条加门 + GUARDIAN-403），读面保持
+  登录即可，静态闸门守卫进 CI】**
 - IntegrityScanExe 为系统数据面（非用户产物）✓。结论：M78b 即最后一处
   用户产物泄漏面，审计收敛。
 
@@ -7269,3 +7271,106 @@ key 变成 `(verb, '"/api/x"')`；而 `api_surface.backend_endpoints` 的 key �
 **教训（与 M105 同族）**：**「工具自洽」不等于「工具正确」**。校验脚本与被校验
 对象共用同一套逻辑时，错误会被两边抵消成假绿。守卫必须钉**独立事实**（绝对
 预期值），而不是「A 与 B 一致」——A 和 B 可以一起错。
+
+## 补记一百八十八（2026-11-23）：M107——Guardian 全局池归属校验（清偿 P2 挂账）
+
+**来源**：checkpoint 补记一百五十六（M79 user_data 同族安全审计）判结论时明确
+挂账的一句：「GuardianProfileStore（strategy_guardian/{strategy_id}.json 全局池）
+—— runs/runDetail/SSE 已 per-user，但 drop/rerun/overview 为全局策略池语义
+（上游单用户桌面移植票面）——**多用户运营前须产品决策归属校验，P2 记录在案
+不动**」。本批（用户「继续推进」+ 全按推荐决策的常设指令）把它决掉。
+
+**为什么是「写面 ADMIN 门」而不是「per-user 子目录」**：池子的键是**策略 id**，
+而策略目录（26 内建 + composite 组合 + mined_ 发布件）是**全局共享**的——同一
+策略只能有一份档案。per-user 子目录会让「same strategy, per-user baseline」
+这种上游根本不存在的概念凭空出现，与 `services/guardian_store.py` 的文件面
+语义直接分叉，且要让 recheck 循环按 owner 拆批、lab report 按 owner 分段……
+收益全无、破坏面极大。既能消除多用户脚枪、又不碰文件面与上游对偶的最小决策
+就是：**池子的变更权归 ADMIN**（与 EVT-403/KNOW-403 同一族口径）。
+
+**落地**：
+- 新 `app/guardian/GuardianAdminGate.java`（`requireAdmin()`，非 ADMIN →
+  `BizException(GUARDIAN-403)`）；`GuardianErrors.FORBIDDEN = "GUARDIAN-403"`
+  + `ErrorHttpStatus` 登记 `→ 403`（不登记会退化 400 缺省面）。
+- `GuardianTspController` 七条写路径加门（逐条点名，不抽样）：
+  adopt / drop / rerun / run / combinations/scan / combinations/create /
+  config PATCH。**读面不加门**（overview / runs / run detail / SSE /
+  config GET / lab report）——共享分析态，同 `/api/ai/reports` 公共只读面
+  口径；run 本身已按 userId 隔离（GUARDIAN-NF 404 谓词）。
+- **有意不设门的写路径**：挖掘发布旁路 `GuardianMiningGateExe.onPublished`
+  → mining_gate 基线。挖掘是普通用户功能（票09 既定行为，幂等且不覆盖历史），
+  发布成功建基线是系统副作用而非用户改池；后续 drop/rerun 仍须 ADMIN。
+  这一点写进 `GuardianAdminGate` javadoc，防后人「发现漏了一条」顺手补门而
+  打断普通用户的挖掘链路。
+
+**顺手收拢的同族重复**（第 3、4 处正在出现时收）：`requireAdmin` 判定原先在
+`EventAdminCmdExe`（`id != null && id == userId`，注意这里有个装箱比较的写法
+陷阱）与 `KnowledgeExe`（`id != null && id == userId` 抄一份）各写一遍。新增
+`UserRepository.isAdminMember(long)` default 方法单点承载，两处改为调用它；
+javadoc 明确写死「**与 `firstRealActiveAdmin()` 不可混用**」——后者是「借用
+身份」刻意排除 V39 SYSTEM 哨兵（id=0），前者判「是不是管理员」而哨兵属 ADMIN
+是 V39 设计语义。混用就是把 M107 想消灭的那种「同一语义抄多份、某一份漏一个
+过滤条件」的温床再造一遍。
+
+**测试**：
+- 新 `GuardianAdminGateTest`（3 例）：ADMIN 放行 / USER → 403 且 errCode 精确
+  等于 GUARDIAN-403 / **哨兵 id=0 算成员但 `firstRealActiveAdmin` 仍跳过它**
+  （两个语义同测，钉住「不可混用」）/ 非 ACTIVE 的 ADMIN 不算——第三例用倒推
+  桩（只认 `SUSPENDED` 查询），实现若漏传 `ACTIVE` 参数就会反向通过。
+- `GuardianFlowTest` 新增 `@Order(0)` 全写面点名 403（7 条方法+路径，逐条断言
+  状态 403 + errCode）：另加读面四条仍 200（普通用户）+ 未登录仍 401（授权层
+  先于业务闸门）+ **403 后档案目录不得出现目标档**（「被拒但仍改池」是最恶劣
+  形态）。总数 13 → 14，全绿（18.75s）。
+
+**验证**：app 单测 3/3；`GuardianFlowTest` 14/14；六份 CI 守卫脚本本地全绿
+（appendix in sync 523 / contract-audit 0 rot 0 gap / e2e-assert 0 /
+mobile-api-methods 0 可疑 / route-titles 对齐 / unported LIVE baseline 通过）。
+
+**遗留（有意）**：前端未按角色隐藏写按钮——非 ADMIN 点 adopt/drop 会得到
+403 文案 toast（`ApiError.message` 已含「仅 ADMIN 可修改」）。单用户部署
+（当前唯一形态）下 ADMIN 与功能用户同体，无感知差异；多用户上线时再决定是
+「隐藏按钮」还是「显示但禁用」，两方案都不改后端契约。
+
+**移动端只读镜像（M107 延伸，非权限面）**：`/m/lab` 守护战报 tab 原先只有 run
+历史，看不到「池子里有多少档案 / 几个在告警 / 调度开没开」——桌面 StrategyGuardian
+首屏就有这些。补 `guardianApi.overview()`（`apiGet('/backtest/guardian/overview')`）
++ 纯逻辑 `src/lib/guardianSummary.ts`（`summarizeProfiles` / `statusClass`），
+在 run 列表上方加档案分布条。**只读不写**：移动端不加 adopt/drop/rerun 入口
+（写面 ADMIN，普通用户在手机上点出 403 toast 是纯噪声；写操作留桌面）。
+
+`guardianSummary` 的红线是零编造（ADR-0003）：未知 status **单独计 unknown**，
+不并进四档；缺 items/非数组 → 全 0；`alert` 只认严格 `true`（缺省/`"true"` 不算
+告警，因为后端是布尔投影）。7 条 node:test 锁这些口径（含「未知态不并入已知档」
+与「非对象条目如实跳过」，这两条正是会让「0 个」看起来像「数据齐全」的坑）。
+
+**本地全 CI job 复跑（M106 的收尾动作，本轮一并做完）**：
+
+| job | 步骤 | 本地结果 |
+|---|---|---|
+| build-test | `./mvnw test`（serial，比 CI 的 `-T 1C` 更严） | **536 / 0 / 0**，13:17，BUILD SUCCESS |
+| endpoint-guard | pytest api_surface（16）+ 新 guardian_gate（7） | 23 passed / 0.6s |
+| endpoint-guard | unported LIVE baseline | 通过（LIVE 0 新增） |
+| endpoint-guard | e2e 断言防腐 | 0 发现（11 文件 × 523 端点） |
+| endpoint-guard | 附录同步 + 契约对账 | in sync 523 / rot 0 / gap 0 |
+| endpoint-guard | **新增** 守护写面闸门 | 7 条写端点全部门在位 |
+| frontend-contract | `npx tsc --noEmit`（vendor） | exit 0 |
+| mobile-tsc | `tsc -b --force` / node:test / 路由标题 / API 方法对账 | exit 0 / 92 passed / 对齐 / 0 可疑 |
+
+四个 job 全部本地绿，等额额度恢复后的 CI 补跑应无新红。
+
+**线上实测（真部署 8080，非 FlowTest）**：注册临时普通用户 `m107probe`（USER）→
+登录 cookie 会话 → **7 条写端点逐条 403 `GUARDIAN-403`**（run / adopt / drop /
+rerun / combinations·scan / combinations·create / config PATCH）；4 条读端点
+（overview / runs / config / lab report）**200**；匿名 POST → **401**（授权层
+先于业务闸门）。**这一轮还抓到一个假绿隐患**：第一次打这 7 条得到的是
+200/200/200/404/200/400/200——不是门失效，而是 8080 还跑着 14:57 的旧 jar
+（`install` 后 devtools 热重启撞 jar 中间态，`EOFException: Unexpected end of
+ZLIB input stream` 直接 Application run failed）。杀进程 + `local-up.sh backend`
+重拉后复测才得到真 403。**教训**：源码改了不等部署生效就断言「线上行为」，
+会把「旧 jar 的旧行为」当成新代码的结论——与 M106「工具自洽≠工具正确」同族，
+换了个介质。
+
+**探针清理（级联核查 0）**：`guardian_runs` 删 3 行（user_id=158）、
+`user_config_values` 删 1 行（probe 触发的 SYSTEM `guardian.k_max` 覆盖）、
+users 删 1 行、`strategies/composite` 与 `strategy_guardian/combinations.json`
+被 scan 写出的产物删除；复查 `0 | 0 | 0`。`m13row`/`m14api` 未动。

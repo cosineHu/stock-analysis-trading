@@ -90,6 +90,7 @@ jobs:
         run: |
           python -m pip install --quiet pytest
           python -m pytest scripts/dev/test_api_surface.py -q
+          python -m pytest scripts/dev/test_guardian_admin_gate.py -q
 
       # LIVE 清单守线：vendor 前端「有页面真的调用」而 Java 后端没有端点的接口，
       # 不得比 docs/upstream/unported-live-baseline.json 多。策略池 v2 那类「从可用
@@ -114,6 +115,13 @@ jobs:
         run: |
           python -I scripts/dev/gen-contract-appendix.py --check
           python -I scripts/dev/contract-doc-audit.py --check
+
+      # M107 归属闸门守线：守护档案池是全局单份（键=策略 id），写面必须收敛
+      # ADMIN——「新增一条写端点忘了加门」在编译/tsc/功能测试里全绿（功能测试
+      # 都用 ADMIN 跑，403 分支触不到），只有 FlowTest 那条点名用例会红。本步
+      # 把「新增写端点」与「加门」静态绑定，白名单即有意缺口文档。
+      - name: Guardian admin gate coverage
+        run: python -I scripts/dev/check-guardian-admin-gate.py --check
 
       - name: Upload report on failure
         if: failure()
