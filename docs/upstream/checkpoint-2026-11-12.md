@@ -6286,3 +6286,36 @@ P0.5/P1/P2/P3 历史批次全部落地；**P4 四项全部闭环**——策略�
 **验证**：e2e 44/44；探针零新增（gui88probe 已清）。目标三件套状态：
 P0.5-P4 ✓ / 功能测试持续在锚 ✓ / 移动端加强（M82/M83 期货卡+M85 基差段+
 M86 守护面）✓。
+
+## 补记一百六十五（2026-11-23）：全 reactor 本地回归（M67-M88 累积改动一次性验证）
+
+**背景**：CI 额度受限（推送不触发 CI，下月恢复统一补跑），M67-M88 共 22 批
+累积改动缺一次「整仓全测」实证。本轮以本地 `./mvnw test`（JDK 25）补上——
+这是功能测试推进的实质一环，不是替代 CI。
+
+**结果**：`BUILD SUCCESS`，总耗时 12:42 min，**2129 tests / 0 failures /
+0 errors / 0 skipped**。
+
+| 模块 | 测试数 | 耗时 |
+|---|---|---|
+| client | 0（无测试） | 0.6s |
+| domain | 605 | 3.2s |
+| infrastructure | 212 | 22.4s |
+| app | 747 | 43.2s |
+| adapter | 5 | 1.8s |
+| testfix（golden 对拍） | 58 | 27.4s |
+| start（FlowTest 全集） | 502 | 11:03 min |
+
+**读数要点**：
+- start 模块 502 条 FlowTest 是全仓最重的验证面（起容器 + 真实 HTTP + 双用户
+  Cookie 隔离），11 分钟属正常区间；M31 时代 32:42 → 11:50 的 AI fail-closed
+  前置优化仍在生效。
+- 日志尾部有 PostgreSQL/Redis 连接拒绝的 WARN（172.23.22.136:32929 refused）
+  与 netty `RejectedExecutionException`——是**测试收尾阶段的容器关闭噪声**
+  （Surefire fork JVM 退出时调度器 tick 打空），非测试失败：同一日志块内
+  `Tests run: 502, Failures: 0, Errors: 0` 与 `BUILD SUCCESS` 并存，
+  `[ERROR] Surefire is going to kill self fork JVM` 是 fork 未在 30s 内退出的
+  常规处置（netty/lettuce 非守护线程拖尾），不影响断言结果。
+- 0 skipped 说明没有 @Disabled 残留累积。
+
+**待补**：CI 侧仍等下月额度恢复后统一补跑（覆盖 M67-M88），届时与本表对照。
