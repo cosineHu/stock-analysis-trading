@@ -129,8 +129,10 @@ export default function LadderPage() {
       )}
 
       {ladderQuery.isPending ? (
+        // 该端点每次现算全市场 enriched（实测 ~4.5s，无缓存——上游同语义），
+        // 裸「加载中…」会像卡死；给出预期耗时，避免用户重复点击/退页
         <div className="flex items-center gap-2 py-8 text-sm text-slate-400">
-          <SpinLoading style={{ '--size': '18px' }} /> 加载中…
+          <SpinLoading style={{ '--size': '18px' }} /> 梯队计算中…（全市场现算，约 5 秒）
         </div>
       ) : ladderQuery.isError ? (
         <p className="py-4 text-sm text-red-400">{errText(ladderQuery.error)}</p>

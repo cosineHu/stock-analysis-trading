@@ -7939,3 +7939,31 @@ balance_sheet / cash_flow 各 44424 行真实数据**在移动端零呈现**。�
 - 顺带核实：`/api/auth/token/devices` 会话 cookie 可读（200 + `[]`），
   设备面本身可用，缺的只是 Web 形态下的正确措辞。
 - 实测（8080，390×844）：浏览器形态显示新文案；tsc/build 绿。
+
+## 补记一百九十九（2026-11-23）：M120——移动端 31 路由全量巡页 + 连板梯队长耗时提示
+
+**巡页方法**（功能测试的可重复做法）：用浏览器按 `App.tsx` 的 31 条路由逐页
+打开，每页等 2.5–2.8s 后抓 `document.body.innerText`，用正则扫
+`加载失败|请求失败|NetworkError|Unexpected token|Cannot read|NaN|Invalid Date`
+并记录首段文本。三批跑完，**除一处外全部无错误态**、无 NaN / Invalid Date、
+空态文案如实（「近 30 天无告警 · 实时推送已连接」「暂无注册跟踪 · 请在桌面端
+注册」「信号库为空 · 新建/编辑请用桌面端」等）。
+
+**发现：连板梯队页「加载中…」持续 4.5 秒**。实测 `/api/screener/limit-ladder`
+两次各 4.54s / 4.55s——该端点每次**现算**全市场 enriched（dayBars + 官方池 +
+昨日连板 + 竞价窗口），**无缓存**。查上游 `api/screener.py:1121`
+`limit_ladder`：同样每次现算，无缓存 → **本仓保持 parity 不加缓存**
+（竞价窗口期间结果含盘中状态，TTL 缓存会引入陈旧数据，属口径偏差）。
+
+- 移动端改法（纯展示）：裸「加载中…」→「梯队计算中…（全市场现算，约 5 秒）」。
+  实测加载期显示新提示、约 5s 后正常渲染（涨停 30 / 跌停 68 / 晋级率三行）。
+- 顺带确认看盘页的 ladder 徽标查询是次级查询、不阻塞列表（staleTime 60s）。
+
+### 验证
+
+- 31 路由巡页：0 错误态（`/m/watch`,`watchlist`,`alerts`,`daily`,`me`,`events`,
+  `heatmap`,`research`,`track`,`settings`,`knowledge`,`fund`,`limit-ladder`,
+  `concept-analysis`,`stock-detail`,`sync`,`assistant`,`lots`,`abnormal`,`recap`,
+  `signals`,`factors`,`rps`,`screener`,`paper`,`etf`,`regime`,`artifacts`,`lab`,
+  `backtest`,`search`——login 需登出态，跳过）。
+- tsc/build 绿；提示文案实测生效。
