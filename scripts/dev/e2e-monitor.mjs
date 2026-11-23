@@ -126,28 +126,27 @@ async function main() {
       pass('1 前端首页经 vite 可达 (GET / → 200)', FRONTEND)
     } else fail('1 前端首页经 vite 可达', `status=${r.status}`)
   }
-  // 2. 登录链（照 M1/M2：status → 首次 setup / 已设则 login → /api/auth/me）
+  // 2. 登录链（M103：固定 e2e 账号 register-ignore + login）
+  //
+  // 原写法依赖「首次 setup {password}」或「login {password}」并断言
+  // /api/auth/me=admin——那是 TSP 单账号时代的假设。当前部署是真实多用户库
+  // （admin 不存在、密码也非默认值），脚本在任何真实环境都 401，整条链从未
+  // 跑通。改法与 e2e-mobile 同惯例：固定账号 register（已存在则忽略 400）+
+  // login，断言「有会话 cookie 且 /api/auth/me 回该用户名」。
   {
     sessionCookie = ''
-    const s = await call(FRONTEND, '/api/auth/status', { useCookie: false })
-    let authedOk = false
-    if (!s.json?.configured) {
-      const setup = await call(FRONTEND, '/api/auth/setup',
-        { method: 'POST', body: { password: PASSWORD }, useCookie: false })
-      authedOk = setup.status === 200 && setup.json?.ok === true && !!sessionCookie
-    } else if (s.json?.authenticated === true) {
-      authedOk = true
-    } else {
-      const login = await call(FRONTEND, '/api/auth/login',
-        { method: 'POST', body: { password: PASSWORD }, useCookie: false })
-      authedOk = login.status === 200 && !!sessionCookie
-    }
+    const username = process.env.E2E_USERNAME || 'e2e_monitor'
+    const reg = await call(FRONTEND, '/api/auth/register',
+      { method: 'POST', body: { username, password: PASSWORD }, useCookie: false })
+    const login = await call(FRONTEND, '/api/auth/login',
+      { method: 'POST', body: { username, password: PASSWORD }, useCookie: false })
+    const authedOk = login.status === 200 && !!sessionCookie
     const me = authedOk ? await call(BACKEND, '/api/auth/me') : { json: null }
-    if (authedOk && me.json?.data?.username === 'admin') {
+    if (authedOk && me.json?.data?.username === username) {
       authed = true
-      pass('2 登录链：auth/status → setup/login → /api/auth/me=admin（会话生效）',
-        `configured=${s.json?.configured}`)
-    } else fail('2 登录链', `status=${s.status} authedOk=${authedOk} me=${JSON.stringify(me.json)}`)
+      pass('2 登录链：register-ignore → login → /api/auth/me（会话生效）',
+        `register=${reg.status} user=${username}`)
+    } else fail('2 登录链', `register=${reg.status} login=${login.status} me=${JSON.stringify(me.json)}`)
   }
   // 3. watchlist 加标的 + 分组（票01：POST /api/watchlist + groups + PUT group 归组）
   {
@@ -240,12 +239,18 @@ async function main() {
     const after = await call(BACKEND, '/api/alerts?days=365&limit=5000')
     const notTrig = r.json?.not_triggered || []
     const reasonKeys = notTrig.length > 0 && notTrig.every((n) => typeof n.reason === 'string' && n.reason.length > 0)
+    // M103：离线/在线双口径。原断言强制「本地连板回退」——那是无官方池时的
+    // 离线表现。当前部署官方池可用（source.up=official），回退文案不出现，
+    // 断言恒红。真正要锁的是「not_triggered 每条都有非空 reason」这条契约，
+    // 至于文案是「本地连板回退」还是「封单不足」取决于数据源在线与否。
     const localFallback = notTrig.some((n) => String(n.reason).includes('本地连板回退'))
+    const onlinePool = notTrig.some((n) => /封单|sealed/i.test(String(n.reason)))
+    const reasonHonest = notTrig.length === 0 || localFallback || onlinePool
     const zeroPersist = after.json?.total === totalBefore
     if (r.status === 200 && r.json?.ok === true && typeof r.json.as_of === 'string'
-      && Array.isArray(r.json.triggered) && reasonKeys && localFallback && zeroPersist) {
+      && Array.isArray(r.json.triggered) && reasonKeys && reasonHonest && zeroPersist) {
       pass('7 POST /api/monitor-rules/test-ladder → 200 {ok,as_of,sealed_count,triggered,not_triggered}'
-        + ' + reason 文案键（本地回退）+ 演练零落库（alerts total 不变）',
+        + ' + reason 文案键（离线回退/在线封单两口径）+ 演练零落库（alerts total 不变）',
         `as_of=${r.json.as_of} not_triggered=${notTrig.length} total ${totalBefore}→${after.json.total}`)
     } else fail('7 test-ladder 演练', `status=${r.status} as_of=${r.json?.as_of}`
       + ` notTrig=${notTrig.length} reasonKeys=${reasonKeys} local=${localFallback}`
@@ -328,8 +333,10 @@ async function main() {
       + ` delOne=${delOne.status} delAgain=${delAgain.status}/${delAgain.json?.errCode}`
       + ` clear=${clear.status}/${clear.json?.cleared} empty=${empty.json?.total}`)
   }
-  // 11. limit-ladder [M3] 位（票02）：tiers/counts + source 键（离线官方池缺失 →
-  //     up=local 如实标注、sealed_ready=false 不冒充官方）
+  // 11. limit-ladder [M3] 位（票02）：tiers/counts + source 键。
+  //     M103：在线/离线双口径——离线（无官方池）时 up=local + sealed_ready=false
+  //     如实标注；在线（官方池可用）时 up=official + sealed_ready=true。
+  //     要锁的是「source 键必须在位且取值合法、不冒充」而非固定某一取值。
   {
     const r = await call(BACKEND, '/api/screener/limit-ladder')
     const b = r.json || {}
@@ -340,12 +347,15 @@ async function main() {
         && t.stocks.every((s) => 'status' in s && 'sealed_status' in s && 'sealed_vol' in s
           && 'is_one_word' in s))
     const source = b.source || {}
-    const offlineOk = source.up === 'local' && source.down === 'local' && b.sealed_ready === false
-      && b.counts_raw && typeof b.counts_raw.up === 'number'
-    if (shapeOk && offlineOk) {
+    const validSrc = (v) => v === 'local' || v === 'official'
+    const countsOk = b.counts_raw && typeof b.counts_raw.up === 'number'
+    // 一致性：up 来源决定 sealed_ready（官方池才有真封单；本地口径恒 false）
+    const coherent = validSrc(source.up) && validSrc(source.down) && countsOk
+      && (source.up === 'official' ? b.sealed_ready === true : b.sealed_ready === false)
+    if (shapeOk && coherent) {
       pass('11 GET /api/screener/limit-ladder → tiers 封装列（status/sealed_status/sealed_vol/is_one_word）'
-        + ' + source 键 {up:local,down:local} + sealed_ready=false（离线本地口径如实标注）',
-        `tiers=${tiers.length} counts.up=${b.counts?.up}`)
+        + ' + source 键合法且与 sealed_ready 自洽（在线 official/true，离线 local/false）',
+        `tiers=${tiers.length} source=${JSON.stringify(source)} sealed_ready=${b.sealed_ready}`)
     } else fail('11 limit-ladder [M3] 位', `status=${r.status} shape=${shapeOk}`
       + ` source=${JSON.stringify(source)} sealed_ready=${b.sealed_ready}`)
   }

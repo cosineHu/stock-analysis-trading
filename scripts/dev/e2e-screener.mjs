@@ -62,28 +62,23 @@ async function main() {
       pass('1 前端首页经 vite 可达 (GET / → 200)', FRONTEND)
     } else fail('1 前端首页经 vite 可达', `status=${r.status}`)
   }
-  // 2. 登录链（照 M1：页面首探 status → 首次 setup / 已设则 login）
+  // 2. 登录链（M103：固定 e2e 账号 register-ignore + login）
+  //
+  // 原写法依赖「首次 setup {password}」+ 断言 /api/auth/me=admin——TSP 单账号
+  // 时代的假设。真实多用户库下 admin 不存在，整链恒 401。改法同 e2e-mobile。
   {
     sessionCookie = ''
-    const s = await call(FRONTEND, '/api/auth/status', { useCookie: false })
-    const authed = s.json?.authenticated === true
-    let authedOk = false
-    if (!s.json?.configured) {
-      const setup = await call(FRONTEND, '/api/auth/setup',
-        { method: 'POST', body: { password: PASSWORD }, useCookie: false })
-      authedOk = setup.status === 200 && setup.json?.ok === true && !!sessionCookie
-    } else if (authed) {
-      authedOk = true
-    } else {
-      const login = await call(FRONTEND, '/api/auth/login',
-        { method: 'POST', body: { password: PASSWORD }, useCookie: false })
-      authedOk = login.status === 200 && !!sessionCookie
-    }
+    const username = process.env.E2E_USERNAME || 'e2e_screener'
+    const reg = await call(FRONTEND, '/api/auth/register',
+      { method: 'POST', body: { username, password: PASSWORD }, useCookie: false })
+    const login = await call(FRONTEND, '/api/auth/login',
+      { method: 'POST', body: { username, password: PASSWORD }, useCookie: false })
+    const authedOk = login.status === 200 && !!sessionCookie
     const me = authedOk ? await call(BACKEND, '/api/auth/me') : { json: null }
-    if (authedOk && me.json?.data?.username === 'admin') {
-      pass('2 登录链：auth/status → setup/login → /api/auth/me=admin（会话生效）',
-        `configured=${s.json?.configured}`)
-    } else fail('2 登录链', `status=${s.status} authedOk=${authedOk} me=${JSON.stringify(me.json)}`)
+    if (authedOk && me.json?.data?.username === username) {
+      pass('2 登录链：register-ignore → login → /api/auth/me（会话生效）',
+        `register=${reg.status} user=${username}`)
+    } else fail('2 登录链', `register=${reg.status} login=${login.status} me=${JSON.stringify(me.json)}`)
   }
   // 3. 策略目录（票07 形状，经 vite 代理）：presets 非空且含 consecutive_limit_ups
   {

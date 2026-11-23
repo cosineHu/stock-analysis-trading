@@ -127,16 +127,21 @@ async function awaitTerminal(runId, seconds) {
 }
 
 async function main() {
-  // ── 登录链（admin；已存在则登录）
-  let r = await call(BACKEND, '/api/auth/register', {
+  // ── 登录链（M103：固定 e2e 账号 register-ignore + login）
+  //
+  // 原写法 register/login 都打 'admin' + 默认密码——真实部署的 admin 密码不是
+  // 默认值，且 admin 已存在（register 也建不出来），恒 401 后整脚本 exit 1。
+  // 挖掘端点只需已认证用户（非 ADMIN），用固定账号即可。
+  const username = process.env.E2E_USERNAME || 'e2e_mining'
+  await call(BACKEND, '/api/auth/register', {
     method: 'POST', useCookie: false,
-    body: { username: 'admin', password: PASSWORD },
+    body: { username, password: PASSWORD },
   })
-  r = await call(BACKEND, '/api/auth/login', {
+  let r = await call(BACKEND, '/api/auth/login', {
     method: 'POST', useCookie: false,
-    body: { username: 'admin', password: PASSWORD },
+    body: { username, password: PASSWORD },
   })
-  r.status === 200 ? pass('登录 admin') : fail('登录 admin', `status=${r.status}`)
+  r.status === 200 ? pass('登录链', `user=${username}`) : fail('登录链', `status=${r.status}`)
   if (r.status !== 200) return process.exit(1)
 
   // ── availability：eligible=true 翻转（票06②；M4 占位 eligible=false 退役）

@@ -11,6 +11,13 @@ spring:
       port: ${REDIS_PORT:6379}
       # 无密码本地 Redis；生产经 REDIS_PASSWORD 注入
       password: ${REDIS_PASSWORD:}
+      # M104：命令超时（默认不设 = 无限等）。会话由 spring-session-data-redis
+      # 承载，Redis 容器抖动/重启时旧连接会僵死，Lettuce 无超时则请求线程被
+      # 无限期 park 在 await()——实测 /api/data/status 挂死 120s+ 不返回，
+      # 整个 Web 层连带失效。2s 足够正常命令，超时后抛异常走 500 而非挂死。
+      timeout: ${REDIS_TIMEOUT:2s}
+      # 连接建立超时（避免主机不可达时长时间阻塞）
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
   flyway:
     locations: classpath:db/migration
 

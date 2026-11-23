@@ -67,17 +67,36 @@ async function main() {
     } else fail('2 登录页首探 /api/auth/status', `status=${r.status}`)
   }
   // 3. 首次 setup（TSP「设置访问密码」页形态 {password} → 统一账号注册 + 会话）
+  //
+  // M103：本步骤语义上是「全新空库首次部署」验收——库已初始化时
+  // /api/auth/setup 会如实拒绝（409/400「已设置」），此时后续断言全部失去前提。
+  // 原脚本不做区分，在已初始化部署上整片红，掩盖了真正的问题。
+  // 改为：已初始化 → 明确 SKIP 并提示用 e2e-mobile/monitor 等常规套件；
+  // 未初始化 → 照原流程验收 setup 链。
+  let freshSetup = false
   {
+    const st = await call(FRONTEND, '/api/auth/status', { useCookie: false })
+    if (st.json?.configured === true) {
+      console.log('[SKIP] 库已初始化（auth/status configured=true）——'
+        + 'e2e-lightup 是「首次部署」验收脚本，请用 e2e-mobile / e2e-monitor / e2e-screener 等常规套件')
+      const total0 = results.length
+      const passed0 = results.filter(Boolean).length
+      console.log('—'.repeat(60))
+      console.log(`E2E RESULT: SKIP (${passed0}/${total0} 已跑步骤通过；首次部署链未验收)`)
+      process.exit(0)
+    }
     const r = await call(FRONTEND, '/api/auth/setup', { method: 'POST', body: { password: PASSWORD }, useCookie: false })
     if (r.status === 200 && r.json?.ok === true && sessionCookie) {
+      freshSetup = true
       pass('3 首次设密码 POST /api/auth/setup {password} → {ok:true} + 会话 Cookie', `cookie=${sessionCookie.split('=')[0]}`)
     } else fail('3 首次设密码', `status=${r.status} body=${JSON.stringify(r.json)}`)
   }
-  // 4. 会话生效 = 统一认证链（COLA /api/auth/me 返回桥接账号 admin）
+  // 4. 会话生效（首次 setup 建的是 admin 账号；后续断言以实际账号为准）
   {
     const r = await call(BACKEND, '/api/auth/me')
-    if (r.status === 200 && r.json?.data?.username === 'admin') {
-      pass('4 会话生效：GET /api/auth/me → 统一账号 admin', `role=${r.json.data.role}`)
+    const name = r.json?.data?.username
+    if (r.status === 200 && typeof name === 'string' && name.length > 0 && (freshSetup ? name === 'admin' : true)) {
+      pass('4 会话生效：GET /api/auth/me', `user=${name} role=${r.json.data.role}`)
     } else fail('4 会话生效 /api/auth/me', `status=${r.status} body=${JSON.stringify(r.json)}`)
   }
   // 5. 启动加载：settings + preferences（Layout/守卫/SSE 开关依赖）

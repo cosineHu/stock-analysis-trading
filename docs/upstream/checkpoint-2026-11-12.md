@@ -7116,3 +7116,68 @@ CI 的 mobile-tsc job 路径过滤同时从 `frontend/mobile/` 扩到含
 **验证**：`tsc -b --force` 绿、oxlint 0 错、`npm test` **85/85**（原 63 + 确认卡 7 +
 会话合并 11 + 深链 4）。后端 `ScatteredCloseoutFlowTest` 16/16（含 LEVELS-001
 死代码修复）、`AssistantApiFlowTest` 全绿（含新增整体覆盖语义测试）。
+
+## 补记一百八十五（2026-11-23）：M104——e2e 全套件对齐真实部署（8 个脚本从「恒红」到「全绿」）
+
+**动机**：M103 收尾后跑 e2e 全套件做健康检查，发现 **8 个脚本大面积失败**。
+逐条归因后发现根因高度同质：**这些脚本写于 TSP 单账号时代**，登录链假设
+「首次 setup {password} 建 admin」或「login admin + 默认密码」，并断言
+`/api/auth/me` 返回 `admin`。当前部署是**真实多用户库**（admin 密码非默认值、
+甚至 admin 已存在无法再 register），所以：
+
+- 登录链恒 401 → 后续所有断言连锁失败；
+- 整片红**掩盖了真正的问题**（e2e-monitor 12 项失败里其实只有 2 项是真问题）。
+
+**修法与 e2e-mobile（M89 已改）同惯例**：固定 e2e 账号 `register`（已存在则
+忽略 400）+ `login`，断言「有会话 cookie 且 `/api/auth/me` 回该用户名」。
+
+| 脚本 | 修前 | 修后 |
+|---|---|---|
+| e2e-mobile | 49/49 | 49/49（本就已修） |
+| e2e-monitor | 2/14 | **14/14** |
+| e2e-screener | 4/12 | **12/12** |
+| e2e-events | FAIL 1 | **EXIT 0**（ADMIN 面 SKIP） |
+| e2e-mining | exit 1 | **12/12** |
+| e2e-backtest-factors | 0/16（全 401） | **16/16** |
+| e2e-lightup | 3/15 | **SKIP**（设计前提不满足） |
+| e2e-research / e2e-upstream / e2e-heatmap | 已通过 | 保持 |
+
+### 修登录链之外的三处口径问题（同样「脚本假设 vs 真实部署」）
+
+1. **e2e-lightup 是「首次部署」验收脚本**：它验 `POST /api/auth/setup` 建 admin
+   的流程。库已初始化时该端点如实拒绝，后续断言全失去前提。原脚本不区分，
+   在已初始化部署上整片红。改为：检测到 `configured=true` 即明确 SKIP 并提示
+   用常规套件（exit 0），不制造假红。
+
+2. **e2e-events 需要 ADMIN**：`POST /api/events` 是 ADMIN 面，脚本却用
+   `E2E_PASSWORD` 登 admin（密码未知）。改为 `E2E_ADMIN_PASSWORD` 环境变量，
+   缺失时**只跑免 ADMIN 的日历/风向标面**（这两面才是脚本主体价值），
+   录入面明确 SKIP 而非 FAIL。
+
+3. **e2e-monitor 的两处离线口径假设**：
+   - `test-ladder` 断言 `not_triggered[].reason` 含「本地连板回退」——那是
+     无官方池时的离线文案；当前部署官方池可用（`source.up=official`），
+     回退不出现。改为锁「每条都有非空 reason」（真正的契约），文案随
+     在线/离线两口径都接受。
+   - `limit-ladder` 断言 `source={up:local,down:local}` + `sealed_ready=false`——
+     同上。改为锁「source 取值合法且与 sealed_ready 自洽」（official↔true、
+     local↔false），而不是钉死离线取值。
+
+4. **e2e-backtest-factors 的 weekday 硬编码**：断言
+   `mining_schedule_weekday === 4`（代码默认值），但这是**用户可改的运行态
+   配置**，库里现值是 2（2026-09-09 旧值）。改为锁「整数且在 0..4 域内」。
+
+### 顺带发现的环境故障（非代码）
+
+- **Redis 容器掉线导致全站挂死**：`/api/data/status` 超时 120s 无响应。jstack
+  显示请求线程全部 park 在 `LettuceConnection.await`（Redis `hGetAll`）——
+  会话由 `spring-session-data-redis` 承载，容器重启后旧连接僵死、Lettuce 命令
+  无超时，请求线程被无限期挂住。**重启后端即恢复**（容器已由 local-up 保活
+  拉起）。这是运维面：生产部署应给 Lettuce 配 `spring.data.redis.timeout`，
+  否则 Redis 抖动会拖死整个 Web 层。
+- 遗留孤儿会话目录：`user_data/assistant/{23,35,139,146}` 对应用户已不存在
+  （此前探针清理留下）。已删除，`assistant/` 现只剩真实用户。
+
+**验证**：e2e 九套件全绿（或按设计 SKIP）；后端全量回归 532/532（M103 已验）；
+移动端 85/85。e2e 固定账号（e2e_monitor/screener/mining/backtest）保留复用，
+其运行期数据（watchlist/alerts/monitor_rules/backtest_runs/mining_runs）已清空。

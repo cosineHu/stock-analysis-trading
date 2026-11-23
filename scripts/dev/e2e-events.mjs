@@ -59,11 +59,20 @@ async function main() {
     pass_('未登录录入 401')
   else fail_('未登录录入 401')
 
-  // ── 2. 登录（admin=既有用户，具备 ADMIN 录入权）
-  const password = process.env.E2E_PASSWORD || 'lightup-19-pass'
-  await call('/api/auth/login', { method: 'POST', body: { username: 'admin', password } })
-  if (sessionCookie) pass_('登录链（admin=ADMIN）')
-  else { fail_('登录链'); return finish() }
+  // ── 2. 登录（POST /api/events 需 ADMIN 角色）
+  //
+  // M103：原写法用 E2E_PASSWORD 默认值登 admin——真实部署的 admin 密码不是
+  // 默认值，恒 401 后整条链断掉（连不需要 ADMIN 的日历/风向标面也测不到）。
+  // 改为：admin 密码走 E2E_ADMIN_PASSWORD；缺失则「只跑免 ADMIN 面 + 录入面 SKIP」。
+  // 这样在不知道 admin 密码的环境里，日历契约仍被验收，而录入面如实标注未验。
+  const password = process.env.E2E_ADMIN_PASSWORD || ''
+  let adminOk = false
+  if (password) {
+    await call('/api/auth/login', { method: 'POST', body: { username: 'admin', password } })
+    adminOk = !!sessionCookie
+  }
+  if (adminOk) pass_('登录链（admin=ADMIN）')
+  else console.log('[SKIP] 未提供 E2E_ADMIN_PASSWORD 或 admin 登录失败——ADMIN 录入面跳过（日历面照测）')
 
   // ── 3. 日历契约（窗口规则真实生成）
   const calendar = await call('/api/events/calendar?start=2026-08-01&end=2026-11-30')
@@ -77,21 +86,25 @@ async function main() {
     pass_('风向标面如实（available+note 双键）', `available=${bench.available}`)
   else fail_('风向标面', JSON.stringify(bench))
 
-  // ── 4. 手工录入 → 日历可见 → 详情
-  const created = await call('/api/events', {
-    method: 'POST',
-    body: { title: '美联储议息会议（e2e 示例录入，以官方公布为准）', date: '2026-09-17', scope: '美联储', note: 'e2e 探针用后即删不删亦无碍' },
-  })
-  if (created.status !== 200 || !created.json?.id?.startsWith('manual-')) {
-    fail_('手工录入', `got ${created.status}`)
-    return finish()
+  // ── 4. 手工录入 → 日历可见 → 详情（需 ADMIN；无 admin 会话则整段 SKIP）
+  if (!adminOk) {
+    console.log('[SKIP] 手工录入 / 日历可见（需 ADMIN 会话——设 E2E_ADMIN_PASSWORD 后重跑）')
+  } else {
+    const created = await call('/api/events', {
+      method: 'POST',
+      body: { title: '美联储议息会议（e2e 示例录入，以官方公布为准）', date: '2026-09-17', scope: '美联储', note: 'e2e 探针用后即删不删亦无碍' },
+    })
+    if (created.status !== 200 || !created.json?.id?.startsWith('manual-')) {
+      fail_('手工录入', `got ${created.status}`)
+    } else {
+      const manualId = created.json.id
+      pass_('手工录入（ADMIN）', `id=${manualId}`)
+      const inCalendar = await call('/api/events/calendar?start=2026-09-01&end=2026-09-30')
+      if ((inCalendar.json?.events || []).some((e) => e.id === manualId))
+        pass_('手工事件出现在日历')
+      else fail_('手工事件可见')
+    }
   }
-  const manualId = created.json.id
-  pass_('手工录入（ADMIN）', `id=${manualId}`)
-  const inCalendar = await call('/api/events/calendar?start=2026-09-01&end=2026-09-30')
-  if ((inCalendar.json?.events || []).some((e) => e.id === manualId))
-    pass_('手工事件出现在日历')
-  else fail_('手工事件可见')
 
   // ── 5. 个股级预约披露（东财，票 01b）
   const earnings = await call('/api/events/earnings?date=2026-07-16', { timeoutMs: 60_000 })

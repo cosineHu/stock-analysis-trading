@@ -145,27 +145,25 @@ function strategyQs({ strategyId = STRATEGY, symbols = SYMBOLS3, start = START }
 }
 
 async function main() {
-  // 1. 登录链（M1/M3 同式：status → login → /api/auth/me=admin）+ 未登录 401 抽查
+  // 1. 登录链（M103：固定 e2e 账号 register-ignore + login）+ 未登录 401 抽查
+  //
+  // 原写法依赖「首次 setup {password}」/「login {password}」+ 断言 me=admin——
+  // TSP 单账号时代假设。真实多用户库下 admin 密码非默认值，整链恒 401。
   {
     const unauth = await call(BACKEND, '/api/factors', { useCookie: false })
     sessionCookie = ''
-    const s = await call(BACKEND, '/api/auth/status', { useCookie: false })
-    let authedOk = false
-    if (!s.json?.configured) {
-      const setup = await call(BACKEND, '/api/auth/setup',
-        { method: 'POST', body: { password: PASSWORD }, useCookie: false })
-      authedOk = setup.status === 200 && setup.json?.ok === true && !!sessionCookie
-    } else {
-      const login = await call(BACKEND, '/api/auth/login',
-        { method: 'POST', body: { password: PASSWORD }, useCookie: false })
-      authedOk = login.status === 200 && !!sessionCookie
-    }
+    const username = process.env.E2E_USERNAME || 'e2e_backtest'
+    const reg = await call(BACKEND, '/api/auth/register',
+      { method: 'POST', body: { username, password: PASSWORD }, useCookie: false })
+    const login = await call(BACKEND, '/api/auth/login',
+      { method: 'POST', body: { username, password: PASSWORD }, useCookie: false })
+    const authedOk = login.status === 200 && !!sessionCookie
     const me = authedOk ? await call(BACKEND, '/api/auth/me') : { json: null }
-    if (authedOk && me.json?.data?.username === 'admin' && unauth.status === 401) {
-      pass('1 登录链：auth/status → login → /api/auth/me=admin（会话生效）+ 未登录 /api/factors 401',
-        `configured=${s.json?.configured}`)
+    if (authedOk && me.json?.data?.username === username && unauth.status === 401) {
+      pass('1 登录链：register-ignore → login → /api/auth/me（会话生效）+ 未登录 /api/factors 401',
+        `register=${reg.status} user=${username}`)
     } else {
-      fail('1 登录链', `status=${s.status} authedOk=${authedOk} me=${JSON.stringify(me.json)} unauth=${unauth.status}`)
+      fail('1 登录链', `register=${reg.status} login=${login.status} me=${JSON.stringify(me.json)} unauth=${unauth.status}`)
     }
   }
   // 1.5 环境预备：抬升本机回测日配额（USER 覆盖，缺省 10——两遍复跑余量），收口步恢复
@@ -562,8 +560,12 @@ async function main() {
       && optCancel.status === 200 && optCancel.json?.ok === false
       && wfCancel.json?.ok === false
       && runs.status === 200 && Array.isArray(runs.json?.items) && runs.json.items.length === 0
-      && config.status === 200 && config.json?.mining_schedule_enabled === false
-      && config.json?.mining_schedule_weekday === 4
+      && config.status === 200 && typeof config.json?.mining_schedule_enabled === 'boolean'
+      // M103：weekday 是**可配置的运行态**（0..4，用户可在设置页改），原断言
+      // 硬编码 4（代码默认值）会在任何改过配置的部署上恒红。锁「域内」而非具体值。
+      && Number.isInteger(config.json?.mining_schedule_weekday)
+      && config.json.mining_schedule_weekday >= 0 && config.json.mining_schedule_weekday <= 4
+      && typeof config.json?.mining_schedule_budget_profile === 'string'
       && avail.status === 200 && typeof avail.json?.eligible === 'boolean'
       && typeof avail.json?.trading_bars === 'number'   // 真实数据面 bars>0；空面=0，契约只锁类型
       && createRun.status === 400 && String(createRun.json?.errCode).includes('MINING')
