@@ -7224,3 +7224,48 @@ e2e 138）；三个测试类 13/7/4 全绿。
 
 走查确认：本轮所有新增 UI 都能在真实渲染里看到并交互，且展示的数据与后端一致
 （市场页与助手回答的 3577.62 互证）。
+
+## 补记一百八十七（2026-11-23）：M106——契约附录生成器的「假绿」缺陷
+
+**动机**：M105 收尾后逐条本地复跑 CI 各 job 的守卫脚本（不等下月额度），
+发现 `gen-contract-appendix.py --check` 报 `appendix STALE`——`--check` 在
+不一致时 exit 1，**这条 CI 会红**。
+
+**顺带发现更严重的问题**：重新生成后，附录里 **523 条端点的控制器名全部变成
+「？」**。查根因：
+
+```python
+# gen-contract-appendix.py 旧代码
+full = (pre.rstrip('/') + '/' + (m.group(2) or '').lstrip('/')).strip('/')
+```
+
+`m.group(2)` 是注解里的**带引号字符串字面量**（`"/api/x"`），直接拼进路径后
+key 变成 `(verb, '"/api/x"')`；而 `api_surface.backend_endpoints` 的 key 是
+`(verb, 'api/x')`（有 `.strip('"\'')`）。两者对不上 → `rows = {k: with_ctrl.get(k, '？')}`
+全部 fallback。
+
+**为什么长期没被发现**：`--check` 的比对是「重新渲染一遍再与文件比」，而**渲染
+与检查走同一条错误逻辑**——两边一起错，`--check` 报「in sync」。这是典型的
+**假绿**：工具自洽地错了，只有人真去读附录内容才看得出控制器名全丢了。
+
+**修法**：路径抽取改为与 `api_surface.py` 同口径——剥引号、按逗号拆数组、
+只收空串与 `/` 开头（过滤 `consumes`/`produces` 等非路径属性）。修后 523 条
+控制器名全部正确解析，`？` 计数 **0**。
+
+**新增守卫** `scripts/dev/test_api_surface.py::test_appendix_keys_have_no_quotes_and_resolve_controllers`
+（进 CI 的 endpoint-guard job）：
+
+关键设计——**不比对两套抽取器**。首版就是那么写的，负控实测**抓不住**：把
+剥引号那行删掉后两套一起退化，比对仍然相等、测试仍绿。改为三条独立断言：
+1. 任何 key 不得含引号（bug 的直接指纹）；
+2. 每条 key 都能查到非空控制器名；
+3. 钉死绝对事实：`GET abnormal/overview` → `AbnormalTspController`、
+   `GET watchlist` → `WatchlistTspController`（写死预期类名，不依赖另一套抽取器）。
+
+**负控验证**：删掉剥引号那行 → 测试准确报
+`AssertionError: ('GET','abnormal/overview') 控制器应为 AbnormalTspController，实际 None`；
+恢复后 16/16 绿（0.6 秒）。
+
+**教训（与 M105 同族）**：**「工具自洽」不等于「工具正确」**。校验脚本与被校验
+对象共用同一套逻辑时，错误会被两边抵消成假绿。守卫必须钉**独立事实**（绝对
+预期值），而不是「A 与 B 一致」——A 和 B 可以一起错。

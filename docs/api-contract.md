@@ -1608,6 +1608,8 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `DELETE /api/backtest/position-policies/{}` | SettingsTabsTspController |
 | `GET /api/backtest/position-policies/{}` | SettingsTabsTspController |
 | `POST /api/backtest/run` | BacktestTspController |
+| `GET /api/backtest/runs` | BacktestTspController |
+| `GET /api/backtest/runs/{}` | BacktestTspController |
 | `GET /api/backtest/status` | BacktestTspController |
 | `POST /api/backtest/strategy/cancel` | BacktestTspController |
 | `GET /api/backtest/strategy/evidence` | BacktestTspController |
@@ -1617,8 +1619,6 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `POST /api/backtest/walkforward/cancel` | BacktestTspController |
 | `GET /api/backtest/walkforward/preview` | BacktestTspController |
 | `GET /api/backtest/walkforward/stream` | BacktestTspController |
-| `GET /api/backtest/runs` | BacktestTspController |
-| `GET /api/backtest/runs/{}` | BacktestTspController |
 
 ### /api/capabilities（2）
 
@@ -1626,6 +1626,17 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 |---|---|
 | `GET /api/capabilities` | SystemTspController |
 | `POST /api/capabilities/redetect` | SystemTspController |
+
+### /api/chart-indicators（6）
+
+| 条目 | 控制器 |
+|---|---|
+| `POST /api/chart-indicators/compile` | ChartIndicatorsTspController |
+| `POST /api/chart-indicators/evaluate` | ChartIndicatorsTspController |
+| `POST /api/chart-indicators/export` | ChartIndicatorsTspController |
+| `POST /api/chart-indicators/import` | ChartIndicatorsTspController |
+| `GET /api/chart-indicators/library` | ChartIndicatorsTspController |
+| `PUT /api/chart-indicators/library` | ChartIndicatorsTspController |
 
 ### /api/config-backup（3）
 
@@ -1695,15 +1706,6 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `GET /api/decision-signals` | DecisionSignalTspController |
 | `POST /api/decision-signals/evaluate` | DecisionSignalTspController |
 
-**[M18-P1/P2] 四价触达族**：`eval_1d/3d/5d/10d` JSONB 新增可选键 `four_price`
-（buy 且 entry/stop/target_1 三价齐在盘才有；sell/watch 与缺价 → 键缺如实，不造
-false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`stop_hit`/`stop_day`、
-`target1_hit`/`target1_day`、`target2_hit`/`target2_day`（day=首触日相对基准日的
-交易日偏移）、`first_touch`(`stop_then_target`/`target_then_stop`/`same_day`/单边
-`stop`/`target1`/`target2`；同日双触记 same_day 不猜日内序)。stats 新增
-`four_price` 块：`sample/target1_touch_rate/stop_touch_rate/stop_first_ratio`
-（纯计数呈现不回流 Beta 权重；sample=0 → rates null 不造 0%）。
-
 ### /api/definitions（7）
 
 | 条目 | 控制器 |
@@ -1721,6 +1723,50 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | 条目 | 控制器 |
 |---|---|
 | `POST /api/devices/register` | DeviceController |
+
+### /api/engine-extension-packages（5）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/engine-extension-packages` | EngineLicensesTspController |
+| `POST /api/engine-extension-packages/pro-dynamic/uninstall` | EngineLicensesTspController |
+| `POST /api/engine-extension-packages/stage` | EngineLicensesTspController |
+| `POST /api/engine-extension-packages/{}/license` | EngineLicensesTspController |
+| `POST /api/engine-extension-packages/{}/switch` | EngineLicensesTspController |
+
+### /api/engine-jobs（22）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/engine-jobs` | EngineJobsTspController |
+| `POST /api/engine-jobs` | EngineJobsTspController |
+| `GET /api/engine-jobs/inputs` | EngineJobsTspController |
+| `POST /api/engine-jobs/inputs/price-variants` | EngineJobsTspController |
+| `POST /api/engine-jobs/preview` | EngineJobsTspController |
+| `GET /api/engine-jobs/price-views` | EngineJobsTspController |
+| `GET /api/engine-jobs/schedules` | EngineJobsTspController |
+| `POST /api/engine-jobs/schedules` | EngineJobsTspController |
+| `GET /api/engine-jobs/schedules/calendar-presets` | EngineJobsTspController |
+| `GET /api/engine-jobs/schedules/schema` | EngineJobsTspController |
+| `GET /api/engine-jobs/schedules/{}` | EngineJobsTspController |
+| `GET /api/engine-jobs/schedules/{}/calendar` | EngineJobsTspController |
+| `GET /api/engine-jobs/schedules/{}/deliveries` | EngineJobsTspController |
+| `POST /api/engine-jobs/schedules/{}/enabled` | EngineJobsTspController |
+| `GET /api/engine-jobs/schema` | EngineJobsTspController |
+| `GET /api/engine-jobs/{}` | EngineJobsTspController |
+| `POST /api/engine-jobs/{}/cancel` | EngineJobsTspController |
+| `GET /api/engine-jobs/{}/plan` | EngineJobsTspController |
+| `GET /api/engine-jobs/{}/reports/{}` | EngineJobsTspController |
+| `GET /api/engine-jobs/{}/results/{}.zip` | EngineJobsTspController |
+| `POST /api/engine-jobs/{}/retry` | EngineJobsTspController |
+| `GET /api/engine-jobs/{}/snapshots/{}` | EngineJobsTspController |
+
+### /api/engine-licenses（2）
+
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/engine-licenses` | EngineLicensesTspController |
+| `POST /api/engine-licenses/identity` | EngineLicensesTspController |
 
 ### /api/etf（1）
 
@@ -1833,9 +1879,13 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | `GET /api/fund/profile` | FundController |
 | `GET /api/fund/snapshot` | FundController |
 
-### /health（1）
+### /api/futures（1）
 
-存活探针（URL 无 /api 前缀——vendor api.ts health() 与 WebSecurityConfig 白名单同按 /health；FastAPI 三键形状 M33 钉死）。
+| 条目 | 控制器 |
+|---|---|
+| `GET /api/futures/if-brief` | FuturesTspController |
+
+### /api/health（1）
 
 | 条目 | 控制器 |
 |---|---|
@@ -1914,13 +1964,11 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | `POST /api/lots` | LotTspController |
 | `DELETE /api/lots/{}` | LotTspController |
 
-### /m（1）
-
-移动壳入口（URL 无 /api 前缀；`/m/` 尾斜杠同义，二者 forward /m/index.html——M34 尾斜杠 401 修复、M35 深链回退语义见 GuestPublicAccessFlowTest）。
+### /api/m（1）
 
 | 条目 | 控制器 |
 |---|---|
-| `GET /m` | MobileRootController |
+| `GET /api/m` | MobileRootController |
 
 ### /api/market（2）
 
@@ -1929,13 +1977,15 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | `GET /api/market/indicators` | MarketController |
 | `GET /api/market/indicators/latest` | MarketController |
 
-### /api/market-recap（6）
+### /api/market-recap（8）
 
 | 条目 | 控制器 |
 |---|---|
 | `POST /api/market-recap/analyze` | AiAnalyzeTspController |
 | `GET /api/market-recap/auction-benchmark` | MarketRecapTspController |
 | `GET /api/market-recap/dragon-tiger` | MarketRecapTspController |
+| `POST /api/market-recap/midday` | AiAnalyzeTspController |
+| `POST /api/market-recap/premarket` | AiAnalyzeTspController |
 | `GET /api/market-recap/reports` | ReportsRegimeTspController |
 | `POST /api/market-recap/reports` | ReportsRegimeTspController |
 | `DELETE /api/market-recap/reports/{}` | ReportsRegimeTspController |
@@ -1952,11 +2002,12 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | `POST /api/monitor-rules/trigger-ladder` | MonitorTspController |
 | `DELETE /api/monitor-rules/{}` | MonitorTspController |
 
-### /api/overview（1）
+### /api/overview（2）
 
 | 条目 | 控制器 |
 |---|---|
 | `GET /api/overview/market` | OverviewTspController |
+| `GET /api/overview/sector-flow` | OverviewTspController |
 
 ### /api/pages-admin（2）
 
@@ -2020,8 +2071,8 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | 条目 | 控制器 |
 |---|---|
 | `GET /api/research-artifacts` | ResearchArtifactTspController |
-| `GET /api/research-artifacts/{}` | ResearchArtifactTspController |
 | `POST /api/research-artifacts` | ResearchArtifactTspController |
+| `GET /api/research-artifacts/{}` | ResearchArtifactTspController |
 | `GET /api/research-artifacts/{}/export` | ResearchArtifactTspController |
 
 ### /api/retrospect（1）
@@ -2037,13 +2088,15 @@ false）。键集：`entry_touched`(bool，区间覆盖 low≤entry≤high)、`s
 | `GET /api/rps/rotation` | RpsTspController |
 | `POST /api/rps/rotation-analyze` | AiAnalyzeTspController |
 
-### /api/screener（9）
+### /api/screener（11）
 
 | 条目 | 控制器 |
 |---|---|
 | `GET /api/screener/cached` | ScreenerTspController |
 | `GET /api/screener/cached-result/{}` | ScreenerTspController |
 | `GET /api/screener/cached-summary` | ScreenerTspController |
+| `GET /api/screener/hit-stats` | ScreenerTspController |
+| `POST /api/screener/hit-stats/settle` | ScreenerTspController |
 | `GET /api/screener/limit-ladder` | ScreenerTspController |
 | `GET /api/screener/market-snapshot` | ScreenerTspController |
 | `POST /api/screener/run` | ScreenerTspController |

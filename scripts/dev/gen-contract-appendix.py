@@ -56,11 +56,24 @@ def endpoints_with_controller() -> dict[tuple[str, str], str]:
         for pre in prefixes:
             for m in _METHOD_ANN.finditer(text):
                 verb = m.group(1).upper()
-                full = (pre.rstrip('/') + '/' + (m.group(2) or '').lstrip('/')).strip('/')
-                full = re.sub(r'\{[^}]*\}', '{}', full)
-                if full.startswith('api/'):
-                    full = full[len('api/'):]
-                found[(verb, full)].add(p.stem)
+                # M106：注解参数里是**带引号的字符串字面量**，必须剥引号再拼路径。
+                # 不剥会让 key 变成 (verb, '"/api/x"')，与 backend_endpoints 的
+                # (verb, 'api/x') 对不上 → rows 里全部 fallback 成「？」。
+                # 旧版 --check 之所以报「in sync」是假绿：写出与检查走同一条错误
+                # 逻辑，两边一起错；只有真去读附录内容才看得出控制器名全丢了。
+                raw = (m.group(2) or '').strip()
+                if raw.startswith('{') and raw.endswith('}'):
+                    raw = raw[1:-1]
+                candidates = ([s.strip().strip('"\'') for s in raw.split(',')
+                               if not s.strip() or s.strip().startswith(('"', '{'))]
+                              if raw else [''])
+                candidates = [c for c in candidates if c == '' or c.startswith('/')]
+                for path in candidates:
+                    full = (pre.rstrip('/') + '/' + path.lstrip('/')).strip('/')
+                    full = re.sub(r'\{[^}]*\}', '{}', full)
+                    if full.startswith('api/'):
+                        full = full[len('api/'):]
+                    found[(verb, full)].add(p.stem)
     return {k: ', '.join(sorted(v)) for k, v in sorted(found.items())}
 
 

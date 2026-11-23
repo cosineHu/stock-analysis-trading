@@ -171,3 +171,55 @@ def test_unknown_verb_from_self_built_fetch_is_lenient():
     backend = {('GET', 'task-registry')}
     assert S.covered('task-registry', backend, '*')
     assert S.covered('task-registry', backend)
+
+
+# ── 附录生成器（gen-contract-appendix.py）────────────────────────────────
+
+def _load_appendix_module():
+    """动态载入 gen-contract-appendix.py（文件名带连字符，不能直接 import）。"""
+    import importlib.util
+    path = pathlib.Path(__file__).resolve().parent / 'gen-contract-appendix.py'
+    spec = importlib.util.spec_from_file_location('gen_contract_appendix', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_appendix_keys_have_no_quotes_and_resolve_controllers():
+    """M106 回归：附录的 (verb, path) key 必须是**裸路径**且能解析出控制器。
+
+    历史缺陷：注解参数 `"/api/x"` 是带引号的字面量，旧版直接拼进路径，key
+    变成 `(verb, '"/api/x"')`；与 backend_endpoints 的 `(verb, 'api/x')` 对不上，
+    附录 523 条控制器名全 fallback 成「？」。而 `--check` 报「in sync」是
+    **假绿**——写出与检查走同一条错误逻辑，两边一起错。
+
+    **本测试不比对两套抽取器**（那样两边同时退化就都绿，负控实测抓不住）。
+    改为独立断言三件：
+      1. 没有任何 key 含引号（bug 的直接指纹）；
+      2. 每条 key 都能查到非空控制器名；
+      3. 随机抽一个已知端点，控制器名必须是预期类（钉死绝对事实）。
+    """
+    mod = _load_appendix_module()
+    with_ctrl = mod.endpoints_with_controller()
+
+    quoted = [k for k in with_ctrl if '"' in k[1] or "'" in k[1]]
+    assert not quoted, f'路径 key 含引号（未剥字面量）：{quoted[:5]}'
+
+    unresolved = [k for k, v in with_ctrl.items() if not v]
+    assert not unresolved, f'{len(unresolved)} 条无控制器名：{unresolved[:5]}'
+
+    # 钉死绝对事实：这些端点由哪些控制器提供是确定的
+    # 注意 key 已剥 `api/` 前缀（与 backend_endpoints 同口径）
+    expectations = [
+        (('GET', 'abnormal/overview'), 'AbnormalTspController'),
+        (('GET', 'watchlist'), 'WatchlistTspController'),
+    ]
+    for key, want in expectations:
+        got = with_ctrl.get(key)
+        assert got == want, f'{key} 控制器应为 {want}，实际 {got!r}'
+
+    # 覆盖率：附录条数应与 backend_endpoints 规模一致（防抽取整族丢失）
+    be = S.backend_endpoints(mod.JAVA_ROOT)
+    assert len(with_ctrl) == len(be), (
+        f'附录 {len(with_ctrl)} 条 vs 后端 {len(be)} 条——有整族丢失'
+    )
