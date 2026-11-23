@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import { PullToRefresh, Toast } from 'antd-mobile'
 import { pipelineApi } from '../api/pipeline'
 import type { PipelineJobDetail, PipelineJobSummary } from '../api/pipeline'
+import { financialSyncApi } from '../api/stockdetail'
+import type { FinancialStatus } from '../api/stockdetail'
 
 // 数据同步页（mobile-sync 票）：补齐移动端拉新数据入口缺口——此前
 // POST /api/pipeline/run（盘后管道）仅桌面「数据」页/看板「获取数据」可达，
@@ -67,6 +69,7 @@ export default function SyncPage() {
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
   const [detail, setDetail] = useState<PipelineJobDetail | null>(null)
+  const [finst, setFinst] = useState<FinancialStatus | null>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const load = useCallback(async () => {
@@ -76,6 +79,12 @@ export default function SyncPage() {
       setLoadErr(null)
     } catch (e) {
       setLoadErr(errText(e))
+    }
+    // M114：财务表状态（个股页财务摘要卡的数据底座；只读，触发面在桌面/API）
+    try {
+      setFinst(await financialSyncApi.status())
+    } catch {
+      setFinst(null) // 状态读取失败不阻塞管道面（主面在 try 内已各自兜底）
     }
   }, [])
 
@@ -156,6 +165,45 @@ export default function SyncPage() {
           拉取全市场日K / 复权 / enriched / 指数与市场指标（幂等：当日已完成则复用，不重复执行）。
         </p>
       </section>
+
+      {/* [M114] 财务表状态（五表 rows/symbols 如实；个股页「财务摘要」卡吃 metrics 表——
+          用户问「为什么财务摘要空着」的答案在此。syncing 是 FIN-501 单飞标志。
+          rows=0 不写「未同步」字样以外的解读——0 行本身就是事实。 */}
+      {finst && (
+        <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-medium tracking-wider text-slate-500">财务数据表</h2>
+            {finst.syncing ? (
+              <Badge tone="sky">同步中…</Badge>
+            ) : finst.available ? (
+              <Badge tone="green">已同步</Badge>
+            ) : (
+              <Badge tone="gray">尚无数据</Badge>
+            )}
+          </div>
+          <div className="mt-2 grid grid-cols-5 gap-1 text-center">
+            {[
+              ['指标', 'metrics'],
+              ['利润', 'income'],
+              ['资产', 'balance_sheet'],
+              ['现金流', 'cash_flow'],
+              ['股本', 'shares'],
+            ].map(([label, key]) => (
+              <div key={key} className="rounded-lg bg-slate-800/30 px-1 py-1.5">
+                <p className="text-[9px] text-slate-500">{label}</p>
+                <p className={`font-mono text-[12px] ${finst.tables[key]?.rows ? 'text-slate-200' : 'text-slate-600'}`}>
+                  {finst.tables[key]?.rows ?? 0}
+                </p>
+                <p className="text-[9px] text-slate-600">{finst.tables[key]?.symbols ?? 0} 标的</p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[9px] leading-relaxed text-slate-600">
+            数字为各表行数（0 = 未同步或上游未覆盖）。触发同步经桌面设置或 API；
+            个股页「财务摘要」读取「指标」表。
+          </p>
+        </section>
+      )}
 
       {detail && progressPct != null && (
         <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">

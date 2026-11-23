@@ -206,3 +206,16 @@ export const financialMetricsApi = {
       `/financials/metrics?symbol=${encodeURIComponent(symbol)}`,
     ),
 }
+
+// ── M114 财务表同步状态（SyncPage 状态卡）：五表 rows/symbols + last_sync +
+// syncing 单飞标志（FIN-501 后台虚拟线程）。available=false 表示任何表都没数据。
+export interface FinancialStatus {
+  available: boolean
+  tables: Record<string, { rows: number; symbols: number }>
+  last_sync: Record<string, unknown>
+  syncing: boolean
+}
+
+export const financialSyncApi = {
+  status: () => apiGet<FinancialStatus>('/financials/status'),
+}
