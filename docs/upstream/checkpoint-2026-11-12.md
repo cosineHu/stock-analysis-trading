@@ -6530,3 +6530,41 @@ belt（游客畸形参数不带 trace/栈帧/类名）+ 业务契约保留。
 
 **验证**：ErrorDisclosureFlowTest 3/3、SettingsTabsParityFlowTest 7/7、
 重启后实测三面行为如上。
+
+## 补记一百七十一（2026-11-23）：M93——维护面/扩展数据面/策略写面覆盖，零覆盖 31→2
+
+**两个新 FlowTest（16 tests）**：
+
+`MaintenanceSurfaceFlowTest`（8）——**核心不变量是「软拒绝」**：kline 五个维护
+操作（clear_minute / extend_history / rebuild_enriched / sync_minute /
+sync_minute_single）在本部署回 **HTTP 200 + `{ok:false, msg}`** 而非 4xx。这是
+刻意设计（上游前端按 ok 字段分流，改 4xx 会让既有错误路径全变），但风险在于
+**只看状态码的消费方会误判成功**——而这几个操作真会动本地数据面。所以测试钉
+`ok:false` 而不只是 200：改成 200+ok:true 或静默成功立刻红。
+其余：minute-gaps 只读形状（scanned_dates/gaps/truncated 等六键）、workload
+运行期指标（uptime_s/resources/groups）、data/schema 未知表回空数组（空态非
+404）、ext-data schema-all 结构、ext-data 四条写面缺必填 → 400 + EXTDATA-002、
+未知预设 → 404 且不带堆栈、series/dimension 缺参 → 400。
+
+`StrategyWriteSurfaceFlowTest`（8）——策略代码构建三件（ai/code/composite save）
+本部署未接 Python 运行时 → 400 + STRATEGY-BUILD-001（**不得静默成功**：存下
+代码却没有执行面等于给用户一个假的「已保存」）；strategies/run 缺 strategy_id
+→ 400 + STRATEGY-002；{id}/publish 幂等（连发两次都 200）；task-registry
+PUT/GET/DELETE 往返 + 删后 404（探针 id 用后即清）；guardian runs/{id}/events
+未知 run → 404 + GUARDIAN-NF；mining/config PATCH 空体 → 400 + MINING-001；
+settings/datasources/{name} DELETE → 400；limit-ladder-monitor/run 的 **GET**
+是只读兜底（回 ok:false/count:0，**不触发执行**——真实动作是 POST）。
+
+**刻意不测的两条（就是剩下的 2）**：`POST /api/strategies/run-all`（真跑全部
+策略，数十次筛选扫描）与 `POST /api/backtest/guardian/run`（真创建守护 run）。
+两者在 e2e 与各自 FlowTest 已有覆盖，此处重复触发只拖长测试并制造无意义数据。
+**零覆盖 2/488 且这两条是显式豁免**，不是漏。
+
+**验证**：MaintenanceSurfaceFlowTest 8/8、StrategyWriteSurfaceFlowTest 8/8；
+e2e-assert-audit 0 发现；零覆盖 31→**2**（flow 459→470）。
+
+**M89-M93 五批合计**：零覆盖 133（会话开始时 129/132）→**2**（-131）。
+拆解：约 90 条是测量工具假缺口（五类调用形态抽不到——拼接路径 / 模板串 /
+表驱动单字符串 / 本地 helper 方法名 / URI.create 跨行），约 39 条是真实补测，
+外加 1 个真安全缺陷（堆栈泄漏）+ 2 条显式豁免。**修测量工具与补测试的产出比
+约为 2.3:1**——这批最大的价值是让清单从「不可信」变成「可执行」。
