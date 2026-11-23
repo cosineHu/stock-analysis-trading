@@ -6750,3 +6750,28 @@ M92 初稿把 `/api/kline/daily` 写成「匿名可读公共面」——错（�
 补上 `path == "/m/"`。
 
 **验证**：PushDispatchTest 7/7。
+
+## 补记一百七十七（2026-11-23）：M98——移动端设备会话管理（原生壳安全面）
+
+**发现**：后端 `GET /api/auth/token/devices` + `POST /api/auth/token/revoke`
+（M10a 票 01）早已实现且 `AuthTokenFlowTest` 覆盖，**但两端都没有入口**。后果：
+用户看不到「我在哪些设备上登录着」，手机丢了也没法踢掉——原生壳的标配安全面
+完全缺失。这类「后端有、前端无入口」的缺口比零覆盖更难发现（对表脚本只查
+「前端调用但后端无端点」这一向）。
+
+**改动**：
+- `api/auth.ts`：+`AuthDevice` 接口（snake_case，对齐 `AuthDeviceVO` 的
+  `@JsonProperty` 显式映射）+ `devices()` / `revokeDevice(deviceId?)` 两个方法
+- `MePage`：+`DeviceSessions` 组件（仅 `native` 渲染——Web 端是单 session
+  cookie，设备清单恒空，显示出来只会让人困惑）
+  - 行：设备名（缺则 device_id 前 12 位）+ 最近活动时间 + 状态
+  - 本机行显示「本机」徽章而非退出按钮——**踢本机等于登出**，要走底部
+    「退出登录」（那里还要清本地 token，语义不同）
+  - 非本机行：`Dialog.confirm` 二次确认 → revoke → invalidate
+  - 空态如实：「暂无 token 登录的设备（Web 会话不计入此清单）」——这句
+    解释是必要的，否则用户会以为功能坏了
+- 本机判定用 `getOrCreateDeviceId()`（登录时上报的同一 device_id，M10a 落
+  localStorage）
+
+**验证**：mobile tsc 0 错、build 通过；`GET /api/auth/token/devices` 实测
+Web 会话下 `[]`（诚实——只有 token 登录才记设备）、未认证 401。

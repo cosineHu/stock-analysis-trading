@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { Button, Input, List, SpinLoading, Tag, Toast } from 'antd-mobile'
+import { Button, Dialog, Input, List, SpinLoading, Tag, Toast } from 'antd-mobile'
 import { useState } from 'react'
 import { authApi } from '../api/auth'
+import type { AuthDevice } from '../api/auth'
 import type { DataTableStatus, DataStatus } from '../api/data'
 import { dataApi } from '../api/data'
-import { clearTokens, getApiBase, isNative, isValidApiBase, setApiBase } from '../api/native'
+import { clearTokens, getApiBase, getOrCreateDeviceId, isNative, isValidApiBase, setApiBase } from '../api/native'
 
 // 设置页（票 01，/m/me tab 内）：GET /api/auth/me 用户名/角色 + GET /api/data/status
 // 数据源状态只读 + 退出（POST /api/auth/logout → 跳 /m/login）。
@@ -46,8 +47,7 @@ const MORE_PAGES: ReadonlyArray<{ path: string; title: string }> = [
   { path: '/settings', title: '设置' },
 ]
 
-function DataTableRows({ status }: { status: DataStatus }) {
-  // 有数据的表（M2 起仅 enriched 真实，其余表位 null 不渲染）
+function DataTableRows({ status }: { status: DataStatus }) {  // 有数据的表（M2 起仅 enriched 真实，其余表位 null 不渲染）
   const tables: [string, DataTableStatus][] = []
   for (const [name, table] of Object.entries(status)) {
     if (name !== 'storage' && table !== null && 'latest_date' in table) {
@@ -206,9 +206,118 @@ export default function MePage() {
         )}
       </section>
 
+      {/* M98 设备会话管理：原生壳（token 认证）才有意义——Web 端是单 session
+          cookie，设备清单恒空。列出已登录设备 + 踢掉非本机设备。 */}
+      {native && <DeviceSessions />}
+
       <Button block color="danger" fill="outline" size="large" onClick={() => void onLogout()}>
         退出登录
       </Button>
     </div>
+  )
+}
+
+/**
+ * M98 设备会话管理（原生壳）：列出本账号已登录设备 + 踢掉非本机。
+ *
+ * <p>后端 `GET /api/auth/token/devices` + `POST /api/auth/token/revoke` 早已
+ * 实现且 `AuthTokenFlowTest` 覆盖，但两端都无入口——用户看不到「我在哪些设备
+ * 上登录着」，也踢不掉丢失的手机。这是原生壳的标配安全面。
+ *
+ * <p>本机判定：`getOrCreateDeviceId()` 是登录时上报的同一 device_id（M10a 票
+ * 01 落 localStorage）。本机行不显示「退出」按钮——踢本机等于登出，走底部
+ * 「退出登录」（那里还要清本地 token，语义不同）。
+ */
+function DeviceSessions() {
+  const queryClient = useQueryClient()
+  const devicesQ = useQuery({
+    queryKey: ['auth', 'token-devices'],
+    queryFn: authApi.devices,
+    staleTime: 60_000,
+  })
+  const [busy, setBusy] = useState<string | null>(null)
+  const myDeviceId = getOrCreateDeviceId()
+
+  const revoke = async (d: AuthDevice) => {
+    const ok = await Dialog.confirm({
+      content: `退出设备「${d.device_name || d.device_id.slice(0, 8)}」？该设备需重新登录。`,
+    })
+    if (!ok) return
+    setBusy(d.device_id)
+    try {
+      await authApi.revokeDevice(d.device_id)
+      Toast.show({ content: '已退出该设备' })
+      void queryClient.invalidateQueries({ queryKey: ['auth', 'token-devices'] })
+    } catch (e) {
+      Toast.show({ content: e instanceof Error ? e.message : '操作失败' })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const devices = devicesQ.data ?? []
+
+  return (
+    <section>
+      <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
+        登录设备
+      </h2>
+      {devicesQ.isPending ? (
+        <div className="flex items-center gap-2 px-1 py-3 text-sm text-slate-400">
+          <SpinLoading style={{ '--size': '18px' }} /> 加载中…
+        </div>
+      ) : devicesQ.isError ? (
+        <p className="px-1 py-3 text-sm text-red-400">
+          {devicesQ.error instanceof Error ? devicesQ.error.message : '加载失败'}
+        </p>
+      ) : devices.length === 0 ? (
+        <p className="px-1 py-2 text-xs text-slate-500">
+          暂无 token 登录的设备（Web 会话不计入此清单）
+        </p>
+      ) : (
+        <List className="rounded-xl border border-slate-800 bg-slate-900/60">
+          {devices.map(d => {
+            const mine = d.device_id === myDeviceId
+            return (
+              <List.Item
+                key={d.device_id}
+                description={
+                  <span className="text-[10px] text-slate-600">
+                    {d.last_seen_at
+                      ? `最近 ${new Date(d.last_seen_at).toLocaleString('zh-CN')}`
+                      : '无活动记录'}
+                    {d.status && d.status !== 'ACTIVE' ? ` · ${d.status}` : ''}
+                  </span>
+                }
+                extra={
+                  mine ? (
+                    <Tag color="primary" fill="outline">
+                      本机
+                    </Tag>
+                  ) : (
+                    <Button
+                      size="mini"
+                      color="danger"
+                      fill="outline"
+                      loading={busy === d.device_id}
+                      onClick={() => void revoke(d)}
+                    >
+                      退出
+                    </Button>
+                  )
+                }
+              >
+                <span className="text-sm text-slate-200">
+                  {d.device_name || d.device_id.slice(0, 12)}
+                </span>
+              </List.Item>
+            )
+          })}
+        </List>
+      )}
+      <p className="mt-1 px-1 text-xs text-slate-600">
+        踢掉丢失或不再使用的设备；被踢设备需重新登录
+      </p>
+    </section>
   )
 }

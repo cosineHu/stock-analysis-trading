@@ -44,4 +44,27 @@ export const authApi = {
       nickname: nickname ?? '',
       inviteCode: '',
     }),
+
+  // ── M98 设备会话管理（原生壳；AuthTokenController）────────────────────
+  // 后端 AuthTokenFlowTest 早已覆盖，但两端都没入口——用户看不到「我在哪些
+  // 设备上登录着」，也踢不掉丢失的设备。这是原生壳的标配安全面。
+  /** GET /api/auth/token/devices：已登录设备清单（Bearer）。 */
+  devices: () => apiGet<AuthDevice[]>('/auth/token/devices'),
+  /**
+   * POST /api/auth/token/revoke：吊销单设备（传 device_id）或全部（空体）。
+   * 吊销「本机」等于登出，调用方需自行清本地 token。
+   */
+  revokeDevice: (deviceId?: string) =>
+    apiPost<Record<string, unknown>>('/auth/token/revoke',
+      deviceId == null ? {} : { device_id: deviceId }),
+}
+
+/** 设备视图（AuthDeviceVO，snake_case——后端 @JsonProperty 显式映射）。
+ *  refresh 凭据 hash 与任何密钥材料不回显（§9.4）。 */
+export interface AuthDevice {
+  device_id: string
+  device_name: string | null
+  status: string
+  last_seen_at: string | null
+  created_at: string | null
 }
