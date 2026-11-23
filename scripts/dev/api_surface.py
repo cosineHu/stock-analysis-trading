@@ -160,6 +160,29 @@ def _read_path(text: str, start: int) -> str:
             out.append(c)
             i += 1
             continue
+        # M100：字符串拼接续读——`'/api/a/' + encodeURIComponent(x) + '/license'`。
+        # 不续读会把整族路径都截成 `/api/a`，下游按方法配对时同一个裸路径既算
+        # GET 又算 POST，报出「POST /api/a 未移植」的假缺口（真实上游没有该组合）。
+        # `i` 此刻正指向**闭合引号**（内容已被 _LITERAL 分支消费完）。
+        # 循环吃「+ 表达式 + '字面量'」链，直到链断（`,` / `)` / 行尾等）。
+        if c in ("'", '"', '`'):
+            i += 1
+            while True:
+                m = re.match(r'\s*\+\s*[^+\'"]{1,120}?\s*\+\s*([\'"`])', text[i:])
+                if not m:
+                    break
+                quote = m.group(1)
+                seg_start = i + m.end()
+                seg_end = text.find(quote, seg_start)
+                if seg_end < 0:
+                    break
+                literal = text[seg_start:seg_end]
+                if out and out[-1] != '/' and not literal.startswith('/'):
+                    out.append('/')
+                out.append('{}')
+                out.append(literal)
+                i = seg_end + 1
+            continue
         break
     return ''.join(out)
 
@@ -176,7 +199,22 @@ def normalize(raw: str) -> str:
 
 
 def iter_api_paths(text: str) -> list[str]:
-    """源码里出现的归一化 API 路径（插值段折成 `{}`），去重保序。"""
+    """源码里出现的归一化 API 路径（插值段折成 `{}`），去重保序。
+
+    **M100：定位用 cleaned，读取用原文。** `strip_comments`（`_string_spans`）把
+    字面量之外的字符全抹成空格——这对「排除 JSX/注释噪音」是必要的，但它也抹掉
+    了拼接链里的 `+`：
+
+        '/api/a/' + encodeURIComponent(x) + '/license'
+        → 清理后 "  '/api/a/'                              '/license'    "
+
+    于是 `_read_path` 的拼接续读逻辑（依赖 `+` 判定）在 cleaned 上永远不触发，
+    整族路径都被截成 `/api/a`——下游按方法配对时同一个裸路径既算 GET 又算 POST，
+    报出「POST /api/a 未移植」的假缺口（真实上游没有该组合，M100 实测）。
+
+    修法：cleaned 只用来**定位** `/api/` 的起点（保证不在 JSX/注释里），实际
+    读取交给原文（`+` 完好，拼接链可续）。
+    """
     cleaned = strip_comments(text)
     out: list[str] = []
     seen: set[str] = set()
@@ -186,7 +224,9 @@ def iter_api_paths(text: str) -> list[str]:
         if prev in _HOST_TAIL:
             idx = cleaned.find('/api/', idx + 5)   # 绝对 URL，非本地端点
             continue
-        ep = normalize(_read_path(cleaned, idx))
+        # 原文与 cleaned 长度一致（_string_spans 只换字符不增删），索引可直接复用
+        raw_ep = _read_path(text, idx) if len(text) == len(cleaned) else _read_path(cleaned, idx)
+        ep = normalize(raw_ep)
         if ep and ep != 'api' and not re.search(r'[\s<>（），。:：,;]', ep) and ep not in seen:
             seen.add(ep)
             out.append(ep)
@@ -309,6 +349,21 @@ def frontend_api_blocks(api_ts_text: str) -> list[tuple[str, list[str], set[str]
 
     逐行扫描会把路径挂到上一个方法名上，全站只认出 30/262 个。
     块边界取 `^  name: (`（两个空格缩进的方法定义）。
+
+    **M100 修：verbs 按 `request(...)` 调用边界配对，不能整块取并集。**
+    块是「本方法起点 → 下个方法起点」，中间可能夹着多行路径声明：
+
+        engineReleaseCandidates: () => request<...>('/api/engine-extension-packages', ...),
+        engineLicenses: () => request<...>('/api/engine-licenses', ...),
+        createEngineIdentity: () => request<...>('/api/engine-licenses/identity', { method: 'POST' }),
+
+    第一块里含后两行的 `method: 'POST'`，整块取并集就把 GET 的
+    `/api/engine-extension-packages` 也标成 POST → 报出「POST 未移植」的假缺口
+    （真实上游只有 GET）。
+
+    修法：把块按 `request(` 切成若干「单次调用片段」，每片内的路径与该方法
+    声明配对。片段内无 `method:` → GET（既有缺省）。比「按路径末段就近找」
+    稳：含 `{}` 的路径归一后找不到原文，而 `request(` 是可靠的分隔符。
     """
     out: list[tuple[str, list[str], set[str]]] = []
     starts = [m for m in _FE_METHOD_START.finditer(api_ts_text)]
@@ -316,8 +371,20 @@ def frontend_api_blocks(api_ts_text: str) -> list[tuple[str, list[str], set[str]
         begin = m.start()
         end = starts[i + 1].start() if i + 1 < len(starts) else len(api_ts_text)
         block = api_ts_text[begin:end]
-        verbs = set(_FE_METHOD_RE.findall(block)) or {'GET'}
-        out.append((m.group(1), iter_api_paths(block), verbs))
+        eps = iter_api_paths(block)
+        if not eps:
+            out.append((m.group(1), [], set()))
+            continue
+        # 按 `request(` 切片；每片内的路径与该片方法声明配对
+        verbs: set[str] = set()
+        calls = re.split(r'\brequest\s*[<(]', block)
+        for call in calls[1:] or [block]:
+            seg_eps = iter_api_paths(call)
+            if not seg_eps:
+                continue
+            found = set(_FE_METHOD_RE.findall(call))
+            verbs.update(found or {'GET'})
+        out.append((m.group(1), eps, verbs or {'GET'}))
     return out
 
 

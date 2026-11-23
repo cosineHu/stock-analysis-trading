@@ -6846,3 +6846,48 @@ PushSettingsFlowTest 6/6、NotifySettingsFlowTest 10/10、KlineApiFlowTest 9/9�
 StockDetailFlowTest 3/3、ErrorDisclosureFlowTest 4/4；mobile 63/63 + tsc + build；
 重启后实测：推送测试如实 total:0（无设备）、kline 非法 symbol 400、
 min-version 200、token/devices 200；e2e 49/49。
+
+## 补记一百八十（2026-11-23）：M100——vendor 升 v0.4.1 + 三套新子系统如实拒绝
+
+**上游同步**：tick-stock-panel v0.3.37 → **v0.4.1**（11 commits、111 文件、
++10983 行）。README/sponsor 4 个提交按既定纪律不跟；实质变更是三套**全新子系统**
+（全部有真实页面调用 = LIVE）：
+
+| 族 | 端点数 | 页面 | 本仓处置 |
+|---|---|---|---|
+| `engine-jobs` 研究引擎 | 22 | `custom/tivelo/`（5 文件 5075 行） | 如实拒绝 |
+| `chart-indicators` 指标库 | 6 | `IndicatorManager.tsx`（599 行） | 如实拒绝 |
+| `engine-licenses` 授权/扩展包 | 7 | `ImportCenter.tsx` | 如实拒绝 |
+
+另含 `custom/market-regime` 独立页（1333 行）与 `ChartTimeAxis`/`CustomChart`/
+`StockInfoBarCustomizer` 等组件（随 vendor 树带入，不需后端）。
+
+**为何是「如实拒绝」而非真做**：engine-jobs 依赖**独立引擎进程**（上游 Python
+polars 栈 + 多节点工作流 + 授权 lease），chart-indicators 的 compile/evaluate
+需要**表达式引擎**（TDX 公式解释器）。本仓无这两套执行面，真做等于重写引擎。
+但「让页面 404」和「让页面说清楚未接入」是两件事——后者用户知道该功能在此部署
+不存在，不会反复尝试。这与既有 `panelDisabled`（PANEL-001 语义 400）口径一致。
+
+**三处 subtree 冲突解决**（保留本仓增强件、采用上游重构）：
+1. `index.html`：保留本仓 `/m/` 移动端分流探测（M9 关键功能），favicon 取上游版本号
+2. `lib/api.ts` Preferences：双方纯增量合并（本仓 `username` + 上游
+   `stock_preview_daily_bars` / `stock_info_bar_layout`）
+3. `StockPreviewDialogContent.tsx`：**以上游 v0.4.1 版为基准重建**——上游重构了
+   状态管理（`setRollingMonths`/`setDateRange` 已删、控件位置改 grid 定位），
+   保留旧代码必然编译失败。仅移植本仓 M2 的「自选多选分组 Picker」+ 其
+   `groups` query 与 import。
+
+**三处测量工具缺陷（本批连带修的，比新端点更有长期价值）**：
+1. `frontend_api_blocks` 的 verbs 是**整块取并集**——块内夹着多行路径声明时，
+   后一行的 `method: 'POST'` 会污染前一行的 GET 路径 → 报出「POST
+   engine-extension-packages 未移植」的假缺口。改为按 `request(...)` 调用切片配对。
+2. `_read_path` 不认**字符串拼接**——`'/api/a/' + encodeURIComponent(x) + '/license'`
+   被截成 `/api/a`，整族路径丢失后缀。加拼接链续读（含多段 `+ expr + 'lit'`）。
+3. `iter_api_paths` 在 `strip_comments` 后的文本上读路径——而 `_string_spans`
+   会把 `+` 抹成空格（它只保留字面量内容），拼接续读永远不触发。改为
+   **定位用 cleaned、读取用原文**（两者等长，索引可复用）。
+
+**验证**：vendor tsc 0 错 + build 通过；`EngineSurfaceRejectionFlowTest` 4/4
+（33 端点逐个验「存在 + 400 + PANEL-001 + 文案含未接入」+ 三族游客 401）；
+未移植端点 **0/0**、pull 增量缺失 **0**、零覆盖 **3/523**、
+e2e-assert-audit **0 发现**。
