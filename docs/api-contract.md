@@ -1181,6 +1181,18 @@ position 模式堵前视泄漏（test_start = train_end+1 隔断日）、无效�
 
 ### 2.11 Pipeline / 数据管理 [M6+]
 
+> **契约键 casing（M110 统一口径）**：本族与设置族的 record 响应/请求一律
+> **snake_case**（AGENTS.md 首条工程约定）。历史上有若干 record 漏了
+> `@JsonProperty` 而 wire 出 camelCase。M110 已修 notify 与 push 两族——
+> 移动端保存告警路由曾因请求体 `channel_ids`/`event_type` 对不上组件名而
+> **100% 失败**（NOTIFY-005「不支持的事件类型: null」；文案指向「事件类型」，
+> 实际是键名，属极易误导的错误面），且渠道行读成 `channel_type === undefined`
+> （渠道类型显示空、含密钥标记永不出现）。其余存量（`PipelineJob` 六键 /
+> `QualitySnapshot` 五键 / `MarketIndicators` 十七键 / `RunResult`·`SyncResult`
+> 等）逐条登记在 `docs/api-contract-camel-baseline.json`，只减不增；静态守卫
+> `scripts/dev/check-contract-camel.py --check`（CI endpoint-guard）对**新增**
+> 漂移直接失败。
+
 - `POST /api/pipeline/run` → `{ job_id: string; reused: boolean }` [M6+]
 - `GET /api/pipeline/jobs` — Query: `limit: number`(默认20) → `{ active_id: string | null; jobs: PipelineJobSummary[] }` [M6+]
 - `GET /api/pipeline/jobs/{id}` → `PipelineJob`（见源 L3516-3537；status: 'pending'|'running'|'succeeded'|'failed'，log/result 等）[M6+]

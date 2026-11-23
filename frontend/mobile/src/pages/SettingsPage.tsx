@@ -372,7 +372,10 @@ export default function SettingsPage() {
                 {devices.map((d) => (
                   <List.Item
                     key={d.id}
-                    description={`订阅于 ${new Date(d.createdAt).toLocaleString('zh-CN')}`}
+                    description={`订阅于 ${
+                      // M110：契约键是 created_at；缺失/非法日期如实显示「—」而不是 Invalid Date
+                      d.created_at ? new Date(d.created_at).toLocaleString('zh-CN') : '—'
+                    }`}
                   >
                     <span className="text-slate-200">{deviceLabel(d.endpoint)}</span>
                   </List.Item>

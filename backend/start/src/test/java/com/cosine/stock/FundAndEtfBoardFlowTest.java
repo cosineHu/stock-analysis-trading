@@ -456,10 +456,12 @@ class FundAndEtfBoardFlowTest {
         List<String> endpoints = List.of(
                 data.get(0).get("endpoint").asText(), data.get(1).get("endpoint").asText());
         assertThat(endpoints).containsExactlyInAnyOrder(deviceA, deviceB);
-        // VO 三键（id/endpoint/createdAt）；密钥不回显
+        // VO 三键（id/endpoint/created_at）；密钥不回显
         for (JsonNode row : data) {
             assertThat(row.get("id").asLong()).isPositive();
-            assertThat(row.get("createdAt").asText()).isNotBlank();
+            // M110：契约键 snake（此前按组件名 createdAt 输出，测试也跟着按 camel 锁着
+            // ——实现与测试读同一套名字，所以这条断言从来没拦住漂移）
+            assertThat(row.get("created_at").asText()).isNotBlank();
             assertThat(row.has("p256dh")).isFalse();
             assertThat(row.has("auth")).isFalse();
         }

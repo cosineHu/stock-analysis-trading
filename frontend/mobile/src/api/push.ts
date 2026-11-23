@@ -5,7 +5,8 @@ import { apiGet, apiPost } from './client'
 export interface PushSubscriptionVO {
   id: number
   endpoint: string
-  createdAt: string
+  /** M110：后端契约键改 snake（此前 wire 出 createdAt，移动端读同名字段是巧合而非契约） */
+  created_at: string
 }
 
 export interface PushTestVO {

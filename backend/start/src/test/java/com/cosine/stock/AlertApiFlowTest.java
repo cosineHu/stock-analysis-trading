@@ -617,13 +617,13 @@ class AlertApiFlowTest {
 
         // MONITOR_HIT 路由 → generic webhook（本地 WireMock，含 secret——真实网关投递）
         JsonNode channel = Api.call(port, alice, "POST", "/api/settings/notify/channels", """
-                {"name":"hook-alert-s1","channelType":"generic_webhook",
+                {"name":"hook-alert-s1","channel_type":"generic_webhook",
                  "config":{"url":"%s/hook/trigger","secret":"%s"},"enabled":true}
                 """.formatted(WEBHOOK.baseUrl(), SECRET));
         assertThat(channel.get("status").asInt()).isEqualTo(200);
         long channelId = channel.at("/body/data/id").asLong();
         JsonNode route = Api.call(port, alice, "PUT", "/api/settings/notify/routes", """
-                {"eventType":"MONITOR_HIT","channelIds":[%d],"throttleSec":0,"enabled":true}
+                {"event_type":"MONITOR_HIT","channel_ids":[%d],"throttle_sec":0,"enabled":true}
                 """.formatted(channelId));
         assertThat(route.get("status").asInt()).isEqualTo(200);
 
@@ -739,12 +739,12 @@ class AlertApiFlowTest {
 
         // bob：路由指向不可达地址（快速失败）——外推失败不阻断落库 + SSE
         JsonNode badChannel = Api.call(port, bob, "POST", "/api/settings/notify/channels", """
-                {"name":"hook-unreachable","channelType":"generic_webhook",
+                {"name":"hook-unreachable","channel_type":"generic_webhook",
                  "config":{"url":"http://127.0.0.1:1/hook/nowhere"},"enabled":true}
                 """);
         long badChannelId = badChannel.at("/body/data/id").asLong();
         assertThat(Api.call(port, bob, "PUT", "/api/settings/notify/routes", """
-                {"eventType":"MONITOR_HIT","channelIds":[%d],"throttleSec":0,"enabled":true}
+                {"event_type":"MONITOR_HIT","channel_ids":[%d],"throttle_sec":0,"enabled":true}
                 """.formatted(badChannelId)).get("status").asInt()).isEqualTo(200);
 
         SseConnect stream = openStream(bob);

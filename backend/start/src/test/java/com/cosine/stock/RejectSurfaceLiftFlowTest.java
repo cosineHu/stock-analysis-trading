@@ -97,7 +97,7 @@ class RejectSurfaceLiftFlowTest {
         // 建飞书渠道（不可达地址 → 快速失败）后再测 → 推送失败面
         var created = Api.call(port, client, "POST",
                 "/api/settings/notify/channels",
-                "{\"name\":\"测试飞书\",\"channelType\":\"feishu_webhook\","
+                "{\"name\":\"测试飞书\",\"channel_type\":\"feishu_webhook\","
                         + "\"config\":{\"url\":\"http://127.0.0.1:1/hook\"}}");
         assertThat(created.get("status").asInt()).isEqualTo(200);
         var failed = Api.call(port, client, "POST",

@@ -107,6 +107,14 @@ async function main() {
     ['管道-作业', '/api/pipeline/jobs?limit=20', (j) => 'jobs' in (j || {})],
     ['知识库', '/api/knowledge/entries?limit=5', (j) => 'items' in (j || {})],
     ['持仓批次', '/api/lots', (j) => 'lots' in (j || {})],
+    // M110：模拟盘四面（页面此前只被 GUI 走查覆盖，API 面零锚）。overview 在未
+    // 初始化账户时只有 {initialized:false, account_id}，形状断言锁 initialized 键；
+    // stats 是裸对象（不包 stats 键），rounds 两键齐（页面统计条依赖它们）。
+    ['模拟盘-总览', '/api/paper/overview', (j) => 'initialized' in (j || {})],
+    ['模拟盘-委托', '/api/paper/orders', (j) => 'orders' in (j || {})],
+    ['模拟盘-成交', '/api/paper/trades', (j) => 'fills' in (j || {})],
+    ['模拟盘-回合统计', '/api/paper/stats', (j) => 'rounds' in (j || {}) && 'win_rate' in (j || {})],
+    ['模拟盘-回合明细', '/api/paper/rounds', (j) => 'rounds' in (j || {})],
   ]
   for (const [name, path, check, timeoutMs] of [...pages, ...pages2]) {
     const r = await call(BACKEND, path, { timeoutMs: timeoutMs ?? 60_000 })

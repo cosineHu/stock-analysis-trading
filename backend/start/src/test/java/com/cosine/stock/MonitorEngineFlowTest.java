@@ -286,12 +286,12 @@ class MonitorEngineFlowTest {
 
         // webhook 路由（alice）：MONITOR_HIT → 本地 mock（外推收口）
         JsonNode channel = Api.call(port, alice, "POST", "/api/settings/notify/channels", """
-                {"name":"hook-engine","channelType":"generic_webhook",
+                {"name":"hook-engine","channel_type":"generic_webhook",
                  "config":{"url":"%s/hook/engine","secret":"%s"},"enabled":true}
                 """.formatted(WEBHOOK.baseUrl(), SECRET));
         long channelId = channel.at("/body/data/id").asLong();
         assertThat(Api.call(port, alice, "PUT", "/api/settings/notify/routes", """
-                {"eventType":"MONITOR_HIT","channelIds":[%d],"throttleSec":0,"enabled":true}
+                {"event_type":"MONITOR_HIT","channel_ids":[%d],"throttle_sec":0,"enabled":true}
                 """.formatted(channelId)).get("status").asInt()).isEqualTo(200);
 
         // 行情快照（盘中覆盖源）：600519 -5%、000001 -5%、600001 +10%

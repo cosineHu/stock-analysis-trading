@@ -149,60 +149,60 @@ class NotifySettingsFlowTest {
     void rejectsInvalidChannelTypesAndSchemas() throws Exception {
         // 非法渠道类型（AC1）
         JsonNode badType = call("POST", "/api/settings/notify/channels",
-                "{\"name\":\"x\",\"channelType\":\"sms\",\"config\":{}}");
+                "{\"name\":\"x\",\"channel_type\":\"sms\",\"config\":{}}");
         assertThat(badType.get("status").asInt()).isEqualTo(400);
         assertThat(badType.at("/body/errCode").asText()).isEqualTo("NOTIFY-001");
 
         // feishu 缺 url（AC1 fail-closed）
         JsonNode noUrl = call("POST", "/api/settings/notify/channels",
-                "{\"name\":\"x\",\"channelType\":\"feishu_webhook\",\"config\":{\"secret\":\"s\"}}");
+                "{\"name\":\"x\",\"channel_type\":\"feishu_webhook\",\"config\":{\"secret\":\"s\"}}");
         assertThat(noUrl.get("status").asInt()).isEqualTo(400);
         assertThat(noUrl.at("/body/errCode").asText()).isEqualTo("NOTIFY-002");
 
         // url 非 http(s)
         JsonNode badUrl = call("POST", "/api/settings/notify/channels",
-                "{\"name\":\"x\",\"channelType\":\"wecom_webhook\",\"config\":{\"url\":\"ftp://qyapi\"}}");
+                "{\"name\":\"x\",\"channel_type\":\"wecom_webhook\",\"config\":{\"url\":\"ftp://qyapi\"}}");
         assertThat(badUrl.get("status").asInt()).isEqualTo(400);
         assertThat(badUrl.at("/body/errCode").asText()).isEqualTo("NOTIFY-002");
 
         // 未知字段 fail-closed（拼写错误直接拒）
         JsonNode unknownField = call("POST", "/api/settings/notify/channels",
-                "{\"name\":\"x\",\"channelType\":\"wecom_webhook\",\"config\":{\"url\":\"https://qy/hook\",\"secrets\":\"typo\"}}");
+                "{\"name\":\"x\",\"channel_type\":\"wecom_webhook\",\"config\":{\"url\":\"https://qy/hook\",\"secrets\":\"typo\"}}");
         assertThat(unknownField.get("status").asInt()).isEqualTo(400);
         assertThat(unknownField.at("/body/errCode").asText()).isEqualTo("NOTIFY-002");
 
         // email 缺 smtp 必填字段
         JsonNode missingSmtp = call("POST", "/api/settings/notify/channels",
-                "{\"name\":\"x\",\"channelType\":\"email\",\"config\":{\"smtp_host\":\"smtp.example.com\"}}");
+                "{\"name\":\"x\",\"channel_type\":\"email\",\"config\":{\"smtp_host\":\"smtp.example.com\"}}");
         assertThat(missingSmtp.get("status").asInt()).isEqualTo(400);
         assertThat(missingSmtp.at("/body/errCode").asText()).isEqualTo("NOTIFY-002");
 
         // 错类型：smtp_port 非整数
         JsonNode badPort = call("POST", "/api/settings/notify/channels",
-                "{\"name\":\"x\",\"channelType\":\"email\",\"config\":{\"smtp_host\":\"s\",\"smtp_port\":\"abc\",\"from\":\"a@b.c\",\"to\":\"d@e.f\"}}");
+                "{\"name\":\"x\",\"channel_type\":\"email\",\"config\":{\"smtp_host\":\"s\",\"smtp_port\":\"abc\",\"from\":\"a@b.c\",\"to\":\"d@e.f\"}}");
         assertThat(badPort.get("status").asInt()).isEqualTo(400);
         assertThat(badPort.at("/body/errCode").asText()).isEqualTo("NOTIFY-002");
 
         // 路由：非法事件类型
         JsonNode badEvent = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"NOPE\",\"channelIds\":[1]}");
+                "{\"event_type\":\"NOPE\",\"channel_ids\":[1]}");
         assertThat(badEvent.get("status").asInt()).isEqualTo(400);
         assertThat(badEvent.at("/body/errCode").asText()).isEqualTo("NOTIFY-005");
 
         // 路由：空渠道集合 / 不存在的渠道
         JsonNode emptyChannels = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"SYSTEM\",\"channelIds\":[]}");
+                "{\"event_type\":\"SYSTEM\",\"channel_ids\":[]}");
         assertThat(emptyChannels.get("status").asInt()).isEqualTo(400);
         assertThat(emptyChannels.at("/body/errCode").asText()).isEqualTo("NOTIFY-006");
 
         JsonNode ghostChannel = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"SYSTEM\",\"channelIds\":[99999]}");
+                "{\"event_type\":\"SYSTEM\",\"channel_ids\":[99999]}");
         assertThat(ghostChannel.get("status").asInt()).isEqualTo(400);
         assertThat(ghostChannel.at("/body/errCode").asText()).isEqualTo("NOTIFY-006");
 
         // 路由：免打扰时段格式非法
         JsonNode badQuiet = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"SYSTEM\",\"channelIds\":[1],\"quietStart\":\"ab:cd\",\"quietEnd\":\"07:00\"}");
+                "{\"event_type\":\"SYSTEM\",\"channel_ids\":[1],\"quiet_start\":\"ab:cd\",\"quiet_end\":\"07:00\"}");
         assertThat(badQuiet.get("status").asInt()).isEqualTo(400);
         assertThat(badQuiet.at("/body/errCode").asText()).isEqualTo("NOTIFY-006");
     }
@@ -211,15 +211,15 @@ class NotifySettingsFlowTest {
     @Order(3)
     void createFeishuChannelStoresSecretEncryptedAndReturnsOnlyRef() throws Exception {
         JsonNode created = call("POST", "/api/settings/notify/channels", """
-                {"name":"feishu-main","channelType":"feishu_webhook",
+                {"name":"feishu-main","channel_type":"feishu_webhook",
                  "config":{"url":"%s/hook/feishu","secret":"feishu-sign-secret-1"},
                  "enabled":true}
                 """.formatted(WEBHOOK_MOCK.baseUrl()));
         assertThat(created.get("status").asInt()).isEqualTo(200);
         long channelId = created.at("/body/data/id").asLong();
         assertThat(channelId).isPositive();
-        assertThat(created.at("/body/data/channelType").asText()).isEqualTo("feishu_webhook");
-        assertThat(created.at("/body/data/hasSecret").asBoolean()).isTrue();
+        assertThat(created.at("/body/data/channel_type").asText()).isEqualTo("feishu_webhook");
+        assertThat(created.at("/body/data/has_secret").asBoolean()).isTrue();
 
         // config 只回 secret_ref + 非敏感字段，无明文（AC2）
         assertThat(created.at("/body/data/config").asText())
@@ -249,23 +249,23 @@ class NotifySettingsFlowTest {
 
         // carl 的渠道：bob 引用 → 越权拒绝（fail-closed）
         JsonNode carlChannel = call(carl, "POST", "/api/settings/notify/channels",
-                "{\"name\":\"carl-hook\",\"channelType\":\"generic_webhook\","
+                "{\"name\":\"carl-hook\",\"channel_type\":\"generic_webhook\","
                         + "\"config\":{\"url\":\"" + WEBHOOK_MOCK.baseUrl() + "/hook/never\"}}");
         assertThat(carlChannel.get("status").asInt()).isEqualTo(200);
         long carlChannelId = carlChannel.at("/body/data/id").asLong();
 
         JsonNode foreign = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"SYSTEM\",\"channelIds\":[" + carlChannelId + "]}");
+                "{\"event_type\":\"SYSTEM\",\"channel_ids\":[" + carlChannelId + "]}");
         assertThat(foreign.get("status").asInt()).isEqualTo(400);
         assertThat(foreign.at("/body/errCode").asText()).isEqualTo("NOTIFY-006");
 
         // 合法路由：SYSTEM → [feishu]，throttle 60s（AC4/AC6 前置）
         JsonNode route = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"SYSTEM\",\"channelIds\":[" + feishuId + "],\"throttleSec\":60}");
+                "{\"event_type\":\"SYSTEM\",\"channel_ids\":[" + feishuId + "],\"throttle_sec\":60}");
         assertThat(route.get("status").asInt()).isEqualTo(200);
-        assertThat(route.at("/body/data/eventType").asText()).isEqualTo("SYSTEM");
-        assertThat(route.at("/body/data/channelIds").get(0).asLong()).isEqualTo(feishuId);
-        assertThat(route.at("/body/data/throttleSec").asInt()).isEqualTo(60);
+        assertThat(route.at("/body/data/event_type").asText()).isEqualTo("SYSTEM");
+        assertThat(route.at("/body/data/channel_ids").get(0).asLong()).isEqualTo(feishuId);
+        assertThat(route.at("/body/data/throttle_sec").asInt()).isEqualTo(60);
 
         JsonNode list = call("GET", "/api/settings/notify/routes/list");
         assertThat(list.at("/body/data").toString()).contains("SYSTEM");
@@ -331,11 +331,11 @@ class NotifySettingsFlowTest {
         String start = now.minusMinutes(10).toString();
         String end = now.plusMinutes(10).toString();
         JsonNode quiet = call("PUT", "/api/settings/notify/routes", """
-                {"eventType":"SYSTEM","channelIds":[%d],"throttleSec":60,
-                 "quietStart":"%s","quietEnd":"%s"}
+                {"event_type":"SYSTEM","channel_ids":[%d],"throttle_sec":60,
+                 "quiet_start":"%s","quiet_end":"%s"}
                 """.formatted(feishuId, start, end));
         assertThat(quiet.get("status").asInt()).isEqualTo(200);
-        assertThat(quiet.at("/body/data/quietStart").asText()).isEqualTo(start);
+        assertThat(quiet.at("/body/data/quiet_start").asText()).isEqualTo(start);
 
         insertAlert("during_quiet_hours");
         assertThat(bridge.flushNewAlerts()).isEqualTo(1);
@@ -344,7 +344,7 @@ class NotifySettingsFlowTest {
 
         // 清免打扰 + throttle=0 → 下一条告警立即送达（顺带验证路由更新生效）
         JsonNode cleared = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"SYSTEM\",\"channelIds\":[" + feishuId + "],\"throttleSec\":0}");
+                "{\"event_type\":\"SYSTEM\",\"channel_ids\":[" + feishuId + "],\"throttle_sec\":0}");
         assertThat(cleared.get("status").asInt()).isEqualTo(200);
         insertAlert("after_quiet_cleared");
         assertThat(bridge.flushNewAlerts()).isEqualTo(1);
@@ -359,16 +359,16 @@ class NotifySettingsFlowTest {
                 "SELECT id FROM notification_channels WHERE name = 'feishu-main'", Long.class);
         // 通用 webhook 渠道：自定义头 + 头密钥
         JsonNode generic = call("POST", "/api/settings/notify/channels", """
-                {"name":"generic-ops","channelType":"generic_webhook",
+                {"name":"generic-ops","channel_type":"generic_webhook",
                  "config":{"url":"%s/hook/generic","header_name":"X-Notify-Token","secret":"tok321-xyz"}}
                 """.formatted(WEBHOOK_MOCK.baseUrl()));
         assertThat(generic.get("status").asInt()).isEqualTo(200);
         long genericId = generic.at("/body/data/id").asLong();
 
         JsonNode route = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"SYSTEM\",\"channelIds\":[" + feishuId + "," + genericId + "],\"throttleSec\":0}");
+                "{\"event_type\":\"SYSTEM\",\"channel_ids\":[" + feishuId + "," + genericId + "],\"throttle_sec\":0}");
         assertThat(route.get("status").asInt()).isEqualTo(200);
-        assertThat(route.at("/body/data/channelIds").toString())
+        assertThat(route.at("/body/data/channel_ids").toString())
                 .contains(String.valueOf(feishuId), String.valueOf(genericId));
 
         int feishuBefore = WEBHOOK_MOCK.findAll(postRequestedFor(urlPathEqualTo("/hook/feishu"))).size();
@@ -396,7 +396,7 @@ class NotifySettingsFlowTest {
     @Order(9)
     void emailChannelUsesReplaceableGatewayForTestMessage() throws Exception {
         JsonNode created = call("POST", "/api/settings/notify/channels", """
-                {"name":"mail-ops","channelType":"email",
+                {"name":"mail-ops","channel_type":"email",
                  "config":{"smtp_host":"smtp.example.com","smtp_port":"465",
                            "from":"bot@example.com","to":"ops@example.com","password":"mail-pass-9"},
                  "enabled":true}
@@ -404,7 +404,7 @@ class NotifySettingsFlowTest {
         assertThat(created.get("status").asInt()).isEqualTo(200);
         long mailId = created.at("/body/data/id").asLong();
         assertThat(created.at("/body/data/config").asText()).doesNotContain("mail-pass-9");
-        assertThat(created.at("/body/data/hasSecret").asBoolean()).isTrue();
+        assertThat(created.at("/body/data/has_secret").asBoolean()).isTrue();
 
         // 可替换 Gateway（AC3）：MVP 日志网关返回 ok；单测面已用记录型假实现验证接缝
         JsonNode result = call("POST", "/api/settings/notify/channels/" + mailId + "/test", null);
@@ -416,7 +416,7 @@ class NotifySettingsFlowTest {
     @Order(10)
     void deleteChannelCleansSecretAndAudits() throws Exception {
         JsonNode created = call("POST", "/api/settings/notify/channels",
-                "{\"name\":\"doomed\",\"channelType\":\"wecom_webhook\","
+                "{\"name\":\"doomed\",\"channel_type\":\"wecom_webhook\","
                         + "\"config\":{\"url\":\"https://qyapi.weixin.qq.com/hook-doomed\"}}");
         long doomedId = created.at("/body/data/id").asLong();
         assertThat(call("DELETE", "/api/settings/notify/channels/" + doomedId).get("status").asInt())

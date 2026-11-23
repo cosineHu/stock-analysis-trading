@@ -244,13 +244,13 @@ class PushSettingsFlowTest {
 
         // web_push 渠道（config 为空——V30 定义面）建入 M3 渠道 CRUD
         JsonNode channel = call("POST", "/api/settings/notify/channels",
-                "{\"name\":\"my-phone\",\"channelType\":\"web_push\",\"config\":{},\"enabled\":true}");
+                "{\"name\":\"my-phone\",\"channel_type\":\"web_push\",\"config\":{},\"enabled\":true}");
         assertThat(channel.get("status").asInt()).isEqualTo(200);
         long channelId = channel.at("/body/data/id").asLong();
 
         // SYSTEM 路由 → web_push 渠道
         JsonNode route = call("PUT", "/api/settings/notify/routes",
-                "{\"eventType\":\"SYSTEM\",\"channelIds\":[" + channelId + "]}");
+                "{\"event_type\":\"SYSTEM\",\"channel_ids\":[" + channelId + "]}");
         assertThat(route.get("status").asInt()).isEqualTo(200);
 
         // V30 定义面：日报渠道偏好合法值集已含 web_push
@@ -307,6 +307,8 @@ class PushSettingsFlowTest {
         JsonNode message = JSON.readTree(payload);
         assertThat(message.get("title").asText()).isEqualTo("量化工作台");
         assertThat(message.get("message").asText()).contains("测试推送");
+        // 推送载荷是 PushDispatch 的 RFC 8291 体（{title,message,eventType,path}），
+        // 与 REST 契约不同族——push-sw.js 按 eventType 读，这里保持 camelCase 才对
         assertThat(message.get("eventType").asText()).isEqualTo("SYSTEM");
     }
 

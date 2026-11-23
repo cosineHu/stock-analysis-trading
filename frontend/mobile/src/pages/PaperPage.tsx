@@ -4,15 +4,17 @@ import { Link } from 'react-router-dom'
 import { Button, Dialog, Popup, Segmented, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { paperApi } from '../api/paper'
-import type { PaperOrder } from '../api/paper'
+import type { PaperOrder, PaperRound } from '../api/paper'
 import { fmtPrice, pctTone } from '../lib/format'
+import { fmtDrawdown, fmtRatio, hasRoundStats, newestFirst } from '../lib/paperRounds'
 
 // 模拟盘页（mobile-paper 票）：桌面 custom/paper 单账户核心能力的移动形态。
 // 建户初始化卡（M37，原死胡同「请先在桌面端创建账户」收编移动端）+
 // 总览卡（现金/市值/总资产/总盈亏）+ 持仓（T+1 可卖数量）+ 委托（pending 可撤）
 // + 成交台账 + 下单 Popup（市价/次日开盘/收盘价）。
-// 不做的部分：多账户管理、冻结/删除账户、跟单规则、回合明细（FIFO）、净值
-// 曲线图——重操作或需图表库，留桌面（页尾明示）。
+// M110：回合统计条（/paper/stats）+ 回合明细折叠段（/paper/rounds，FIFO 配对）
+// 收编——此前「回合明细留桌面」，但后端两面早已现成、只读无写、纯数值无图表，
+// 属于移动端真该有的东西；多账户管理/冻结/跟单规则/净值曲线图仍留桌面。
 // 语义：收盘后市价单排队到下一开盘（status=pending 非 bug，T+1）；卖出受
 // available_qty 约束，后端拒绝时错误文案原样透出。
 // 金额展示：元（2 位小数）；盈亏色 A 股语义红涨绿跌。
@@ -103,11 +105,17 @@ export default function PaperPage() {
   const ovQ = useQuery({ queryKey: [...QK, 'overview'], queryFn: paperApi.overview })
   const ordersQ = useQuery({ queryKey: [...QK, 'orders'], queryFn: paperApi.orders })
   const tradesQ = useQuery({ queryKey: [...QK, 'trades'], queryFn: paperApi.trades })
+  // M110：回合统计 + 明细（只读两面，桌面同源）。账户未初始化时后端仍回空统计，
+  // 但渲染层按 hasRoundStats 隐藏整条——「一排 0」会被读成「已实现 0 元」。
+  const statsQ = useQuery({ queryKey: [...QK, 'stats'], queryFn: paperApi.stats })
+  const roundsQ = useQuery({ queryKey: [...QK, 'rounds'], queryFn: paperApi.rounds })
 
   const ov = ovQ.data
   const holdings = ov?.holdings ?? []
   const orders = ordersQ.data?.orders ?? []
   const fills = tradesQ.data?.fills ?? []
+  const stats = statsQ.data
+  const rounds = newestFirst(roundsQ.data?.rounds)
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: QK })
@@ -340,8 +348,60 @@ export default function PaperPage() {
             )}
           </section>
 
+          {/* M110 回合（FIFO 配对）：统计条 + 明细。0 回合整体不渲染——一排 0
+              会被读成「已实现 0 元」，而这其实是「还没有完整买卖回合」。 */}
+          {hasRoundStats(stats) && stats && (
+            <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <div className="flex items-baseline gap-2">
+                <h2 className="text-xs font-medium tracking-wider text-slate-500">回合（FIFO 配对）</h2>
+                <span className="ml-auto font-mono text-[10px] text-slate-600">{stats.rounds} 回合</span>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-slate-500">
+                <span>胜率 <span className="font-mono text-slate-200">{stats.win_rate.toFixed(2)}%</span></span>
+                <span>盈亏比 <span className="font-mono text-slate-200">{fmtRatio(stats.profit_loss_ratio)}</span></span>
+                <span>均持 <span className="font-mono text-slate-200">{stats.avg_holding_days} 天</span></span>
+                <span>最大回撤 <span className="font-mono text-slate-200">{fmtDrawdown(stats.max_drawdown)}</span></span>
+                <span className="col-span-2">
+                  已实现盈亏{' '}
+                  <span className={`font-mono ${pctTone(stats.realized_pnl)}`}>{fmtMoney(stats.realized_pnl)}</span>
+                </span>
+              </div>
+              {rounds.length > 0 && (
+                <>
+                  <h3 className="mt-3 border-t border-slate-800 pt-2 text-[10px] tracking-wider text-slate-600">
+                    回合明细 · 最新在前
+                  </h3>
+                  <ul className="mt-1.5 space-y-1">
+                    {rounds.slice(0, 20).map((r: PaperRound) => (
+                      <li
+                        key={`${r.symbol}-${r.open_date}-${r.close_date}-${r.qty}`}
+                        className="flex items-center justify-between rounded-lg bg-slate-800/30 px-2 py-1 text-[11px]"
+                      >
+                        <span className="min-w-0 truncate text-slate-300">
+                          {r.symbol}
+                          <span className="ml-1 text-[10px] text-slate-600">
+                            {r.open_date} → {r.close_date} · {r.qty}股 · {r.holding_days}天
+                          </span>
+                        </span>
+                        <span className={`shrink-0 font-mono ${pctTone(r.pnl)}`}>
+                          {fmtMoney(r.pnl)}
+                          <span className="ml-1">
+                            {r.pnl_pct > 0 ? '+' : ''}{r.pnl_pct.toFixed(2)}%
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {rounds.length > 20 && (
+                    <p className="mt-1 text-[10px] text-slate-600">仅显示最近 20 回合，完整明细见桌面端。</p>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
           <p className="px-1 text-[10px] leading-relaxed text-slate-600">
-            收盘后市价单排队至下一开盘撮合（T+1）；卖出受可卖数量约束。多账户 / 净值曲线 / 回合明细 / 跟单规则请用桌面端。
+            收盘后市价单排队至下一开盘撮合（T+1）；卖出受可卖数量约束。多账户 / 净值曲线 / 跟单规则请用桌面端。
           </p>
         </>
       )}

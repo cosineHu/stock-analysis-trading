@@ -7442,3 +7442,129 @@ line 94` —— Node 24 在 Windows 上 `process.exit()` 时 libuv 句柄收尾�
 0 发现（11 文件 × 523 端点，M107 新增端点已在后端面自动纳入）；11 套件逐套
 真实复跑结果如上表。**本批不改后端代码**，故未重跑 Java 全量回归（M107 的
 536/0/0 仍是当前源码的直接证据，本批只动了 `scripts/dev/` 与 `ci.yml`）。
+
+## 补记一百九十（2026-11-23）：M110——契约键 casing 真缺陷（移动端通知路由 100% 失败）+ 静态守卫 + 模拟盘回合面
+
+**怎么发现的**：M109 收尾后按「继续推进功能的补充/加强/完善 + 看移动端是否还需增强」
+做了一次**系统性缺口盘点**（不是凭印象）：把后端 489 条路由与两个前端（vendor 桌面 +
+自研移动）的字面路径集合机械对账，先得「孤儿端点」结论（只有 `POST /ai/ping`，
+自用于探活，正常），再对**桌面已消费而移动端零消费**的 51 条 GET 逐条实探数据面。
+探到 notify 家族时，顺手用 snake 与 camel 两种请求体各打一次——**snake 打不动、
+camel 打得动**，这条线索直接指向了一个用户级真缺陷。
+
+### 缺陷一：移动端保存「告警触达路由」100% 失败（NOTIFY-005 误导性文案）
+
+- 现象：设置页 →「告警触达」→ 选渠道 → 保存，恒失败。
+  文案是「**不支持的事件类型: null**（可用 MONITOR_HIT/…）」——用户会去怀疑
+  自己选的事件类型，而事件类型根本不是用户能填的（页面固定 MONITOR_HIT）。
+- 真因：`NotifyRouteCmd`/`NotifyRouteVO` 的组件名是 camelCase（`eventType`/
+  `channelIds`/`throttleSec`/`quietStart`/`quietEnd`/`updatedAt`），而 Jackson3
+  的反序列化认的是**组件名**。移动端 `api/notify.ts` 按契约发 snake
+  （`event_type`/`channel_ids`/…）→ 反序列化后 `eventType=null` → `EventType.from(null)`
+  → NOTIFY-005。**这不是「移动端写错了」，是两端各说一套语言**。
+- 同族第二处：`NotifyChannelVO`（`channelType`/`hasSecret`/`updatedAt`）→
+  `channel_type === undefined`，设置页里渠道类型显示为空、「含密钥」标记永不出现、
+  订阅时间渲染成 Invalid Date。**读面静默错**比写面报错更难发现。
+- 第三处（同批修）：`PushSubscriptionVO.createdAt` → 设备清单的「订阅于」
+  靠的正是这个键；改成 `created_at` 后移动端字段同步改名，并给缺失值一个
+  「—」兜底（原来是 `new Date(undefined)` → Invalid Date）。
+- 修法：三个 DTO 加 `@JsonProperty` 显式映射（请求 body 与响应 body 同规则——
+  `NotifyRouteCmd`、`NotifyChannelCmd` 是**入参**，只改 VO 不够）；
+  `NotifySettingsFlowTest`/`AlertApiFlowTest`/`MonitorEngineFlowTest`/
+  `PushSettingsFlowTest`/`RejectSurfaceLiftFlowTest` 五份测试的载荷与断言同步翻成
+  snake。**必须翻测试而不是让测试继续按 camel 锁着**——那些断言正是「实现自洽
+  即通过」的假绿来源（它们与 DTO 读同一套组件名）。
+- **不跟着改的**：`PushDispatch` 的推送载荷 `{title,message,eventType,path}` 是
+  RFC 8291 加密体，由 `public/push-sw.js` 按 `eventType` 消费，与 REST 契约不同族。
+  我第一轮把它一起改了，随即发现 push-sw.js 会读不到深链——已回退，并在测试里
+  写了注释钉住这条边界。
+
+### 缺陷二类：一处静态守卫把这类问题从「靠运气撞见」变成「新增即红」
+
+`scripts/dev/check-contract-camel.py`：扫全部 `@RestController` 的**方法返回类型**
+（含泛型实参），递归展开同仓 record 依赖，任何「组件名带大写字母且没有
+`@JsonProperty`」都算违规。
+
+- **抽取器自身行为有 8 条 pytest 锁**（`test_contract_camel.py`）：注释里的
+  `@JsonProperty` 不算映射（`strip_comments` 之后失效）、不可达 record 不报、
+  嵌套 record 要跟进去、**同名 record 跨模块都要检**（`TestResult`/`ProbeResult`
+  各两份且字段不同——初版按简单名去重，先见到的那份会把另一份整段掩掉，
+  属守卫自身的假绿面，已改成「文件#名」建键 + 简单名索引）。
+- **基线棘轮**：存量 53 条（`Breadth` 8 / `NotifyRouteVO` 6（已修）/
+  `LlmConfigVO` 6 / `PipelineJob` 6 / `QualitySnapshot` 5 / `SyncResult` 5 /
+  `RunResult` 4 / `PoolEntryVO` 4 / `Temperature` 4 / …）进
+  `docs/api-contract-camel-baseline.json`，`--check` 只对**新增**失败，
+  `--write-baseline` 显式重写并打印差量。这与 `unported-live-baseline.json`
+  是同一套做法：欠债可以存在，但要被登记、被计数、只减不增。
+- **守卫明确不覆盖 Map 投影**（键是运行期字面量）——写在脚本 docstring 与
+  AGENTS.md 两处，防止有人以为「守卫绿 = 契约全对」。
+
+### 移动端增强：模拟盘补「回合」面（把一条「留桌面」边界收窄）
+
+盘点里最值得补的一条：模拟盘页此前明写「回合明细（FIFO）留桌面」，但后端
+`/paper/stats` 与 `/paper/rounds` 早已现成、**纯只读、纯数值、无图表依赖**——
+这条「留桌面」其实没有技术理由，只是当时为了控制票面。本轮补：
+
+- `paperApi.stats()` / `paperApi.rounds()` + 类型 `PaperStats`/`PaperRound`
+  （键集与桌面 `custom/paper` 同源）。
+- 页面加**回合统计条**（回合数 / 胜率 / 盈亏比 / 均持天数 / 最大回撤 / 已实现盈亏）
+  + **明细列表**（最新在前，最近 20 条，超出明示「完整明细见桌面端」）。
+- 纯逻辑抽到 `lib/paperRounds.ts` 并用 5 条 node:test 锁：
+  `newestFirst` 不得就地 reverse（后端是正序追加，桌面是倒序展示，这个反转
+  必须显式且被测）；**盈亏比 null → 「—」不显示 0**（后端无亏损回合时给 null，
+  补 0 会变成「0 倍」这种编出来的事实）；回撤正数冠 `-`、0 不冠（否则「-0%」）；
+  `hasRoundStats(rounds=0) === false` —— **0 回合整条不渲染**，因为一排 0 会被
+  读成「已实现 0 元」，而真相是「还没有完整买卖回合」。
+- e2e-mobile 补五条模拟盘 API 锚（overview/orders/trades/stats/rounds）：
+  此前这个页面只有 GUI 走查覆盖，API 面零锚。PASS 50 → **55**。
+
+### 验证
+
+- `NotifySettingsFlowTest` 10/10；notify 相邻五套件合计 **48/48**（AlertApi 16 /
+  MonitorEngine 16 / PushSettings 6 / RejectSurfaceLift 3 / DataSourceSettings 5
+  / LlmSettings 9 分批跑）。
+- 线上复验（8080 真部署，改完重启）：snake 请求体 PUT 路由 **200 + snake 回显**
+  （`event_type`/`channel_ids`/`throttle_sec`/`quiet_start`/`quiet_end`/`updated_at`），
+  channels/list 回 `channel_type`/`has_secret`/`updated_at`。
+- 移动端：`tsc -b` exit 0、`vite build` 绿、node:test **97 passed**；
+  `check-mobile-api-methods` 可疑 0（140 处调用）。
+- 守卫：`check-contract-camel.py --check` 绿（基线外 0 新增）；
+  `test_contract_camel.py` 8/8；`e2e-assert-audit` 0 发现；
+  `gen-contract-appendix` in sync 523；`contract-doc-audit` 0 rot 0 gap。
+- e2e-mobile **PASS 55**。
+
+**探针清理（级联核查）**：临时用户 `m110probe` 建过 1 个渠道（`probe-hook`，
+写的是 `example.invalid` 假地址，从没发出过请求）+ 1 条 MONITOR_HIT 路由；GUI 走查时又用 `e2e_mobile` 建了 1 个同类渠道验证「保存路由」按钮真能存（节流 300→180 生效）。
+
+**清理**：渠道走 `DELETE /channels/{id}`（自带 secret 连带清理 + SECRET_DELETE 审计）；**路由没有 DELETE 端点**（`NotifyRouteController` 只有 PUT/GET-list，删行只能改库）——所以两用户的路由行用 SQL 显式删除。复查：`users like 'm110%'` = 0、`notification_routes`(m110/m110-ui) = 0、`notification_channels` = 0、`user_secrets like 'notify-channel:%'` = 0。`m13row`/`m14api` 未动（2 条在位）。
+
+### 全 reactor 回归 + 浏览器实测（同批补做）
+
+**全 reactor `./mvnw test`（JDK 25）**：**536 / 0 / 0 / 0**，13:22，`BUILD SUCCESS`。
+第一次跑（13:05）**红 1 条**：`FundAndEtfBoardFlowTest.pushSubscriptionsListOwnDevices-
+WithoutKeyMaterial` 断言 `/body/data/createdAt` —— 正是本轮把它改成 `created_at`
+的那个键。这条红是**对的**：它证明了「改契约键会让按旧键锁的测试立刻发现」，
+而不是我改完就静默。修法同前——测试跟着契约走，并在断言旁写清为什么以前
+没拦住（实现与测试读同一套组件名，属自洽假绿）。
+
+**浏览器实测（390×844 移动视口，真部署 8080，普通 USER 账号 `e2e_mobile`）**：
+
+1. `/m/settings` → 告警触达区**不再显示空渠道类型**：渲染出
+   「m110-ui-hook / `generic_webhook` · 含密钥 / 更新于 2026/11/23 19:41:04」，
+   三个字段全部来自本轮修的 `channel_type` / `has_secret` / `updated_at`。
+2. 点「编辑路由」→ 表单**带出了既存值**（节流 300、免打扰 22:00~08:00、启用勾选）
+   —— 这证明读面 snake 键真的被页面读到了（修复前 `existing` 恒为 null，
+   界面永远显示「未配置监控告警外推路由」）。改节流 300→180 → 点「保存路由」→
+   Toast「路由已保存」+ 摘要刷新为「节流 **180s**」+ 更新时间更新。
+   **这是修复前 100% 失败的那条链**（NOTIFY-005）。
+3. `/m/lab` → 「守护战报」tab：档案分布条渲染「守护中 0 个 / 档案池为空 ·
+   桌面端 adopt 后此处可见 / 每日自动复验：未启用 · 观察阈值 20%」——空态如实，
+   零编造（0 档不显示任何状态 chip）。
+4. `/m/paper`：未初始化账户 → 只渲染建户卡，**回合统计条与明细都不渲染**
+   （`hasRoundStats(0) === false` 的实机确认；一排 0 会冒充「已实现 0 元」）。
+
+**发现的一条产品缺口（本轮记档，未修）**：`NotifyRouteController` **只有 PUT 与
+GET-list，没有 DELETE**。用户在移动端点「保存路由」后没有任何撤销入口——
+只能把渠道集合清空（但空集合被后端 NOTIFY-006 拒绝），或去库里删行。
+本轮探针清理因此只能用 SQL 删路由行。这属于契约缺项而非本轮范围，
+记在这里避免下次又「以为有删除按钮只是没找到」。

@@ -76,6 +76,30 @@ export interface PaperFill {
   kind?: 'fill' | 'corp_action'
 }
 
+/** FIFO 配对回合（GET /paper/rounds；键集与桌面 custom/paper 同源） */
+export interface PaperRound {
+  symbol: string
+  open_date: string
+  close_date: string
+  qty: number
+  pnl: number
+  pnl_pct: number
+  holding_days: number
+}
+
+/** 回合统计（GET /paper/stats 裸对象，不包 stats 键）。空账户如实全 0 / null。 */
+export interface PaperStats {
+  rounds: number
+  /** 百分比数值（后端已 ×100，如 66.67） */
+  win_rate: number
+  /** 盈亏比；无亏损回合 → null（不是 0，避免「0 倍」误导） */
+  profit_loss_ratio: number | null
+  avg_holding_days: number
+  realized_pnl: number
+  /** 最大回撤（百分比数值）；净值不足 2 点 → null */
+  max_drawdown: number | null
+}
+
 export const paperApi = {
   /** 建户（M37）：initial_cash 必填正数（元）；name 缺省由后端取账户 id；
    *  费率/排队策略走后端默认（桌面 PaperSettings 管高级项）。已存在 → 400 报错。 */
@@ -85,6 +109,9 @@ export const paperApi = {
   positions: () => apiGet<{ holdings: PaperHolding[]; initialized: boolean }>('/paper/positions'),
   orders: () => apiGet<{ orders: PaperOrder[] }>('/paper/orders'),
   trades: () => apiGet<{ fills: PaperFill[] }>('/paper/trades'),
+  /** M110：回合统计 + 回合明细（此前桌面独有，移动端「留桌面」边界收窄） */
+  stats: () => apiGet<PaperStats>('/paper/stats'),
+  rounds: () => apiGet<{ rounds: PaperRound[] }>('/paper/rounds'),
   /** 下单：order_type market|next_open|close（收盘后 market 排队到下一开盘） */
   placeOrder: (body: { symbol: string; side: 'buy' | 'sell'; qty: number; order_type: string; ref_price?: number }) =>
     apiPost<{ order: PaperOrder }>('/paper/orders', body),

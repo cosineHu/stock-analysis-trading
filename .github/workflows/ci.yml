@@ -91,6 +91,7 @@ jobs:
           python -m pip install --quiet pytest
           python -m pytest scripts/dev/test_api_surface.py -q
           python -m pytest scripts/dev/test_guardian_admin_gate.py -q
+          python -m pytest scripts/dev/test_contract_camel.py -q
 
       # LIVE 清单守线：vendor 前端「有页面真的调用」而 Java 后端没有端点的接口，
       # 不得比 docs/upstream/unported-live-baseline.json 多。策略池 v2 那类「从可用
@@ -134,6 +135,15 @@ jobs:
       # 把「新增写端点」与「加门」静态绑定，白名单即有意缺口文档。
       - name: Guardian admin gate coverage
         run: python -I scripts/dev/check-guardian-admin-gate.py --check
+
+      # M110 契约键 casing 守线：控制器返回面可达的 record 组件带大写字母且无
+      # @JsonProperty = 线上输出 camelCase，偏离全仓 snake 契约（AGENTS.md 首条）。
+      # 这类漂移在编译期、tsc、FlowTest（测试照抄同一份 record 键名即自洽）、
+      # e2e 形状断言里都看不出来 —— 本轮就是靠它抓出移动端「保存通知路由 100%
+      # 失败」的真缺陷（NOTIFY-005「事件类型: null」，实为键名对不上）。
+      # 存量进 baseline（docs/api-contract-camel-baseline.json），只对**新增**失败。
+      - name: Contract key casing (snake)
+        run: python -I scripts/dev/check-contract-camel.py --check
 
       - name: Upload report on failure
         if: failure()
