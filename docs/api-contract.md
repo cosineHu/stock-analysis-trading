@@ -45,6 +45,20 @@ async function request<T>(path: string, init?: RequestOptions): Promise<T>
 - **错误信封**：非 2xx 时后端返回 JSON，前端读取 `j.detail ?? j.message`；FastAPI 422 数组拼接各 `msg`。`ApiError { message, status }`。
 - 401（未登录/会话过期）不弹 toast，由全局认证拦截器（`main.tsx`，按错误消息含 `未登录`/`会话已过期`/`401` 判定）统一跳登录页。
 
+**本仓（Java 后端）错误体补充约定**（M92/M94，与上段 FastAPI 口径并存）：
+
+| 错误来源 | 状态 | 体形状 |
+|---|---|---|
+| 业务错误（`BizException`） | 由 `ErrorHttpStatus` 注册表决定（未登记缺省 400） | `{success:false, errCode, errMessage, message, detail}` |
+| 参数非法（形状不符，如 symbol 不是 thscode） | **400** | 同上，`errCode="PARAM-INVALID"`（M94：控制器边界用 `Thscode.isValid` 显式校验后抛；此前领域层 IAE 冒到 500，语义错位——客户端会当服务端故障去重试/告警） |
+| 未处理异常（程序缺陷） | 500 | `{timestamp, status, error, path}` —— **只这四个键**（M92：`ErrorDisclosureConfig` 白名单脱敏，堆栈/message/类名一律不外发） |
+
+注意 `server.error.*` 的 yaml 配置在 devtools 存在时会被其
+`DevToolsPropertyDefaultsPostProcessor` 覆写成 `include-stacktrace=always`，
+所以脱敏必须落在代码层（`ErrorDisclosureConfig` 的 `ErrorAttributes` bean，
+请求期求值）；yaml 段保留作无 devtools 部署的第二层。详见 checkpoint
+补记一百七十。
+
 ### 1.3 鉴权
 
 - 前端**不发送任何** `Authorization` / token / API-Key 请求头（数据源自身的 Key 由后端代理持有）。

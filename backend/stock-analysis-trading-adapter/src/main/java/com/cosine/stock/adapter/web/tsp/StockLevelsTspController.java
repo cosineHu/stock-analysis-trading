@@ -1,6 +1,8 @@
 package com.cosine.stock.adapter.web.tsp;
 
+import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.app.analysis.StockLevelsQryExe;
+import com.cosine.stock.domain.market.Thscode;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,6 +27,11 @@ public class StockLevelsTspController {
     @GetMapping("/api/stock-analysis/levels")
     public Map<String, Object> levels(@RequestParam String symbol,
                                       @RequestParam(required = false) Integer days) {
+        // M94：symbol 形状非法 → 400（此前 IAE 未捕获 → 500）
+        if (!Thscode.isValid(symbol)) {
+            throw new BizException("PARAM-INVALID",
+                    "symbol 非法（须 6 位数字或 000000.SH/.SZ/.BJ）: " + symbol);
+        }
         return levelsQry.levels(symbol, days);
     }
 }

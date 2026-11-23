@@ -10,6 +10,7 @@ import com.cosine.stock.app.realtime.executor.MinuteKlineQryExe;
 import com.cosine.stock.domain.indicator.LimitSignalRow;
 import com.cosine.stock.domain.indicator.OscillatorVolatilityIndicators;
 import com.cosine.stock.domain.indicator.TrendBasicIndicators;
+import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.MinuteKlineRow;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
@@ -82,6 +83,12 @@ public class KlineTspController {
                                      @RequestParam(required = false) Integer days,
                                      @RequestParam(required = false) LocalDate start_date,
                                      @RequestParam(required = false) LocalDate end_date) {
+        // M94：symbol 形状非法 → 400（此前 Thscode.normalize 抛 IAE 未捕获 → 500，
+        // 客户端会当服务端故障重试/告警，实际是自己传错了）
+        if (!Thscode.isValid(symbol)) {
+            throw new BizException("PARAM-INVALID",
+                    "symbol 非法（须 6 位数字或 000000.SH/.SZ/.BJ）: " + symbol);
+        }
         // 区间模式要求起止齐全（api-contract §2.3：start_date+end_date 二选一形态）
         if (days == null && (start_date == null || end_date == null)) {
             if (start_date != null || end_date != null) {
@@ -106,6 +113,11 @@ public class KlineTspController {
      */
     @GetMapping("/daily/latest")
     public Map<String, Object> dailyLatest(@RequestParam String symbol) {
+        // M94：symbol 形状非法 → 400（此前 IAE 未捕获 → 500）
+        if (!Thscode.isValid(symbol)) {
+            throw new BizException("PARAM-INVALID",
+                    "symbol 非法（须 6 位数字或 000000.SH/.SZ/.BJ）: " + symbol);
+        }
         KlineDailyQryExe.Result result = klineDailyQryExe.query(symbol, 1);
         KlineDailyQryExe.Row last = result.rows().isEmpty()
                 ? null : result.rows().get(result.rows().size() - 1);
@@ -163,6 +175,11 @@ public class KlineTspController {
     public Map<String, Object> minute(@RequestParam String symbol,
                                       @RequestParam(required = false) LocalDate date,
                                       @RequestParam(required = false) String live) {
+        // M94：symbol 形状非法 → 400（此前 IAE 未捕获 → 500）
+        if (!Thscode.isValid(symbol)) {
+            throw new BizException("PARAM-INVALID",
+                    "symbol 非法（须 6 位数字或 000000.SH/.SZ/.BJ）: " + symbol);
+        }
         MinuteKlineQryExe.Result result = minuteKlineQryExe.batch(List.of(symbol), date, true, null);
         Map.Entry<String, List<MinuteKlineRow>> entry = result.data().isEmpty()
                 ? Map.entry(symbol, List.<MinuteKlineRow>of())
@@ -184,6 +201,11 @@ public class KlineTspController {
     @GetMapping("/minute-range")
     public Map<String, Object> minuteRange(@RequestParam String symbol,
                                            @RequestParam(required = false) Integer days) {
+        // M94：symbol 形状非法 → 400（此前 IAE 未捕获 → 500）
+        if (!Thscode.isValid(symbol)) {
+            throw new BizException("PARAM-INVALID",
+                    "symbol 非法（须 6 位数字或 000000.SH/.SZ/.BJ）: " + symbol);
+        }
         int requestedDays = days == null ? 10 : days;
         List<MinuteKlineQryExe.Session> sessions = minuteKlineQryExe.range(symbol, requestedDays);
 

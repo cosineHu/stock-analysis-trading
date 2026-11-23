@@ -42,6 +42,13 @@ public final class ErrorHttpStatus {
 
     private static final Map<String, Status> REGISTRY = new ConcurrentHashMap<>();
 
+    /**
+     * M94 跨域通用参数非法码（无业务域归属——各域自己的入参校验码仍用域码）。
+     * 用于「形状就不对」的入参（如 symbol 不是 thscode），与「值不合法但形状
+     * 对」的域内校验（KLINE-001 / LEVELS-002 等）区分。
+     */
+    public static final String PARAM_INVALID = "PARAM-INVALID";
+
     static {
         // ── 凭证类 → 401（票 M2 auth）──
         register(AuthErrors.CREDENTIALS_INVALID, Status.UNAUTHORIZED);
@@ -128,6 +135,10 @@ public final class ErrorHttpStatus {
         register(MiningErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
         // Llm/DataSource/Track/Notify/Lot 全家族码均为 400 缺省面，无需登记
         //（各域 not-found 契约偏离 TSP 回 400，票 M3-08/M4-09 javadoc 已述）。
+        // ── M94：跨域通用入参非法（symbol 形状不符等）→ 400 ──
+        // 缺省分支本就 400；显式登记是为了让「这是有意的语义」可见——这些码由
+        // 控制器边界主动抛出，替代此前领域层 IAE 冒到 500 的路径。
+        register(PARAM_INVALID, Status.BAD_REQUEST);
     }
 
     private ErrorHttpStatus() {

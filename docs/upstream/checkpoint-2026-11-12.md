@@ -6463,8 +6463,11 @@ SETTINGS-PLUG-001 / 「端点由 env 固定」SETTINGS-EP-001——五种原因�
 
 **C. 发现并修复堆栈泄漏（本轮最重要）**
 补测时发现 `PUT /api/settings/llm/primary` 回吐完整 Java 堆栈。追下去看到
-`GET /api/kline/daily?symbol=x`（**匿名可读公共面**）同样回吐 `trace`——含内部
-类全名、包结构、完整调用链，任何游客可拿。
+`GET /api/kline/daily?symbol=x` 同样回吐 `trace`——含内部类全名、包结构、
+完整调用链。**更正（M94 实测）**：本批初稿曾写「匿名可读公共面」，那是错的
+——`/api/kline/*` 不在 `WebSecurityConfig` 的 GET 白名单，匿名请求落 401
+（当时用带 cookie 的 curl 测，把登录态当成了匿名态）。所以泄漏面是**已登录
+用户**而非游客，严重性下调一档，但修复必要（堆栈含内部结构，任何账号都能拿）。
 
 - **根因**：`start/pom.xml` 的 `spring-boot-devtools`（runtime/optional）。
   它的 `DevToolsPropertyDefaultsPostProcessor` 把
@@ -6568,3 +6571,55 @@ e2e-assert-audit 0 发现；零覆盖 31→**2**（flow 459→470）。
 表驱动单字符串 / 本地 helper 方法名 / URI.create 跨行），约 39 条是真实补测，
 外加 1 个真安全缺陷（堆栈泄漏）+ 2 条显式豁免。**修测量工具与补测试的产出比
 约为 2.3:1**——这批最大的价值是让清单从「不可信」变成「可执行」。
+
+## 补记一百七十二（2026-11-23）：M94——非法 symbol 500→400 语义纠正
+
+**发现**：M92 安全扫描时顺带发现——`GET /api/kline/daily?symbol=x` 这类畸形
+参数回 **500**（不是 400）。当时只关心「有没有泄漏堆栈」，堆栈修掉后回头看
+状态码：客户端拿 500 会当成服务端故障去重试/告警，实际是自己传错了参数。
+语义错位且放大故障面（一个手抖的 symbol 就能刷满错误率看板）。
+
+**为何不用全局 IAE handler**：初版写了个
+`@ExceptionHandler(IllegalArgumentException.class)` 全映射 400，自审时否掉了
+——仓内 288 处 IAE 里有一部分表达的是**程序缺陷**（如
+`ReportRenderExe.render` 的「缺少结构化报告产物」是内部状态错误、
+`AssistantToolGateway` 的「未知工具」是分派表漏配）。把那些也吞成 400 会掩盖
+bug，让真缺陷以「用户输入错误」的形态静默掉。**正确做法是在控制器边界显式
+校验**：能判定的入参形状问题就地拒绝，判不了的仍让它冒 500 并被监控抓到。
+
+**落地**：
+- `ErrorHttpStatus.PARAM_INVALID = "PARAM-INVALID"`（跨域通用码，无业务域归属；
+  显式登记 400——缺省分支本就 400，登记是为了让「这是有意语义」可见）
+- 六个入口加 `Thscode.isValid` 前置校验，不合法抛
+  `BizException(PARAM_INVALID, "symbol 非法（须 6 位数字或 000000.SH/.SZ/.BJ）: x")`：
+  `KlineTspController` 的 daily / daily/latest / minute / minute-range、
+  `StockDetailTspController.detail`、`StockLevelsTspController.levels`
+- `docs/api-contract.md` §1.2 补「本仓 Java 后端错误体补充约定」表：业务错误
+  （BizException→注册表）/ 参数非法（PARAM-INVALID 400）/ 未处理异常
+  （500 只四键，M92 脱敏）三档，并注明 devtools 会覆写 `server.error.*`
+  所以脱敏必须在代码层
+
+**已验证正确 400 的（无需改）**：`/api/index/daily`、`/api/index/minute`、
+`/api/retrospect` —— 它们内部已有校验。
+
+**测试**：`ErrorDisclosureFlowTest` 主断言从「4xx/5xx 都接受」收紧为
+**精确 400 + PARAM-INVALID**，覆盖六个入口；另保留匿名面断言（游客打
+`/api/kline/daily?symbol=x` 也须 400 且不带堆栈）。
+
+**验证待补**：全 reactor 回归（含本批改动）跑完确认无回归后补记结果。
+
+**验证（补记一百七十二续）**：
+- 全 reactor 回归（528 tests）：**526 全绿**，仅 `ErrorDisclosureFlowTest` 2 条
+  失败——因为那次回归启动于我改 M94 代码之前，跑的是「测试已改、代码未编译」
+  的混合态（期望 400 实得 500/401）。非真缺陷。
+- 该次回归同时**证伪了 full93 的 factor 失败**：`FactorsApiFlowTest` 8/8、
+  `FactorPlatformApiFlowTest` 13/13 全绿——full93 那 5 个失败是两个 Maven
+  并行跑时注册同名账号（`fctrbob`）冲突，属测试环境干扰。
+- M94 单独验证：`ErrorDisclosureFlowTest` **4/4**；
+  `KlineApiFlowTest` 9/9、`StockDetailFlowTest` 3/3（确认加校验无回归）。
+
+**一处自我更正**：M92 checkpoint 曾把 `/api/kline/daily` 写成「匿名可读公共面」
+——错。`/api/kline/*` 不在 `WebSecurityConfig` GET 白名单，匿名落 401；当时用
+带 cookie 的 curl 测，把登录态当成了匿名态。泄漏面是**已登录用户**而非游客，
+严重性下调一档（但修复仍必要：堆栈含内部类名/包结构/调用链）。已在补记
+一百六十九原地更正，测试里的匿名面断言改用真在白名单的 `/api/stock/detail`。

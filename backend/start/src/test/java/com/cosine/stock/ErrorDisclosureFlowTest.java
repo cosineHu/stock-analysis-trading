@@ -126,24 +126,40 @@ class ErrorDisclosureFlowTest {
     }
 
     /**
-     * 参数畸形触发的未处理异常（领域层 IllegalArgumentException）：状态码可 400
-     * 可 500，但**体必须是干净的错误体**——无 trace、无栈帧、无类名。
+     * 参数畸形（非法 symbol）：M94 起一律 **400 + PARAM-INVALID**，
+     * 且**体必须是干净的错误体**——无 trace、无栈帧、无类名。
+     *
+     * <p>此前是 500（领域层 IAE 冒到 Spring 兜底）：客户端把服务端当故障
+     * （重试/告警），实际是自己传错了。修法是在**控制器边界**用
+     * {@code Thscode.isValid} 显式校验后抛 {@code BizException("PARAM-INVALID")}
+     * ——不用全局 IAE handler，因为仓内 288 处 IAE 里有一部分表达的是**程序缺陷**
+     * （如 {@code ReportRenderExe} 的「缺少结构化报告产物」），把那些也吞成 400
+     * 会掩盖 bug。
      */
     @Test
-    void malformedParamErrorsDoNotLeakStackTrace() throws Exception {
-        // 匿名面（GET 白名单）：游客也能打——这条是最要紧的
+    void malformedParamErrorsAre400NotLeakingStackTrace() throws Exception {
+        // 匿名面（GET 白名单里真有 stock/detail——M94 实测：/api/kline/* 不在
+        // 白名单，匿名打是 401，此前初稿误当公共面）。游客能打，最要紧。
         for (String path : List.of(
-                "/api/kline/daily?symbol=x&days=5",
-                "/api/kline/daily?symbol=&days=5",
-                "/api/kline/daily/latest?symbol=not_a_code")) {
+                "/api/stock/detail?symbol=x",
+                "/api/stock/detail?symbol=")) {
             var guest = Api.call(port, Api.newClient(), "GET", path);
             String body = guest.get("body") == null ? "" : guest.get("body").toString();
             assertNoDisclosure("guest GET " + path, body);
             assertThat(guest.get("status").asInt())
-                    .as("guest GET %s 应是 4xx/5xx 而非 2xx", path)
-                    .isBetween(400, 599);
+                    .as("guest GET %s 应是 400（参数非法，不是服务端故障）", path).isEqualTo(400);
         }
-
+        // 认证面（kline 族需登录）：同样 400 + 干净体
+        for (String path : List.of(
+                "/api/kline/daily?symbol=x&days=5",
+                "/api/kline/daily?symbol=&days=5",
+                "/api/kline/daily/latest?symbol=not_a_code")) {
+            var resp = Api.call(port, client, "GET", path);
+            String body = resp.get("body") == null ? "" : resp.get("body").toString();
+            assertNoDisclosure("GET " + path, body);
+            assertThat(resp.get("status").asInt())
+                    .as("GET %s 应是 400（参数非法）", path).isEqualTo(400);
+        }
         // 认证面同类畸形（类型转换失败 → MethodArgumentTypeMismatchException）
         for (String path : List.of(
                 "/api/settings/llm/not-a-number",
@@ -151,6 +167,30 @@ class ErrorDisclosureFlowTest {
             var resp = Api.call(port, client, "PUT", path, "{}");
             String body = resp.get("body") == null ? "" : resp.get("body").toString();
             assertNoDisclosure("PUT " + path, body);
+        }
+    }
+
+    /**
+     * M94：非法 symbol → **400 + PARAM-INVALID**，不是 500。500 会让客户端当
+     * 服务端故障去重试/告警，而实际是自己传错了。覆盖全部实测过会 500 的入口
+     * （kline daily/latest/minute/minute-range + stock detail + levels）。
+     */
+    @Test
+    void illegalArgumentMapsTo400ParamInvalid() throws Exception {
+        for (String path : List.of(
+                "/api/kline/daily?symbol=x&days=5",
+                "/api/kline/daily/latest?symbol=x",
+                "/api/kline/minute?symbol=x",
+                "/api/kline/minute-range?symbol=x",
+                "/api/stock/detail?symbol=x",
+                "/api/stock-analysis/levels?symbol=x")) {
+            var resp = Api.call(port, client, "GET", path);
+            assertThat(resp.get("status").asInt())
+                    .as("%s 参数非法应 400 而非 500", path).isEqualTo(400);
+            assertThat(resp.at("/body/errCode").asText())
+                    .as("%s 错误码", path).isEqualTo("PARAM-INVALID");
+            assertThat(resp.at("/body/errMessage").asText())
+                    .as("%s 须说明哪里不合法", path).isNotBlank();
         }
     }
 
