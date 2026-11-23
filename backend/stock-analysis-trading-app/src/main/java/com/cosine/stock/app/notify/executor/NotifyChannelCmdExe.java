@@ -13,6 +13,7 @@ import com.cosine.stock.infrastructure.storage.audit.AuditLog;
 import com.cosine.stock.infrastructure.storage.audit.AuditLogRepository;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
+import com.cosine.stock.infrastructure.storage.notify.NotificationRouteStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -54,17 +55,25 @@ public class NotifyChannelCmdExe {
     private final UserSecretCmdExe secrets;
     private final UserSecretProvider secretProvider;
     private final AuditLogRepository auditLogRepository;
+    /**
+     * 路由引用清理（M111）：删渠道时把它从本人路由的 channel_ids 摘掉，并删掉
+     * 摘空的整行——否则会留下「永远发不出、又无法再保存」的空壳路由
+     * （PUT 侧 NOTIFY-006 拒绝空集合，用户自己收拾不了）。
+     */
+    private final NotificationRouteStore routeStore;
     private final Map<ChannelType, NotifyGateway> gateways = new LinkedHashMap<>();
 
     public NotifyChannelCmdExe(NotificationChannelRepository repository,
                                UserSecretCmdExe secrets,
                                UserSecretProvider secretProvider,
                                AuditLogRepository auditLogRepository,
+                               NotificationRouteStore routeStore,
                                List<NotifyGateway> gatewayList) {
         this.repository = repository;
         this.secrets = secrets;
         this.secretProvider = secretProvider;
         this.auditLogRepository = auditLogRepository;
+        this.routeStore = routeStore;
         for (NotifyGateway gateway : gatewayList) {
             gateway.supports().forEach(type -> gateways.put(type, gateway));
         }
@@ -109,6 +118,7 @@ public class NotifyChannelCmdExe {
         NotificationChannelEntity existing = loadOwned(userId, channelId);
         repository.delete(existing);
         secrets.delete(userId, secretProviderKey(channelId));   // 孤儿密文清理 + SECRET_DELETE 审计
+        routeStore.removeChannelFromAllRoutes(userId, channelId);   // M111：路由引用清理
         audit(userId, "delete", existing);
     }
 

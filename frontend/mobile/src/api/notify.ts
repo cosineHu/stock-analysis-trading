@@ -1,4 +1,4 @@
-import { apiGet, apiPut, apiPost } from './client'
+import { apiDelete, apiGet, apiPut, apiPost } from './client'
 
 // 通知路由/渠道 API（M15-P3 票）：告警触达的移动面。
 //
@@ -56,4 +56,11 @@ export const notifyApi = {
   /** 保存路由（upsert；MONITOR_HIT 为告警外推入口） */
   putRoute: (body: NotifyRoutePut) =>
     apiPut<NotifyRoute>('/settings/notify/routes', body),
+  /**
+   * 删除路由（M111）。此前只有 PUT/list——保存后**没有撤销入口**（清空渠道集合
+   * 会被 NOTIFY-006 拒），配置面只能加不能减。不存在 → 404 NOTIFY-007（调用方
+   * 视作「已删过」，与重复删同义）。
+   */
+  deleteRoute: (eventType: string) =>
+    apiDelete<void>(`/settings/notify/routes/${encodeURIComponent(eventType)}`),
 }

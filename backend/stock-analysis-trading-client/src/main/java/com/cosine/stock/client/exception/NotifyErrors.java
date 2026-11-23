@@ -14,6 +14,8 @@ public final class NotifyErrors {
     public static final String NAME_TAKEN = "NOTIFY-004";
     public static final String EVENT_TYPE_INVALID = "NOTIFY-005";
     public static final String ROUTE_INVALID = "NOTIFY-006";
+    /** 路由不存在（M111 删除面：本人名下无该事件类型路由）→ 404。 */
+    public static final String ROUTE_NOT_FOUND = "NOTIFY-007";
 
     private NotifyErrors() {
     }
@@ -44,6 +46,12 @@ public final class NotifyErrors {
     /** 路由配置不合法（渠道不存在/不属于本人/免打扰时段无法解析等）。 */
     public static BizException routeInvalid(String reason) {
         return new BizException(ROUTE_INVALID, "事件路由不合法: " + reason);
+    }
+
+    /** 路由不存在（M111：删除本人未配置的事件类型路由）。 */
+    public static BizException routeNotFound(String eventType) {
+        return new BizException(ROUTE_NOT_FOUND, "事件路由不存在: " + safe(eventType)
+                + "（本人名下未配置该事件类型）");
     }
 
     /** 错误回显净化（票03 口径；架构评审候选 1 归一——单点 SafeEcho.sanitize）。 */

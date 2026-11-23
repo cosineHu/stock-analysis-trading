@@ -71,6 +71,25 @@ public class NotifyRouteCmdExe {
         return toVO(routeStore.find(userId, eventType.name()).orElseThrow());
     }
 
+    /**
+     * 删除本人某事件类型的路由（M111）。不存在 → 404 NOTIFY-007。
+     *
+     * <p>为什么需要：此前只有 PUT/list，用户保存路由后**没有任何撤销入口**
+     * ——把渠道集合清空会被 NOTIFY-006 拒，等于「只能加不能减」。删除是配置面
+     * 的基本操作，不是可选项。
+     */
+    @Transactional
+    public void delete(long userId, String eventType) {
+        EventType type = EventType.from(eventType);
+        // 先读出来再删：审计要能回答「关掉的是哪条外推」（渠道集合/节流），
+        // 只记一个 eventType 等于事后无法追查。
+        NotificationRouteStore.NotifyRoute removed = routeStore.find(userId, type.name()).orElse(null);
+        if (removed == null || !routeStore.delete(userId, type.name())) {
+            throw NotifyErrors.routeNotFound(type.name());
+        }
+        audit(userId, "delete", type, removed.channelIds(), removed.throttleSec());
+    }
+
     public List<NotifyRouteVO> list(long userId) {
         return routeStore.listByUser(userId).stream().map(NotifyRouteCmdExe::toVO).toList();
     }

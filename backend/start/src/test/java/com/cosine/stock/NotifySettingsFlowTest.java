@@ -443,4 +443,114 @@ class NotifySettingsFlowTest {
                 """, Integer.class);
         assertThat(secretWrites).isGreaterThanOrEqualTo(1);
     }
+
+    // ── M111：路由删除面（此前只有 PUT/list，保存后无从撤销） ──
+
+    @Test
+    @Order(11)
+    void deleteRouteRemovesItAndSecondDeleteIs404() throws Exception {
+        long feishuId = jdbc.queryForObject(
+                "SELECT id FROM notification_channels WHERE name = 'feishu-main'", Long.class);
+        // 用一个测试 8 没碰过的事件类型，避免与既有 SYSTEM 路由互相干扰
+        JsonNode created = call("PUT", "/api/settings/notify/routes",
+                "{\"event_type\":\"REPORT_READY\",\"channel_ids\":[" + feishuId + "],\"throttle_sec\":120}");
+        assertThat(created.get("status").asInt()).isEqualTo(200);
+        assertThat(call("GET", "/api/settings/notify/routes/list").at("/body/data").toString())
+                .contains("REPORT_READY");
+
+        assertThat(call("DELETE", "/api/settings/notify/routes/REPORT_READY").get("status").asInt())
+                .isEqualTo(200);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM notification_routes WHERE event_type = 'REPORT_READY'
+                  AND user_id = (SELECT id FROM users WHERE username = 'bob')
+                """, Integer.class)).isZero();
+        assertThat(call("GET", "/api/settings/notify/routes/list").at("/body/data").toString())
+                .doesNotContain("REPORT_READY");
+
+        // 重复删 = 「没有这个资源」→ 404 NOTIFY-007（不是静默 200，也不是 400）
+        JsonNode again = call("DELETE", "/api/settings/notify/routes/REPORT_READY");
+        assertThat(again.get("status").asInt()).isEqualTo(404);
+        assertThat(again.at("/body/errCode").asText()).isEqualTo("NOTIFY-007");
+
+        // 拼错的 eventType 是参数错（400 NOTIFY-005），不能也当 404——否则前端会把
+        // 「类型写错」误认为「已删过」
+        JsonNode typo = call("DELETE", "/api/settings/notify/routes/NOPE");
+        assertThat(typo.get("status").asInt()).isEqualTo(400);
+        assertThat(typo.at("/body/errCode").asText()).isEqualTo("NOTIFY-005");
+
+        // 审计留痕：op=delete + 被删时的 eventType/throttleSec
+        Integer audited = jdbc.queryForObject("""
+                SELECT count(*) FROM audit_logs
+                WHERE action = 'NOTIFY_ROUTE_CHANGE'
+                  AND user_id = (SELECT id FROM users WHERE username = 'bob')
+                  AND detail ->> 'op' = 'delete'
+                  AND detail ->> 'eventType' = 'REPORT_READY'
+                  AND (detail ->> 'throttleSec')::int = 120
+                """, Integer.class);
+        assertThat(audited).isEqualTo(1);
+    }
+
+    @Test
+    @Order(12)
+    void deleteRouteIsIsolatedAcrossUsers() throws Exception {
+        long carlChannelId = jdbc.queryForObject("""
+                SELECT c.id FROM notification_channels c
+                JOIN users u ON u.id = c.user_id WHERE u.username = 'carl' LIMIT 1
+                """, Long.class);
+        int carlRoutesBefore = jdbc.queryForObject("""
+                SELECT count(*) FROM notification_routes
+                WHERE user_id = (SELECT id FROM users WHERE username = 'carl')
+                """, Integer.class);
+
+        // bob 删 CARL 的同类事件：bob 自己名下没有 → 404，carl 的行一点不动
+        JsonNode res = call("DELETE", "/api/settings/notify/routes/BACKTEST_DONE");
+        assertThat(res.get("status").asInt()).isEqualTo(404);
+        assertThat(carlRoutesBefore).isZero();   // 前提：carl 本来就没配（隔离断言不依赖他人数据）
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM notification_routes
+                WHERE event_type = 'BACKTEST_DONE'
+                """, Integer.class)).isZero();
+        assertThat(carlChannelId).isPositive();
+    }
+
+    @Test
+    @Order(13)
+    void deleteChannelCascadesRouteReferencesWithoutLeavingEmptyShells() throws Exception {
+        long feishuId = jdbc.queryForObject(
+                "SELECT id FROM notification_channels WHERE name = 'feishu-main'", Long.class);
+        JsonNode extra = call("POST", "/api/settings/notify/channels",
+                "{\"name\":\"cascade-doomed\",\"channel_type\":\"wecom_webhook\","
+                        + "\"config\":{\"url\":\"https://qyapi.weixin.qq.com/hook-cascade\"}}");
+        long doomedId = extra.at("/body/data/id").asLong();
+
+        // ① 与 feishu 共存的 MONITOR_HIT 路由 → 摘掉 doomed，保留 feishu
+        assertThat(call("PUT", "/api/settings/notify/routes",
+                "{\"event_type\":\"MONITOR_HIT\",\"channel_ids\":[" + feishuId + "," + doomedId + "],"
+                        + "\"throttle_sec\":0}").get("status").asInt()).isEqualTo(200);
+        // ② 只有 doomed 的 BACKTEST_DONE 路由 → 摘空后整行删除
+        assertThat(call("PUT", "/api/settings/notify/routes",
+                "{\"event_type\":\"BACKTEST_DONE\",\"channel_ids\":[" + doomedId + "],"
+                        + "\"throttle_sec\":0}").get("status").asInt()).isEqualTo(200);
+
+        assertThat(call("DELETE", "/api/settings/notify/channels/" + doomedId).get("status").asInt())
+                .isEqualTo(200);
+
+        Long[] kept = jdbc.queryForObject("""
+                SELECT channel_ids FROM notification_routes
+                WHERE event_type = 'MONITOR_HIT'
+                  AND user_id = (SELECT id FROM users WHERE username = 'bob')
+                """, (rs, i) -> (Long[]) rs.getArray(1).getArray());
+        assertThat(kept).containsExactly(feishuId);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM notification_routes
+                WHERE event_type = 'BACKTEST_DONE'
+                  AND user_id = (SELECT id FROM users WHERE username = 'bob')
+                """, Integer.class)).isZero();
+        // 关键：没有任何 channel_ids = [] 的空壳（那行永远发不出、且保存会被 NOTIFY-006 拒）
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM notification_routes
+                WHERE user_id = (SELECT id FROM users WHERE username = 'bob')
+                  AND cardinality(channel_ids) = 0
+                """, Integer.class)).isZero();
+    }
 }

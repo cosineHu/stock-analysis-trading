@@ -9,6 +9,7 @@ import com.cosine.stock.client.exception.NotifyErrors;
 import com.cosine.stock.domain.notify.ChannelType;
 import com.cosine.stock.domain.notify.EventType;
 import com.cosine.stock.infrastructure.security.SecretCrypto;
+import com.cosine.stock.infrastructure.storage.notify.NotificationRouteStore;
 
 import java.util.ArrayList;
 import java.util.Base64;
@@ -57,8 +58,13 @@ class NotifyChannelCmdExeTest {
 
     static NotifyChannelCmdExe exe(NotifyTestStores.Channels channels,
                                    UserSecretCmdExe secrets, RecordingGateway gateway) {
+        return exe(channels, secrets, gateway, new NotifyTestStores.Routes());
+    }
+
+    static NotifyChannelCmdExe exe(NotifyTestStores.Channels channels, UserSecretCmdExe secrets,
+                                   RecordingGateway gateway, NotifyTestStores.Routes routes) {
         return new NotifyChannelCmdExe(channels, secrets, secrets, new NotifyTestStores.AuditLogs(),
-                List.of(gateway));
+                routes, List.of(gateway));
     }
 
     // ---- parse（AC1 schema fail-closed） ----
@@ -197,5 +203,43 @@ class NotifyChannelCmdExeTest {
         assertThatThrownBy(() -> executor.testSend(9L, vo.id()))
                 .isInstanceOfSatisfying(BizException.class,
                         e -> assertThat(e.getErrCode()).isEqualTo(NotifyErrors.CHANNEL_NOT_FOUND));
+    }
+
+    // ---- 删渠道的路由引用清理（M111） ----
+
+    /**
+     * M111：删渠道必须把它从本人路由里摘掉，并把摘空的整行删掉。
+     *
+     * <p>为什么不是「留着以后再说」：路由 PUT 侧 fail-closed 拒绝空渠道集合
+     * （NOTIFY-006），留一行 `channel_ids = []` 等于给用户留一条**看得见、发不出、
+     * 也存不回**的死配置——他只能自己发现并删掉，或者干脆再也改不动这条事件。
+     */
+    @Test
+    void deleteChannelStripsItFromOwnRoutesAndDropsEmptiedRows() {
+        NotifyTestStores.Channels channels = new NotifyTestStores.Channels();
+        NotifyTestStores.Routes routes = new NotifyTestStores.Routes();
+        NotifyChannelCmdExe executor = exe(channels, realSecretExe(new NotifyTestStores.Secrets()),
+                new RecordingGateway(), routes);
+
+        NotifyChannelVO keep = executor.create(7L, new NotifyChannelCmd(
+                "keep", "wecom_webhook", Map.of("url", "https://qyapi.weixin.qq.com/hook-keep"), true));
+        NotifyChannelVO doomed = executor.create(7L, new NotifyChannelCmd(
+                "doomed", "wecom_webhook", Map.of("url", "https://qyapi.weixin.qq.com/hook-doomed"), true));
+
+        routes.put(route(7L, "SYSTEM", keep.id(), doomed.id()));      // 两个渠道 → 摘一个留一个
+        routes.put(route(7L, "MONITOR_HIT", doomed.id()));            // 只这一个 → 整行删除
+        routes.put(route(9L, "SYSTEM", doomed.id()));                 // 他人路由 → 不得被动
+
+        executor.delete(7L, doomed.id());
+
+        assertThat(routes.find(7L, "SYSTEM").orElseThrow().channelIds()).containsExactly(keep.id());
+        assertThat(routes.find(7L, "MONITOR_HIT")).isEmpty();
+        assertThat(routes.hasEmptyShell(7L)).isFalse();               // 关键：不留空壳
+        assertThat(routes.find(9L, "SYSTEM").orElseThrow().channelIds())
+                .containsExactly(doomed.id());                        // 跨用户隔离
+    }
+
+    static NotificationRouteStore.NotifyRoute route(long userId, String eventType, long... channelIds) {
+        return new NotificationRouteStore.NotifyRoute(userId, eventType, channelIds, 0, null, null, true, null);
     }
 }

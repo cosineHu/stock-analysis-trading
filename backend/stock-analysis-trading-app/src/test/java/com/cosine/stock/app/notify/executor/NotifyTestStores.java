@@ -5,12 +5,16 @@ import com.cosine.stock.infrastructure.storage.audit.AuditLogRepository;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelEntity;
 import com.cosine.stock.infrastructure.storage.notify.NotificationChannelRepository;
 import com.cosine.stock.infrastructure.storage.setting.UserSecretEntity;
+import com.cosine.stock.infrastructure.storage.notify.NotificationRouteStore;
 import com.cosine.stock.infrastructure.storage.setting.UserSecretRepository;
 
 import java.lang.reflect.Field;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -100,6 +104,83 @@ final class NotifyTestStores {
             return store.values().stream()
                     .filter(e -> e.getUserId().equals(userId) && e.getProvider().equals(provider))
                     .findFirst();
+        }
+    }
+
+    /**
+     * 事件路由存储内存实现（M111 新增 delete / removeChannelFromAllRoutes 后必须有桩）：
+     * 继承并替换 JdbcTemplate 路径（与 NotifyDispatchExeTest.FakeRouteStore 同款做法）。
+     *
+     * <p>这里刻意把「摘空即删整行」也实现出来——单测要能验证删渠道**不会**留下
+     * channel_ids = [] 的空壳路由（那行永远发不出去、又会被 NOTIFY-006 拒保存）。
+     */
+    static class Routes extends NotificationRouteStore {
+        final Map<String, NotificationRouteStore.NotifyRoute> routes = new LinkedHashMap<>();
+
+        Routes() {
+            super(null);
+        }
+
+        private static String key(long userId, String eventType) {
+            return userId + ":" + eventType;
+        }
+
+        void put(NotificationRouteStore.NotifyRoute route) {
+            routes.put(key(route.userId(), route.eventType()), route);
+        }
+
+        @Override
+        public void upsert(NotificationRouteStore.NotifyRoute route) {
+            put(route);
+        }
+
+        @Override
+        public Optional<NotificationRouteStore.NotifyRoute> find(long userId, String eventType) {
+            return Optional.ofNullable(routes.get(key(userId, eventType)));
+        }
+
+        @Override
+        public List<NotificationRouteStore.NotifyRoute> listByUser(long userId) {
+            return routes.values().stream()
+                    .filter(r -> r.userId() == userId)
+                    .sorted(Comparator.comparing(NotificationRouteStore.NotifyRoute::eventType))
+                    .toList();
+        }
+
+        @Override
+        public List<NotificationRouteStore.NotifyRoute> listEnabledByEventType(String eventType) {
+            return routes.values().stream()
+                    .filter(r -> r.eventType().equals(eventType) && r.enabled())
+                    .toList();
+        }
+
+        @Override
+        public boolean delete(long userId, String eventType) {
+            return routes.remove(key(userId, eventType)) != null;
+        }
+
+        @Override
+        public int removeChannelFromAllRoutes(long userId, long channelId) {
+            List<NotificationRouteStore.NotifyRoute> hit = routes.values().stream()
+                    .filter(r -> r.userId() == userId && Arrays.stream(r.channelIds()).anyMatch(id -> id == channelId))
+                    .toList();
+            for (NotificationRouteStore.NotifyRoute route : hit) {
+                long[] kept = Arrays.stream(route.channelIds()).filter(id -> id != channelId).toArray();
+                if (kept.length == 0) {
+                    routes.remove(key(userId, route.eventType()));   // 摘空 → 整行删除
+                } else {
+                    put(new NotificationRouteStore.NotifyRoute(route.userId(), route.eventType(), kept,
+                            route.throttleSec(), route.quietStart(), route.quietEnd(), route.enabled(),
+                            route.updatedAt()));
+                }
+            }
+            return hit.size();
+        }
+
+        /** 空壳检测（测试断言用）：为某用户是否残留 channel_ids 为空的路由。 */
+        boolean hasEmptyShell(long userId) {
+            return routes.values().stream()
+                    .anyMatch(r -> r.userId() == userId && r.channelIds().length == 0);
         }
     }
 

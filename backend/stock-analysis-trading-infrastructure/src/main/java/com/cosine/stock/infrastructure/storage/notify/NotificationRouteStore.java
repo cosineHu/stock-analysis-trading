@@ -74,6 +74,44 @@ public class NotificationRouteStore {
                 """, (rs, i) -> map(rs), eventType);
     }
 
+    /**
+     * 删除本人某事件类型的路由（M111）。
+     *
+     * <p>返回 false = 本来就没有这一行（调用方据此回 404，与渠道 DELETE 同语义：
+     * 重复删不是成功、也不是错误，是「没有这个资源」）。**按 user_id 限定**——
+     * 跨用户删他人路由必须删不掉（否则任何用户能改别人的外推配置）。
+     */
+    public boolean delete(long userId, String eventType) {
+        return jdbc.update("""
+                DELETE FROM notification_routes WHERE user_id = ? AND event_type = ?
+                """, userId, eventType) > 0;
+    }
+
+    /**
+     * 渠道删除时的引用清理（M111）：把该渠道 id 从本人所有路由的 channel_ids 中摘掉，
+     * 并删除摘完变成空集合的路由。
+     *
+     * <p>为什么必须做：路由 PUT 侧 fail-closed「渠道集合不可为空（NOTIFY-006）」，
+     * 若删渠道后留下 `channel_ids = []` 的行，那条路由就成了**永远发不出去、
+     * 又无法再保存的空壳**（列表里看得见、点保存被 400 拒）。删除语义应是
+     * 「连同受益于该渠道的路由一起了结」，而不是留一行坏数据给用户自己收拾。
+     *
+     * @return 被摘掉引用的路由行数（含被整行删除的）
+     */
+    public int removeChannelFromAllRoutes(long userId, long channelId) {
+        int touched = jdbc.update("""
+                UPDATE notification_routes
+                SET channel_ids = array_remove(channel_ids, ?), updated_at = now()
+                WHERE user_id = ? AND ? = ANY(channel_ids)
+                """, channelId, userId, channelId);
+        if (touched > 0) {
+            jdbc.update("""
+                    DELETE FROM notification_routes WHERE user_id = ? AND cardinality(channel_ids) = 0
+                    """, userId);
+        }
+        return touched;
+    }
+
     private static void bind(PreparedStatement ps, NotifyRoute route) throws SQLException {
         ps.setLong(1, route.userId());
         ps.setString(2, route.eventType());

@@ -368,18 +368,27 @@ function GuardianRunCard({ row, open, onToggle }: {
   })
   const stCls = GUARDIAN_STATUS_CLS[row.status] ?? 'bg-sky-500/15 text-sky-400'
   const ids = Array.isArray(row.request?.strategy_ids) ? (row.request?.strategy_ids as string[]) : []
+  // 主位放运行语义（run_id 是无信息的随机定位符——首行只给 8 位灰码读不出任何
+  // 东西）。mode 由后端 validate 必写（recheck=档案复验 / combinations=组合扫描）；
+  // strategy_ids 缺省/null = 全池扫描（列表接口不带 detail，此处按 request 判断）。
+  const mode = typeof row.request?.mode === 'string' ? row.request.mode : 'recheck'
+  const modeLabel = mode === 'combinations' ? '组合扫描' : '档案复验'
+  const scope = ids.length > 0 ? `${ids.length} 策略` : '全池'
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/60">
       <button type="button" onClick={onToggle}
         className="w-full p-3 text-left active:bg-slate-800/60">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[12px] text-slate-200">{row.run_id.slice(0, 8)}</span>
+          <span className="text-[12px] font-medium text-slate-200">{modeLabel}</span>
           <span className={`rounded px-1.5 py-0.5 text-[9px] ${stCls}`}>{row.status}</span>
           <span className="ml-auto text-[9px] text-slate-600">{fmtTime(Date.parse(row.created_at ?? ''))}</span>
         </div>
-        {ids.length > 0 && (
-          <p className="mt-1 truncate text-[9px] text-slate-600">{ids.join(' / ')}</p>
-        )}
+        <p className="mt-1 flex items-center gap-1.5 text-[9px] text-slate-600">
+          <span className="font-mono">{row.run_id.slice(0, 8)}</span>
+          <span>·</span>
+          <span>{scope}</span>
+          {ids.length > 0 && <span className="truncate">· {ids.join(' / ')}</span>}
+        </p>
         {row.error && <p className="mt-1 text-[9px] text-rose-400/80">{String(row.error).slice(0, 80)}</p>}
       </button>
       {open && (

@@ -136,6 +136,10 @@ public final class ErrorHttpStatus {
         register(BacktestErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
         register(BacktestErrors.RUN_NOT_FOUND, Status.NOT_FOUND);
         register(MiningErrors.QUOTA_EXCEEDED, Status.TOO_MANY_REQUESTS);
+        // ── 事件路由删除（M111）：本人名下无该 event_type 路由 → 404
+        //    （与渠道 DELETE 的 NOTIFY-003 同族语义；400 缺省会让「删一个不存在的
+        //    路由」看起来像参数错误，前端无法区分「已删过」与「写错了」）──
+        register(NotifyErrors.ROUTE_NOT_FOUND, Status.NOT_FOUND);
         // Llm/DataSource/Track/Notify/Lot 全家族码均为 400 缺省面，无需登记
         //（各域 not-found 契约偏离 TSP 回 400，票 M3-08/M4-09 javadoc 已述）。
         // ── M94：跨域通用入参非法（symbol 形状不符等）→ 400 ──

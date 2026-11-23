@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, List, SpinLoading, Toast } from 'antd-mobile'
+import { Button, Dialog, List, SpinLoading, Toast } from 'antd-mobile'
 import { useState } from 'react'
 import { ApiError } from '../api/client'
 import { notifyApi } from '../api/notify'
@@ -105,6 +105,38 @@ function MonitorRouteCard() {
     }
   }
 
+  /**
+   * 删除路由（M111）。此前移动端只有「保存」没有「撤销」——用户误配一条外推后
+   * 只能去桌面端处理，而清空渠道集合会被 NOTIFY-006 拒（配置面只能加不能减）。
+   * 404（NOTIFY-007）按「本来就没了」处理：不报错，直接刷新列表。
+   */
+  const remove = async () => {
+    // 删除是不可逆的配置动作（重建要重填渠道/节流/免打扰）——单点即删太容易误触，
+    // 走一次确认。移动端 target 390px 宽，按钮就在「保存」旁边。
+    const confirmed = await Dialog.confirm({
+      content: '删除后该事件的告警将不再外推，且需重新配置才能恢复。确认删除？',
+      confirmText: '删除',
+      cancelText: '取消',
+    })
+    if (!confirmed) return
+    setBusy(true)
+    setErr(null)
+    try {
+      await notifyApi.deleteRoute(MONITOR_EVENT)
+      Toast.show({ icon: 'success', content: '路由已删除' })
+    } catch (e) {
+      // 404 = 已不存在（可能与另一端并发删过），结果一致，不打扰用户
+      if (!(e instanceof ApiError && e.code === 'NOTIFY-007')) {
+        setErr(e instanceof ApiError ? e.message : e instanceof Error ? e.message : '删除失败')
+        setBusy(false)
+        return
+      }
+    }
+    await queryClient.invalidateQueries({ queryKey: ['notify', 'routes'] })
+    setEditing(false)
+    setBusy(false)
+  }
+
   if (routesQuery.isPending || channelsQuery.isPending) {
     return (
       <div className="flex items-center gap-2 px-1 py-3 text-sm text-slate-400">
@@ -203,13 +235,23 @@ function MonitorRouteCard() {
             <Button size="small" color="primary" loading={busy} onClick={() => void save()}>
               保存路由
             </Button>
+            {existing && (
+              <Button size="small" color="danger" fill="outline" disabled={busy} onClick={() => void remove()}>
+                删除路由
+              </Button>
+            )}
           </div>
         </div>
       )}
       {existing && !editing && (
-        <Button size="small" fill="outline" block onClick={beginEdit}>
-          编辑路由
-        </Button>
+        <div className="flex gap-2">
+          <Button size="small" fill="outline" className="flex-1" onClick={beginEdit}>
+            编辑路由
+          </Button>
+          <Button size="small" color="danger" fill="outline" disabled={busy} onClick={() => void remove()}>
+            删除路由
+          </Button>
+        </div>
       )}
 
       <div className="pt-1">

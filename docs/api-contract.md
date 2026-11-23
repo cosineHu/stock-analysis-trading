@@ -1177,6 +1177,31 @@ position 模式堵前视泄漏（test_start = train_end+1 隔断日）、无效�
 - `PUT /api/settings/preferences/screener-result-columns` — 体 `{ columns: any[] }` → 同 [M2]
 - `PUT /api/settings/preferences/mainline-filter` — 体 `{ min_members?: number; max_members?: number; blacklist?: string[]; exclude_st?: boolean }` → `MainlineFilter`（见源 L611-616）[M6+]
 
+#### 推送渠道 / 事件路由（`notification_channels` / `notification_routes`）[M110/M111]
+
+```ts
+interface NotifyChannelVO { id: number; name: string; channel_type: string
+  config: string | null; enabled: boolean; has_secret: boolean; updated_at: string | null }
+// config 是不含敏感字段的 JSON 文本（敏感子集整体进 user_secrets，行内只留 secret_ref）
+interface NotifyRouteVO { event_type: string; channel_ids: number[]
+  throttle_sec: number; quiet_start: string | null; quiet_end: string | null
+  enabled: boolean; updated_at: string | null }
+```
+
+- `POST /api/settings/notify/channels` — 体 `NotifyChannelCmd`（`name`/`channel_type`/`config`/`enabled`）→ `NotifyChannelVO` [M110]
+- `GET /api/settings/notify/channels/list` → `NotifyChannelVO[]`（本人渠道，按 id 升序）[M110]
+- `PUT /api/settings/notify/channels/{id}` — 体同上（`config` 敏感键留空 = 保留原密钥）→ `NotifyChannelVO` [M110]
+- `DELETE /api/settings/notify/channels/{id}` → `null`。**级联**：删本人路由里对该渠道的引用，摘空的整行一并删除（`channel_ids = []` 的行永远发不出、且再保存会被 `NOTIFY-006` 拒——不留坏数据）[M111]
+- `POST /api/settings/notify/channels/{id}/test` → `{ ok: boolean; error: string | null; latency_ms: number }`（网关失败 `ok=false`，不抛 500）[M110]
+- `PUT /api/settings/notify/routes` — 体 `NotifyRouteCmd`（`event_type`/`channel_ids`/`throttle_sec`/`quiet_start`/`quiet_end`/`enabled`，upsert 语义）→ `NotifyRouteVO` [M110]
+- `GET /api/settings/notify/routes/list` → `NotifyRouteVO[]`（本人路由，按 event_type 升序）[M110]
+- `DELETE /api/settings/notify/routes/{eventType}` → `null`。**M111 新增**：此前只有 PUT/list——保存路由后没有撤销入口（清空 `channel_ids` 会被 `NOTIFY-006` 拒），配置面只能加不能减。错误面两分：未知 `eventType` → **400** `NOTIFY-005`（写错了）；本人名下无该行 → **404** `NOTIFY-007`（没有这个资源，重复删同义；前端据此把行从本地移除）。跨用户删不掉（`DELETE` 按 `user_id` 限定，不泄露他人是否存在）。审计 `NOTIFY_ROUTE_CHANGE {op:'delete', eventType, throttleSec}`——先读后删，事后方能回答「关掉的是哪条外推」[M111]
+
+> **本族 casing 已收口**（M110）：`NotifyChannelVO`/`NotifyChannelCmd`/`NotifyRouteVO`/
+> `NotifyRouteCmd`/`PushSubscriptionVO` 全部显式 `@JsonProperty` snake——**响应与
+> 请求两侧都改**。只改 VO 会让请求体里 `event_type` 落到 camel 组件上读成 null，
+> 报出的 `NOTIFY-005「不支持的事件类型: null」` 把排查方向指向语义而不是键名。
+
 ---
 
 ### 2.11 Pipeline / 数据管理 [M6+]
@@ -2132,7 +2157,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 |---|---|
 | `GET /api/sector-rotation` | SectorRotationTspController |
 
-### /api/settings（73）
+### /api/settings（74）
 
 | 条目 | 控制器 |
 |---|---|
@@ -2178,6 +2203,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `POST /api/settings/notify/channels/{}/test` | NotifyChannelController |
 | `PUT /api/settings/notify/routes` | NotifyRouteController |
 | `GET /api/settings/notify/routes/list` | NotifyRouteController |
+| `DELETE /api/settings/notify/routes/{}` | NotifyRouteController |
 | `POST /api/settings/onboarding/complete` | SettingsTabsTspController |
 | `POST /api/settings/plugin-key` | SystemTspController |
 | `DELETE /api/settings/plugin-key/{}` | SettingsTabsTspController |

@@ -7568,3 +7568,99 @@ GET-list，没有 DELETE**。用户在移动端点「保存路由」后没有任
 只能把渠道集合清空（但空集合被后端 NOTIFY-006 拒绝），或去库里删行。
 本轮探针清理因此只能用 SQL 删路由行。这属于契约缺项而非本轮范围，
 记在这里避免下次又「以为有删除按钮只是没找到」。
+
+## 补记一百九十一（2026-11-23）：M111——通知路由 DELETE 面 + 删渠道级联清路由 + 守护卡语义化
+
+**怎么发现的**：补记一百九十结尾记档的那条产品缺口（`NotifyRouteController`
+只有 PUT 与 GET-list，没有 DELETE——保存路由后没有任何撤销入口，探针清理
+只能动 SQL）在本轮直接清偿。同批并入移动端守护战报卡的可读性修复
+（用户拿着截图问「最下面那串字符串是什么」，答完顺手把答案做进了 UI）。
+
+### 缺陷一：路由删除面缺失（M110 记档缺口的清偿）
+
+- **端点**：`DELETE /api/settings/notify/routes/{eventType}`。与 PUT 同一
+  eventType 白名单；store 的 DELETE 按 `user_id` 限定（跨用户删不掉）。
+- **两态分开**：未知 `event_type` → 400 `NOTIFY-005`（写错了，与 PUT 同码）；
+  本人名下无该行 → 404 `NOTIFY-007`（新码，`ErrorHttpStatus` 登记 NOT_FOUND）。
+  **不分开的后果**：前端会把拼错的事件类型当成「已删过」静默忽略。
+  404 语义同渠道 DELETE（NOTIFY-003）：重复删不是成功也不是错误，是
+  「没有这个资源」——**非幂等是设计**，前端据 404 把行从本地列表移除。
+- **审计留「被删时的样子」**：先 find 再 delete，`NOTIFY_ROUTE_CHANGE`
+  detail 记 `{op:'delete', eventType, throttleSec, ...}`——否则事后无法回答
+  「关掉的是哪条外推」。
+- **删渠道级联清路由（配套缺口）**：路由 PUT 侧 fail-closed 拒空渠道集合
+  （NOTIFY-006），删渠道后若留下 `channel_ids = []` 的行，那条路由就成了
+  **永远发不出去、又无法再保存的空壳**（列表看得见、点保存被 400 拒）。
+  修法：`removeChannelFromAllRoutes` 先 `array_remove` 再删摘空的整行
+  （作用域限本人）。语义是「连同受益于该渠道的路由一起了结」，
+  不留坏数据给用户自己收拾。
+
+### 移动端：两个删除入口 + 幂等 UX
+
+- `notify.ts` 加 `deleteRoute(eventType)`（encodeURIComponent）。
+- `SettingsPage` 编辑态与只读态各一个「删除路由」danger 按钮，`Dialog.confirm`
+  二次确认（文案说明「删除后需重新配置才能恢复」）；**404/NOTIFY-007 按
+  成功吞掉**（本地行照常移除）——用户重复点删除不该看到报错。
+
+### 守护战报卡语义化（run_id 从主位降为次级）
+
+用户问「战报列表最下面那串字符串是什么作用」。答案是：**32 位去连字符随机
+UUID 的前 8 位**（`GuardianRunExe` 的 run_id，`guardian_runs` 主键），纯粹是
+定位符——详情拉取 `GET /guardian/runs/{runId}`、SSE 订阅 `.../events`
+（Last-Event-ID 续传）、DB 主键/索引/单飞判重。它不编码任何信息（不是
+base64 也不是哈希）。卡片把它放主位 + `request.strategy_ids` 对全池 run
+恒为空（语义行不渲染），于是整行读起来就是一串无意义字符。
+修法（`LabPage.GuardianRunCard`）：主位换运行语义——mode 中文化
+（`recheck`=档案复验 / `combinations`=组合扫描，validate 必写所以可靠）+
+状态徽标；第二行灰色等宽 8 位 id + 策略范围（`全池` 或 `N 策略` + id 列表）。
+
+### 验证
+
+- app 层单测现源 **22/0**：`NotifyRouteCmdExeTest` 5（新：审计内容/
+  400-vs-404 语义/跨用户隔离/非幂等）、`NotifyChannelCmdExeTest` 8
+  （新：删渠道级联摘引+空壳整行删+他人路由不受影响）、`NotifyDispatchExeTest` 9。
+- `NotifySettingsFlowTest` **13/13**（新 @Order 11/12/13：真实 PG 上
+  DELETE→200+行消失→重复删 404/NOTIFY-007→typo 400/NOTIFY-005+审计 1 条；
+  跨用户 404 隔离；删渠道后 MONITOR_HIT 只剩存留渠道、BACKTEST_DONE 整行删、
+  `cardinality(channel_ids)=0` 计 0）。
+- 守卫全绿：contract-camel 53 基线 0 新增；appendix in sync **524**（M110
+  时 523 + 本轮 DELETE 1）；contract-doc-audit 0 rot 0 gap；
+  e2e-assert-audit 0 发现（11 套件 / 524 端点对齐）。
+- 移动端 `tsc -b` exit 0；LabPage 无新增 lint（`ChipSection` 的
+  echarts 模块级 `use()` 误报为存量）。
+- 全 reactor 与两起环境事故见下。
+
+### 环境事故两起（都拦住了，都值得记）
+
+1. **占位符污染（M109 同款再犯）**：`docs/api-contract.md` §2.10 注释里的
+   `JSON` 被脱敏钩子咬成 `[已脱敏]ON 文本`。靠**字节扫描**（按纪律逐文件
+   `count('已脱敏'.encode('utf-8'))`）抓到——肉眼把 `[已脱敏]ON` 读成
+   「JSON」毫无障碍。`notify.ts` 的一处命中是正常行文（描述 config 本就
+   脱敏），保留。教训不变：**文本扫描绿 ≠ 文件正确；字节扫描才是复核**。
+2. **WSL 闲置自停把 Testcontainers 打瘫**：全 reactor 起手 15.9s 内 infra
+   模块 14 条持久化测试全 `NoClassDefFoundError`（`AbstractPersistenceTest`
+   静态块 `Could not find a valid Docker environment`）。根因链：
+   `~/.testcontainers.properties` 钉 `docker.host=tcp://172.23.22.136:2375`
+   （WSL 内 dockerd 的 NAT IP）→ **最后一个 `wsl -e` 会话退出后约 15s，
+   WSL VM 整体回收**，systemd 服务也一起陪葬（docker.service enabled 不救）
+   → 端口 refused。**恢复法**：reactor 运行期间挂常驻会话
+   （`wsl -d Ubuntu-26.04 -- sleep 1500`）钉住 VM；IP 本轮未漂
+   （`wsl -e ip -4 addr show eth0` 复核仍是 .22.136，与
+   `.testcontainers.properties` 注释里的复核流程一致）。
+   期间两批次 FlowTest（13/13）在 VM 活着时实跑通过，不受影响。
+
+### 全 reactor 回归（守卫收口）
+
+
+**`./mvnw test`（JDK 25，keeper 会话钉住 WSL VM 后一次跑通）**：全 reactor
+**BUILD SUCCESS 12:55**——client/domain/infrastructure/app/adapter/start 逐模块
+全绿；start 模块 **539 / 0 / 0 / 0**（M110 时 536 + 本轮 FlowTest @Order 11/12/13
+共 3 条），app 模块 757 条含 2 skip（存量）。infra 模块 152 条持久化测试
+（Testcontainers Postgres）首次尝试即绿——环境修好后无残留影响。
+
+**前两跑的教训（时间线如实记）**：full110b「536 全绿」跑的是 19:38 编译的旧
+class（FlowTest 当时还是 10 条、主代码还没落盘），**对 M111 无证明力**——
+「跑过绿」不等于「跑过现在这版」；收口必须以现源编译的这一次为准
+（surefire 报告 mtime vs 源码 mtime 对得出）。full110 首跑红 1 条
+（`pushSubscriptionsListOwnDevices` NPE）系两跑并发互踩 target 的产物，
+full110b 串行即绿——与 AGENTS.md Maven 互斥条款同族。
