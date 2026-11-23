@@ -134,6 +134,140 @@ async function main() {
     else fail_(`${name}`, `got ${r.status}`)
   }
 
+  // ── M123 写流程段（移动端页面的写链此前零 e2e 锚——M110「保存路由恒失败」
+  // 那类缺陷只有写面探针才抓得住）。口径：
+  //  - 固定账号 e2e_mobile（M104 惯例，不删号）；每条链**自清自证**：
+  //    建前先清上轮残渣（上轮中途失败不至本轮红）→ 建 → 断言读回键值 →
+  //    删 → 断言绝迹。跑完不留任何数据。
+  //  - 研究存档（POST /research-artifacts）无 DELETE 端点（归档语义）→
+  //    不可自清，不进本段（创建链已由 M122 真部署实测留档）。
+  //  - 模拟盘开户/下单对固定账号不幂等（已存在 400 / 占用资金）→ 不进本段。
+  const str = (v) => String(v ?? '')
+
+  // 批次（持仓台账）：建 → 读回（数值/日期逐键）→ 删 → 绝迹
+  {
+    const SYM = '600519.SH'
+    const before = await call(BACKEND, '/api/lots')
+    for (const l of (before.json?.lots ?? []).filter(l => str(l.symbol) === SYM)) {
+      await call(BACKEND, `/api/lots/${encodeURIComponent(str(l.id))}`, { method: 'DELETE' })
+    }
+    const created = await call(BACKEND, '/api/lots', {
+      method: 'POST',
+      body: { symbol: SYM, qty: 100, cost_price: 1500.5, buy_date: '2026-11-21', target_pct: 20, stop_pct: 10, lead_days: 3 },
+    })
+    const lot = created.json?.lot
+    if (created.status === 200 && lot && str(lot.symbol) === SYM && Number(lot.qty) === 100
+      && Number(lot.cost_price) === 1500.5 && str(lot.buy_date) === '2026-11-21')
+      pass_('写链-批次建仓 读回一致', `id=${str(lot.id)}`)
+    else fail_('写链-批次建仓', `got ${created.status} ${JSON.stringify(lot ?? created.json).slice(0, 80)}`)
+    if (lot) {
+      const del = await call(BACKEND, `/api/lots/${encodeURIComponent(str(lot.id))}`, { method: 'DELETE' })
+      const after = await call(BACKEND, '/api/lots')
+      if (del.status === 200 && !(after.json?.lots ?? []).some(l => str(l.id) === str(lot.id)))
+        pass_('写链-批次删除 绝迹')
+      else fail_('写链-批次删除', `got ${del.status}`)
+    }
+  }
+
+  // 自选：加（幂等合并）→ 持仓标记 → 读回 → 移除 → 绝迹
+  {
+    const SYM = '600519.SH'
+    await call(BACKEND, `/api/watchlist/${encodeURIComponent(SYM)}`, { method: 'DELETE' })
+    const add = await call(BACKEND, '/api/watchlist', { method: 'POST', body: { symbol: SYM, group_id: null } })
+    const row = (add.json?.symbols ?? []).find(s => str(s.symbol) === SYM)
+    if (add.status === 200 && row && str(row.name) === '贵州茅台')
+      pass_('写链-自选加入 读回名称', `note=${JSON.stringify(row.note)}`)
+    else fail_('写链-自选加入', `got ${add.status} ${JSON.stringify(add.json).slice(0, 80)}`)
+    const pos = await call(BACKEND, `/api/watchlist/${encodeURIComponent(SYM)}/position`, {
+      method: 'PUT', body: { position: true },
+    })
+    const flagged = (pos.json?.symbols ?? []).find(s => str(s.symbol) === SYM)?.position_flag === true
+    const rm = await call(BACKEND, `/api/watchlist/${encodeURIComponent(SYM)}`, { method: 'DELETE' })
+    const gone = !(rm.json?.symbols ?? []).some(s => str(s.symbol) === SYM)
+    if (pos.status === 200 && flagged && rm.status === 200 && gone)
+      pass_('写链-自选持仓标记+移除 绝迹')
+    else fail_('写链-自选持仓标记+移除', `pos=${pos.status} flagged=${flagged} rm=${rm.status} gone=${gone}`)
+  }
+
+  // 分组：清残渣 → 建（slug 色）→ 读回 → 删 → 绝迹
+  {
+    const NAME = 'e2e探针组'
+    const before = await call(BACKEND, '/api/watchlist/groups')
+    for (const g of (before.json?.groups ?? []).filter(g => str(g.name) === NAME)) {
+      await call(BACKEND, `/api/watchlist/groups/${encodeURIComponent(str(g.id))}`, { method: 'DELETE' })
+    }
+    const created = await call(BACKEND, '/api/watchlist/groups', {
+      method: 'POST', body: { name: NAME, color: 'sky' },
+    })
+    const g = created.json?.group
+    if (created.status === 200 && g && str(g.name) === NAME && str(g.color) === 'sky')
+      pass_('写链-分组建档 读回一致', `id=${str(g.id)}`)
+    else fail_('写链-分组建档', `got ${created.status} ${JSON.stringify(created.json).slice(0, 80)}`)
+    if (g) {
+      const del = await call(BACKEND, `/api/watchlist/groups/${encodeURIComponent(str(g.id))}`, { method: 'DELETE' })
+      if (del.status === 200) pass_('写链-分组删除', `entries_kept=${(del.json?.symbols ?? []).length}`)
+      else fail_('写链-分组删除', `got ${del.status}`)
+    }
+  }
+
+  // 监控规则（移动端 AlertsPage 编辑器同款形状）：建 → 读回条件 → 删 → 绝迹
+  {
+    const NAME = 'e2e-probe-rule'
+    const before = await call(BACKEND, '/api/monitor-rules')
+    for (const r of (before.json?.rules ?? []).filter(r => str(r.name) === NAME)) {
+      await call(BACKEND, `/api/monitor-rules/${encodeURIComponent(str(r.id))}`, { method: 'DELETE' })
+    }
+    const created = await call(BACKEND, '/api/monitor-rules', {
+      method: 'POST',
+      body: {
+        name: NAME, type: 'price', scope: 'symbols', enabled: true, severity: 'info',
+        cooldown_seconds: 300, message: 'e2e probe', webhook_enabled: false, logic: 'and',
+        conditions: [{ field: 'close', op: '>=', value: 1000 }], symbols: ['600519.SH'],
+      },
+    })
+    const rule = created.json?.rule
+    const condOk = (rule?.conditions ?? []).some(c => c.field === 'close' && c.op === '>=' && Number(c.value) === 1000)
+    if (created.status === 200 && rule && str(rule.name) === NAME && condOk)
+      pass_('写链-监控规则建 读回条件', `id=${str(rule.id)}`)
+    else fail_('写链-监控规则建', `got ${created.status} ${JSON.stringify(rule ?? created.json).slice(0, 80)}`)
+    if (rule) {
+      const del = await call(BACKEND, `/api/monitor-rules/${encodeURIComponent(str(rule.id))}`, { method: 'DELETE' })
+      const after = await call(BACKEND, '/api/monitor-rules')
+      if (del.status === 200 && !(after.json?.rules ?? []).some(r => str(r.id) === str(rule.id)))
+        pass_('写链-监控规则删除 绝迹')
+      else fail_('写链-监控规则删除', `got ${del.status}`)
+    }
+  }
+
+  // 三报告（个股研报 / 复盘 / 财务解读，M89 同构三 store）：存 → 列表见 → 删 → 绝迹。
+  // 路径字面量内联（不抽 delPath 间接层）——e2e-assert-audit 的「方法↔路径紧邻」
+  // 配对认字面量；间接层会配出幻影 (GET, path/*) 误报（M123 实测）。
+  const probeReport = async (label, listPath, saveBody) => {
+    const MARK = 'e2e-mobile 探针'
+    const clean = await call(BACKEND, listPath)
+    for (const r of (clean.json?.reports ?? []).filter(r => str(r.content).includes(MARK))) {
+      if (r.id != null) await call(BACKEND, `${listPath}/${encodeURIComponent(str(r.id))}`, { method: 'DELETE' })
+    }
+    const saved = await call(BACKEND, listPath, { method: 'POST', body: saveBody })
+    const rid = saved.json?.report?.id
+    if (saved.status === 200 && saved.json?.ok === true && rid)
+      pass_(`${label} 存档`, `id=${str(rid)}`)
+    else fail_(`${label} 存档`, `got ${saved.status} ${JSON.stringify(saved.json).slice(0, 80)}`)
+    if (rid) {
+      const del = await call(BACKEND, `${listPath}/${encodeURIComponent(str(rid))}`, { method: 'DELETE' })
+      const after = await call(BACKEND, listPath)
+      const gone = !(after.json?.reports ?? []).some(r => str(r.id) === str(rid))
+      if (del.status === 200 && gone) pass_(`${label} 删除 绝迹`)
+      else fail_(`${label} 删除`, `del=${del.status} gone=${gone}`)
+    }
+  }
+  await probeReport('写链-个股研报', '/api/stock-analysis/reports',
+    { as_of: '2026-11-21', symbol: '600519.SH', content: 'e2e-mobile 探针研报正文' })
+  await probeReport('写链-复盘报告', '/api/market-recap/reports',
+    { as_of: '2026-11-21', focus: 'e2e', content: 'e2e-mobile 探针复盘正文' })
+  await probeReport('写链-财务解读', '/api/financials/reports',
+    { symbol: '600519.SH', name: '贵州茅台', focus: 'e2e', content: 'e2e-mobile 探针财务正文' })
+
   // ── 助手面（M10b 六端点中的只读三面）──
   const st = await call(BACKEND, '/api/custom/assistant/status')
   if (st.status === 200 && st.json && ['configured', 'provider', 'model', 'supports_tools'].every(k => k in (st.json.data ?? st.json)))

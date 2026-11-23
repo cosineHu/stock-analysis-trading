@@ -8043,3 +8043,42 @@ lots/events/llm_cfg/secrets）全 0。`m13row`/`m14api` 未动。
 
 **守卫绿**：`check-contract-camel.py --check` 双面绿（返回面 53 / 请求面 7）；
 `test_contract_camel.py` 13/13。
+
+## 补记二百零二（2026-11-24）：M123——e2e-mobile 增写流程段（PASS 62 → 76）+ 选股全链活体
+
+**动机**：M110「保存通知路由 100% 失败」那类缺陷只存在于**写链**，而 e2e-mobile
+此前全段只读（页断言注释明写「不触发写/跑批」）。M122 已把 12 条写链真部署
+实测过一遍——本批把它们固化成 e2e 断言，让这层保护进 CI 口径。
+
+**写流程段（七链十四断言，全部幂等自清自证）**：
+建前先清上轮残渣（上轮中途失败不至本轮红）→ 建 → 断言读回键值 → 删 →
+断言绝迹；跑完零残留：
+| 链 | 读回断言点 |
+|---|---|
+| 批次建仓/删除 | symbol/qty=100/cost=1500.5/buy_date 逐键；删后列表绝迹 |
+| 自选加入/持仓标记/移除 | name=贵州茅台（instruments 目录命中）；position_flag 翻转；移除绝迹 |
+| 分组建/删 | name + color=sky（调色板 slug 契约）；删后 entries_kept 如实 |
+| 监控规则建/删 | conditions[{close,>=,1000}] 读回；删后绝迹 |
+| 三报告存档/删除 | ok=true + id 在位 → 删除 → 列表绝迹（个股研报/复盘/财务解读） |
+
+- **不可自清的不进**：研究存档无 DELETE（归档语义）；模拟盘开户对固定账号
+  不幂等（已存在 400）。两者创建链已由 M122 留档。
+- **抽取器对齐坑**（M109 同族教训的反面）：三报告段最初用 `delPath` 间接层
+  传路径，`e2e-assert-audit` 配出幻影 `(GET, /api/market-recap/reports/*)`
+  误报——「方法↔路径紧邻配对」认**字面量**，间接层路径字面量落不到 call
+  表达式里。修法：字面量留在 call 位（helper 收 `listPath` 字面量入参，
+  模板插值段不含 `/api/` 前缀即不产生幽灵 claim）。audit 0 发现。
+- e2e-mobile **PASS 62 → 76 → EXIT 0**（两轮稳定）；`node --check` 绿；
+  e2e-covered 151 → 153。
+
+**选股页全链活体（真部署 8080，e2e_mobile 固定账号）**：
+`POST /screener/run_preset`（active_limit_gene）4.7s 返回真实行（数据日
+2026-11-20，name 缺失如实 null——页面按 ADR-0003 显「代码 + (代码)」标注）；
+`GET /cached-summary` 快照落位（total=100）；`POST /hit-stats/settle` **seeded
+400**（本次运行 1/3/5/10 视野 × 100 标的）；`GET /hit-stats` 出真实统计
+（horizon 1：n=100 · 命中 6% · 超额 −3.67%——**负超额如实呈现**，荐股红线
+「统计只呈现不回流」未动）。选股页四卡（运行/今日缓存/命中统计/结算）全链
+首次有了端到端活体证据。
+
+**环境注记**：WSL keeper 已重开（2h），本轮所有验证在容器自愈后进行；
+CI 补跑门控不变。
