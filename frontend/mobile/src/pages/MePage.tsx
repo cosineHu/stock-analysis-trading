@@ -211,7 +211,7 @@ export default function MePage() {
       {native && <DeviceSessions />}
 
       {/* M103 修改密码：后端与桌面端都有，移动端原本没有入口 */}
-      <ChangePassword />
+      <ChangePassword native={native} />
 
       <Button block color="danger" fill="outline" size="large" onClick={() => void onLogout()}>
         退出登录
@@ -230,7 +230,7 @@ export default function MePage() {
  * <p>校验只做「非空 + 两次一致」：长度/复杂度策略在后端，前端重复实现会
  * 两边不一致（后端没拦的这里拦了，用户莫名其妙）。
  */
-function ChangePassword() {
+function ChangePassword({ native }: { native: boolean }) {
   const [open, setOpen] = useState(false)
   const [oldPwd, setOldPwd] = useState('')
   const [newPwd, setNewPwd] = useState('')
@@ -321,7 +321,13 @@ function ChangePassword() {
         onClose={() => { if (!busy) setOpen(false) }}
       />
       <p className="mt-1 px-1 text-xs text-slate-600">
-        修改后其他设备的登录状态不受影响，可在上方「登录设备」逐个踢下线
+        修改后其他设备的登录状态不受影响。
+        {/* M119：原文案无条件写「可在上方『登录设备』逐个踢下线」——但该区块
+            仅原生壳渲染（Web 端是单 session cookie，设备清单恒空），浏览器里
+            这句指向一个不存在的区块。按运行形态分别给准确说法。 */}
+        {native
+          ? '可在上方「登录设备」逐个踢下线。'
+          : '本页为浏览器会话（无 App Token），不提供设备踢下线；原生 App 内可在「登录设备」处管理。'}
       </p>
     </section>
   )
