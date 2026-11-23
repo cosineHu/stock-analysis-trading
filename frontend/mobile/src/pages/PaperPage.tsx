@@ -7,6 +7,7 @@ import { paperApi } from '../api/paper'
 import type { PaperOrder, PaperRound } from '../api/paper'
 import { fmtPrice, pctTone } from '../lib/format'
 import { fmtDrawdown, fmtRatio, hasRoundStats, newestFirst } from '../lib/paperRounds'
+import { navPaths, toNavPoints } from '../lib/paperNav'
 
 // 模拟盘页（mobile-paper 票）：桌面 custom/paper 单账户核心能力的移动形态。
 // 建户初始化卡（M37，原死胡同「请先在桌面端创建账户」收编移动端）+
@@ -14,7 +15,10 @@ import { fmtDrawdown, fmtRatio, hasRoundStats, newestFirst } from '../lib/paperR
 // + 成交台账 + 下单 Popup（市价/次日开盘/收盘价）。
 // M110：回合统计条（/paper/stats）+ 回合明细折叠段（/paper/rounds，FIFO 配对）
 // 收编——此前「回合明细留桌面」，但后端两面早已现成、只读无写、纯数值无图表，
-// 属于移动端真该有的东西；多账户管理/冻结/跟单规则/净值曲线图仍留桌面。
+// 属于移动端真该有的东西。
+// M112：净值曲线（/paper/nav，SVG 双线重定基基点=100）+ 账户对比（/paper/compare
+// 只读横排，含每日净值的 day_change_pct 与自动规则启用数）也收编——两接口
+// 皆只读；多账户管理/冻结/跟单规则写面/费率参数化仍留桌面。
 // 语义：收盘后市价单排队到下一开盘（status=pending 非 bug，T+1）；卖出受
 // available_qty 约束，后端拒绝时错误文案原样透出。
 // 金额展示：元（2 位小数）；盈亏色 A 股语义红涨绿跌。
@@ -34,6 +38,151 @@ const QK = ['paper'] as const
 function fmtMoney(v: number | null | undefined): string {
   if (v == null || Number.isNaN(v)) return '—'
   return v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+// ── [M112] 净值走势：双线重定基（基点=100 是呈现口径不是真实净值）。
+// 基准线只在真实读到 000300.SH 的日子有值——缺席日不补点，图例随线在不在。
+// <2 点不成线：显示最新净值数字 + 说明，不画「一条竖线」冒充走势。
+const NAV_W = 326
+const NAV_H = 116
+
+function NavSection(props: {
+  navRows: { date: string; nav: number; benchmark_close?: number | null }[]
+  pending: boolean
+  error: string | null
+}) {
+  const { navRows, pending, error } = props
+  const points = toNavPoints(navRows)
+  const paths = navPaths(points, NAV_W, NAV_H)
+  const last = points[points.length - 1]
+  return (
+    <section className="mb-4">
+      <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
+        净值走势
+        {paths.main ? ' · 基点=100' : ''}
+      </h2>
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        {pending ? (
+          <div className="grid place-items-center py-6"><SpinLoading color="primary" /></div>
+        ) : error ? (
+          <p className="text-xs text-rose-400">{error}</p>
+        ) : !paths.main ? (
+          <p className="py-1 text-[11px] text-slate-500">
+            {last
+              ? `最新净值 ${fmtMoney(navRows[navRows.length - 1]?.nav)}（${last.date}）· 净值点不足，暂不成线`
+              : '暂无净值记录（首个交易日收盘后生成）'}
+          </p>
+        ) : (
+          <>
+            <svg viewBox={`0 0 ${NAV_W} ${NAV_H}`} className="h-[116px] w-full" role="img"
+              aria-label="账户净值与沪深300基准走势（重定基）">
+              {paths.bench && (
+                <path d={paths.bench} fill="none" stroke="#64748b" strokeWidth="1.5"
+                  strokeDasharray="3 3" strokeLinejoin="round" />
+              )}
+              <path d={paths.main} fill="none" stroke="#e11d48" strokeWidth="2"
+                strokeLinejoin="round" strokeLinecap="round" />
+            </svg>
+            <div className="mt-1.5 flex items-center gap-3 text-[10px] text-slate-500">
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-0.5 w-3.5 rounded bg-rose-600" /> 本账户
+              </span>
+              {paths.bench && (
+                <span className="flex items-center gap-1">
+                  <span className="inline-block h-0.5 w-3.5 rounded border-t border-dashed border-slate-500" />
+                  沪深300（基准）
+                </span>
+              )}
+              <span className="ml-auto font-mono">
+                {points[0].date} → {last.date}
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// ── [M112] 账户对比：只读横排（当前账户高亮）。pnl_pct/day_change_pct 为
+// 百分比数值（后端已 ×100）；auto_enabled 只呈现数量——规则的启停写面在桌面。
+function CompareSection(props: {
+  rows: {
+    account: string
+    name: string
+    total: number
+    pnl_pct: number | null
+    day_change_pct: number | null
+    rounds: number
+    win_rate: number | null
+    holdings_count: number
+    auto_enabled: number
+    estimating: boolean
+  }[]
+  current: string
+  pending: boolean
+}) {
+  const { rows, current, pending } = props
+  if (pending && rows.length === 0) return null
+  if (rows.length === 0) return null
+  return (
+    <section className="mb-4">
+      <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
+        账户对比 · {rows.length} 个
+      </h2>
+      <ul className="space-y-2">
+        {rows.map(r => (
+          <li key={r.account}
+            className={`rounded-xl border p-3 ${
+              r.account === current ? 'border-sky-500/50 bg-sky-500/5' : 'border-slate-800 bg-slate-900/60'
+            }`}>
+            <div className="flex items-center justify-between">
+              <p className="text-[13px] text-slate-100">
+                {r.name}
+                {r.account === current && (
+                  <span className="ml-1.5 rounded border border-sky-500/40 px-1 py-px text-[9px] text-sky-400">
+                    当前
+                  </span>
+                )}
+                {r.estimating && (
+                  <span className="ml-1.5 rounded border border-amber-500/40 px-1 py-px text-[9px] text-amber-400">
+                    实时估值
+                  </span>
+                )}
+              </p>
+              <span className="font-mono text-[13px] text-slate-100">{fmtMoney(r.total)}</span>
+            </div>
+            <div className="mt-1 grid grid-cols-4 gap-x-2 text-[10px] text-slate-500">
+              <span>
+                总盈亏{' '}
+                <span className={`font-mono ${pctTone(r.pnl_pct ?? 0)}`}>
+                  {r.pnl_pct != null ? `${r.pnl_pct > 0 ? '+' : ''}${r.pnl_pct.toFixed(2)}%` : '—'}
+                </span>
+              </span>
+              <span>
+                今日{' '}
+                <span className={`font-mono ${pctTone(r.day_change_pct ?? 0)}`}>
+                  {r.day_change_pct != null ? `${r.day_change_pct > 0 ? '+' : ''}${r.day_change_pct.toFixed(2)}%` : '—'}
+                </span>
+              </span>
+              <span>
+                胜率{' '}
+                <span className="font-mono text-slate-300">
+                  {/* 0 回合的 win_rate=0 是后端空账户口径，不是「胜率 0」的事实
+                      （M110 纪律同源：一排 0 会冒充统计结论）→ 未开张显「—」 */}
+                  {r.rounds > 0 && r.win_rate != null ? `${r.win_rate.toFixed(1)}%` : '—'}
+                </span>
+              </span>
+              <span>持仓 <span className="font-mono text-slate-300">{r.holdings_count}</span></span>
+            </div>
+            {r.auto_enabled > 0 && (
+              <p className="mt-1 text-[10px] text-slate-600">自动规则 {r.auto_enabled} 条启用 · 启停在桌面端</p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
 }
 
 /** M37 建户卡：未初始化时的移动端自足入口（原死胡同「请先在桌面端创建账户」）。
@@ -109,6 +258,9 @@ export default function PaperPage() {
   // 但渲染层按 hasRoundStats 隐藏整条——「一排 0」会被读成「已实现 0 元」。
   const statsQ = useQuery({ queryKey: [...QK, 'stats'], queryFn: paperApi.stats })
   const roundsQ = useQuery({ queryKey: [...QK, 'rounds'], queryFn: paperApi.rounds })
+  // M112：净值序列（含 benchmark_close 缺席口径）+ 全账户对比（只读）
+  const navQ = useQuery({ queryKey: [...QK, 'nav'], queryFn: paperApi.nav, staleTime: 5 * 60_000 })
+  const compareQ = useQuery({ queryKey: [...QK, 'compare'], queryFn: paperApi.compare, staleTime: 60_000 })
 
   const ov = ovQ.data
   const holdings = ov?.holdings ?? []
@@ -239,6 +391,20 @@ export default function PaperPage() {
               下单（买入 / 卖出）
             </Button>
           </section>
+
+          {/* [M112] 净值走势（双线重定基基点=100；基准仅真实读到 000300.SH 的日子入图） */}
+          <NavSection
+            navRows={navQ.data?.nav ?? []}
+            pending={navQ.isPending}
+            error={navQ.isError ? navQ.error?.message ?? '加载失败' : null}
+          />
+
+          {/* [M112] 账户对比（/paper/compare 只读；空壳目录后端已剔除） */}
+          <CompareSection
+            rows={compareQ.data?.accounts ?? []}
+            current={ov?.account_id ?? 'default'}
+            pending={compareQ.isPending}
+          />
 
           {/* 持仓 */}
           <section className="mb-4">
@@ -401,7 +567,7 @@ export default function PaperPage() {
           )}
 
           <p className="px-1 text-[10px] leading-relaxed text-slate-600">
-            收盘后市价单排队至下一开盘撮合（T+1）；卖出受可卖数量约束。多账户 / 净值曲线 / 跟单规则请用桌面端。
+            收盘后市价单排队至下一开盘撮合（T+1）；卖出受可卖数量约束。多账户管理 / 冻结 / 跟单规则配置请用桌面端。
           </p>
         </>
       )}

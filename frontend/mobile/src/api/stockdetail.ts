@@ -175,3 +175,34 @@ export const financialReportApi = {
   remove: (id: string) =>
     apiDelete<{ ok: boolean }>(`/financials/reports/${encodeURIComponent(id)}`),
 }
+
+// ── M112 财务摘要：/api/financials/metrics?symbol=（桌面未消费，移动端首个
+// 消费者）。行是 Map 投影（parquet 列名为运行期键），列集由 FinancialSyncExe
+// 的 METRICS_FIELD_MAP 定：symbol/period_end/announce_date + eps_basic/bps +
+// roe/roa/gross_margin/net_margin/debt_to_asset_ratio/revenue_yoy/
+// net_income_yoy/operating_cash_to_revenue/inventory_turnover。
+// **恒单期**（最新披露期一行）；上游值为百分数数值（89.5552 = 89.56%，
+// 因子注册表 desc "(%)" 为证），EPS/BPS 为元。缺键如实「—」。
+export interface FinancialMetricsRow {
+  symbol?: string
+  period_end?: string | null
+  announce_date?: string | null
+  eps_basic?: number | null
+  bps?: number | null
+  roe?: number | null
+  roa?: number | null
+  gross_margin?: number | null
+  net_margin?: number | null
+  debt_to_asset_ratio?: number | null
+  revenue_yoy?: number | null
+  net_income_yoy?: number | null
+  operating_cash_to_revenue?: number | null
+  inventory_turnover?: number | null
+}
+
+export const financialMetricsApi = {
+  metrics: (symbol: string) =>
+    apiGet<{ data: FinancialMetricsRow[] }>(
+      `/financials/metrics?symbol=${encodeURIComponent(symbol)}`,
+    ),
+}

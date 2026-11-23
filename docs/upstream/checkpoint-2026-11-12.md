@@ -7664,3 +7664,78 @@ class（FlowTest 当时还是 10 条、主代码还没落盘），**对 M111 无
 （surefire 报告 mtime vs 源码 mtime 对得出）。full110 首跑红 1 条
 （`pushSubscriptionsListOwnDevices` NPE）系两跑并发互踩 target 的产物，
 full110b 串行即绿——与 AGENTS.md Maven 互斥条款同族。
+
+## 补记一百九十二（2026-11-23）：M112——移动端个股财务摘要 + 模拟盘净值/账户对比 + M111 线上复验补做
+
+**怎么发现的**：M111 收口后按既定口径做移动端缺口盘点。机械对账（后端 225 条
+GET vs 移动 api 模块消费集）的字符串匹配三轮全是假阳性/假阴性（模板串带
+`?${`、SSE 共用流、模块内常量路径各自逃逸不同正则）——**弃用抓取器，改逐页
+实证**：StockDetailPage 只有 `/financials/reports`（M89 AI 报告）没有
+`/financials/metrics`；PaperPage 七路径里没有 nav/compare。这两个是真缺口；
+龙虎榜/竞价、sector-flow、heatmap、limit-ladder、rps 抽验后全是已消费
+（假缺口）。
+
+### M112a：个股详情「财务摘要」卡（`/api/financials/metrics`，移动端首个消费者）
+
+- 桌面 vendor 未消费此端点——列集以 `FinancialSyncExe.METRICS_FIELD_MAP` 为
+  准：symbol/period_end/announce_date + eps_basic/bps + roe/roa/gross_margin/
+  net_margin/debt_to_asset_ratio/revenue_yoy/net_income_yoy/
+  operating_cash_to_revenue/inventory_turnover，**恒单期**（最新披露期一行）。
+- **单位不是猜的**：上游因子注册表 desc「营收增速(最新公告)」明写 `(%)`，
+  fuyao 测试夹具 `sale_gross_margin: "89.5552"` 同证——全部是**百分数数值**
+  （89.5552 = 89.56%）。EPS/BPS 元、存货周转次。
+- 着色纪律：同比两键用涨跌语义色（红涨绿跌）；ROE/毛利率/负债率等**水平类
+  指标中性呈现**——单期一个数没有好坏方向，着色会冒充判断。
+- 实测（8080 真部署，390×844，`e2e_mobile`）：本部署财务表全空
+  （`/api/financials/status` 五表 rows:0——fuyao sync 从未跑过），卡片如实
+  渲染空态「暂无财务指标（未同步或非覆盖标的）」。**有值渲染待 sync 跑过后
+  才有真数据可验**，本轮只锁：卡位置（估值卡之后）、空态文案、缺键「—」
+  逻辑（node 层面由 e2e 形状锚 `data` 键覆盖）。
+
+### M112b：模拟盘「净值走势」+「账户对比」（nav/compare 只读收编）
+
+- `/paper/nav` 行含 `benchmark_close`（仅真实读到 000300.SH 才有键）；
+  `/paper/compare` 是 26 键投影超集（每账户 nav 对 + day_change_pct +
+  auto_rules 摘要 + auto_enabled），但 nav 对**无 benchmark**——两路都接。
+- **双线同图的量纲陷阱**：净值是元、基准是指数点（~4000），直接同图账户线
+  会被压成直线。`lib/paperNav.ts`：两线各自以**首有效值为基点 100 重定基**
+  （呈现口径，UI 明示「基点=100」）；基准只在有值的日子有点、<2 点不成线、
+  联合值域缩放（基准真实相对位置不与账户各自缩放对齐——它平它就平）。
+- node:test **8 条锁**（105/0 全绿）：乱序行显式升序（jsonl 追加+回放修复
+  可能乱序——「反转必须显式且被测」同纪律）；NaN/半行丢弃不整批拒；基准
+  缺日保 null 不拿 nav 冒充；单点不成线；基准 1 点不成线；联合值域下基准
+  终点 y < 账户终点 y（真缩放）；走平撑开 0.5 防除零 NaN。
+- **GUI 实测抓出两处展示语义问题（当场修）**：给 `e2e_mobile` 建户
+  （100,000，「e2e 移动验证户」，不可逆——记档：该 e2e 账户自此有模拟盘
+  账户）后：①空账户 compare 行显示「胜率 0.0%」——0 回合的 win_rate=0 是
+  后端空账户口径，不是「胜率 0」的事实（M110「一排 0 冒充统计结论」同源），
+  改为 rounds=0 显「—」；②页尾文案「多账户 / 净值曲线 / 跟单规则请用桌面端」
+  已过时（净值曲线本轮收编），改「多账户管理 / 冻结 / 跟单规则配置请用
+  桌面端」——**「留桌面」清单收编一项就要回写一处，页头页尾都要**。
+  净值段空态如实：「暂无净值记录（首个交易日收盘后生成）」。
+- compare/nav e2e-mobile 锚 ×3（个股-财务摘要 / 模拟盘-净值 / 模拟盘-账户
+  对比）：**PASS 55 → 58**，EXIT 0。
+
+### M111 DELETE 链线上复验（提交后补做，M110 口径）
+
+- 真部署 8080（本轮以 M111 现源 install 后拉起）：探针 `m112probe` 建渠道+
+  路由后：**typo DELETE → 400 NOTIFY-005；真删 → 200；再删 → 404
+  NOTIFY-007**；删渠道 → MONITOR_HIT 路由整行消失、`empty-shell 0`（级联
+  摘空即删的线上证据）；清理后 channels/routes/探针用户/孤儿 secrets 全 0。
+- 探针两踩（写进正文防再犯）：①渠道 `config` 是 **Map<String,Object>**——
+  发 JSON 字符串是 Spring 裸 400（无 errCode，别往域校验找）；②webhook
+  `requireUrl` 拦回环地址（SSRF 防线），假地址用 `example.invalid`。
+- **GUI 全流程**：设置页只读行「删除路由」→ Dialog.confirm（文案正确）→
+  「取消」→ 后端路由仍在（1 条）→ 再点 →「删除」→ Toast「路由已删除」+
+  行消失 + 后端 0 条。渠道随清理删除。
+- 环境续记：WSL 闲置自停在本轮又把 dockerd 停了两次（`local-up.sh` 的
+  2h 保活是脚本内 `wsl sleep 7200`，我先前手工 keeper 只有 1500s 且先退出了）
+  ——**跑长任务前先起 keeper，keeper 寿命要盖过任务全程**。
+
+### 验证
+
+- 移动端：`tsc -b` exit 0、`vite build` 绿、node:test **105 passed**（+8）、
+  lint 与基线一致（改动文件 0 新增）、`check-mobile-api-methods` 可疑 0、
+  `check-mobile-route-titles` OK、`e2e-assert-audit` 0 发现、
+  `[已脱敏]` 字节扫描 0 命中。
+- e2e-mobile **PASS 58**（55+3）。

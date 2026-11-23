@@ -115,6 +115,11 @@ async function main() {
     ['模拟盘-成交', '/api/paper/trades', (j) => 'fills' in (j || {})],
     ['模拟盘-回合统计', '/api/paper/stats', (j) => 'rounds' in (j || {}) && 'win_rate' in (j || {})],
     ['模拟盘-回合明细', '/api/paper/rounds', (j) => 'rounds' in (j || {})],
+    // M112：个股财务摘要（桌面未消费、移动端首个消费者——data 是 Map 投影行集，
+    // 未同步标的如实空数组）+ 模拟盘净值/账户对比两面（compare 空壳目录已剔除）
+    ['个股-财务摘要', '/api/financials/metrics?symbol=600519.SH', (j) => 'data' in (j || {})],
+    ['模拟盘-净值', '/api/paper/nav', (j) => 'nav' in (j || {})],
+    ['模拟盘-账户对比', '/api/paper/compare', (j) => 'accounts' in (j || {})],
   ]
   for (const [name, path, check, timeoutMs] of [...pages, ...pages2]) {
     const r = await call(BACKEND, path, { timeoutMs: timeoutMs ?? 60_000 })

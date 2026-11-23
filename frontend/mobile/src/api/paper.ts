@@ -118,4 +118,46 @@ export const paperApi = {
   /** 撤单：仅 pending 有效 */
   cancelOrder: (orderId: string) =>
     apiDelete<{ ok: boolean }>(`/paper/orders/${encodeURIComponent(orderId)}`),
+  /** M112 净值序列（benchmark_close 仅真实读到 000300.SH 才有键，缺席=不画基准线） */
+  nav: () => apiGet<{ nav: PaperNavPoint[] }>('/paper/nav'),
+  /** M112 全账户横向对比（空壳目录不进；nav 对无 benchmark——基准线用 nav()） */
+  compare: () => apiGet<{ accounts: PaperCompareRow[] }>('/paper/compare'),
 }
+
+// ── M112 净值曲线 + 账户对比（移动只读；写面/参数化在桌面）──
+
+/** GET /paper/nav 行：benchmark_close 仅真实读到 000300.SH 才有键，否则缺席（零编造口径）。 */
+export interface PaperNavPoint {
+  date: string
+  cash?: number | null
+  mv?: number | null
+  nav: number
+  benchmark_close?: number | null
+}
+
+/** GET /paper/compare 行（26 键投影的移动消费子集；pnl_pct/day_change_pct 为百分比数值）。 */
+export interface PaperCompareRow {
+  account: string
+  name: string
+  status: string
+  initial_cash: number
+  total: number
+  cash: number
+  market_value: number
+  total_pnl: number
+  pnl_pct: number | null
+  rounds: number
+  win_rate: number | null
+  profit_loss_ratio: number | null
+  max_drawdown: number | null
+  holdings_count: number
+  estimating: boolean
+  live_total: number | null
+  live_pnl_pct: number | null
+  last_nav_date: string | null
+  day_change_pct: number | null
+  auto_enabled: number
+  auto_rules: { name: string; match_kind: string; match_id: string; side: string; enabled: boolean }[]
+  nav: { date: string; nav: number }[]
+}
+

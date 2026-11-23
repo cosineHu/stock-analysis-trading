@@ -6,7 +6,7 @@ import { Button, Popup, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError, request } from '../api/client'
 import { levelsApi } from '../api/levels'
 import type { PriceLevel } from '../api/levels'
-import { stockDetailApi, stockReportApi, financialReportApi, type StockReport, type FinancialReport, type StockDetail } from '../api/stockdetail'
+import { stockDetailApi, stockReportApi, financialReportApi, financialMetricsApi, type StockReport, type FinancialReport, type StockDetail } from '../api/stockdetail'
 import { ReportHistory } from '../components/ReportHistory'
 import { decisionApi, type DecisionSignal } from '../api/decision'
 import { AiAnalyzeCard } from '../components/AiAnalyzeCard'
@@ -409,6 +409,9 @@ function DetailBody({ d }: { d: StockDetail }) {
           />
         </SectionCard>
       ) : null}
+
+      {/* [M112] 财务摘要（/financials/metrics 恒单期一行；上游值为百分数数值） */}
+      <FinancialSummarySection symbol={d.symbol} />
 
       {/* 分红送股（fuyao 复权因子事件流；除权日降序前 8 条） */}
       {d.dividends?.available ? (
@@ -868,6 +871,55 @@ function TouchRow({ signal }: { signal: DecisionSignal }) {
         <span className="text-slate-500">· {TOUCH_LABEL[block.first_touch] ?? block.first_touch}</span>
       )}
     </div>
+  )
+}
+
+// ── [M112] 财务摘要（/financials/metrics，恒单期 = 最新披露期一行）──
+// 上游指标值为百分数数值（89.5552 = 89.56%，fuyao 因子注册表 desc "(%)" 为证；
+// 测试夹具 sale_gross_margin 89.5552 同证），EPS/BPS 为元、存货周转为次。
+// 同比用涨跌语义色（红涨绿跌）；水平类指标（ROE/毛利/负债率…）中性呈现——
+// 单期一个数没有「好坏方向」，着色会冒充判断。缺键/缺行如实「—」/空态。
+function FinancialSummarySection({ symbol }: { symbol: string }) {
+  const q = useQuery({
+    queryKey: ['financial-metrics', symbol],
+    queryFn: () => financialMetricsApi.metrics(symbol),
+    staleTime: 10 * 60_000,
+  })
+  const row = (q.data?.data ?? []).find(r => r.symbol === symbol)
+  if (q.isPending) return null
+  if (q.isError || row == null) {
+    return (
+      <SectionCard title="财务摘要">
+        <p className="py-1 text-[11px] text-slate-500">
+          {q.isError ? errText(q.error) : '暂无财务指标（未同步或非覆盖标的）'}
+        </p>
+      </SectionCard>
+    )
+  }
+  const pct = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(1)}%`)
+  const yuan = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(2)} 元`)
+  return (
+    <SectionCard title="财务摘要">
+      <Grid
+        items={[
+          ['营收同比', fmtPct(row.revenue_yoy, 1), pctTone(row.revenue_yoy)],
+          ['净利同比', fmtPct(row.net_income_yoy, 1), pctTone(row.net_income_yoy)],
+          ['ROE', pct(row.roe)],
+          ['ROA', pct(row.roa)],
+          ['毛利率', pct(row.gross_margin)],
+          ['净利率', pct(row.net_margin)],
+          ['资产负债率', pct(row.debt_to_asset_ratio)],
+          ['现金流/营收', pct(row.operating_cash_to_revenue)],
+          ['EPS(基本)', yuan(row.eps_basic)],
+        ]}
+      />
+      <p className="mt-1.5 text-[10px] text-slate-600">
+        每股净资产 {yuan(row.bps)} · 存货周转{' '}
+        {row.inventory_turnover == null ? '—' : `${row.inventory_turnover.toFixed(2)} 次`}
+        {row.period_end ? ` · 报告期 ${row.period_end}` : ''}
+        {row.announce_date ? `（披露 ${row.announce_date}）` : ''}
+      </p>
+    </SectionCard>
   )
 }
 
