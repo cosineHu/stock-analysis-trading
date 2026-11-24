@@ -448,24 +448,30 @@ public class AbnormalViewExe {
 
     /**
      * includesToday 周末/休市闸（上游 _is_closed_session + weekday>=5 对偶）：
-     * 非交易日不把 stale 当日涨跌重复叠进偏离窗口——enriched as_of 停在休市日
-     * 时 live 快照涨跌已反映当日，再叠 ±change_pct 会双计。日历探针可用时按
-     * 交易日判定（休市日含节假日），不可用退化为周末短路（登记差异）。
+     * 返回 true = 窗口已含「今日」涨跌、不再叠实时 rt_delta。
+     *
+     * <p>M137 修：判定次序对齐上游 abnormal_moves.py:209-211——<b>非交易日先判</b>。
+     * 此前 {@code asOf.isBefore(today)} 先短路返回 false，周末/节假日（asOf=最近
+     * 交易日 &lt; today）恰落入该分支 → rtDelta 叠 livePct → 上一交易日的涨跌在
+     * deviate 窗口里<b>算两遍</b>（该涨跌已是窗口末根并计入 stat.value()；上游注释
+     * 「再叠一次就是把最近交易日涨跌算两遍」，JVM 跨周末持有 SnapshotCache 即复现）。
+     * 交易日分支（asOf==today 不叠 / asOf 早于 today 且今日开市才叠）不变。
      */
-    private boolean includesTodayGate(LocalDate asOf) {
+    boolean includesTodayGate(LocalDate asOf) {
         if (asOf == null) {
             return false;
         }
         LocalDate today = cnToday();
-        if (asOf.isBefore(today)) {
-            return false;
-        }
         String weekday = today.getDayOfWeek().name();
         if ("SATURDAY".equals(weekday) || "SUNDAY".equals(weekday)) {
-            return false;
+            return true;
         }
-        return tradingCalendar == null
+        boolean tradingToday = tradingCalendar == null
                 || tradingCalendar.tradingDays().map(days -> days.contains(today)).orElse(true);
+        if (!tradingToday) {
+            return true;
+        }
+        return !asOf.isBefore(today);
     }
 
     private LocalDate cnToday() {

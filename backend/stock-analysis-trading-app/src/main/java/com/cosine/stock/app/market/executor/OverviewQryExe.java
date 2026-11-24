@@ -543,12 +543,12 @@ public class OverviewQryExe {
         return body;
     }
 
-    /** 上游 _board：北交所/创业板/科创板/沪主板/深主板/其他。 */
+    /** 上游 _board：北交所/创业板/科创板/沪主板/深主板/其他。M137：创业板补 302 段（上游 matrix.py 板块前缀扩容对偶，与 PriceLimits.GEM_PREFIXES 同口径）。 */
     static String boardOf(String symbol) {
         if (symbol.endsWith(".BJ")) {
             return "北交所";
         }
-        if (symbol.startsWith("300") || symbol.startsWith("301")) {
+        if (symbol.startsWith("300") || symbol.startsWith("301") || symbol.startsWith("302")) {
             return "创业板";
         }
         if (symbol.startsWith("688") || symbol.startsWith("689")) {

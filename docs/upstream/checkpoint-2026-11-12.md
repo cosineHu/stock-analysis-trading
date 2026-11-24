@@ -8712,3 +8712,59 @@ ModelFactory/ThinkStripper）。
 研究会话）已级联删除归零；一次性探针文件已删（未入库）。事件分析 SKIP 与
 M135 三门控中的「AI 真输出验证」正式收口：余 Android 实机（SDK 用户决策）、
 CI 全量补跑（下月额度）两项外部门控。
+
+## 补记二百一十七（2026-11-24）：M137——tsp 上游 diff 吸收全量复审（Tier C 基线全部前滚至 v0.4.1）
+
+**批次主旨**：port-trace 头部 ⚠ 注记（2026-11-09 起「baseline 保持升级前锚，复查归
+后续工单」）自食其言——本批把 79 条 tick-stock-panel 追溯条目（54 个唯一路径、
+两条基线 54ef03ac7 / 9e91bd6c97d3）全部逐语义对照完毕，**基线一律前滚至当前
+subtree 钉 49a35c0cf89a（v0.4.1，M100 引入）**，头部注记改写为复审完成态。
+
+**方法学勘误（派查实测）**：`git diff <upstream-sha> HEAD -- external/...` 的路径
+diff 形态会把 upstream 侧 commit 误显示为「整文件新增」（upstream sha 不是本仓
+祖先）——正确形态是 blob-to-blob：`git diff 54ef03ac7:<upstream path>
+HEAD:external/<path>`。三组并行派查全部按此形态读真实增量，规模比路径形态
+报告的 (+2508/+2257/…) 小一个量级（如 pipeline.py 实为 +464/−337）。
+
+**吸收确认（P0 级公式三处 + 全家族）**：
+- 分钟入场参考线去前视（rolling_mean(5) 含当根 → 前 4 根 stripped-MA，#388）→
+  `MinuteTriggerReference` + `MarketMatrixBuilder:130-148` 已实装；
+- 除权日涨跌停参考价 `prev ÷ 当日复权比` → `LimitLockFlags:127-129` 逐字镜像；
+- GEM 注册制前 10% 回溯限价向量 → `PriceLimits:99-102`；
+- 26 个内置策略文件上游零变更；stats_v2 全部统计公式（NW HAC/BH-FDR/deflated
+  Sharpe）与 dsl 24 算子+常量守卫逐行核对一致；watchlist 两端点（/prepare、
+  /groups transfer）与 enriched 契约键（dates/涨跌停判定价/added_at/pct_since_added）
+  全有 Java 实现；alert SSE 三步链、ETF reconcile、seed skipped 同吸收。
+
+**发现并修复（P1，真缺陷）**：`AbnormalViewExe.includesTodayGate` 判定次序与
+上游 abnormal_moves.py:209-211 相反——`asOf.isBefore(today)` 先短路，周末/节假日
+（asOf=最近交易日 < today）落入「叠实时」分支 → 上一交易日涨跌在 deviate 窗口
+<b>算两遍</b>（该涨跌已是窗口末根并计入 stat.value()；JVM 跨周末持 SnapshotCache
+即复现，SnapshotCache 无 TTL）。修为非交易日先判（周末短路 + 日历休市日）→ true
+不叠。测试锁 `AbnormalIncludesTodayGateTest` 8 条（周六/周日/日历节假日/交易日
+落后叠实时/同日不叠/null/日历不可用退化/更早交易日），阳性对照（还原旧次序）
+4 条红 → 修复复绿。
+
+**顺手补齐（P2）**：`OverviewQryExe.boardOf` 创业板前缀补 302 段（上游 matrix.py
+板块扩容对偶；此前 302 段新公司在总览板块聚合里计成「深主板」）。
+`OverviewQryExeBoardOfTest` 3 条。
+
+**未移植能力集群（全部 fail-closed 或登记偏差，按优先级排程候选）**：
+1. <b>P1 ext_ 扩展数据消费面</b>——管理面已全接线（ExtDataTspController），评估面
+   （ext_ 时序因子注入矩阵/自定义信号引用/overlay/entry_filters）未接线；
+2. <b>P1 overlay_filter 运行链</b>——vendor 前端有完整编辑 UI、Java 持久化但运行链
+   不消费（m2-lightup-deviations.md A5 登记边界；上游本轮把它做成真语义，缺口
+   显性化）；
+3. <b>P1 price_basis 复权集群</b>（hfq/dynamic + scale_at 一字板容差 + position_policy/
+   lang=python 因子）——Java 显式拒绝或 qfq 单口径，默认行为无损；
+4. P2 尾巴：instruments as_of 逐日限价覆盖（声明走计算口径）、IntegrityRepair→
+   enriched 重算与缓存失效链、监控 daily-integrity 门禁、quote_freshness 行级戳、
+   heavy-job 内存准入/FIFO 队列、自定义信号 offset 条件、chart 算子、按客户端
+   行情订阅。
+
+**注**：upstream sync 脚本（scripts/upstream-sync）Tier C 分级用的路径 diff 形态
+存在上述「假新增」失真——后续如重启周报，建议改用 blob-to-blob 形态（本批三组
+派查已验证其必要性），改动留待独立小票。
+
+**测试卫生**：app 模块新增 11 测试全绿（8+3）；AI 面既有回归 38/38 绿。两笔
+提交：port-trace 前滚 + 本补记。
