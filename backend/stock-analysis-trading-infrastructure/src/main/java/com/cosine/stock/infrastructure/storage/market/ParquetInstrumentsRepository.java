@@ -32,19 +32,31 @@ import org.apache.parquet.io.LocalOutputFile;
  */
 public class ParquetInstrumentsRepository {
 
-    /** 证券目录行（名称面最小投影 + listing_date；其余列按需后补）。 */
+    /**
+     * 证券目录行（名称面 + listing_date + 总股本；其余列按需后补）。
+     *
+     * @param totalShares 总股本（M132 起供选股初筛 {@code market_cap_min} 判定；
+     *                    上游 instruments 列 5558/5558 有值。null = 维表行缺失该列）
+     */
     public record InstrumentRow(
             String symbol,
             String name,
             String code,
             String exchange,
             String type,
-            String listingDate) {
+            String listingDate,
+            Double totalShares) {
 
-        /** 既有五参形态（listing_date 缺省 null——老股/未同步 维表行）。 */
+        /** 六参形态（totalShares 缺省 null——测试夹具/老维表行）。 */
+        public InstrumentRow(String symbol, String name, String code,
+                             String exchange, String type, String listingDate) {
+            this(symbol, name, code, exchange, type, listingDate, null);
+        }
+
+        /** 既有五参形态（listing_date/totalShares 缺省 null——老股/未同步 维表行）。 */
         public InstrumentRow(String symbol, String name, String code,
                              String exchange, String type) {
-            this(symbol, name, code, exchange, type, null);
+            this(symbol, name, code, exchange, type, null, null);
         }
     }
 
@@ -121,7 +133,7 @@ public class ParquetInstrumentsRepository {
                     rec.put("region", null);
                     rec.put("type", r.type());
                     rec.put("listing_date", r.listingDate());
-                    rec.put("total_shares", null);
+                    rec.put("total_shares", r.totalShares());
                     rec.put("float_shares", null);
                     rec.put("tick_size", null);
                     rec.put("limit_up", null);
@@ -178,7 +190,8 @@ public class ParquetInstrumentsRepository {
                         str(rec, "code"),
                         str(rec, "exchange"),
                         str(rec, "type"),
-                        str(rec, "listing_date")));
+                        str(rec, "listing_date"),
+                        dbl(rec, "total_shares")));
             }
         } catch (IOException e) {
             // 名称面属展示增强：损坏/半写文件不阻断业务，回退空（调用方用 symbol 兜底）
@@ -190,5 +203,11 @@ public class ParquetInstrumentsRepository {
     private static String str(GenericRecord rec, String field) {
         Object v = rec.get(field);
         return v == null ? null : String.valueOf(v);
+    }
+
+    /** 可空 double 列（null = 维表未披露，不补零）。 */
+    private static Double dbl(GenericRecord rec, String field) {
+        Object v = rec.get(field);
+        return v instanceof Number n ? n.doubleValue() : null;
     }
 }

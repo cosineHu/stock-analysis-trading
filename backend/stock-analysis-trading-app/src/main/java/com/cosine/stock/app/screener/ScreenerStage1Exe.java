@@ -9,6 +9,7 @@ import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -41,8 +42,12 @@ import org.springframework.stereotype.Component;
  *       条件不成立剔除，fail-closed）；</li>
  *   <li>排除 ST——name 含 "ST"（M131 起生效：instruments 名称面接入
  *       {@link #isStRisk}；名称缺失的标的不排除——缺料不臆造，宁宽勿严）；</li>
- *   <li>market_cap_min / exclude_new_days / boards 需流通股本/上市日期/板块表，
- *       M2 数据面未接线，不判定（偏差记录，接入后补齐）。</li>
+ *   <li>总市值 ≥ 10 亿（{@link ScreenerFields#MARKET_CAP_MIN}，M132 起生效：
+ *       close × instruments.total_shares；维表缺股本 → 不判定，缺料不臆造）；</li>
+ *   <li>排除次新——上市日距 as_of 不足 30 日历日（
+ *       {@link ScreenerFields#EXCLUDE_NEW_DAYS}，M132 起生效；缺上市日 → 不判定）；</li>
+ *   <li>boards 白名单——本仓五个板块判定（沪主板/深主板/创业板/科创板/北交所）
+ *       已覆盖全部 A 股代码段，{@code 其他} 恒不出现，故等价于无过滤（M132 记录）。</li>
  * </ul>
  * 更严的策略级增量（如 trend_breakout 价格 5~200）在 Java 侧 META 缺位下由
  * 精筛 {@code evaluate} 的条件语义兜底；初筛定位为<b>性能门</b>，宁宽勿严
@@ -168,16 +173,24 @@ public class ScreenerStage1Exe {
         List<EnrichedRow> partition = repo(assetType).readPartitionAll(day);
         // M131：ST 排除需要名称面。个股面一次性取全量名称（单文件懒加载 + mtime 缓存，
         // 与 OverviewQryExe 同一路径）；ETF 面无名称表 → 空 map（不排除，宁宽勿严）。
-        Map<String, String> names = ASSET_STOCK.equals(assetType)
-                ? instruments.namesBySymbol(partition.stream().map(EnrichedRow::symbol).toList())
-                : Map.of();
+        boolean stockFace = ASSET_STOCK.equals(assetType);
+        Map<String, ParquetInstrumentsRepository.InstrumentRow> catalog =
+                stockFace ? instruments.all() : Map.of();
         List<Candidate> candidates = new ArrayList<>();
         for (EnrichedRow row : partition) {
             if (wanted != null && !wanted.contains(row.symbol())) {
                 continue;
             }
-            if (isStRisk(names.get(row.symbol()))) {
+            ParquetInstrumentsRepository.InstrumentRow inst = catalog.get(row.symbol());
+            String instName = inst == null ? null : inst.name();
+            if (isStRisk(instName)) {
                 continue;   // exclude_st（TSP DEFAULT_BASIC_FILTER）
+            }
+            if (!passesMarketCapFloor(row, inst)) {
+                continue;   // market_cap_min（M132）
+            }
+            if (!passesListingAge(row.symbol(), day, inst)) {
+                continue;   // exclude_new_days（M132）
             }
             StrategyBar bar = new StrategyBar(row, null, null, null);
             if (gate.test(bar)) {
@@ -225,9 +238,43 @@ public class ScreenerStage1Exe {
         return amount != null && amount >= ScreenerFields.AMOUNT_MIN;
     }
 
-    /** 名称 ST 判定（名称源接入后启用；M2 name 为 null 恒 false）。 */
+    /** 名称 ST 判定（名称缺失 → 不排除：缺料不臆造，上游 name=null 同不触发）。 */
     static boolean isStRisk(String name) {
         return name != null && name.toUpperCase(Locale.ROOT).contains("ST");
+    }
+
+    /**
+     * 总市值下限（M132，TSP {@code market_cap_min}）：close × total_shares。
+     * 股本未披露 → **不判定**（返回 true）——初筛是性能门，缺料时宁宽勿严，
+     * 与「排除 ST」同一取舍（假阴性比多算几只代价更高）。
+     */
+    static boolean passesMarketCapFloor(EnrichedRow row,
+                                        ParquetInstrumentsRepository.InstrumentRow inst) {
+        Double shares = inst == null ? null : inst.totalShares();
+        if (shares == null || shares <= 0) {
+            return true;
+        }
+        return row.close() * shares >= ScreenerFields.MARKET_CAP_MIN;
+    }
+
+    /**
+     * 次新排除（M132，TSP {@code exclude_new_days}）：上市日距评估日不足 30
+     * 日历日 → 排除。缺上市日 → 不判定。日历日而非交易日：上游同口径
+     * （{@code (as_of - listing_date).days}），且交易日近似需要额外分区枚举。
+     */
+    static boolean passesListingAge(String symbol, LocalDate asOf,
+                                    ParquetInstrumentsRepository.InstrumentRow inst) {
+        String raw = inst == null ? null : inst.listingDate();
+        if (raw == null || raw.isEmpty()) {
+            return true;
+        }
+        LocalDate listing;
+        try {
+            listing = LocalDate.parse(raw.substring(0, Math.min(10, raw.length())));
+        } catch (RuntimeException e) {
+            return true;   // 脏值不判定（不因维表格式问题静默清空候选）
+        }
+        return ChronoUnit.DAYS.between(listing, asOf) >= ScreenerFields.EXCLUDE_NEW_DAYS;
     }
 
     /** 池归一：thscode 规范形去重（裸代码归一，非法代码剔除——不拖垮整池）。 */

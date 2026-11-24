@@ -93,6 +93,58 @@ class ScreenerStage1StExclusionTest {
                 symbol.endsWith(".SH") ? "SH" : "SZ", "stock");
     }
 
+    // ── M132：market_cap_min / exclude_new_days ──
+
+    @Test
+    void excludesBelowMarketCapFloorButKeepsUnknownShares() {
+        // 600001: close 10 × 5 亿股 = 50 亿 → 过闸
+        // 600002: close 10 × 0.5 亿股 = 5 亿  → 剔除（< 10 亿）
+        // 600003: 维表无股本 → 不判定（保留）
+        seed(enriched, "600001.SH", 10.0);
+        seed(enriched, "600002.SH", 10.0);
+        seed(enriched, "600003.SH", 10.0);
+        instruments.upsert(List.of(
+                rowWithShares("600001.SH", "甲", 5.0e8, "2010-01-04"),
+                rowWithShares("600002.SH", "乙", 0.5e8, "2010-01-04"),
+                row("600003.SH", "丙")));
+
+        var result = stage1.select(D1, List.of());
+
+        assertThat(result.candidates()).extracting(c -> c.symbol())
+                .as("市值不足剔除；股本缺失保留")
+                .containsExactly("600001.SH", "600003.SH");
+    }
+
+    @Test
+    void excludesNewlyListedWithinThirtyDays() {
+        // D1 = 2026-07-09；20 天前上市 → 剔除；40 天前 → 保留
+        seed(enriched, "600001.SH", 10.0);
+        seed(enriched, "600002.SH", 10.0);
+        instruments.upsert(List.of(
+                rowWithShares("600001.SH", "次新", 5.0e8, "2026-06-19"),
+                rowWithShares("600002.SH", "老股", 5.0e8, "2026-05-30")));
+
+        var result = stage1.select(D1, List.of());
+
+        assertThat(result.candidates()).extracting(c -> c.symbol()).containsExactly("600002.SH");
+    }
+
+    @Test
+    void missingListingDateIsNotFiltered() {
+        seed(enriched, "600001.SH", 10.0);
+        instruments.upsert(List.of(
+                new ParquetInstrumentsRepository.InstrumentRow("600001.SH", "无上市日",
+                        "600001", "SH", "stock", null, 5.0e8)));
+        assertThat(stage1.select(D1, List.of()).candidates()).hasSize(1);
+    }
+
+    private static ParquetInstrumentsRepository.InstrumentRow rowWithShares(
+            String symbol, String name, double totalShares, String listingDate) {
+        return new ParquetInstrumentsRepository.InstrumentRow(symbol, name,
+                symbol.substring(0, 6), symbol.endsWith(".SH") ? "SH" : "SZ", "stock",
+                listingDate, totalShares);
+    }
+
     private static void seed(ParquetEnrichedRepository repo, String symbol, double close) {
         KlineRow raw = new KlineRow(symbol, D1, close * 0.995, close * 1.01,
                 close * 0.99, close, 1_000_000.0, 5.0e7);

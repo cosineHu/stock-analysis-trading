@@ -24,6 +24,10 @@ public final class ScreenerFields {
     public static final double PRICE_MIN = 3.0;
     public static final double PRICE_MAX = 300.0;
     public static final double AMOUNT_MIN = 0.2e8;
+    /** M132：TSP {@code DEFAULT_BASIC_FILTER.market_cap_min}（总市值，元）。 */
+    public static final double MARKET_CAP_MIN = 10e8;
+    /** M132：TSP {@code DEFAULT_BASIC_FILTER.exclude_new_days}（上市日至今的日历日下限）。 */
+    public static final int EXCLUDE_NEW_DAYS = 30;
 
     /**
      * 估值维度列（票 M2-08）：非 bar 列，由 ScreenerRunExe 经估值缓存解析

@@ -8441,3 +8441,55 @@ M131 是方法写好了但调用点从未接上。三者的共同点都是**编�
 **真部署复测**：`run_all` 十一个 preset 全部正常出数（5.06s）；
 `bullish_alignment` / `boll_breakout` / `consecutive_limit_ups` 结果中 ST 计数均为 0；
 `e2e-mobile` PASS 76 → EXIT 0；全守卫绿。
+
+## 补记二百一十一（2026-11-24）：M132——初筛另两条 DEFAULT_BASIC_FILTER 条件同样未接线（并揪出维表股本写入恒 null）
+
+**承接 M131 的同一检验**：`ScreenerStage1Exe` 的类注释写着「market_cap_min /
+exclude_new_days / boards 需流通股本/上市日期/板块表，**M2 数据面未接线**，不判定」。
+M131 修 ST 时顺手核对了这句话——**三个数据面全都早就位**：
+
+| 条件 | 上游 `DEFAULT_BASIC_FILTER` | 数据面实际 | 状态 |
+|---|---|---|---|
+| `market_cap_min` | `10e8` | `instruments.total_shares` **5558/5558** 有值 | 未接线 → M132 接线 |
+| `exclude_new_days` | `30` | `instruments.listing_date` **5558/5558** 有值 | 未接线 → M132 接线 |
+| `boards` | 五板块白名单 | 代码前缀判定已覆盖全部 A 股段 | 恒等（`其他` 从不出现）→ 记录不改 |
+
+**影响量化（2026-11-20 真实分区）**：过价格带 + 成交额闸门的 4842 只里，
+**12 只总市值 < 10 亿**（其中 4 只已是 ST，被 M131 覆盖；余 8 只如
+`688613.SH 奥精医疗 7.51亿`、`920427.BJ 华维设计 8.22亿`）本应被市值闸门排除。
+`exclude_new_days` 当日为 0 只（该分区无 30 日内新股），但口径缺位是真的——
+换个日期就会漏。
+
+**附带揪出真缺陷**：`ParquetInstrumentsRepository.upsert()` 把
+`rec.put("total_shares", null)` **写死成 null**（`float_shares`/`tick_size`/
+`limit_up`/`limit_down`/`as_of` 同）——即任何经本仓写维表的路径（测试夹具、
+未来同步工具）都会静默丢掉股本列。修 M132 时测试立刻红（构造的 5 亿股/0.5 亿股
+区分不出来），才发现是写入侧丢列，不是判定逻辑错。这与 M126「上游守卫移植时
+丢了」同族：**读侧正确不代表写侧正确**。
+
+**修法**：
+1. `ScreenerFields` 增 `MARKET_CAP_MIN = 10e8` / `EXCLUDE_NEW_DAYS = 30`（带上游出处注释）；
+2. `ParquetInstrumentsRepository.InstrumentRow` 增 `totalShares`（保留五参/六参
+   兼容构造器），读侧 `dbl(rec,"total_shares")`，**写侧一并修真**；
+3. `ScreenerStage1Exe` 增 `passesMarketCapFloor`（close × total_shares ≥ 10 亿）
+   与 `passesListingAge`（上市日距今 ≥ 30 日历日），在 ST 判定之后依次过滤。
+   两条都遵循同一取舍：**数据缺失 → 不判定**（缺料不臆造；初筛是性能门，
+   假阴性代价高于多算几只）。
+4. 个股面一次性取 `instruments.all()`（mtime 缓存），替代原 `namesBySymbol`
+   的字符串映射——同一份目录行同时供 ST/市值/上市日三项判定，不再多读一次。
+
+**测试（6/6，含反向验证）**：`ScreenerStage1StExclusionTest` 扩到六个用例：
+ST 排除 / 无名称保留 / ETF 不受影响 / **市值不足剔除但股本缺失保留** /
+**30 日内次新剔除** / **上市日缺失不判定**。去掉 `passesMarketCapFloor` 调用后
+用例 4 立刻红（`600002.SH` 被误纳入），恢复即绿。
+
+**真部署复测（8080，2026-11-20）**：`run_all` 25 个策略全部正常出数（6.25s）；
+`bullish_alignment` / `boll_breakout` / `active_limit_gene` / `breakout_new_high_60d`
+结果中 **总市值 < 10 亿的标的数 = 0**（构造前：12 只里 4 只 ST + 8 只非 ST 中
+当日恰好都不满足这些策略的条件，故部署层 A/B 无差异——**这条的价值在口径正确性
+与「换日期不漏」，不在当日可见数字**，已在测试层用构造数据锁定）。
+全守卫绿；`e2e-mobile` PASS 76 → EXIT 0。
+
+**偏差记录（有意不做）**：`boards` 白名单未实现为显式判定。本仓 `boardOf()`
+把 A 股代码段完整覆盖为五板块 + `其他`，而 `其他` 仅在非法代码时出现
+（enriched 分区不会有），故白名单等价于恒真——写成判定只会增加一条永不触发的分支。
