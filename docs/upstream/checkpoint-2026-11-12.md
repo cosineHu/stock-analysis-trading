@@ -8832,3 +8832,59 @@ minWindowBars=3）→ 以核语义为准修正测试。
 overlay 是 monitor 的首个用户覆盖消费面，每规则每轮新增一次覆盖档读
 （StrategyConfigExe.load，纯文件 IO 有界），后续可按 mtime 缓存（接口已隐藏
 该实现细节）。
+
+## 补记二百一十九（2026-11-25）：M139——improve-codebase-architecture 架构走查（5 候选 2 实施 1 修复 2 降级登记）
+
+**批次主旨**：60 commit 热点定位（adapter/web/tsp 13/60 居首 + screener/market/
+monitor/ai）→ 探查代理按删除测试走查 → 5 候选 HTML 报告（%TEMP%/architecture-
+review-*.html，Tailwind+Mermaid before/after 图）→ 按推荐口径直接推进。 vocabulary
+严格用 codebase-design 术语（module/interface/depth/seam/adapter/leverage/locality）。
+
+**Site 2（Strong，已实施 05d7f75d7）——NDJSON 流泵收敛**：七控制器手写流形状
+中 StrategyTspController.buildStream:559 仍只 catch(RuntimeException)——M130 修的
+Error 逃逸缺陷类在第二份拷贝里原地潜伏（走查直接逮到的真缺陷）。泛化 M130 参考
+实现为 `adapter/web/tsp/NdjsonStreams`（0L emitter 接缝 + ping 心跳 + 
+ 行序列化
++ failTerminal 兜底终态，emitterFactory 供测试注入）；AiAnalyze/Strategy 两控制器
+切到共享泵；Assistant 有结构性差异（池化 executor + Future 取消 + 并发闸 + 常量
+PING + error/done 双终态）诚实不接；pump 系（Mining/Guardian/Intraday/Backtest）
+走共享 SseBufferPump——其 pump/sendOnceAndComplete 两处 catch(Exception) 同步收宽
+到 Throwable（completeWithError 至少释放连接）。契约锁 4 条（正常流/Error 逃逸/
+破损 emitter 退化/
+ 终止符）置于 Spring 包（Handler 包私有先例）；SafeEcho 语义
+实证留测试注记（message 标点洗掉）。adapter 12/12 全绿。
+
+**Site 1（Strong，已实施 8444e3758）——监控引擎内接缝**：① `acceptAndArm`
+（受理+登记冷却二行的唯一实现点——「budget-accept 必须在冷却登记之前」审查收口
+不变量此前 10 处内联各有回归机会；冷却判定留在各评估点，控制流形状不同不强收）；
+② `PoolDiffState`（池基线 + 三向差分模块：首轮/签名编辑只记基线、稳定签名三向
+diff、retainKeys 出清——M138 overlay 签名向量语义首次可直测，5 锁）；③ Evaluator
+注册表诚实降级（8 类分派 switch 形态稳定、无缺陷史，为统一而统一不值改动风险）。
+**FlowTest 回归抓到回归**：A1/A2 替换吞掉两处冷却判定 → MonitorEngineFlowTest
+4 败（同事件双发/计数翻倍）→ 逐点核对补回 → 16/16 复绿。深化重构的价值与风险
+在同批各现身一次。
+
+**Site 3（Worth exploring，已实施 19f57dad0）——评估日对齐唯一实现点**：
+`ScreenerMarketView.alignedWindow`（前缀截断 + 非空 + 末根恰为 as_of，不齐返回
+null）——7 处手写谓词（ScreenerRunExe ×2 / MonitorEngineExe ×2 / Abnormal ×2 /
+LadderDev / PaperExecutionTick / ScreenerMarketQry）全部收口（M133/M137 停牌缺日
+缺陷族落点）；**契约锁测试首触即抓到既有缺陷**：prefixWindow 空 bars/全量晚于
+as_of 时 subList(0,1) 越界 IndexOutOfBounds——end 初值 0 改 -1 修复。5 锁 +
+app 28/28 + FlowTest 39/39（监控 16 + 选股 23）。
+
+**Site 4（Worth exploring，降级登记）**：六流段落降级形状 + LiveInputPackSource
+平行栈——runStream 已深、形态稳定、无缺陷史，PromptSections 属为统一而统一；
+**`collectList().block(3min)` 假流式**（接口承诺增量、实现批达）记独立小票
+（接口诚实性，非缺陷类）。**Site 5（Speculative，登记不动）**：ExtDataTspController
+pull-config 合并不变量——单消费者，等第二条配置写路径出现再做。
+
+**「看起来大其实已经很好」留档**（防重复走查）：ScreenerTspController（薄投影
+正是 ADR-0009 形状）/ BacktestTsp（泵外皆委派）/ WatchlistTsp（单消费者）/
+**OverviewQryExe（真深模块——一个方法回答「今日市场状态」）** /
+**AnalysisOrchestrateExe（最佳样本，明确不动）** / ReportScheduler / ScreenerRunAllExe。
+两条 caveat 记档：OverviewQryExe 响应形状两处枚举（新增键须同步 zeroShape）；
+recentDayRanks 在近期上市存在时可能读多分区。
+
+**方法学**：深化批次的价值密度来自「契约锁测试首触即抓缺陷」——Site 3 的
+prefixWindow 越界是存在已久、零调用方触发过的潜伏缺陷（空 bars 场景此前无人走），
+接口即测试面原则的直接兑现。三笔提交：05d7f75d7 / 8444e3758 / 19f57dad0。
