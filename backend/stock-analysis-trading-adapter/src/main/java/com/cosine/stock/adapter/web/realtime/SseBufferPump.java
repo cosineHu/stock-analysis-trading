@@ -100,8 +100,13 @@ public final class SseBufferPump {
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();     // 连接方断开：pump 取消（任务继续）
-            } catch (Exception e) {
-                emitter.completeWithError(e);
+            } catch (Throwable t) {
+                // M139 Site 2：此前 catch(Exception)——buffer.from() 等任务侧代码抛
+                // Error（NoClassDefFoundError 等）会穿透，pump 线程静默死亡且 emitter
+                // 永不 complete，客户端挂在无终态的 SSE 流上（M130 NDJSON 面同族教训）。
+                // SSE 契约无 error 帧回填语义（终态帧由 Buffer 侧负责），能做的兜底是
+                // completeWithError 至少释放连接 + 日志留痕。
+                emitter.completeWithError(t);
             }
         });
     }
@@ -116,8 +121,9 @@ public final class SseBufferPump {
                             .data(writeJson(data), MediaType.APPLICATION_JSON));
                     emitter.complete();
                 }
-            } catch (Exception e) {
-                emitter.completeWithError(e);
+            } catch (Throwable t) {
+                // M139 Site 2：收宽到 Throwable（Error 同族教训）——至少释放连接
+                emitter.completeWithError(t);
             }
         });
     }

@@ -10,15 +10,12 @@ import com.cosine.stock.app.strategy.StrategyAiIterateExe;
 import com.cosine.stock.domain.signal.EntryOverlay;
 import com.cosine.stock.app.strategy.StrategyConfigExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
-import com.cosine.stock.client.util.SafeEcho;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
 import com.cosine.stock.domain.strategy.CrossSectionalStrategy;
 import com.cosine.stock.domain.strategy.StrategyMetaCatalog;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -520,56 +517,24 @@ public class StrategyTspController {
             buildStream(@RequestBody(required = false) Map<String, Object> body) {
         int step = intOf(body, "step", 1);
         String strategyId = strOf(body, "strategy_id");
-        ResponseBodyEmitter emitter =
-                new ResponseBodyEmitter(0L);
-        Thread.ofVirtual().name("strategy-build-").start(() -> {
-            synchronized (emitter) {
-                try {
-                    emitter.send(ndjson(Map.of("type", "meta",
-                                    "strategy_id", strategyId, "step", step)),
-                            MediaType.APPLICATION_NDJSON);
-                } catch (Exception e) {
-                    emitter.complete();
-                    return;
-                }
-            }
-            try {
-                Map<String, Object> result = signalGenerate.buildDefinition(step,
-                        strOf(body, "name"), strOf(body, "description"),
-                        strOf(body, "direction"), strOf(body, "rules"),
-                        strOf(body, "current_code"), strOf(body, "instruction"),
-                        chunk -> {
-                            synchronized (emitter) {
-                                try {
-                                    emitter.send(ndjson(Map.of(
-                                                    "type", "delta", "content", chunk)),
-                                            MediaType.APPLICATION_NDJSON);
-                                } catch (Exception ignored) {
-                                    // 客户端断开：继续生成但不再推送
-                                }
-                            }
-                        });
-                synchronized (emitter) {
-                    try {
-                        emitter.send(ndjson(result), MediaType.APPLICATION_NDJSON);
-                    } catch (Exception ignored) {
-                        // 断连
-                    }
-                }
-            } catch (RuntimeException e) {
-                synchronized (emitter) {
-                    try {
-                        emitter.send(ndjson(Map.of("type", "error",
-                                        "message", SafeEcho.sanitize(
-                                                e.getMessage() == null ? e.toString() : e.getMessage()))),
-                                MediaType.APPLICATION_NDJSON);
-                    } catch (Exception ignored) {
-                        // 断连
-                    }
-                }
-            }
-            emitter.complete();
-        });
+        // M139 Site 2：流泵收进 NdjsonStreams——此前 catch(RuntimeException) 让
+        // Error（NoClassDefFoundError 等）穿透，客户端只收 meta 后干等到超时
+        // （M130 在 AiAnalyzeTspController 实证并修复的同一缺陷类，此处是漏改的
+        // 第二份拷贝）。兜底终态（error 事件 + complete）成为不可回归的实现细节。
+        ResponseBodyEmitter emitter = NdjsonStreams.run("strategy-build-",
+                () -> new ResponseBodyEmitter(0L),
+                () -> Map.of("type", "ping"),
+                out -> {
+                    out.accept(NdjsonStreams.line(Map.of(
+                            "type", "meta", "strategy_id", strategyId, "step", step)));
+                    Map<String, Object> result = signalGenerate.buildDefinition(step,
+                            strOf(body, "name"), strOf(body, "description"),
+                            strOf(body, "direction"), strOf(body, "rules"),
+                            strOf(body, "current_code"), strOf(body, "instruction"),
+                            chunk -> out.accept(NdjsonStreams.line(Map.of(
+                                    "type", "delta", "content", chunk))));
+                    out.accept(NdjsonStreams.line(result));
+                });
         return ResponseEntity.ok(emitter);
     }
 
@@ -599,16 +564,6 @@ public class StrategyTspController {
             return v == null ? null : Integer.parseInt(String.valueOf(v).strip());
         } catch (RuntimeException e) {
             return null;
-        }
-    }
-
-    /** NDJSON 行：必须带 \n 终止符——ResponseBodyEmitter.send 对 String 原样写出，
-     * 缺换行会让多事件拼成一行（CI 实测：readTree 只取首对象，前端按 \n 切行解析失败）。 */
-    private static String ndjson(Object value) {
-        try {
-            return new ObjectMapper().writeValueAsString(value) + "\n";
-        } catch (Exception e) {
-            throw new IllegalStateException("json serialize failed", e);
         }
     }
 

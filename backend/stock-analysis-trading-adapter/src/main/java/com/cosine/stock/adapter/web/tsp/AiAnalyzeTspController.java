@@ -4,17 +4,12 @@ import com.cosine.stock.app.ai.ModelFactory;
 import com.cosine.stock.app.ai.analyze.AiAnalyzeEvents;
 import com.cosine.stock.app.ai.analyze.AiAnalyzeExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
-import com.cosine.stock.client.util.SafeEcho;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -32,8 +27,6 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
  */
 @RestController
 public class AiAnalyzeTspController {
-
-    private static final long PING_INTERVAL_MS = 15_000;
 
     private final UserContextResolver users;
     private final AiAnalyzeExe analyzeExe;
@@ -62,7 +55,7 @@ public class AiAnalyzeTspController {
         String focus = body == null || body.get("focus") == null ? "" : String.valueOf(body.get("focus"));
         return ResponseEntity.ok(stream(out -> {
             if (symbol.isEmpty()) {
-                out.accept(line(AiAnalyzeEvents.error("symbol 不能为空")));
+                out.accept(NdjsonStreams.line(AiAnalyzeEvents.error("symbol 不能为空")));
                 return;
             }
             analyzeExe.streamFinancialAnalysis(symbol, focus, out);
@@ -76,7 +69,7 @@ public class AiAnalyzeTspController {
         String focus = body == null || body.get("focus") == null ? "" : String.valueOf(body.get("focus"));
         return ResponseEntity.ok(stream(out -> {
             if (symbol.isEmpty()) {
-                out.accept(line(AiAnalyzeEvents.error("symbol 不能为空")));
+                out.accept(NdjsonStreams.line(AiAnalyzeEvents.error("symbol 不能为空")));
                 return;
             }
             analyzeExe.streamStockAnalysis(symbol, focus, out);
@@ -122,66 +115,15 @@ public class AiAnalyzeTspController {
 
 
 
-    private ResponseBodyEmitter stream(
-            Consumer<Consumer<String>> handler) {
-        ResponseBodyEmitter emitter = newEmitter();
+    /**
+     * 流泵委托 {@link NdjsonStreams}（M139 Site 2：本类原是 M130 参考实现——
+     * 泛化进共享模块后此处仅剩 ping 负载形状与 emitter 测试接缝的下传；
+     * failTerminal/心跳/序列化语义由共享模块唯一持有）。
+     */
+    private ResponseBodyEmitter stream(Consumer<Consumer<String>> handler) {
         users.currentUserIdOrNull();   // 请求线程固化用户上下文（虚拟线程无 SecurityContext）
-        AtomicLong lastEmit = new AtomicLong(System.currentTimeMillis());
-        AtomicBoolean finished = new AtomicBoolean();
-        emitter.onCompletion(() -> finished.set(true));
-        emitter.onError(e -> finished.set(true));
-        Thread.ofVirtual().name("ai-analyze-").start(() -> {
-            Consumer<String> out = line -> {
-                synchronized (emitter) {
-                    try {
-                        emitter.send(line, MediaType.APPLICATION_NDJSON);
-                    } catch (Exception e) {
-                        throw new IllegalStateException("emit failed", e);
-                    }
-                }
-                lastEmit.set(System.currentTimeMillis());
-            };
-            try {
-                // ping 心跳线程：done/error 后 emitter complete → 循环退出
-                Thread.ofVirtual().start(() -> {
-                    while (!finished.get()) {
-                        if (System.currentTimeMillis() - lastEmit.get() > PING_INTERVAL_MS) {
-                            try {
-                                out.accept(line(AiAnalyzeEvents.ping()));
-                            } catch (Exception ignored) {
-                                return;
-                            }
-                        }
-                        try {
-                            Thread.sleep(1_000);
-                        } catch (InterruptedException e) {
-                            return;
-                        }
-                    }
-                });
-                // AI 未配置 → error 事件（上游 RuntimeError 文案同形），永不 4xx
-                if (!modelFactory.isConfigured(aiApiKey, aiBaseUrl, aiModelName)) {
-                    out.accept(line(AiAnalyzeEvents.error("AI API Key 未配置, 请在设置页配置")));
-                    emitter.complete();
-                    return;
-                }
-                handler.accept(out);
-                emitter.complete();
-            } catch (IllegalStateException e) {
-                emitter.completeWithError(e.getCause() != null ? e.getCause() : e);
-            } catch (Throwable t) {
-                // M130：此前是 `catch (Exception)`——虚拟线程里抛 **Error**
-                // （NoClassDefFoundError / OutOfMemoryError / StackOverflowError 等）
-                // 会穿透这个 catch，emitter 永不 complete。客户端于是只收到 ping 心跳、
-                // 等不到 error/done 终态，UI 一直转圈到自身超时。
-                // 实证：`app.paper.PaperRules` 缺类时 streamStockAnalysis 抛
-                // NoClassDefFoundError，客户端 400s 内只拿到 meta + 18 个 ping。
-                // 对 NDJSON 面，completeWithError 也不够（响应已提交，客户端只看到
-                // 流被截断），必须**先回填 error 事件**再 complete——终态是协议的一部分。
-                failTerminal(out, emitter, t);
-            }
-        });
-        return emitter;
+        return NdjsonStreams.run("ai-analyze-", this::newEmitter,
+                AiAnalyzeEvents::ping, handler);
     }
 
     /**
@@ -190,32 +132,5 @@ public class AiAnalyzeTspController {
      */
     protected ResponseBodyEmitter newEmitter() {
         return new ResponseBodyEmitter(0L);
-    }
-
-    /**
-     * 兜底终态：尽力回填 {@code error} 事件再 complete（M130）。
-     *
-     * <p>分两步而非直接 {@code completeWithError}：NDJSON 消费者按「收到 error 或 done」
-     * 判定结束，流被硬截断时前端只能靠超时兜底（那是几十秒的空转）。error 事件写失败
-     * （emitter 已破损/客户端已断）则退化为 completeWithError，至少释放连接。
-     */
-    private void failTerminal(Consumer<String> out, ResponseBodyEmitter emitter, Throwable t) {
-        String detail = t.getMessage() == null ? t.toString() : t.getMessage();
-        try {
-            out.accept(line(AiAnalyzeEvents.error("AI 分析中断: " + SafeEcho.sanitize(detail))));
-            emitter.complete();
-        } catch (Exception e) {
-            emitter.completeWithError(t);
-        }
-    }
-
-    /** NDJSON 行：必须带 \n 终止符（同 AssistantEvents 事件行口径）——缺换行会让
-     * 多事件拼成一行，前端按 \n 切行即解析失败（CI 实测于 strategies/build/stream）。 */
-    private static String line(Map<String, Object> event) {
-        try {
-            return new ObjectMapper().writeValueAsString(event) + "\n";
-        } catch (Exception e) {
-            throw new IllegalStateException("json serialize failed", e);
-        }
     }
 }
