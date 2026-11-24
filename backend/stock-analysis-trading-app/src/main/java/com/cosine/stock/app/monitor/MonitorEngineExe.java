@@ -259,7 +259,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     /** 上一轮 lot 派生规则 id 集（lot 读失败轮沿用——冷却不因瞬时读失败被误清）。 */
     private volatile Set<String> lastLotRuleIds = Set.of();
     /** 策略池基线：ruleId|strategyId → 上期入场/出场集（首轮仅记基线不触发）。 */
-    private final ConcurrentHashMap<String, PoolState> strategyPools = new ConcurrentHashMap<>();
+    private final PoolDiffState strategyPools = new PoolDiffState();
 
     /**
      * 盘中快照滚动序列（票06，进程内、重启清空 = 冷启动）：每标的差分状态 +
@@ -575,7 +575,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             }
         }
         if (strategyEvaluated) {
-            strategyPools.keySet().retainAll(activePoolKeys);   // 已消失规则的基线出清
+            strategyPools.retainKeys(activePoolKeys);   // 已消失规则的基线出清
         }
         abnormalStates.keySet().removeIf(key -> {
             int cut = key.indexOf('|');
@@ -650,12 +650,10 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     rule.get("cooldown_seconds"))) {
                 continue;
             }
-            // 预算受理后才登记冷却（审查收口：被预算截断的事件不得进入冷却窗，
-            // 否则条件持续满足时整个 cooldown 窗内零补发）
-            if (budget.accept(thresholdEvent(rule, type, symbol, bar, overlay, snapshots,
-                    asOf, hitSignals, resolveSignalLabels(signalLibrary, budget.userId, hitSignals)))) {
-                lastFireMs.put(cooldownKey, now);
-            }
+            // 预算受理后才登记冷却（审查收口语义，EventSink 单点化——见 acceptAndArm）
+            acceptAndArm(budget, cooldownKey,
+                    thresholdEvent(rule, type, symbol, bar, overlay, snapshots,
+                            asOf, hitSignals, resolveSignalLabels(signalLibrary, budget.userId, hitSignals)));
         }
     }
 
@@ -994,14 +992,14 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         }
 
         String signature = strategySignature(rule, overlay);
-        PoolState previous = strategyPools.put(poolKey, new PoolState(entryCurrent, exitCurrent,
-                signature));
-        if (previous == null || !previous.signature().equals(signature)) {
-            return;   // 首轮/语义编辑（TSP _rule_state_signature 镜像）：只记基线不触发
+        PoolDiffState.Diff poolDiff =
+                strategyPools.update(poolKey, signature, entryCurrent, exitCurrent);
+        if (!poolDiff.hasEvents()) {
+            return;   // 首轮/语义编辑或无差分（TSP _rule_state_signature 镜像）
         }
-        Set<String> entryFresh = diff(entryCurrent, previous.entry());
-        Set<String> exitFresh = diff(exitCurrent, previous.exit());
-        Set<String> poolExit = diff(previous.entry(), entryCurrent);
+        Set<String> entryFresh = poolDiff.entryFresh();
+        Set<String> exitFresh = poolDiff.exitFresh();
+        Set<String> poolExit = poolDiff.poolExit();
 
         emitStrategyEvents(budget, rule, strategyId, EVT_BUY_SIGNAL, entryFresh, true,
                 barBySymbol, snapshots);
@@ -1059,9 +1057,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     rule.get("cooldown_seconds"))) {
                 continue;
             }
-            if (budget.accept(strategyEvent(rule, strategyId, eventType, symbol, bars, snapshots))) {
-                lastFireMs.put(cooldownKey, now);
-            }
+            acceptAndArm(budget, cooldownKey,
+                    strategyEvent(rule, strategyId, eventType, symbol, bars, snapshots));
         }
     }
 
@@ -1175,9 +1172,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         if (lotDerived) {
             event.put("lot_id", rule.get("lot_id"));
         }
-        if (budget.accept(event)) {
-            lastFireMs.put(cooldownKey, now);
-        }
+        acceptAndArm(budget, cooldownKey, event);
     }
 
     // ─────────────────────────────────────────────── lot 持仓提醒（票08）
@@ -1286,9 +1281,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         event.put("target_price", targetPrice);
         event.put("stop_price", stopPrice);
         // 预算受理后才登记冷却（同 price 路径：被截断的事件不进冷却窗）
-        if (budget.accept(event)) {
-            lastFireMs.put(cooldownKey, now);
-        }
+        acceptAndArm(budget, cooldownKey, event);
     }
 
     /** lot 股数尾串（TSP qty_text 镜像：qty>0 才带「 · N股」）。 */
@@ -1456,11 +1449,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     rule.get("cooldown_seconds"))) {
                 continue;
             }
-            if (budget.accept(ladderEvent(rule, LadderDevExe.TYPE_UP, symbol, metric,
-                    threshold, value, seal.lastPrice(), seal.changePct(), seal.name(),
-                    seal.boards(), snapshots, "official"))) {
-                lastFireMs.put(cooldownKey, now);
-            }
+            acceptAndArm(budget, cooldownKey, ladderEvent(rule, LadderDevExe.TYPE_UP, symbol, metric, threshold, value, seal.lastPrice(), seal.changePct(), seal.name(), seal.boards(), snapshots, "official"));
         }
     }
 
@@ -1519,13 +1508,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     rule.get("cooldown_seconds"))) {
                 continue;
             }
-            if (budget.accept(ladderEvent(rule, LadderDevExe.TYPE_UP, symbol, metric,
-                    threshold, value, quote.auctionPrice(), quote.auctionPct() == null
-                            ? null : quote.auctionPct(),
-                    quote.name(), (int) Math.min(prevStreak + 1, Integer.MAX_VALUE),
-                    snapshots, "auction"))) {
-                lastFireMs.put(cooldownKey, now);
-            }
+            acceptAndArm(budget, cooldownKey, ladderEvent(rule, LadderDevExe.TYPE_UP, symbol, metric, threshold, value, quote.auctionPrice(), quote.auctionPct() == null ? null : quote.auctionPct(), quote.name(), (int) Math.min(prevStreak + 1, Integer.MAX_VALUE), snapshots, "auction"));
         }
     }
 
@@ -1642,10 +1625,9 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             String cooldownKey = cooldownKey(budget.userId, rule, VD_BATCH_KEY, EVT_VOLUME_DELTA);
             long now = clock.millis();
             if (!MonitorEvaluate.cooling(lastFireMs.get(cooldownKey), now,
-                    rule.get("cooldown_seconds"))
-                    && budget.accept(volumeDeltaEvent(rule, "", "", null, message, null,
-                    windowMinutes, null))) {
-                lastFireMs.put(cooldownKey, now);
+                    rule.get("cooldown_seconds"))) {
+                acceptAndArm(budget, cooldownKey, volumeDeltaEvent(rule, "", "", null,
+                        message, null, windowMinutes, null));
             }
             return;
         }
@@ -1664,11 +1646,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             Double price = hit.snapshot().lastPrice();
             Double changePct = hit.snapshot().changePct() == null
                     ? null : hit.snapshot().changePct() / 100.0;
-            if (budget.accept(volumeDeltaEvent(rule, hit.symbol(),
-                    hit.snapshot().name() == null ? hit.symbol() : hit.snapshot().name(),
-                    price, message, changePct, windowMinutes, hit.value()))) {
-                lastFireMs.put(cooldownKey, now);
-            }
+            acceptAndArm(budget, cooldownKey, volumeDeltaEvent(rule, hit.symbol(), hit.snapshot().name() == null ? hit.symbol() : hit.snapshot().name(), price, message, changePct, windowMinutes, hit.value()));
         }
     }
 
@@ -1767,9 +1745,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         event.put("conditions", conditions);
         event.put("logic", logic);
         event.put("evaluated_as_of", asOf == null ? null : asOf.toString());
-        if (budget.accept(event)) {
-            lastFireMs.put(cooldownKey, now);
-        }
+        acceptAndArm(budget, cooldownKey, event);
     }
 
     /**
@@ -1863,9 +1839,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     rule.get("cooldown_seconds"))) {
                 continue;
             }
-            if (budget.accept(abnormalEvent(rule, eventType, symbol, bar, best, snapshots))) {
-                lastFireMs.put(cooldownKey, now);
-            }
+            acceptAndArm(budget, cooldownKey, abnormalEvent(rule, eventType, symbol, bar, best, snapshots));
         }
         // 本轮未出现的标的（跌出视野）状态置 False 而非删除（TSP 镜像：删除会被
         // 当成「首轮观测」而漏报，置 False 才能在回升穿过阈值时再次告警）
@@ -2292,8 +2266,64 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                                ScreenerStage1Exe.Stage1Result result) {
     }
 
-    /** 策略池基线（入场/出场两通道的上期集合 + 语义签名——语义编辑重置基线）。 */
-    private record PoolState(Set<String> entry, Set<String> exit, String signature) {
+    /**
+     * 策略池基线 + 进/出池差分（M139 Site 1 PoolDiffState 接缝）：
+     * 「首轮/语义编辑只记基线不触发」与三向差分（entryFresh/exitFresh/poolExit）
+     * 的唯一实现点——此前散在 evaluateStrategyRule 尾部四行 + 静态 diff，
+     * 语义编辑重置语义不可直测（M138 overlay 签名向量就落在这里）。
+     */
+    static final class PoolDiffState {
+
+        private record PoolState(Set<String> entry, Set<String> exit, String signature) {
+        }
+
+        private final ConcurrentHashMap<String, PoolState> pools = new ConcurrentHashMap<>();
+
+        /** 差分产物（三集合至多一空；基线轮全空）。 */
+        record Diff(Set<String> entryFresh, Set<String> exitFresh, Set<String> poolExit,
+                    boolean firstRoundOrEdited) {
+            static final Diff EMPTY = new Diff(Set.of(), Set.of(), Set.of(), true);
+
+            /** 有任一非空差分（基线轮恒 false——不触发是语义的一部分）。 */
+            boolean hasEvents() {
+                return !firstRoundOrEdited
+                        && !(entryFresh.isEmpty() && exitFresh.isEmpty() && poolExit.isEmpty());
+            }
+        }
+
+        /**
+         * 提交本期集合并返回与上期的差分。签名变化（含首轮 null 基线）→ 只记
+         * 基线、返回 EMPTY（firstRoundOrEdited=true——与 TSP _rule_state_signature
+         * 镜像语义一致：编辑后的第一轮不触发，防陈旧批量误报）。
+         */
+        Diff update(String poolKey, String signature, Set<String> entryCurrent,
+                    Set<String> exitCurrent) {
+            PoolState previous = pools.put(poolKey,
+                    new PoolState(Set.copyOf(entryCurrent), Set.copyOf(exitCurrent), signature));
+            if (previous == null || !previous.signature().equals(signature)) {
+                return Diff.EMPTY;
+            }
+            return new Diff(
+                    minus(entryCurrent, previous.entry()),
+                    minus(exitCurrent, previous.exit()),
+                    minus(previous.entry(), entryCurrent),
+                    false);
+        }
+
+        /** 规则消失时出清基线（runRound retainAll 语义的落点）。 */
+        void retainKeys(java.util.Set<String> activePoolKeys) {
+            pools.keySet().retainAll(activePoolKeys);
+        }
+
+        int size() {
+            return pools.size();
+        }
+
+        private static Set<String> minus(Set<String> current, Set<String> previous) {
+            Set<String> out = new LinkedHashSet<>(current);
+            out.removeAll(previous);
+            return out;
+        }
     }
 
     /**
@@ -2377,10 +2407,22 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         return userId + "|" + rule.get("id") + "|" + symbol + "|" + eventType;
     }
 
-    private static Set<String> diff(Set<String> current, Set<String> previous) {
-        Set<String> out = new LinkedHashSet<>(current);
-        out.removeAll(previous);
-        return out;
+    /**
+     * 受理并登记冷却（M139 Site 1 EventSink 接缝）——「budget-accept 必须在冷却
+     * 登记<b>之前</b>」（审查收口：被预算截断的事件不得进入冷却窗，否则条件持续
+     * 满足时整个 cooldown 窗内零补发）这一顺序不变量的唯一实现点。此前该二行
+     * 在 10 处手写内联，各有 1 次回归机会；收进一处后不可重犯。
+     * 冷却判定（MonitorEvaluate.cooling）留在各评估点——彼处需要以 return/continue
+     * 中断不同形状的求值流程，强行上收反而把控制流藏进布尔返回。
+     *
+     * @return true = 已受理（已登记冷却）
+     */
+    private boolean acceptAndArm(EventBudget budget, String cooldownKey, Map<String, Object> event) {
+        if (!budget.accept(event)) {
+            return false;
+        }
+        lastFireMs.put(cooldownKey, clock.millis());
+        return true;
     }
 
     /** group_id 解析（MonitorRuleExe 同语义）：数字串 → Long，其余 null（空集）。 */
