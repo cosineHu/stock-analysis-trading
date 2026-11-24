@@ -8621,3 +8621,36 @@ src/pages/MarketPage.tsx` 零命中。真值算出来了，用户看不到，等
 Android 实机（SDK 安装属用户决策）、CI 全量补跑（下月额度）、AI 依赖流真输出
 （DeepSeek 402）。这批是**负结果批次**——「查过了、没有」也值一条留档，
 否则下个会话还会重查一遍。
+
+## 补记二百一十五（2026-11-24）：LLM 提供商切换——DeepSeek 官方（402 停用）→ magpie 本地路由
+
+**动机**：AI 依赖流真输出验证自 M135 起受「DeepSeek 余额 402」外部门控。用户提供
+magpie 本地路由（`http://127.0.0.1:3425/v1`，key 同名）替换 `.env` 三变量
+（AI_API_KEY / AI_BASE_URL / AI_MODEL_NAME，重启 8080 后 `local-up.sh backend`
+第 61 行 `source ../.env` 生效）。
+
+**模型名勘误（换商中的实测决策）**：用户给的 `auto-deepseek-v4-1-flash` 不在
+magpie `/v1/models` 目录；字面对应 `uni/auto/deepseek-v4.1-flash`，但其上游
+`127.0.0.1:4425` 无监听（magpie 返回 dial refused）。改配同为 deepseek v4.1
+flash 系、实测聊天+**工具调用**（get_weather 样例返回合法 tool_calls）均通的
+`trae-cn/deepseek-v4.1-flash-max`。工具调用验证不可省——研究 agent/助手流全靠它。
+
+**配置面事实（排查记录）**：真实 AI 流（四专家/分析流/研究 agent/助手 chat）
+全部走 env 层 `ModelFactory.expertModel` bean；用户级 LLM 解析链
+（`LlmResolveQryExe`：user_purpose → user_default → SYSTEM → 落空）当前唯一
+消费方是设置页「测试连通」端点（票16）——**不拦截任何业务流**。故 `.env`
+一处换商即覆盖全部 AI 面；设置页里 user 1 的「SiliconFlow DeepSeek-V4-Flash」
+用户级配置未动（属用户 UI 可自管数据）。
+
+**baseUrl 形状**：agentscope `OpenAIClient.buildApiUrl` 按 URI path 的
+VERSION_PATTERN 归一版本段，`.../v1` 结尾不会拼出 `/v1/v1/chat/completions`
+（`/ai/ping` 200 实证）。
+
+**真输出验证（门控解除）**：① `POST /ai/ping` → 200 `pong 🏓`；②
+`POST /api/market-recap/analyze` NDJSON 流至 `done` 终态，delta 含
+2026-11-24 真实盘面复盘（三大指数涨跌互现、沪强深弱）。M135 遗留的三项
+门控自此余两项：Android 实机（SDK 用户决策）、CI 全量补跑（下月额度）。
+
+**测试卫生**：验证用临时探针 `ai_vec_probe`（id=174）已级联删除归零。
+另记录一个测试脚手架坑：Git Bash curl 发中文 body 会以 GBK 编码发出
+（后端 `Invalid UTF-8 start byte 0xbb`），ASCII body 或文件体绕过。
