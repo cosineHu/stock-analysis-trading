@@ -1301,4 +1301,56 @@ class ScreenerApiFlowTest {
                 """.formatted(sid, LAST));
         assertThat(rerun.at("/body/total").asInt()).isEqualTo(1);
     }
+
+    @Test
+    @Order(32)
+    void overlayFilterDrivesRunChainAndSaveGate() throws Exception {
+        // M138：overlay_filter 覆盖 → 运行链真语义（Stage 2.5 入场硬过滤）+
+        // 保存门（上游 validate_overlay_conditions 移植）。夹具与 Order(31) 同：
+        // consecutive_limit_ups 默认 total=1。
+        String sid = "consecutive_limit_ups";
+        // ① 未配置 = 未覆盖：空列表保存 200，运行与基线同形（字节级零行为变化）
+        var saveEmpty = callPost("/api/strategies/config", """
+                {"strategy_id":"%s","overrides":{"overlay_filter":[]}}
+                """.formatted(sid));
+        assertThat(saveEmpty.get("status").asInt()).isEqualTo(200);
+        JsonNode runEmpty = callPost("/api/screener/run_preset", """
+                {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
+                """.formatted(sid, LAST));
+        assertThat(runEmpty.at("/body/total").asInt()).isEqualTo(1);
+        // ② 恒真条件 → 门放行 → total 不变（1）
+        var savePass = callPost("/api/strategies/config", """
+                {"strategy_id":"%s","overrides":{"overlay_filter":[
+                    {"left":"close","op":">","right":"0.01"}]}}
+                """.formatted(sid));
+        assertThat(savePass.get("status").asInt()).isEqualTo(200);
+        JsonNode runPass = callPost("/api/screener/run_preset", """
+                {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
+                """.formatted(sid, LAST));
+        assertThat(runPass.at("/body/total").asInt()).isEqualTo(1);
+        // ③ 恒假条件 → 门杀死唯一命中 → total 1→0（Stage 2.5 生效证明）
+        var saveVeto = callPost("/api/strategies/config", """
+                {"strategy_id":"%s","overrides":{"overlay_filter":[
+                    {"left":"close","op":">","right":"999999"}]}}
+                """.formatted(sid));
+        assertThat(saveVeto.get("status").asInt()).isEqualTo(200);
+        JsonNode runVeto = callPost("/api/screener/run_preset", """
+                {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
+                """.formatted(sid, LAST));
+        assertThat(runVeto.at("/body/total").asInt()).isZero();
+        // ④ 保存门：字段不在白名单 → 400 STRATEGY-005（非法配置不落盘）
+        var saveBad = callPost("/api/strategies/config", """
+                {"strategy_id":"%s","overrides":{"overlay_filter":[
+                    {"left":"pe","op":">","right":"10"}]}}
+                """.formatted(sid));
+        assertThat(saveBad.get("status").asInt()).isEqualTo(400);
+        assertThat(saveBad.at("/body/errCode").asText()).isEqualTo("STRATEGY-005");
+        // ⑤ 重置：回默认态，运行复原 total=1
+        var reset = Api.call(port, bob, "DELETE", "/api/strategies/config/" + sid, null);
+        assertThat(reset.get("status").asInt()).isEqualTo(200);
+        JsonNode rerun = callPost("/api/screener/run_preset", """
+                {"strategy_id":"%s","as_of":"%s","asset_type":"stock","timeframe":"1d"}
+                """.formatted(sid, LAST));
+        assertThat(rerun.at("/body/total").asInt()).isEqualTo(1);
+    }
 }

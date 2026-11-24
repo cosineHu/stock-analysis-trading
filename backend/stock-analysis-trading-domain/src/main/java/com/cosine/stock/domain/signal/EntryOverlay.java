@@ -1,0 +1,139 @@
+package com.cosine.stock.domain.signal;
+
+import com.cosine.stock.domain.strategy.StrategySignal;
+import com.cosine.stock.domain.strategy.StrategyWindow;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 入场叠加门（TSP {@code overlay_filter} 覆盖 → 运行链真语义，Stage 2.5 硬过滤）。
+ *
+ * <p>条件组与自定义信号<b>同形同核</b>（{@link SignalAiDefinition.Condition}），
+ * 聚合恒「且」，只 AND 进 entry 通道——exit/score/note 原样透传（上游
+ * backtest/strategy.py:1468 同语义）。求值逐条件委托
+ * {@link SignalConditionEvaluator#matches(Condition, StrategyWindow)}
+ * （float32、cross 前值、缺值 NaN→false 的 fail-closed 口径与 csg_ 共享，
+ * 不可能漂移出第二套比较语义）。
+ *
+ * <p><b>未配置恒等</b>：覆盖键缺席 / 非 List / 空 List → {@link #none()}
+ * （上游 _effective_overlay 同语义，engine.py:1229-1234）——
+ * {@link #andEntry} 恒返回入参<b>同一实例</b>，运行链字节级零行为变化。
+ *
+ * <p><b>双层 fail-closed</b>：数据缺值（窗口不足/字段 NaN/连板哨兵）→ 该条件
+ * false（不补零、不抛）；配置损坏（字段/操作符/偏移越白名单、超 8 条）→
+ * {@code of} 解析时抛 {@link IllegalArgumentException}（loud——静默降级等于
+ * 悄悄放宽硬过滤，上游 custom_signals.py:366-369 明文同纪律）。调用方把该异常
+ * 映射到各自既有错误面（选股链 → BizException；监控链 → 单规则隔离 catch）。
+ *
+ * <p><b>窗口供应契约</b>：{@link #minWindowBars()} 为窗口有效 bar 下界
+ * （上游 required = overlay_max_days + 1 同义，cross 再 +1——
+ * {@code StrategyWindow.has(barsAgo)} 需 barsAgo &lt; size）。现状
+ * LOOKBACK_DAYS=120 恒满足；不足时由 has()/NaN 契约自然 fail-closed false。
+ *
+ * <p>命名避让：仓内 "overlay" 另有两义（监控快照覆盖价 / 回测组合归因列），
+ * 本类只指策略覆盖档的入场叠加条件。
+ */
+public final class EntryOverlay {
+
+    /** 未配置单例。 */
+    private static final EntryOverlay NONE = new EntryOverlay(null);
+
+    /** 条件组；null = 未配置。 */
+    private final SignalAiDefinition.Definition conditions;
+
+    private EntryOverlay(SignalAiDefinition.Definition conditions) {
+        this.conditions = conditions;
+    }
+
+    /** 恒等元（未配置）：{@link #andEntry} 恒返回入参同一实例。 */
+    public static EntryOverlay none() {
+        return NONE;
+    }
+
+    /**
+     * 覆盖档（{@code StrategyConfigExe.load} 产出的整张 Map）→ 门。
+     *
+     * <p>取 {@code overlay_filter} 键：缺席 / 非 List / 空 List → {@link #none()}
+     * （未配置 = 字节级零行为变化）；非空 List → 包成
+     * {@code {"name":"overlay_filter","conditions":[...]}} 走
+     * {@link SignalAiDefinition#parseAndValidate(Object)} 同一白名单域
+     * （6 字段 / 7 操作符 / 偏移 0-60 / ≤8 条），非法抛
+     * {@link IllegalArgumentException}（中文文案同族）。
+     */
+    public static EntryOverlay of(Map<String, Object> overrides) {
+        Object raw = overrides == null ? null : overrides.get("overlay_filter");
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            return NONE;
+        }
+        var wrapped = Map.<String, Object>of(
+                "name", "overlay_filter",
+                "conditions", list);
+        return new EntryOverlay(SignalAiDefinition.parseAndValidate(wrapped));
+    }
+
+    /** true = 配置了条件组（调用方可整段短路）。 */
+    public boolean present() {
+        return conditions != null;
+    }
+
+    /**
+     * 入场判定直通车（最常用调用方的缝）：
+     * {@code signal.hit() && 允许入场} → 原信号<b>同一实例</b>（零分配）；
+     * 命中被门否决 → {@code hit=false} 的新信号（exit/score/note 原样——AND 只进
+     * entry）；未命中 → 原信号（惰性：不付条件求值成本）。
+     *
+     * <p>求值次序：未配置 → 未命中 → 逐条件短路（先便宜后贵）。
+     */
+    public StrategySignal andEntry(StrategyWindow window, StrategySignal signal) {
+        if (conditions == null || !signal.hit()
+                || SignalConditionEvaluator.matches(conditions, window)) {
+            return signal;
+        }
+        return new StrategySignal(false, signal.exit(), signal.score(), signal.note());
+    }
+
+    /**
+     * 低层缝（回测逐日掩码等稀有调用方）：条件组「且」命中该窗口末根 bar。
+     * 未配置 → true；空窗口/缺值 → false（kernel 同口径）。
+     */
+    public boolean allowsEntry(StrategyWindow window) {
+        return conditions == null || SignalConditionEvaluator.matches(conditions, window);
+    }
+
+    /**
+     * 窗口有效 bar 下界：逐条件 max(leftDays, rightDays) + (cross ? 2 : 1) 取最大；
+     * 未配置 → 0。cross 需 {@code window.has(leftDays+1)}（即 leftDays+2 根），
+     * 平条件需 leftDays+1 根。
+     */
+    public int minWindowBars() {
+        if (conditions == null) {
+            return 0;
+        }
+        int min = 1;
+        for (SignalAiDefinition.Condition c : conditions.conditions()) {
+            int offset = Math.max(c.leftDays(), c.rightDays());
+            boolean cross = c.op().startsWith("cross");
+            min = Math.max(min, offset + (cross ? 2 : 1));
+        }
+        return min;
+    }
+
+    /**
+     * 内容向量（监控语义签名折叠用，M138）：跨实例稳定的确定性条件组序列化
+     * ——每轮重新解析产生新实例，签名折叠必须用内容而非身份。
+     * 未配置 → {@code "off"}。
+     */
+    public String signatureVector() {
+        return conditions == null ? "off" : conditions.conditionsAsMaps().toString();
+    }
+
+    /**
+     * 快照投影（运行快照 params 自述用，M138）：条件组的 Map 形态
+     * （{@link SignalAiDefinition.Definition#conditionsAsMaps()}）；
+     * 未配置 → null（调用方据此不落键——未配置运行与历史快照保持同形）。
+     */
+    public List<Map<String, Object>> conditionsAsMaps() {
+        return conditions == null ? null : conditions.conditionsAsMaps();
+    }
+}

@@ -8768,3 +8768,67 @@ HEAD:external/<path>`。三组并行派查全部按此形态读真实增量，�
 
 **测试卫生**：app 模块新增 11 测试全绿（8+3）；AI 面既有回归 38/38 绿。两笔
 提交：port-trace 前滚 + 本补记。
+
+## 补记二百一十八（2026-11-24）：M138——overlay_filter 覆盖运行链真语义（codebase-design 三路设计收敛实施）
+
+**批次主旨**：M137 审计登记的 P1 #2（vendor 前端有完整叠加条件编辑 UI、Java 持久化
+但运行链不消费的登记诚实边界 A5）本批翻面为真语义。设计走 codebase-design 技能
+Design-It-Twice 流程：问题空间框架 + 三路并行设计（最小接口 / 最大弹性 / 最常用
+调用方优先），三路独立收敛于同构结论（domain/signal 接缝、UNCONFIGURED 恒等、
+求值委托既有核、双层 fail-closed、Stage 2.5 次序），按混合推荐实施。
+
+**决定性架构事实（设计代理贡献，已独立核实）**：`ScreenerRunExe.evaluate:460`
+经 `instanceof CrossSectionalStrategy` 分派到不在 `BuiltinStrategy` 接口上的
+`evaluateCrossSection` → **装饰器形状在本仓不可透明拦截**，接缝必须是 evaluate
+调用旁的值对象。另：仓内 "overlay" 已有两义（监控快照覆盖价 / 回测组合归因列）
+→ 命名 `EntryOverlay` 避让。
+
+**模块（domain/signal/EntryOverlay，COLA 零 IO 零序列化）**：
+- `of(整张覆盖 Map)`——取 overlay_filter 键，缺席/非 List/空 List → `none()`
+  恒等元（上游 _effective_overlay 同语义）；非空 List 包成
+  {name, conditions} 走 `SignalAiDefinition.parseAndValidate` 同一白名单域
+  （6 字段/7 操作符/偏移 0-60/≤8 条，零第二套校验）；非法 loud 抛
+  IllegalArgumentException（配置损坏静默 = 悄悄放宽硬过滤，上游明文同纪律）。
+- `andEntry(window, signal)`——未配置/未命中/门通过 → 入参<b>同一实例</b>
+  （零分配的机械证明，isSameAs 可测）；命中被否决 → hit=false 新信号，
+  exit/score/note 原样（AND 只进 entry）；求值逐条件委托
+  `SignalConditionEvaluator.matches`（float32/cross 前值/NaN→false 与 csg_
+  共核，不可能漂移第二套比较语义）。
+- `allowsEntry(window)`——回测逐日掩码低层缝（本批不接线，回测集群后续票）。
+- `minWindowBars()`——逐条件 max 偏移 + (cross?2:1) 取最大（比设计草稿的
+  常量 61 更精确）；现状 LOOKBACK_DAYS=120 恒满足。
+- `signatureVector()/conditionsAsMaps()`——监控签名折叠的内容向量 + 快照自述。
+
+**运行链接线四处**：① `ScreenerRunExe.evaluate` 双分支包门（cross-sectional 与
+per-symbol 两路径同盖，门前置于 applyMetaScoring 与 PRESET_ROW_LIMIT——上游
+Stage 2.5 次序）；② composite 子策略逐个解析+包门；③ `MonitorEngineExe`
+evaluateStrategyRule（规则属主覆盖档每规则解析一次；配置损坏 → 跳过该规则本轮
++ WARN，单规则隔离语义；entry 侧 andEntry 后进既有 collectSignal）；④
+save/patch 保存门 400 STRATEGY-005（上游 validate_overlay_conditions 移植，
+非法配置不落盘——运行链只见「合法或未配置」）。覆盖档一次装载三用（门/评分/
+快照自述，去重复 load）。
+
+**测试**：domain 契约锁 11 条（恒等含 null window / entry-only 透传 / 同实例 /
+惰性 / 短窗 fail-closed / cross 语义=核 / AND 聚合 / 白名单 loud 抛 / 数值右值
+归一 / minWindowBars 三档）；FlowTest 新增 Order(32) 六断言（空列表=基线
+total=1 零行为变化 / 恒真门 total=1 / 恒假门 total 1→0 = Stage 2.5 生效实证 /
+非法 400 STRATEGY-005 / 重置复原）。ScreenerApiFlowTest 23/23、domain+app 回归
+全绿。实施中纠错两处：签名折叠首版误用 identityHashCode（每轮新实例 → 签名
+永不稳定）→ 改内容向量；测试断言三次手算错（cross 上穿区间/白名单外字段/
+minWindowBars=3）→ 以核语义为准修正测试。
+
+**监控签名折叠**：overlay 内容向量并入 strategySignature——编辑叠加条件 →
+池基线重置（与 score_min 编辑同语义），防覆盖门变化后的陈旧进/出池 diff。
+
+**快照自述**：运行快照 params 并 overlay_filter 条件组键（未配置不落键，与历史
+快照同形）——同 strategy id 不同覆盖的运行由此可自述。
+
+**偏差文档**：m2-lightup-deviations.md A5 更新为 overlay_filter 已消费 +
+四处接线证据；剩余 entry_signals/exit_signals/风控/children 覆盖键维持登记。
+`signalTruth`（内置 signal_ 真值查询）是否受规则属主门 → 独立票（改既有告警
+行为，不搭车）。
+
+**注**：监控策略规则此前从不读用户覆盖（StrategyParams.defaults 硬编码）——
+overlay 是 monitor 的首个用户覆盖消费面，每规则每轮新增一次覆盖档读
+（StrategyConfigExe.load，纯文件 IO 有界），后续可按 mtime 缓存（接口已隐藏
+该实现细节）。

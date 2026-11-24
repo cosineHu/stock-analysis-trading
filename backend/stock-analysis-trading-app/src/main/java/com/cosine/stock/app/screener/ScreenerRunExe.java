@@ -5,6 +5,7 @@ import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.valuation.ValuationQueryExe;
 import com.cosine.stock.app.valuation.ValuationRefreshExe;
 import com.cosine.stock.app.strategy.StrategyConfigExe;
+import com.cosine.stock.domain.signal.EntryOverlay;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeMerge;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
@@ -214,8 +215,11 @@ public class ScreenerRunExe {
             BuiltinStrategy strategy = registry.find(child.strategyId())
                     .orElseThrow(() -> new BizException("SCREENER-001",
                             "组合子策略不可用: " + child.strategyId()));
+            // M138：子策略各自覆盖档（含 overlay_filter）——每子策略一次装载
+            Map<String, Object> childOverrides = configExe.load(userId, child.strategyId());
             List<Map<String, Object>> rows = evaluate(strategy,
-                    StrategyParams.defaults(strategy.paramsSchema()), stage1, windows, userId);
+                    StrategyParams.defaults(strategy.paramsSchema()), stage1, windows,
+                    resolveOverlay(child.strategyId(), childOverrides), childOverrides);
             Map<String, Double> scores = new LinkedHashMap<>();
             for (Map<String, Object> row : rows) {
                 String symbol = String.valueOf(row.get("symbol"));
@@ -273,11 +277,40 @@ public class ScreenerRunExe {
             // 优雅降级：enriched 未就绪 → 0 行结果，不落快照（javadoc「写语义」）
             return new ScreenerRunResult(iso(stage1.asOf()), strategy.id(), List.of(), 0, elapsedMs(t0));
         }
-        List<Map<String, Object>> rows = evaluate(strategy, params, stage1, windows, userId);
+        // M138：覆盖档一次装载三用（门 / META 评分 / 快照自述）——解析失败
+        // SCREENER-002 loud fail（与 params 覆盖同错误族）。
+        Map<String, Object> overrides = configExe.load(userId, strategy.id());
+        EntryOverlay overlay = resolveOverlay(strategy.id(), overrides);
+        List<Map<String, Object>> rows = evaluate(strategy, params, stage1, windows, overlay,
+                overrides);
         ScreenerRunResult result = new ScreenerRunResult(
                 iso(stage1.asOf()), strategy.id(), rows, rows.size(), elapsedMs(t0));
-        persist(strategy.id(), params.asMap(), result, userId);
+        persist(strategy.id(), snapshotParams(params, overlay), result, userId);
         return result;
+    }
+
+    /** overlay 解析（配置损坏 → SCREENER-002，message 与 params 覆盖同族）。 */
+    private EntryOverlay resolveOverlay(String strategyId, Map<String, Object> overrides) {
+        try {
+            return EntryOverlay.of(overrides);
+        } catch (IllegalArgumentException e) {
+            throw new BizException("SCREENER-002",
+                    "strategy override overlay_filter invalid: " + strategyId + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * 运行快照 params（M138）：params 之外并入 overlay_filter 条件组——同
+     * strategy id 不同覆盖的运行由此可自述（未配置不落键，与历史快照同形）。
+     */
+    private Map<String, Object> snapshotParams(StrategyParams params, EntryOverlay overlay) {
+        List<Map<String, Object>> overlayMaps = overlay.conditionsAsMaps();
+        if (overlayMaps == null) {
+            return params.asMap();
+        }
+        Map<String, Object> snapshot = new LinkedHashMap<>(params.asMap());
+        snapshot.put("overlay_filter", overlayMaps);
+        return snapshot;
     }
 
     // ----------------------------------------------------- 自定义条件运行
@@ -442,7 +475,8 @@ public class ScreenerRunExe {
     private List<Map<String, Object>> evaluate(BuiltinStrategy strategy, StrategyParams params,
                                                ScreenerStage1Exe.Stage1Result stage1,
                                                Map<String, List<StrategyBar>> windows,
-                                               long userId) {
+                                               EntryOverlay overlay,
+                                               Map<String, Object> overrides) {
         List<ScreenerStage1Exe.Candidate> candidates = stage1.candidates();
         List<StrategyWindow> aligned = new ArrayList<>(candidates.size());
         for (ScreenerStage1Exe.Candidate candidate : candidates) {
@@ -457,17 +491,22 @@ public class ScreenerRunExe {
         }
 
         List<Map<String, Object>> rows = new ArrayList<>();
+        // M138：overlay_filter 覆盖 → 运行链真语义（Stage 2.5 硬过滤，上游
+        // engine.py:1127「策略过滤之后、评分之前」）——门在 appendHit 处 AND 进
+        // entry，先于 applyMetaScoring 与 PRESET_ROW_LIMIT 截断。未配置 = 恒等
+        // 元，字节级零行为变化。（overlay 由调用方解析后传入——runStrategy /
+        // composite 子策略循环各解析一次，快照自述共用同一实例。）
         if (strategy instanceof CrossSectionalStrategy crossSectional) {
             List<StrategySignal> signals = crossSectional.evaluateCrossSection(aligned, params);
             for (int i = 0; i < aligned.size(); i++) {
-                appendHit(rows, aligned.get(i), signals.get(i));
+                appendHit(rows, aligned.get(i), overlay.andEntry(aligned.get(i), signals.get(i)));
             }
         } else {
             for (StrategyWindow window : aligned) {
-                appendHit(rows, window, strategy.evaluate(window, params));
+                appendHit(rows, window, overlay.andEntry(window, strategy.evaluate(window, params)));
             }
         }
-        applyMetaScoring(strategy, rows, aligned, userId);
+        applyMetaScoring(strategy, rows, aligned, overrides);
         boolean allScored = rows.stream().allMatch(r -> r.get("score") != null);
         if (!rows.isEmpty() && allScored) {
             rows.sort(Comparator.comparingDouble(
@@ -488,13 +527,13 @@ public class ScreenerRunExe {
      * 保留策略自带分（上游 fallback 分支 3 同语义）。
      */
     private void applyMetaScoring(BuiltinStrategy strategy, List<Map<String, Object>> rows,
-                                  List<StrategyWindow> aligned, long userId) {
+                                  List<StrategyWindow> aligned,
+                                  Map<String, Object> overrides) {
         if (rows.isEmpty()) {
             return;
         }
         var meta = StrategyMetaCatalog.metaFor(strategy.id());
         Map<String, Double> defaults = meta == null ? Map.of() : meta.scoring();
-        Map<String, Object> overrides = configExe.load(userId, strategy.id());
         Map<String, Double> scoring = StrategyScorer.effectiveScoring(defaults, overrides);
         if (scoring.isEmpty()) {
             return;

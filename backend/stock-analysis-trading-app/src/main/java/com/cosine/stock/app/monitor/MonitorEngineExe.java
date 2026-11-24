@@ -18,6 +18,7 @@ import com.cosine.stock.domain.market.SnapshotQuote;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.backtest.CustomSignalLookup;
 import com.cosine.stock.domain.monitor.AbnormalMoves;
+import com.cosine.stock.domain.signal.EntryOverlay;
 import com.cosine.stock.domain.signal.SignalConditionEvaluator;
 import com.cosine.stock.domain.monitor.Lots;
 import com.cosine.stock.domain.monitor.MonitorEvaluate;
@@ -244,6 +245,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private final ParquetEnrichedRepository enrichedRepository;
     private final ParquetMarketIndicatorsRepository marketIndicatorRepository;
     private final com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary;
+    /** M138：规则属主覆盖档（overlay_filter 前置解析；monitor 首个用户覆盖消费面）。 */
+    private final com.cosine.stock.app.strategy.StrategyConfigExe configExe;
     private final Clock clock;
     private final boolean pipelineEnabled;
     private final int maxEventsPerUserPerTick;
@@ -292,6 +295,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                             ParquetEnrichedRepository enrichedRepository,
                             ParquetMarketIndicatorsRepository marketIndicatorRepository,
                             com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary,
+                            com.cosine.stock.app.strategy.StrategyConfigExe configExe,
                             Clock clock,
                             @Value("${app.pipeline.enabled:true}") boolean pipelineEnabled,
                             @Value("${app.monitor.max-events-per-user-per-tick:"
@@ -311,6 +315,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         this.enrichedRepository = enrichedRepository;
         this.marketIndicatorRepository = marketIndicatorRepository;
         this.signalLibrary = signalLibrary;
+        this.configExe = configExe;
         this.clock = clock;
         this.pipelineEnabled = pipelineEnabled;
         this.maxEventsPerUserPerTick = Math.max(1, maxEventsPerUserPerTick);
@@ -918,6 +923,17 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             return;
         }
         StrategyParams params = StrategyParams.defaults(strategy.paramsSchema());
+        // M138：规则属主的 overlay_filter 覆盖（monitor 首个用户覆盖消费面）——
+        // 每规则解析一次（非逐标的）；配置损坏 fail-closed：跳过该规则本轮、基线
+        // 照常保留（上方 poolKey 已入 activePoolKeys），由签名折叠保证修复后重置。
+        EntryOverlay overlay;
+        try {
+            overlay = EntryOverlay.of(configExe.load(budget.userId, strategyId));
+        } catch (IllegalArgumentException e) {
+            log.warn("monitor rule {} overlay_filter invalid, skip this round: {}",
+                    rule.get("id"), e.getMessage());
+            return;
+        }
         String poolKey = rule.get("id") + "|" + strategyId;
         if (activePoolKeys != null) {
             activePoolKeys.add(poolKey);   // 规则在场即保基线（瞬时数据缺口不清基线——审查收口）
@@ -965,19 +981,22 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         if (strategy instanceof CrossSectionalStrategy crossSectional) {
             List<StrategySignal> signals = crossSectional.evaluateCrossSection(aligned, params);
             for (int i = 0; i < aligned.size(); i++) {
-                collectSignal(aligned.get(i).symbol(), signals.get(i), scoreGate,
+                collectSignal(aligned.get(i).symbol(),
+                        overlay.andEntry(aligned.get(i), signals.get(i)), scoreGate,
                         scoreMin, scoreMax, entryCurrent, exitCurrent);
             }
         } else {
             for (StrategyWindow window : aligned) {
-                collectSignal(window.symbol(), strategy.evaluate(window, params), scoreGate,
+                collectSignal(window.symbol(),
+                        overlay.andEntry(window, strategy.evaluate(window, params)), scoreGate,
                         scoreMin, scoreMax, entryCurrent, exitCurrent);
             }
         }
 
+        String signature = strategySignature(rule, overlay);
         PoolState previous = strategyPools.put(poolKey, new PoolState(entryCurrent, exitCurrent,
-                strategySignature(rule)));
-        if (previous == null || !previous.signature().equals(strategySignature(rule))) {
+                signature));
+        if (previous == null || !previous.signature().equals(signature)) {
             return;   // 首轮/语义编辑（TSP _rule_state_signature 镜像）：只记基线不触发
         }
         Set<String> entryFresh = diff(entryCurrent, previous.entry());
@@ -2281,11 +2300,15 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
      * 语义签名（TSP _rule_state_signature 镜像）：类型/策略/评分界/scope/标的/
      * 方向/通知事件任一变化 → 基线重置（防「score_min 70→90 后批量误报移出」）；
      * message 等展示字段不在签名内（编辑不重置，TSP 向量同语义）。
+     * M138：折叠 overlay <b>内容向量</b>（每轮重新解析的实例身份不可用——必须是
+     * 跨轮稳定的确定性序列化；编辑叠加条件 → 基线重置，防覆盖门变化后的陈旧
+     * 进/出池 diff——与 score_min 编辑同语义）。
      */
-    private static String strategySignature(Map<String, Object> rule) {
+    private static String strategySignature(Map<String, Object> rule, EntryOverlay overlay) {
         return rule.get("type") + "|" + rule.get("strategy_id") + "|" + rule.get("score_min")
                 + "|" + rule.get("score_max") + "|" + rule.get("scope") + "|" + rule.get("symbols")
-                + "|" + rule.get("direction") + "|" + rule.get("notify_events");
+                + "|" + rule.get("direction") + "|" + rule.get("notify_events")
+                + "|overlay=" + overlay.signatureVector();
     }
 
     /** 规则分组（per-user 上限二次防护：超限截断评估 + WARN）。 */

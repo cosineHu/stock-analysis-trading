@@ -7,6 +7,7 @@ import com.cosine.stock.app.screener.ScreenerRunExe;
 import com.cosine.stock.app.screener.StrategyPoolExe;
 import com.cosine.stock.app.strategy.SignalGenerateExe;
 import com.cosine.stock.app.strategy.StrategyAiIterateExe;
+import com.cosine.stock.domain.signal.EntryOverlay;
 import com.cosine.stock.app.strategy.StrategyConfigExe;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.util.SafeEcho;
@@ -170,10 +171,13 @@ public class StrategyTspController {
      * save_config 同语义——vendored Settings 对话框提交全形状载荷）。
      * 可寻址域 = builtin 策略 + 组合（Settings 对话框 composite 分支的
      * children 权重同样经此保存）。
+     * M138：overlay_filter 保存门（上游 validate_overlay_conditions 移植）——
+     * 非法条件 400 STRATEGY-005，运行链只见「合法或未配置」。
      */
     @PostMapping("/api/strategies/config")
     public Map<String, Object> saveConfig(@RequestBody ConfigCmd cmd) {
         findAddressable(cmd == null ? null : cmd.strategy_id());
+        validateOverlay(cmd.overrides());
         configExe.save(users.currentUserId(), cmd.strategy_id(), cmd.overrides());
         return ok();
     }
@@ -181,12 +185,31 @@ public class StrategyTspController {
     /**
      * PATCH /api/strategies/config：增量保存——读旧档 merge 提交键后覆盖写
      * （上游 patch_config 同语义；POST 是全量写，PATCH 只动提交键）。
+     * M138 同 saveConfig：overlay_filter 保存门。
      */
     @PatchMapping("/api/strategies/config")
     public Map<String, Object> patchConfig(@RequestBody ConfigCmd cmd) {
         findAddressable(cmd == null ? null : cmd.strategy_id());
+        validateOverlay(cmd.overrides());
         configExe.patch(users.currentUserId(), cmd.strategy_id(), cmd.overrides());
         return ok();
+    }
+
+    /**
+     * overlay_filter 保存门（M138，上游 validate_overlay_conditions 移植）：
+     * 提交键在档时解析校验，非法 → 400（fail-closed——静默收下等于把「配置
+     * 损坏」推迟到运行链才炸）；未配置（键缺席/null/空 List）恒通过。
+     */
+    private void validateOverlay(Map<String, Object> overrides) {
+        if (overrides == null || !overrides.containsKey("overlay_filter")) {
+            return;
+        }
+        try {
+            EntryOverlay.of(overrides);
+        } catch (IllegalArgumentException e) {
+            throw new BizException("STRATEGY-005",
+                    "overlay_filter invalid: " + e.getMessage());
+        }
     }
 
     /** DELETE /api/strategies/config/{strategyId}：覆盖重置（幂等——无覆盖档即已默认态）。 */
