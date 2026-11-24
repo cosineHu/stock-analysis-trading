@@ -23,9 +23,12 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+
+import io.agentscope.core.util.JsonUtils;
 
 /**
  * 四专家 fan-out/fan-in 编排执行器（票 M5-02 ②③，INTEGRATION-PLAN §4.3-A 落地）。
@@ -297,8 +300,19 @@ public class AnalysisOrchestrateExe {
                 .build();
         return segment -> agent.call(List.of(new UserMessage(segment == null ? "" : segment)), warmDecisionSchema(), RuntimeContext.empty())
                 .timeout(DECISION_TIMEOUT)
-                .map(AnalysisOrchestrateExe::toWireReport);
+                .map(AnalysisOrchestrateExe::toWireReport)
+                // M136：结构化输出形状在部分提供方上不稳定（同一天实测三种漂移形态：
+                // dashboard 拍平/段值嵌套/整包缺席）。形状失败重订阅一次 decision 调用
+                // ——只重跑汇总这一步，不重跑四专家 fan-out（那次重试代价是全编排的 5 倍）。
+                // 超时/AI-101 不在此列：前者可能系统性慢（重试双倍时延），后者必须 fail-closed。
+                .retryWhen(reactor.util.retry.Retry.max(1)
+                        .filter(AnalysisOrchestrateExe::isDecisionShapeFailure));
         // 错误归一（AI-102 + safe 回显）统一在 execute 的编排边界处理，见上
+    }
+
+    /** 形状失败判定：toWireReport 的两类 AI-102（结构化输出缺失 / 绑定失败）。 */
+    private static boolean isDecisionShapeFailure(Throwable t) {
+        return t instanceof BizException biz && AI_ORCHESTRATE_FAILED.equals(biz.getErrCode());
     }
 
     /** 结构化绑定：hasStructuredData 判定 + getStructuredData（缺失/绑定失败 → AI-102 fail-closed）。 */
@@ -308,8 +322,77 @@ public class AnalysisOrchestrateExe {
         }
         try {
             return reply.getStructuredData(AnalysisReport.class);
-        } catch (RuntimeException ex) {
-            throw new BizException(AI_ORCHESTRATE_FAILED, "决策汇总绑定失败: " + SafeEcho.sanitize(String.valueOf(ex.getMessage())));
+        } catch (RuntimeException flat) {
+            // M136：部分 OpenAI 兼容提供方会把 dashboard 四段**拍平到顶层**——
+            // magpie/trae-cn deepseek-v4.1-flash-max 实测：intelligence / core_conclusion /
+            // battle_plan / data_perspective 直接出现在顶层、无 dashboard 包裹层，Jackson
+            // 报 Missing required creator property 'dashboard'（四专家单层 record 均正常，
+            // 仅这一层嵌套被拍平）。归一化后经 agentscope 同一 JsonCodec 重绑一次；
+            // 不是拍平形态（归一化无效）则透传原异常保留诊断，仍失败才 AI-102 fail-closed。
+            Map<String, Object> raw = reply.getStructuredData(true);
+            Map<String, Object> normalized = normalizeFlattenedDashboard(raw);
+            if (normalized == raw) {
+                throw flat;
+            }
+            try {
+                return JsonUtils.getJsonCodec().convertValue(normalized, AnalysisReport.class);
+            } catch (RuntimeException ex) {
+                throw new BizException(AI_ORCHESTRATE_FAILED, "决策汇总绑定失败: " + SafeEcho.sanitize(String.valueOf(ex.getMessage())));
+            }
+        }
+    }
+
+    /** Dashboard 四段的线键 ↔ camelCase 别名（线键见 AnalysisReport.Dashboard 的 @JsonProperty）。 */
+    private static final String[][] DASHBOARD_KEY_ALIASES = {
+            {"intelligence", "intelligence"},
+            {"core_conclusion", "coreConclusion"},
+            {"battle_plan", "battlePlan"},
+            {"data_perspective", "dataPerspective"},
+    };
+
+    /**
+     * 拍平归一化（M136）：dashboard 缺失但四段键落在顶层时回卷为嵌套对象。
+     *
+     * <p>两层提供方漂移一并收口（magpie/trae-cn deepseek-v4.1-flash-max 实测）：
+     * ① 四段键无 dashboard 包裹层；② 段值是 DSA 原生嵌套对象/数组而非字符串
+     * （intelligence={summary,highlights,riskAlerts}、battle_plan={keyLevels,entry,…}）。
+     * 嵌套值经 JSON 序列化为字符串段——信息原样保留、不造数；camelCase 别名收口到线键。
+     * 已含 dashboard 或四段键全不在顶层 → 原样返回（调用方以引用相等判定「归一化无效」）。
+     */
+    static Map<String, Object> normalizeFlattenedDashboard(Map<String, Object> raw) {
+        if (raw == null || raw.containsKey("dashboard")) {
+            return raw;
+        }
+        Map<String, Object> dashboard = new LinkedHashMap<>();
+        for (String[] alias : DASHBOARD_KEY_ALIASES) {
+            Object wireKey = raw.get(alias[0]);
+            Object camelKey = raw.get(alias[1]);
+            Object v = wireKey != null ? wireKey : camelKey;
+            if (v != null) {
+                dashboard.put(alias[0], stringifySegment(v));
+            }
+        }
+        if (dashboard.isEmpty()) {
+            return raw;
+        }
+        Map<String, Object> normalized = new LinkedHashMap<>(raw);
+        for (String[] alias : DASHBOARD_KEY_ALIASES) {
+            normalized.remove(alias[0]);
+            normalized.remove(alias[1]);
+        }
+        normalized.put("dashboard", dashboard);
+        return normalized;
+    }
+
+    /** 段值字符串直通；DSA 原生嵌套形态（Map/List）JSON 序列化保真为字符串段。 */
+    private static Object stringifySegment(Object v) {
+        if (v == null || v instanceof CharSequence) {
+            return v;
+        }
+        try {
+            return JSON.writeValueAsString(v);
+        } catch (Exception e) {
+            return String.valueOf(v);
         }
     }
 

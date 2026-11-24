@@ -8654,3 +8654,61 @@ VERSION_PATTERN 归一版本段，`.../v1` 结尾不会拼出 `/v1/v1/chat/compl
 **测试卫生**：验证用临时探针 `ai_vec_probe`（id=174）已级联删除归零。
 另记录一个测试脚手架坑：Git Bash curl 发中文 body 会以 GBK 编码发出
 （后端 `Invalid UTF-8 start byte 0xbb`），ASCII body 或文件体绕过。
+
+## 补记二百一十六（2026-11-24）：M136——AI 依赖流全量真输出验证（magpie 换商扫尾）+ decision 结构化输出两处提供方漂移修复
+
+**批次性质**：补记二百一十五换商后，把「AI 依赖流真输出验证」从「一条流 + ping」
+扫到**全量**，并在真实输出下抓到并修复两个新缺陷。验证矩阵（全部真输出、
+终态 `done`、无 error）：
+
+| 面 | 结果 |
+|---|---|
+| 三连 analyze（financials / stock-analysis / market-recap） | ✅ 茅台财务真报告（2026 三季报毛利率 89.58%）/ 技术分析全事件族（pivot/fib/sr/boll/keltner/atr_stop） |
+| 盘前 / 午盘 / rps 轮动三条流 | ✅ 隔夜外盘 + 板块资金流 + 概念轮动研判（16 样本 σ 102~170） |
+| 助手 chat 只读工具链 | ✅ get_stock_quote 选对工具参数对、真行情回答（1460.00 元 +1.46%） |
+| 助手 chat 写操作确认闸 | ✅ action_confirm（add_to_watchlist, expires_in 120）→ decision approved → ok:true → 真写入 → done |
+| 信号生成 POST /api/custom-signals/ai/generate | ✅ 产合法信号 DSL（cross_up / field:close / leftDays / rightDays 全解析成功） |
+| 研究 agent（SSE 泵全链路） | ✅ 8 次 tool_call/tool_result、419 段 thinking_delta、219 段正文、done 带 token 用量（67772/2669） |
+| 事件分析 POST /api/events/{id}/analyze | SKIP——EVT-403 ADMIN 门，E2E_ADMIN_PASSWORD 未配置按规约明示跳过（非失败） |
+| 管道四专家编排（ReportScheduler） | ✅ 修复后盘前/午盘两档真报告落库（provenance=trae-cn），见下 |
+
+**缺陷一（本次修复的主体）：decision 汇总结构化输出被提供方拍平**。
+ReportScheduler 每 ~90s 重试、持续失败「决策汇总绑定失败: Failed to convert
+metadata to AnalysisReport」。一次性探针（app 测试包内直连 magpie、跑完即删）
+抓到根因：模型把 `dashboard` 四段（intelligence / core_conclusion / battle_plan /
+data_perspective）**拍平到顶层**、无 dashboard 包裹层 → Jackson `Missing required
+creator property 'dashboard'`。四专家单层 record 绑定全部正常，仅这一层嵌套漂移
+——DeepSeek 官方从未触发，典型提供方差异。同日实测**三种漂移形态**：① 键拍平；
+② 段值是 DSA 原生嵌套对象而非字符串（intelligence={summary,highlights,riskAlerts}、
+battle_plan={keyLevels,entry,…}）；③ 整包缺席（`_structured_output` 键不存在）。
+
+**修复（AnalysisOrchestrateExe，两处）**：
+1. `toWireReport` 绑定失败 → `normalizeFlattenedDashboard`：dashboard 缺失但四段键
+   在顶层时回卷嵌套（camelCase 别名一并收口到线键），段值非字符串（DSA 原生嵌套
+   形态）JSON 序列化保真为字符串段（信息不丢、不造数）；经 agentscope **同一
+   JsonCodec** 重绑（配置等价）。归一化无效（非拍平形态）以**引用相等**判定并透传
+   原异常——别键缺失（如 signalDistribution）的真实诊断不被吞。
+2. `productionDecision` 加 `retryWhen(Retry.max(1).filter(形状失败))`：整包缺席/
+   绑定失败重订阅 decision 调用一次——只重跑汇总，不重跑四专家 fan-out（后者代价
+   是全编排 5 倍）。超时不重试（可能系统性慢，重试双倍时延）；AI-101 不重试
+   （fail-closed 语义）。
+
+**测试锁**：`AnalysisOrchestrateExeNormalizeTest` 6 条——拍平回卷+顶层键剥离、
+camelCase 别名收口、已嵌套原样返回（引用相等）、无关形态原样返回（null 同）、
+归一化产物经 agentscope JsonCodec 真绑定、嵌套段 JSON 序列化 + 可反解回原结构
+（保真而非降级文本）。AI 面既有回归 38/38 绿（OrchestrateExe/Scheduler/Render/
+ModelFactory/ThinkStripper）。
+
+**端到端实证**：修复 + 重启后调度器下一 tick（t+90s）即真生成——`reports` 表
+当日 `morning`+`midday` 两档落库（provenance 含 trae-cn 模型标识），日志零
+"generation failed"。日志中 ReportScheduler 栈痕迹排查为 Hadoop `winutils.exe`
+良性告警（Windows parquet 常客，读取正常），非缺陷。
+
+**止血记录**：修复期间以 `APP_AI_REPORT_ENABLED=false` 临时关调度器——每 ~90s
+失败重试都在烧全编排 token（四专家 + decision ≈ 单轮数十万级），修缺陷先止血
+是换商类批次的标准动作。验证完恢复默认开启。
+
+**测试卫生**：m136probe（id=175，含 assistant 写链真加的自选行、agent_sessions
+研究会话）已级联删除归零；一次性探针文件已删（未入库）。事件分析 SKIP 与
+M135 三门控中的「AI 真输出验证」正式收口：余 Android 实机（SDK 用户决策）、
+CI 全量补跑（下月额度）两项外部门控。
