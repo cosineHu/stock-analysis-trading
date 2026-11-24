@@ -233,6 +233,8 @@ import { aggregateLimitHeat, limitUpSetOf } from '../lib/conceptHeat'
 // M69 板块领涨领跌榜（投资科学「行业/概念涨跌榜」形态）：/api/heatmap/sectors
 // 按涨跌幅排序 TopN——涨跌榜是当日事实排序，非推荐信号（不荐股红线）
 import { heatmapApi } from '../api/heatmap'
+// M134 量能卡纯逻辑（百分比/缺列两处陷阱在 lib 层单测锁定）
+import { volumeCells } from '../lib/marketVolume'
 import type { HeatmapTag } from '../api/heatmap'
 import { topSectors } from '../lib/sectorRank'
 // M71 大盘分时卡（投资科学 daily-watch「上证指数分时」形态）：指数 chips +
@@ -454,6 +456,34 @@ function TrendCard({ data }: { data: MarketOverview }) {
       </div>
       <p className="mt-1.5 px-1 text-[10px] text-slate-600">
         高低比 = 新高 ÷（新高+新低）；双零 50% 中性口径（桌面同款）
+      </p>
+    </SectionCard>
+  )
+}
+
+// M134 量能卡（投资科学「量能」形态）：/api/overview/market 的 activity 族。
+// M129 起 vol_ratio / high_vol_ratio 是真值（此前恒 1.0 / 0），但移动端一直没有
+// 消费点——用户看不到。两个渲染陷阱在 lib/marketVolume.ts 收口并单测锁定：
+// ① high_vol_ratio 是百分比不是家数；② 本部署 turnover_rate 列全空，
+// avg_turnover/high_turnover 恒 0 必须显示 —（否则读成极端缩量）。
+function VolumeCard({ data }: { data: MarketOverview }) {
+  const cells = volumeCells(data.activity, data.breadth?.total ?? null)
+  return (
+    <SectionCard title="量能 · 量比与放量">
+      <div className="grid grid-cols-2 gap-1.5">
+        {cells.map(c => (
+          <div
+            key={c.label}
+            className="rounded-lg border border-slate-800/60 bg-slate-900/40 px-2 py-1.5"
+            title={c.hint}
+          >
+            <div className="text-[10px] text-slate-500">{c.label}</div>
+            <div className={`font-mono text-sm ${c.tone ?? 'text-slate-300'}`}>{c.value}</div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-1.5 px-1 text-[10px] text-slate-600">
+        量比 = 今日量 ÷ 前 5 日均量；放量占比 = 量比 ≥ 1.5 的标的比例
       </p>
     </SectionCard>
   )
@@ -1036,6 +1066,7 @@ export default function MarketPage() {
       <ThemeHotCard />
       <BreadthCard data={data} />
       <TrendCard data={data} />
+      <VolumeCard data={data} />
       <DistributionCard data={data} />
       <SectorRankCard />
       <BoardFlowCard />
