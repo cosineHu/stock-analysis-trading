@@ -75,7 +75,12 @@ async function main() {
     // source ∈ {eastmoney:kline_klt1, unavailable} 都是诚实路径
     ['看盘-分时', '/api/index/minute?symbol=000001.SH', (j) => 'rows' in (j || {}) && 'source' in (j || {})],
     ['看盘-资金流', '/api/overview/sector-flow?tag=industry&limit=5', (j) => 'available' in (j || {}) && 'rows' in (j || {})],
-    ['连板梯队', '/api/screener/limit-ladder?direction=up', (j) => 'tiers' in (j || {}) && 'counts' in (j || {})],
+    ['连板梯队', '/api/screener/limit-ladder?direction=up', (j) =>
+      'tiers' in (j || {}) && 'counts' in (j || {})
+      // [M126] 昨日面必须显式透出，且严格早于 as_of（前端跃升列只认它，不许拿
+      // 设备时钟推——M127 实证那样算出的「昨日」能比 as_of 晚三天）
+      && 'prev_as_of' in (j || {})
+      && (j.prev_as_of == null || j.prev_as_of < j.as_of)],
     ['异动-收盘', '/api/abnormal/overview?limit=5', (j) => 'rows' in (j || {})],
     ['异动-盘中', '/api/abnormal/intraday?limit=5', (j) => j !== undefined],
     ['复盘-龙虎榜', '/api/market-recap/dragon-tiger', (j) => 'trade_date' in (j || {}) && 'state' in (j || {})],

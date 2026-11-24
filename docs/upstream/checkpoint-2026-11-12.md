@@ -8147,3 +8147,110 @@ e2e 移动验证户（既有 10 万户）上走完下单表单全链，四段各
 **恢复演练**：VM 重启 → restart=unless-stopped 容器 24s 内回归 → 后端免重启
 401 匿名正常。两次整停零数据损失；Testcontainers 类短命容器不受保护（符合
 预期——它们只活在测试期）。
+
+## 补记二百零五（2026-11-24）：M126——连板梯队给不存在的交易日编断板行（ADR-0003 违约）
+
+**缺陷（用户可见）**：`GET /api/screener/limit-ladder?as_of=2026-11-22`（周日、
+无 enriched 分区）返回三层 30 只、**全部 `status=failed`**、`close` 全 null、
+`counts.up=0`。同形态在 `2026-12-30`（从未到来的日期）、`2026-11-21`（周六）
+一律复现；`2026-11-24`（当日分区未落盘）给出 22 只「断板」。
+
+**真因**：官方池「成功但为空」是合法答案（节假日上游就是空池），此时
+`official.isPresent()` 成立 → 走官方分支 → `failedRows(ups, breaks, prevConsec, bars)`
+用**前一分区**（11-20）的连板名单逐个生成「晋级失败」。而 `dayBars(11-22)` 是空的
+——所谓「今日已被证伪」根本没被证伪过。上游 `screener.py` 对空 df 直接
+`return {as_of, tiers: [], counts:{up:0,down:0}}`，本仓漏了这道。
+
+**修法**：断板行以「当日本地分区在位」为前提（`!bars.isEmpty()`）。语义依据：
+failed = 「昨日 N 板、**今日**已被证伪」，证伪要当日本地 bar。官方池命中的
+`limit_up`/`broken` 行是上游如实口径，照常保留——所以修复后周日仍不返回空
+tiers 以外的东西，只是不再编断板。
+
+**同批补的接口面**：顶层增 `prev_as_of`（`< as_of` 的最近 enriched 分区日，
+无更早分区 → null）。这是下一个缺陷（M127）的根治原料——「昨日面」必须由
+数据面给出，不能让前端按设备时钟猜。
+
+**证据（真部署 8080，登录 e2e_mobile）**：
+
+| as_of | 修前 | 修后 |
+|---|---|---|
+| 2026-11-22（周日） | 3 层 30 只全 failed | `tiers=0`，`prev_as_of=2026-11-20` |
+| 2026-12-30（未来） | 3 层 30 只全 failed | `tiers=0`，`prev_as_of=2026-11-20` |
+| 2026-11-24（分区未落） | 22 只 failed | 0 failed（109 行 = 67 limit_up + 42 broken） |
+| 2026-11-20（有分区） | 24 failed | 24 failed（不变——真有当日 bar，断板是真断板） |
+
+**FlowTest**（`ScreenerApiFlowTest`，22/22 绿）：新增 `@Order(23)` 周六空池
+零 failed + `prev_as_of=2026-06-12`；`@Order(24)` 历史日/首日两向（前一分区 /
+null）。既有 20 号（官方池全栈）、21 号（3002 降级）、8 号（本地口径分层）
+三块零回归。
+
+## 补记二百零六（2026-11-24）：M127——概念页「涨停热度」的昨日面是编的（时间方向反了）
+
+**缺陷**：`ConceptPage.tsx` 的 `LimitHeatList` 用**设备时钟 + 同月回绕**算昨日
+（`now.getDate()-1<1 ? prevMonthLastDay : now.getDate()-1`），两处都错：
+
+1. **月末回绕算出不存在的日期**：`2026-12-01 → "2026-12-30"`、
+   `2026-11-01 → "2026-11-31"`、`2027-01-01 → "2027-01-31"`、
+   `2026-03-01 → "2026-03-28"`。后端对不存在的日回 `400 Bad Request`，
+   于是跃升整列静默降级（看起来「没数据」，实际是请求根本没成立）。
+2. **更根本：方向反了**。`ladderApi.ladder()` 缺省取**最新分区**（周末/盘前
+   是上周五），而设备时钟的「昨日」是**日历昨日**。实测同时刻两请求：
+
+   ```
+   今日面 as_of = 2026-11-20（涨停 30 只）
+   昨日面 as_of = 2026-11-23（涨停 150 只）  ← 比「今日」晚三天
+   ```
+
+   于是 `delta = 昨日位次 − 今日位次` 拿**未来一天**的排名算差值，界面照常渲染
+   一排 `14↑ / 66↑ / 124↑` 的箭头，数字全是编的。这条是 ADR-0003 的正面违约：
+   不是缺数据降级，是把无意义的数当有意义的数呈现。
+
+**修法（前后端各一半）**：
+
+- 后端（M126）顶层给 `prev_as_of`——昨日面由数据面定义，不由时钟定义；
+- 前端 `resolvePrevFace(asOf, prevAsOf)` 纯函数兜方向：只接受**严格早于**
+  `asOf` 的 `prevAsOf`，否则 null（不请求、跃升列如实降级）。`prevQ` 加
+  `enabled: prevAsOf != null`，避免拿 `undefined` 发请求打默认面；
+- 界面文案改为显式报出**今日面日期**（`201 个题材有今日涨停（2026-11-20）`），
+  并把降级原因分两种（无更早交易日 / 昨日面加载失败）——不再统一说
+  「昨日面缺席」掩盖两类不同事实。
+
+**单测**（新增 `frontend/mobile/tests/conceptHeat.test.ts`，9/9 绿）：月末回绕
+那四个日期（含 `2026-11-31`）逐个锁死在 `resolvePrevFace → null`；方向倒序
+（实测的 11-20 vs 11-23 组合）锁 null；跨月/跨年正序锁通；`null/undefined/
+未补零` 一律 null；外加 delta 三态（缺席 → undefined、新上榜 → undefined、
+掉位 → 负值不取绝对值）与属性标签排除（融资融券/深股通）。
+
+**GUI 复核（390×844 真浏览器，`/m/concept-analysis` → 涨停热度段）**：
+
+```
+201 个题材有今日涨停（2026-11-20） · 排名跃升 = 较昨日位次变化
+1. 机器人概念  14↑  8个涨停
+2. 华为概念    19↑  8个涨停
+3. 共封装光学(CPO) 66↑ 8个涨停
+...
+```
+
+修前该行不报日期、且「昨日」面 as_of 晚于今日；修后日期与今日面一致，
+跃升读数全部落在正序两面上。
+
+## 补记二百零七（2026-11-24）：M128——移动端 lint 从未进 CI（一条真 error 长期隐形）
+
+**缺陷**：`ci.yml` 的 mobile 作业只有 `tsc` + `node:test` + 两个 python 守卫，
+**没有 oxlint**。于是 `src/components/ChipSection.tsx:16` 的
+`import { use } from 'echarts/core'` 顶层调用被判 `rules-of-hooks` **error**
+长期隐形——同仓另外 4 个文件（`AssistantChartCard`/`MarketPage`/`RegimePage`/
+`HeatmapPage`）早已用 `use as registerECharts` 别名绕过，只有它漏改。这不是误报：
+`use` 是 echarts 的注册函数，与 React hook 只是同名，但按名字判就是 error，
+同一形态在本仓已有既定解法。
+
+**修法**：`ChipSection` 改同款别名（顺带删掉重复的 `init` 导入——别名化后
+`init` 从同一行拿）；`ci.yml` mobile-tsc 作业增 lint 步，
+**`--max-warnings=31` 作棘轮**（现存 31 条 warning 是既有欠债，新增一条即红）。
+实测阈值语义：31 → exit 0；30 → `Exceeded maximum number of warnings. Found 31.` exit 1
+（本地 `pnpm exec oxlint` 与 CI 同二进制同参数，两阈值都实测过）。
+
+**为什么不设 0**：31 条 warning 里绝大多数是 `set-state-in-effect` /
+`exhaustive-deps`，属「刻意这么写」的反应式模式（如 `TrackPage` 的 load-in-effect），
+改造属于另一个批次的架构决定。设 0 会让 CI 立刻红且逼出假修；设现状值能把
+「新增」钉住——与 `check-contract-camel.py` 的基线棘轮同一套设计。

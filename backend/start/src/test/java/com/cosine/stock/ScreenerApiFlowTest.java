@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Date;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -1140,6 +1141,72 @@ class ScreenerApiFlowTest {
         assertThat(poolRequests).isNotEmpty();
         assertThat(poolRequests.get(poolRequests.size() - 1).getHeader("X-api-key")).isNotBlank();
         assertThat(resp.toString()).doesNotContain("fk-s1-pool-key");
+    }
+
+    /**
+     * [M126] 断板行以「当日本地分区在位」为前提 + 顶层 prev_as_of 透出。
+     *
+     * <p>修的真缺陷：官方池「成功但为空」时（节假日/未来日无池数据是合法答案），
+     * 旧实现仍拿**前一分区**的连板名单推 failed，等于给一个根本不存在的交易日
+     * 编出「昨日 N 板今日全断」——实测 2026-11-22（周日，无分区）返回三层 30 只
+     * 全 failed、close 全 null、counts.up=0。上游 {@code screener.py} 对空 df 直接
+     * 返回空 tiers，本块取同义。断言口径：**空池不产生任何 failed 行**，且
+     * prev_as_of 如实给前一分区（对比面仍可计算），首日则 null。
+     */
+    @Test
+    @Order(23)
+    void ladderDoesNotFabricateFailedRowsOnDayWithoutPartition() throws Exception {
+        // 种子区间内（2026-06 起的 36 个工作日）的周六：既无 enriched 分区，
+        // 前一分区又在位（prevConsec 非空——正是编数的温床）
+        LocalDate saturday = LocalDate.of(2026, 6, 13);
+        assertThat(saturday.getDayOfWeek()).isEqualTo(DayOfWeek.SATURDAY);
+        String emptyPool = """
+                {"code":0,"message":"ok","request_id":"req-empty","data":{
+                  "timestamp":1783612800000,
+                  "pagination":{"total":0,"pages":0,"size":200,"page":1},
+                  "item":[]}}
+                """;
+        try {
+            fuyao.stubFor(get(urlPathEqualTo(POOL_PATH))
+                    .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                            .withBody(emptyPool)));
+            fuyao.stubFor(get(urlPathEqualTo(BREAK_PATH))
+                    .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                            .withBody(emptyPool)));
+
+            JsonNode resp = callGet("/api/screener/limit-ladder?as_of=" + saturday);
+            assertThat(resp.get("status").asInt()).isEqualTo(200);
+            assertThat(resp.at("/body/as_of").asText()).isEqualTo(saturday.toString());
+            // 官方口径成立（空池是合法答案）——source 仍如实标 official
+            assertThat(resp.at("/body/source/up").asText()).isEqualTo("official");
+            // 关键断言：零 failed 行（旧实现此处给出 30 只全断板）
+            JsonNode tiers = resp.at("/body/tiers");
+            for (JsonNode tier : tiers) {
+                for (JsonNode stock : tier.get("stocks")) {
+                    assertThat(stock.get("status").asText()).isNotEqualTo("failed");
+                }
+            }
+            assertThat(resp.at("/body/tiers").size()).isZero();
+            assertThat(resp.at("/body/counts/up").asInt()).isZero();
+            assertThat(resp.at("/body/counts_raw/up").asInt()).isZero();
+            // 断板不出行，但「昨日面」仍如实透出（前端两面对比用）
+            assertThat(resp.at("/body/prev_as_of").asText()).isEqualTo("2026-06-12");
+        } finally {
+            fuyao.resetAll();
+        }
+    }
+
+    /** [M126] prev_as_of 契约：历史日 → 前一分区；首日 → null（无更早分区）。 */
+    @Test
+    @Order(24)
+    void ladderExposesPrevPartitionDate() throws Exception {
+        JsonNode last = callGet("/api/screener/limit-ladder?as_of=" + LAST);
+        assertThat(last.at("/body/as_of").asText()).isEqualTo(LAST.toString());
+        assertThat(last.at("/body/prev_as_of").asText()).isEqualTo(DAYS.get(DAYS.size() - 2).toString());
+
+        JsonNode first = callGet("/api/screener/limit-ladder?as_of=" + DAYS.get(0));
+        assertThat(first.at("/body/as_of").asText()).isEqualTo(DAYS.get(0).toString());
+        assertThat(first.at("/body/prev_as_of").isNull()).isTrue();
     }
 
     @Test

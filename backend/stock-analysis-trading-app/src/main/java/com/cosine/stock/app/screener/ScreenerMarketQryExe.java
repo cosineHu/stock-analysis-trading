@@ -86,6 +86,21 @@ public class ScreenerMarketQryExe {
      * yesterday=昨日连板数==from 计数、today=今日连板数==from+1 计数、
      * rate=today/yesterday（yesterday=0 → null；连板定义保证今日 N+1 板 ⊆ 昨日 N 板）。
      * 昨日分区缺/无当日 bar → 空数组（非 null，前端零判断空态）。
+     *
+     * <p>[M126] 顶层增 {@code prev_as_of}（{@code < as_of} 的最近 enriched 分区日，
+     * 无更早分区 → null）：断板/晋级率所用的「昨日面」就是这个分区，把它显式透出，
+     * 前端「今日 vs 昨日」两面对比才不必再用设备时钟猜——猜的那个错法见 M127
+     * （ConceptPage 用 {@code new Date()} 同月回绕算昨日，月末算出 2026-11-31／
+     * 2026-12-30 这类不存在的日子，且「昨日」比「今日」晚三天，跃升列整列编数）。
+     *
+     * <p>[M126] 断板（status=failed）**以当日本地分区在位为前提**：failed 的语义是
+     * 「昨日 N 板、今日已被证伪」，证伪要靠当日本地 bar。asOf 无本地分区
+     *（节假日／未来日／当日分区未落盘）时 {@code dayBars} 为空，而官方池可能
+     * 「成功但为空」——此时若仍拿前一分区的连板名单推 failed，就会把「没有这一天」
+     * 渲染成「昨日 N 板今日全断」（实测 2026-11-22 周日：tiers 三层 30 只全 failed、
+     * close 全 null、counts.up=0）。上游对空 df 直接返回空 tiers（screener.py
+     * {@code if df.is_empty()}），本块取同义：无当日分区 → 不出 failed 行。
+     * 官方池命中的 limit_up/broken 行是上游如实口径，照常保留。
      */
     public Map<String, Object> limitLadder(LocalDate asOf, String direction, List<String> extColumns) {
         boolean down = parseDirection(direction);
@@ -112,6 +127,9 @@ public class ScreenerMarketQryExe {
         Map<String, Long> prevConsec = official.isPresent()
                 ? prevConsecUps(day)
                 : Map.of();
+        // [M126] 「昨日面」日：断板/晋级率/竞价候选所读的那个分区，显式透出
+        // （前端据此做两面对比，不再用设备时钟猜；无更早分区 → null）
+        LocalDate prevDay = day == null ? null : prevPartitionBefore(day);
         List<AuctionQuote> auctionQuotes = List.of();
         List<Map<String, Object>> pendingRows = List.of();
         if (official.isPresent() && !official.get().hasPoolData()
@@ -135,9 +153,14 @@ public class ScreenerMarketQryExe {
             List<Map<String, Object>> rows = new ArrayList<>(
                     ScreenerLadderAssembler.limitUpRows(pools.limitUps(), pools.ladderBoards(), bars));
             rows.addAll(ScreenerLadderAssembler.limitBreakRows(pools.breaks(), prevConsec, bars));
-            rows.addAll(ScreenerLadderAssembler.failedRows(pools.limitUps(), pools.breaks(),
-                    prevConsec, bars));
             rows.addAll(pendingRows);
+            // [M126] 断板行以「当日本地分区在位」为前提：无当日 bar（节假日/未来日/
+            // 当日分区未落盘）时 prevConsec 来自前一分区，推 failed 等于给一个不存在
+            // 的交易日编出「昨日 N 板今日全断」。上游同义：df 空 → 空 tiers。
+            if (!bars.isEmpty()) {
+                rows.addAll(ScreenerLadderAssembler.failedRows(pools.limitUps(), pools.breaks(),
+                        prevConsec, bars));
+            }
             tiers = ScreenerLadderAssembler.tiersOf(rows, "limit_up", "broken");
         } else {
             tiers = ScreenerLadderAssembler.tiersOf(
@@ -175,6 +198,9 @@ public class ScreenerMarketQryExe {
             }
         }
         body.put("as_of", day == null ? null : day.toString());
+        // [M126] 昨日面日（断板/晋级率的基准分区；无更早分区 → null）。前端据此对齐
+        // 两面对比，禁止再按设备时钟推昨日（M127）。
+        body.put("prev_as_of", prevDay == null ? null : prevDay.toString());
         body.put("tiers", tiers);
         Map<String, Object> counts = new LinkedHashMap<>();
         counts.put("up", countsUp);
@@ -293,19 +319,27 @@ public class ScreenerMarketQryExe {
      * boards 与竞价候选依据；本地列直通读，不走指标重算）。
      */
     private Map<String, Long> prevConsecUps(LocalDate day) {
-        for (LocalDate partition : enrichedRepository.partitionDatesDesc()) {
-            if (!partition.isBefore(day)) {
-                continue;
-            }
-            Map<String, Long> out = new HashMap<>();
-            for (EnrichedRow row : enrichedRepository.readPartitionAll(partition)) {
-                if (row.consecutiveLimitUps() > 0) {
-                    out.put(row.symbol(), row.consecutiveLimitUps());
-                }
-            }
-            return out;
+        LocalDate prev = prevPartitionBefore(day);
+        if (prev == null) {
+            return Map.of();
         }
-        return Map.of();
+        Map<String, Long> out = new HashMap<>();
+        for (EnrichedRow row : enrichedRepository.readPartitionAll(prev)) {
+            if (row.consecutiveLimitUps() > 0) {
+                out.put(row.symbol(), row.consecutiveLimitUps());
+            }
+        }
+        return out;
+    }
+
+    /** {@code < day} 的最近 enriched 分区日；无更早分区 → null（M126 顶层 prev_as_of 来源）。 */
+    private LocalDate prevPartitionBefore(LocalDate day) {
+        for (LocalDate partition : enrichedRepository.partitionDatesDesc()) {
+            if (partition.isBefore(day)) {
+                return partition;
+            }
+        }
+        return null;
     }
 
     private static boolean parseDirection(String direction) {

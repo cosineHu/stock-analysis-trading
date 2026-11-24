@@ -1,9 +1,8 @@
 import { useEffect, useRef } from 'react'
-import { use } from 'echarts/core'
+import { init, use as registerECharts } from 'echarts/core'
 import { BarChart } from 'echarts/charts'
 import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { init } from 'echarts/core'
 import type { ECharts, EChartsCoreOption } from 'echarts/core'
 import { buildChipProfile } from '../lib/chipDistribution'
 import type { KlineDailyRow } from '../api/watch'
@@ -13,7 +12,10 @@ import type { KlineDailyRow } from '../api/watch'
 // close/volume，客户端近似计算——本部署无换手率列，老筹码按固定日衰减近似
 //（UI 明示口径，各软件数值不具可比性）。样本不足/无量如实空态（不造）。
 
-use([BarChart, GridComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
+// 别名 registerECharts：直接叫 use 会被 React hooks 命名约定 lint 判成
+// rules-of-hooks error（echarts 的注册函数与 React hook 只是同名，不是 hook）。
+// 同仓 AssistantChartCard/MarketPage/RegimePage/HeatmapPage 早已用同一别名。
+registerECharts([BarChart, GridComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
 
 export default function ChipSection({ rows }: { rows: KlineDailyRow[] }) {
   const ref = useRef<HTMLDivElement>(null)

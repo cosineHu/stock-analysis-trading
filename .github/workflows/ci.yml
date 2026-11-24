@@ -255,6 +255,17 @@ jobs:
         working-directory: frontend/mobile
         run: node --experimental-strip-types --test "tests/*.test.ts"
 
+      # M128：lint 此前从未进 CI（mobile 作业只有 tsc + node:test + 两个 python 守卫），
+      # 于是单文件真 error 长期隐形——`ChipSection.tsx` 里 `import { use } from
+      # 'echarts/core'` 被判成 rules-of-hooks error（echarts 注册函数只是与 React hook
+      # 同名），同仓另外 4 个文件早用 `use as registerECharts` 别名绕过，只有它漏改。
+      # 器械：oxlint 的 error 恒非零退出；warning 用 --max-warnings 设当前实际数当棘轮
+      # （只减不增），既有 31 条为存量欠债，新增一条即红。
+      - name: Mobile lint (oxlint, warnings ratcheted)
+        if: steps.changed.outputs.changed == 'true'
+        working-directory: frontend/mobile
+        run: pnpm exec oxlint --max-warnings=31
+
       # M50：路由/顶栏标题手写映射漂移守卫——新增路由漏配 TITLES 时顶栏静默
       # 回落成通用标题（构建绿、tsc 绿，无单测覆盖）。stdlib only，无额外依赖。
       - name: Mobile route-title consistency guard

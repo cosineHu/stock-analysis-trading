@@ -6,7 +6,7 @@ import { SearchBar, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { extDataApi, type ExtConfig, type ExtRow } from '../api/extdata'
 import { ladderApi } from '../api/ladder'
-import { aggregateLimitHeat, limitUpSetOf } from '../lib/conceptHeat'
+import { aggregateLimitHeat, limitUpSetOf, resolvePrevFace } from '../lib/conceptHeat'
 
 // 概念/行业分析页（mobile-capabilities 票，桌面 /concept-analysis 移动化）：
 //   段控 概念(ext_gn_ths)/行业(ext_hy_ths) → 全量行 columns 投影轻量拉取 →
@@ -296,25 +296,31 @@ export default function ConceptPage() {
 
 // [M22] 涨停热度段（开盘啦题材库完整页形态的吸收——M17 首页热榜的完整化）：
 // 概念涨停数全列表 + 排名跃升标记（较昨日上升/下降 N 位）。数据面零后端改动：
-// limit-ladder 今日 + 日历昨日两请求 × ext_gn_ths 概念映射（symbol+概念两列投影）。
-// 跃升依赖昨日面：ladder(日历昨日) 空（历史官方池缺席时 tiers 空且本地 bars 回退
-// 不保证）→ 跃升整列降级如实缺（ADR-0003）。点行跳概念钻取（?keyword= 复用
-// ext 维度成员端点——涨停热度是计数视角、成员面归 ext 既有钻取，不重复建设）。
+// limit-ladder 今日 + 昨日面两请求 × ext_gn_ths 概念映射（symbol+概念两列投影）。
+// 跃升依赖昨日面：昨日分区缺 → 跃升整列降级如实缺（ADR-0003）。点行跳概念钻取
+// （?keyword= 复用 ext 维度成员端点——涨停热度是计数视角、成员面归 ext 既有钻取，
+// 不重复建设）。
+//
+// [M127] 「昨日面」取自后端 `prev_as_of`，不再用设备时钟推。此前实现用
+// `new Date()` + 同月回绕算昨日，两处都错：
+//   ① 月末回绕算出不存在的日期（2026-12-01 → "2026-12-30"、2026-11-01 →
+//      "2026-11-31"、2027-01-01 → "2027-01-31"）；
+//   ② 更根本的是「今日面」本身就是**最新分区**（周末/盘前为上周五），而设备
+//      时钟的「昨日」是日历昨日——实测两面对比时「昨日」as_of=2026-11-23 比
+//      「今日」as_of=2026-11-20 晚三天，跃升列拿未来位次算差值，整列编数。
 function LimitHeatList({ keyword }: { keyword: string }) {
   const todayQ = useQuery({
     queryKey: ['ladder', 'heat-today'],
     queryFn: () => ladderApi.ladder(),
     staleTime: 60_000,
   })
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const prevMonthLastDay = new Date(y, now.getMonth(), 0).getDate()
-  const dayNum = now.getDate() - 1 < 1 ? prevMonthLastDay : now.getDate() - 1
-  const yesterday = `${y}-${m}-${String(dayNum).padStart(2, '0')}`
+  // 昨日面日只认后端给的基准分区，且必须严格早于今日面（resolvePrevFace 兜方向）；
+  // 缺失（首日无更早分区/后端回归给倒序）→ 不请求、跃升列降级
+  const prevAsOf = resolvePrevFace(todayQ.data?.as_of, todayQ.data?.prev_as_of)
   const prevQ = useQuery({
-    queryKey: ['ladder', 'heat-prev', yesterday],
-    queryFn: () => ladderApi.ladder(yesterday),
+    queryKey: ['ladder', 'heat-prev', prevAsOf],
+    queryFn: () => ladderApi.ladder(prevAsOf ?? undefined),
+    enabled: prevAsOf != null,
     staleTime: 10 * 60_000,
   })
   const configsQ = useQuery({ queryKey: ['extdata', 'configs'], queryFn: extDataApi.configs })
@@ -350,8 +356,14 @@ function LimitHeatList({ keyword }: { keyword: string }) {
   return (
     <div>
       <p className="text-[11px] leading-relaxed text-slate-500">
-        {rows.length} 个题材有今日涨停 · 排名跃升 = 较昨日位次变化
-        {prevQ.data == null && '（昨日面缺席，跃升列降级）'}
+        {rows.length} 个题材有今日涨停
+        {todayQ.data?.as_of ? `（${todayQ.data.as_of}）` : ''}
+        {' '}· 排名跃升 = 较昨日位次变化
+        {prevAsOf == null
+          ? '（无更早交易日，跃升列降级）'
+          : prevQ.isError
+            ? '（昨日面加载失败，跃升列降级）'
+            : ''}
       </p>
       <div className="divide-y divide-slate-800/60 rounded-xl border border-slate-800 bg-slate-900/60">
         {filtered.slice(0, 100).map((r, i) => (

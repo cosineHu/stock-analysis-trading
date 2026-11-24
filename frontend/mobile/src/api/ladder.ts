@@ -26,6 +26,13 @@ export interface LimitLadderTier {
 
 export interface LimitLadderResult {
   as_of: string
+  /**
+   * [M126] 昨日面日 = `as_of` 之前最近的 enriched 分区（断板/晋级率的基准分区）；
+   * 无更早分区 → null。**「昨日」只能取这个键**：按设备时钟推昨日必错
+   * （M127 实证 ConceptPage 同月回绕在月末算出 2026-11-31 / 2026-12-30 这类
+   * 不存在的日子，且算出的「昨日」比 `as_of` 晚三天，跃升列整列编数）。
+   */
+  prev_as_of?: string | null
   tiers: LimitLadderTier[]
   /** 双方向涨跌停计数(修正后, 不论当前 direction) */
   counts?: { up: number; down: number }

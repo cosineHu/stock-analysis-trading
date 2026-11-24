@@ -548,6 +548,7 @@ interface MarketSnapshotRow {
 ```ts
 interface LimitLadderResult {
   as_of: string
+  prev_as_of?: string | null   // [M126] 本站扩展：as_of 之前最近的 enriched 分区（断板/晋级率基准面）；无更早分区 → null。**「昨日」只能取它**——按设备时钟推必错（M127：月末回绕出不存在的日子且可比 as_of 晚三天）
   tiers: { boards: number; count: number; stocks: LimitLadderStock[] }[]
   counts?: { up: number; down: number }
   counts_raw?: { up: number; down: number }   // 本站扩展：恒为本地连板计数基线（与官方口径可对账）
@@ -578,6 +579,12 @@ interface LimitLadderStock {
   sealed_vol?: number | null; is_one_word?: boolean | null   // is_one_word 无本地 bar → null（不冒充 false）
 }
 ```
+- **`status=failed`（断板）以「当日 enriched 分区在位」为前提**（[M126]）：它的语义是
+  「昨日 N 板、今日已被证伪」，证伪要靠当日本地 bar。`as_of` 无本地分区（节假日／未来日／
+  当日分区未落盘）时不出 failed 行——旧实现此时拿**前一分区**的连板名单推 failed，等于给一个
+  不存在的交易日编出「昨日 N 板今日全断」（实测 `as_of=2026-11-22` 周日返回三层 30 只全
+  `failed`、`close` 全 null、`counts.up=0`）。上游 `screener.py` 对空 df 直接返回空 tiers，同义。
+  官方池命中的 `limit_up`/`broken` 行是上游如实口径，仍照常保留。
 - `GET /api/rps/rotation` — Query: `days?: number(7-30, 越界 400); kind?: 'concept'|'industry'(其余 400); level?: 1-3(仅 industry)` →
   `RpsRotationData { dates: string[]; columns: Record<string, [string, number][]>; concept_count: number }`。
   **真做（2026-11-14，RPS-501）**：`RpsRotationExe`（上游 rps_rotation.py 直移）——成分映射来自 ext-data 配置行

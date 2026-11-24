@@ -42,6 +42,23 @@ export function limitUpSetOf(tiers: { boards: number; stocks: { symbol: string; 
 }
 
 /**
+ * 昨日面日解析（M127）：只接受**严格早于** asOf 的 prevAsOf，否则 null。
+ *
+ * 为什么要这道钳：跃升 = 「昨日位次 − 今日位次」，两个面若方向反了（昨日晚于今日），
+ * 差值符号与数值全无意义。此前调用方按设备时钟推昨日，实测给出的「昨日」
+ * as_of=2026-11-23 竟比「今日」as_of=2026-11-20 晚三天——界面照常渲染一排箭头，
+ * 数字全是编的（ADR-0003 反面）。把「不得倒序」写成纯函数并可单测，比在注释里
+ * 提醒可靠。
+ */
+export function resolvePrevFace(asOf: string | null | undefined,
+                                 prevAsOf: string | null | undefined): string | null {
+  const a = String(asOf ?? '').trim()
+  const p = String(prevAsOf ?? '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(p)) return null
+  return p < a ? p : null   // YYYY-MM-DD 字典序 == 时间序
+}
+
+/**
  * 聚合：概念涨停计数 +（昨日面在盘时）排名跃升。
  * rows = ext 表行（symbol 与概念字段两列投影）；labelOf = 概念字段取值函数。
  */
