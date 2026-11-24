@@ -8588,3 +8588,36 @@ src/pages/MarketPage.tsx` 零命中。真值算出来了，用户看不到，等
 
 **门禁**：tsc 0 error；`node:test` **136/136**（新增 8）；oxlint 31 warning/0 error
 （棘轮未变）；移动端路由标题、API 方法、契约 camel 三守卫绿。
+
+## 补记二百一十四（2026-11-24）：M135——「后端有真值但前端无消费」族排查收口（负结果留档）
+
+**动机**：M134 的教训是「后端算对了但用户看不见 = 没交付」。本批把这条检验
+推广到全部高频端点，确认消费侧没有同族缺口。
+
+**排查方法与结果（全部真探测，非走查）**：
+1. `/api/overview/market`：取 live 响应，**逐键**（含二级键与数组行键）与移动端
+   全量源码 grep 对账 → **0 个零消费键**（M134 补上量能卡后收口）；
+2. `/api/screener/limit-ladder`、`/api/regime/latest`、`/api/abnormal/overview`
+   同法 → **各 0 个**；
+3. 移动端 33 个页面逐个数 API 调用点 → 全部有真实消费（无空壳页）；
+4. 路由面 32 条已注册（`App.tsx`），与页面文件一一对应；
+5. `acceptance-coverage.py`：backend 524 / e2e-covered 153 / flow-covered 508 /
+   **zero-coverage 0**。
+
+**顺手核掉早前零调用扫描的两个真死代码（处置：留档不接线）**：
+- `MiningRunExe.quotaSnapshot(userId)`（「配额面板」，底层
+  `MiningQuotaService.snapshot` 有完整实现 + M60 窗口语义注释）——上游 TSP
+  `api/mining.py` 同样**没有**暴露配额 GET 端点（只有 `/availability`，本仓已移植），
+  vendor 前端零调用（unported 基线 0 条佐证）。按 M134 的反面教训——**没有
+  消费者的端点不该新增**——留着不接线，留档为准。
+- `ExtPullScheduler.runningCount()`（「观测面」计数）——无调用点。同上处置。
+
+**误报排除（方法学记录）**：零调用扫描必须先排除三类入口再定罪——
+`@EventListener(ApplicationReadyEvent)` 启动装载（`loadIntoRegistryOnStartup` /
+`seedOnStartup`，启动日志已证实在跑）、record 访问器、测试专有调用
+（`runningOf` 仅测试断言）。裸 grep 定罪会得到 400+ 假阳性。
+
+**结论**：消费侧没有可修的缺口。当前全部剩余事项都在外部门控下：
+Android 实机（SDK 安装属用户决策）、CI 全量补跑（下月额度）、AI 依赖流真输出
+（DeepSeek 402）。这批是**负结果批次**——「查过了、没有」也值一条留档，
+否则下个会话还会重查一遍。
