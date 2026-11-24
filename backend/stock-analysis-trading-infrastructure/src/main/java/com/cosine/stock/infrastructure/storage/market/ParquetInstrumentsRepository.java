@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -33,10 +34,21 @@ import org.apache.parquet.io.LocalOutputFile;
 public class ParquetInstrumentsRepository {
 
     /**
-     * 证券目录行（名称面 + listing_date + 总股本；其余列按需后补）。
+     * 证券目录行（TSP instruments 全列投影）。
      *
-     * @param totalShares 总股本（M132 起供选股初筛 {@code market_cap_min} 判定；
-     *                    上游 instruments 列 5558/5558 有值。null = 维表行缺失该列）
+     * <p>M132 起供选股初筛（{@code total_shares} → market_cap_min）；
+     * M133 补齐其余六列——此前 {@link #upsert} 把它们一律写 null，
+     * 于是「读进来 → 写回去」会静默丢掉整行的一半字段。上游 instruments
+     * 六列均 **5558/5558** 有值。
+     *
+     * @param region      地区（上游恒 "CN"）
+     * @param totalShares 总股本（market_cap_min 判定用）
+     * @param floatShares 流通股本（上游有值；本仓暂无消费者，仍须保真 round-trip）
+     * @param tickSize    最小变动价位（0.01）
+     * @param limitUp     维表快照的涨停价（**非**当日判定价——判定价由
+     *                    {@link com.cosine.stock.domain.market.PriceLimits} 现算）
+     * @param limitDown   维表快照的跌停价（同上）
+     * @param asOf        维表快照日期（{@code date32}；本地以 ISO 字符串承载）
      */
     public record InstrumentRow(
             String symbol,
@@ -45,7 +57,21 @@ public class ParquetInstrumentsRepository {
             String exchange,
             String type,
             String listingDate,
-            Double totalShares) {
+            Double totalShares,
+            String region,
+            Double floatShares,
+            Double tickSize,
+            Double limitUp,
+            Double limitDown,
+            String asOf) {
+
+        /** 七参形态（M132 形态；其余六列 null——测试夹具/最小构造）。 */
+        public InstrumentRow(String symbol, String name, String code,
+                             String exchange, String type, String listingDate,
+                             Double totalShares) {
+            this(symbol, name, code, exchange, type, listingDate, totalShares,
+                    null, null, null, null, null, null);
+        }
 
         /** 六参形态（totalShares 缺省 null——测试夹具/老维表行）。 */
         public InstrumentRow(String symbol, String name, String code,
@@ -130,15 +156,15 @@ public class ParquetInstrumentsRepository {
                     rec.put("name", r.name());
                     rec.put("code", r.code());
                     rec.put("exchange", r.exchange());
-                    rec.put("region", null);
+                    rec.put("region", r.region());
                     rec.put("type", r.type());
                     rec.put("listing_date", r.listingDate());
                     rec.put("total_shares", r.totalShares());
-                    rec.put("float_shares", null);
-                    rec.put("tick_size", null);
-                    rec.put("limit_up", null);
-                    rec.put("limit_down", null);
-                    rec.put("as_of", null);
+                    rec.put("float_shares", r.floatShares());
+                    rec.put("tick_size", r.tickSize());
+                    rec.put("limit_up", r.limitUp());
+                    rec.put("limit_down", r.limitDown());
+                    rec.put("as_of", epochDay(r.asOf()));
                     writer.write(rec);
                 }
             }
@@ -191,7 +217,13 @@ public class ParquetInstrumentsRepository {
                         str(rec, "exchange"),
                         str(rec, "type"),
                         str(rec, "listing_date"),
-                        dbl(rec, "total_shares")));
+                        dbl(rec, "total_shares"),
+                        str(rec, "region"),
+                        dbl(rec, "float_shares"),
+                        dbl(rec, "tick_size"),
+                        dbl(rec, "limit_up"),
+                        dbl(rec, "limit_down"),
+                        dateStr(rec, "as_of")));
             }
         } catch (IOException e) {
             // 名称面属展示增强：损坏/半写文件不阻断业务，回退空（调用方用 symbol 兜底）
@@ -209,5 +241,36 @@ public class ParquetInstrumentsRepository {
     private static Double dbl(GenericRecord rec, String field) {
         Object v = rec.get(field);
         return v instanceof Number n ? n.doubleValue() : null;
+    }
+
+    /**
+     * date32 列 → ISO 字符串（null 保留 null）。上游 polars 落 date32，
+     * avro 读回来可能是 {@link Integer}（epochDay）或 {@link LocalDate}——
+     * 两种都接，避免因读取器差异把整列读成 null。
+     */
+    private static String dateStr(GenericRecord rec, String field) {
+        Object v = rec.get(field);
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Integer epochDay) {
+            return LocalDate.ofEpochDay(epochDay).toString();
+        }
+        if (v instanceof LocalDate date) {
+            return date.toString();
+        }
+        return String.valueOf(v);
+    }
+
+    /** ISO 日期字符串 → date32 的 epochDay（null/不可解析 → null，不猜）。 */
+    private static Integer epochDay(String iso) {
+        if (iso == null || iso.isEmpty()) {
+            return null;
+        }
+        try {
+            return (int) LocalDate.parse(iso.substring(0, Math.min(10, iso.length()))).toEpochDay();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 }

@@ -8493,3 +8493,52 @@ ST 排除 / 无名称保留 / ETF 不受影响 / **市值不足剔除但股本�
 **偏差记录（有意不做）**：`boards` 白名单未实现为显式判定。本仓 `boardOf()`
 把 A 股代码段完整覆盖为五板块 + `其他`，而 `其他` 仅在非法代码时出现
 （enriched 分区不会有），故白名单等价于恒真——写成判定只会增加一条永不触发的分支。
+
+## 补记二百一十二（2026-11-24）：M133——instruments 维表写入丢六列（round-trip 不变量缺失）
+
+**承接 M132 的发现**：修 `total_shares` 写入恒 null 时意识到这不是单列事故，而是
+「写侧硬编码 null」的一族。扫描六个 Parquet 仓储的 `rec.put(..., null)` 模式，
+命中 `ParquetInstrumentsRepository.upsert()` 的**另外六列**：
+
+| 列 | 上游实际 | 原 upsert | 本仓消费者 |
+|---|---|---|---|
+| `region` | 5558/5558（恒 "CN"） | 写死 null | 无 |
+| `float_shares` | 5558/5558 | 写死 null | 无（但语义重要） |
+| `tick_size` | 5558/5558（0.01） | 写死 null | 无 |
+| `limit_up` | 5558/5558 | 写死 null | 无（判定价走 PriceLimits 现算） |
+| `limit_down` | 5558/5558 | 写死 null | 无 |
+| `as_of` | 5558/5558（date32） | 写死 null | 无 |
+
+**为什么这是缺陷而不是「按需后补」**：`InstrumentRow` 是**全列投影**的读模型，
+`upsert` 的语义是「整文件覆写」。读进来 13 列、写回去只剩 7 列——任何经本仓
+写维表的路径（测试夹具、未来的维表同步工具）都会**静默丢半行**。当前没有消费者
+不代表以后没有：M132 刚给 `total_shares` 加了第一个消费者，`float_shares` 是
+「流通市值」的天然下一站。
+
+**修法**：`InstrumentRow` 补齐到 13 组件（保留五参/六参/七参兼容构造器，
+既有调用点零改动）；读侧全部经 `str/dbl/dateStr` 取值，写侧逐列透传。
+`as_of` 是 `date32`：读侧 `dateStr()` 同时接 `Integer(epochDay)` 与 `LocalDate`
+两种 avro 表示（上游 polars 落盘与本仓 avro 落盘走同一读取路径，不能因表示差异
+把整列读成 null）；写侧 `epochDay()` 把 ISO 字符串还原成 date32，脏值 → null 不猜。
+
+**测试（round-trip 不变量，3/3）**：新增 `ParquetInstrumentsRoundTripTest`：
+1. 全字段构造 → upsert → `all()` 读回 → **整行 equals**（任何一列被写死成 null 即红）；
+2. 最小构造（只给五参）→ 七列原样 null（ADR-0003：不补零）；
+3. `as_of`/`listing_date` 经 epochDay 往返不变形。
+
+**反向验证**：把 `float_shares` 改回写 `null`，用例 1 立刻红，且失败信息**逐字段
+点名**（`floatShares=1.2561978E9` vs `floatShares=null`）——这类缺陷的定位成本
+本该是「人肉比对 13 个字段」，现在是一行断言差异。
+
+**真维表复测（5558 行）**：`region/float_shares/tick_size/limit_up/limit_down/
+as_of/total_shares/listing_date` **八列全部 5558/5558 读回在位**；
+`600519.SH` 读回 `totalShares=1.250081601E9 / floatShares=同 / tickSize=0.01 /
+limitUp=1428.77 / limitDown=1168.99 / asOf=2026-09-07`——与上游 parquet 逐值一致。
+
+**部署复测**：infrastructure 全模块 214/214 绿；`/api/overview/market` 名称解析
+正常（`top_gainers[0] = 300338.SZ *ST开元`）；`run_all` 25 策略 200；
+`e2e-mobile` PASS 76 → EXIT 0；全守卫绿。
+
+**顺带观测（不是缺陷）**：复测时 `as_of` 已推进到 **2026-11-24**（日更管道在跑），
+当日 `limit_up=63 / broken=80 / seal_rate=44.06% / new_high=42 / new_low=1216`
+——M129 的真算路径在新区间上同样自洽（63/(63+80)=44.06% ✓）。
