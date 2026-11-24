@@ -243,9 +243,9 @@ public class PaperExecutionTickExe {
             if (bars == null || bars.isEmpty()) {
                 continue;
             }
-            StrategyWindow window = ScreenerMarketView.prefixWindow(candidate.symbol(), bars,
+            StrategyWindow window = ScreenerMarketView.alignedWindow(candidate.symbol(), bars,
                     LocalDate.parse(day));
-            if (!window.isEmpty() && window.latest().date().equals(LocalDate.parse(day))) {
+            if (window != null) {
                 aligned.add(window);
             }
         }

@@ -358,8 +358,8 @@ public class ScreenerMarketQryExe {
         Map<String, List<StrategyBar>> windows = marketView.loadAllWindows(day);
         Map<String, StrategyBar> bars = new TreeMap<>();
         for (Map.Entry<String, List<StrategyBar>> e : windows.entrySet()) {
-            StrategyWindow window = ScreenerMarketView.prefixWindow(e.getKey(), e.getValue(), day);
-            if (!window.isEmpty() && window.latest().date().equals(day)) {
+            StrategyWindow window = ScreenerMarketView.alignedWindow(e.getKey(), e.getValue(), day);
+            if (window != null) {
                 bars.put(e.getKey(), window.latest());
             }
         }

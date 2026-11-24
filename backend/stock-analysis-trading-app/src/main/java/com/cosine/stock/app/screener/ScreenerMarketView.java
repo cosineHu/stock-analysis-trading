@@ -164,9 +164,9 @@ public class ScreenerMarketView {
         return bars;
     }
 
-    /** 截到 as_of（含）的前缀窗口；bars 升序且末日 ≤ as_of。 */
+    /** 截到 as_of（含）的前缀窗口；bars 升序且末日 ≤ as_of。空序列/全量晚于 as_of → 空窗口（M139 契约锁实证的越界修复）。 */
     public static StrategyWindow prefixWindow(String symbol, List<StrategyBar> bars, LocalDate asOf) {
-        int end = 0;
+        int end = -1;
         for (int i = bars.size() - 1; i >= 0; i--) {
             if (!bars.get(i).date().isAfter(asOf)) {
                 end = i;
@@ -174,5 +174,21 @@ public class ScreenerMarketView {
             }
         }
         return new StrategyWindow(symbol, null, bars.subList(0, end + 1));
+    }
+
+    /**
+     * 评估日对齐窗口（M139 Site 3：对齐不变量的唯一实现点）——前缀截断后要求
+     * 窗口非空且末根 bar 日期恰为 as_of；不齐（停牌/数据未到）返回 {@code null}，
+     * 调用方跳过（不告警不补零，评估日对齐纪律）。此前该谓词在 7 处调用点手写
+     * （prefixWindow + latest().date().equals 双行），停牌/缺日家族缺陷
+     * （M133/M137）正是落在这一谓词上——收进一处后语义漂移不可重犯。
+     */
+    public static StrategyWindow alignedWindow(String symbol, List<StrategyBar> bars,
+                                               LocalDate asOf) {
+        StrategyWindow window = prefixWindow(symbol, bars, asOf);
+        if (window.isEmpty() || !window.latest().date().equals(asOf)) {
+            return null;
+        }
+        return window;
     }
 }

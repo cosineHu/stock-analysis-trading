@@ -370,8 +370,9 @@ public class ScreenerRunExe {
                 if (bars == null || bars.isEmpty()) {
                     continue;
                 }
-                StrategyWindow window = ScreenerMarketView.prefixWindow(candidate.symbol(), bars, stage1.asOf());
-                if (window.isEmpty() || !window.latest().date().equals(stage1.asOf())) {
+                StrategyWindow window =
+                        ScreenerMarketView.alignedWindow(candidate.symbol(), bars, stage1.asOf());
+                if (window == null) {
                     continue;   // 当日停牌/缺口 → 非评估日标的
                 }
                 var bar = window.latest();

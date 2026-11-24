@@ -363,8 +363,8 @@ public class LadderDevExe {
         Map<String, List<StrategyBar>> windows = marketView.loadAllWindows(day);
         Map<String, StrategyBar> bars = new TreeMap<>();
         for (Map.Entry<String, List<StrategyBar>> entry : windows.entrySet()) {
-            StrategyWindow window = ScreenerMarketView.prefixWindow(entry.getKey(), entry.getValue(), day);
-            if (!window.isEmpty() && window.latest().date().equals(day)) {
+            StrategyWindow window = ScreenerMarketView.alignedWindow(entry.getKey(), entry.getValue(), day);
+            if (window != null) {
                 bars.put(entry.getKey(), window.latest());
             }
         }

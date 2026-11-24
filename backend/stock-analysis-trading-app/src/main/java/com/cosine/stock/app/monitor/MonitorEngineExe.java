@@ -960,9 +960,9 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             if (candidateBars == null || candidateBars.isEmpty()) {
                 continue;
             }
-            StrategyWindow window = ScreenerMarketView.prefixWindow(candidate.symbol(),
+            StrategyWindow window = ScreenerMarketView.alignedWindow(candidate.symbol(),
                     candidateBars, stage1.asOf());
-            if (!window.isEmpty() && window.latest().date().equals(stage1.asOf())) {
+            if (window != null) {
                 aligned.add(window);
                 barBySymbol.put(candidate.symbol(), window.latest());
             }
@@ -2125,9 +2125,9 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         Map<String, StrategyBarLike> bars = new TreeMap<>();
         for (Map.Entry<String, List<StrategyBar>> entry
                 : windows.entrySet()) {
-            StrategyWindow window = ScreenerMarketView.prefixWindow(entry.getKey(),
+            StrategyWindow window = ScreenerMarketView.alignedWindow(entry.getKey(),
                     entry.getValue(), asOf);
-            if (!window.isEmpty() && window.latest().date().equals(asOf)) {
+            if (window != null) {
                 bars.put(entry.getKey(), new StrategyBarLike(window.latest(), tailCloses(window),
                         window));
             }

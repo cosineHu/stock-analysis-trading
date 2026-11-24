@@ -124,8 +124,9 @@ public class AbnormalViewExe {
                     instruments.namesBySymbol(windows.keySet());
             for (Map.Entry<String, List<StrategyBar>> entry : windows.entrySet()) {
                 String symbol = entry.getKey();
-                StrategyWindow window = ScreenerMarketView.prefixWindow(symbol, entry.getValue(), asOf);
-                if (window.isEmpty() || !window.latest().date().equals(asOf)) {
+                StrategyWindow window =
+                        ScreenerMarketView.alignedWindow(symbol, entry.getValue(), asOf);
+                if (window == null) {
                     continue;   // 评估日对齐（同引擎 dayBars 口径）
                 }
                 StrategyBar bar = window.latest();
@@ -281,8 +282,8 @@ public class AbnormalViewExe {
         }
         for (Map.Entry<String, List<StrategyBar>> entry : windows.entrySet()) {
             String symbol = entry.getKey();
-            StrategyWindow window = ScreenerMarketView.prefixWindow(symbol, entry.getValue(), asOf);
-            if (window.isEmpty() || !window.latest().date().equals(asOf)) {
+            StrategyWindow window = ScreenerMarketView.alignedWindow(symbol, entry.getValue(), asOf);
+            if (window == null) {
                 continue;
             }
             StrategyBar bar = window.latest();
