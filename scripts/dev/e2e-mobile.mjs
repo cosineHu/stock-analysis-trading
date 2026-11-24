@@ -70,7 +70,24 @@ async function main() {
   // M65 波次二：移动端剩余页面 API 面（形状证据 = 2026-11-22 对 8080 逐面实测）。
   // 只断言只读 GET 与键族（不触发写/跑批），与波次一同口径。
   const pages2 = [
-    ['看盘-大盘', '/api/overview/market', (j) => 'breadth' in (j || {})],
+    // M129：这三个键此前是常量（broken 恒 0 → seal_rate 恒 100、new_high/new_low 恒 0、
+    // vol_ratio 恒 1.0）。形状断言抓不到「恒值冒充统计」——故按**语义**断言：
+    // 封板率必须与涨停/炸板数自洽，量比必须是正有限数且不与常量 1.0 强绑定。
+    ['看盘-大盘', '/api/overview/market', (j) => {
+      const o = j || {}
+      const lim = o.limit || {}
+      const act = o.activity || {}
+      const tr = o.trend || {}
+      const coherent = lim.limit_up + lim.broken > 0
+        ? Math.abs(lim.seal_rate - (lim.limit_up / (lim.limit_up + lim.broken)) * 100) < 1e-6
+        : lim.seal_rate === 0
+      return 'breadth' in o
+        && Number.isFinite(lim.broken) && lim.broken >= 0
+        && coherent
+        && Number.isFinite(tr.new_high) && Number.isFinite(tr.new_low)
+        && Number.isFinite(act.vol_ratio) && act.vol_ratio > 0
+        && Number.isFinite(act.high_vol_ratio)
+    }],
     // M71 指数分时接线（东财 klt=1 live）：形状断言容忍数据源降级——
     // source ∈ {eastmoney:kline_klt1, unavailable} 都是诚实路径
     ['看盘-分时', '/api/index/minute?symbol=000001.SH', (j) => 'rows' in (j || {}) && 'source' in (j || {})],

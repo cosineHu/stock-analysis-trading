@@ -123,7 +123,8 @@ class OverviewMarketFlowTest {
 
         upsertDay(D2, "600001.SH", 11.0, 3, 5_000_000.0, 1e6, 6.0);
         upsertDay(D2, "000001.SZ", 19.0, 0, 1, 4_000_000.0, 1e6, 4.0);
-        upsertDay(D2, "600519.SH", 30.0, 0, 3_000_000.0, 500.0, 1.0);
+        // M129 真炸板：昨收 30 → 涨停价 33.0；今日最高触及 33.0 而收 30.0
+        upsertDayWithHigh(D2, "600519.SH", 30.0, 33.0, 0, 3_000_000.0, 500.0, 1.0);
         upsertDay(D2, "300001.SZ", 5.05, 0, 2_000_000.0, 1e6, 8.0);
         upsertDay(D2, "688001.SH", 50.6, 0, 1_000_000.0, 1e6, 3.0);
         // 真停牌：volume null 且无涨跌幅 → 装配期过滤
@@ -137,7 +138,18 @@ class OverviewMarketFlowTest {
 
     void upsertDay(LocalDate date, String symbol, double close, int streakUps, int streakDowns,
                    double amount, Double volume, double turnover) {
-        KlineRow raw = new KlineRow(symbol, date, close * 0.995, close * 1.01,
+        upsertDayWithHigh(date, symbol, close, close * 1.01, streakUps, streakDowns,
+                amount, volume, turnover);
+    }
+
+    void upsertDayWithHigh(LocalDate date, String symbol, double close, double high, int streakUps,
+                           double amount, Double volume, double turnover) {
+        upsertDayWithHigh(date, symbol, close, high, streakUps, 0, amount, volume, turnover);
+    }
+
+    void upsertDayWithHigh(LocalDate date, String symbol, double close, double high, int streakUps,
+                           int streakDowns, double amount, Double volume, double turnover) {
+        KlineRow raw = new KlineRow(symbol, date, close * 0.995, high,
                 close * 0.99, close, volume, amount);
         List<EnrichedRow> rows = new ArrayList<>();
         rows.add(EnrichedRow.builder(raw, raw)
@@ -174,13 +186,14 @@ class OverviewMarketFlowTest {
         assertThat(body.get("amount").get("total").asDouble()).isEqualTo(15_000_000.0, within(1e-6));
         assertThat(body.get("amount").get("avg").asDouble()).isEqualTo(3_000_000.0, within(1e-6));
 
-        // limit：broken 无面恒 0 → seal_rate 按上游公式=100
+        // limit：M129 起炸板真算——600519 昨收 30 触及 33.0 涨停价未封住 → broken=1，
+        // 封板率 = 1 涨停 /(1+1) = 50（此前 broken 恒 0 → 恒 100%）
         var limit = body.get("limit");
         assertThat(limit.get("limit_up").asInt()).isEqualTo(1);
         assertThat(limit.get("limit_down").asInt()).isEqualTo(1);
-        assertThat(limit.get("broken").asInt()).isEqualTo(0);
+        assertThat(limit.get("broken").asInt()).isEqualTo(1);
         assertThat(limit.get("max_boards").asInt()).isEqualTo(3);
-        assertThat(limit.get("seal_rate").asDouble()).isEqualTo(100.0, within(1e-9));
+        assertThat(limit.get("seal_rate").asDouble()).isEqualTo(50.0, within(1e-9));
         var tiers = limit.get("tiers");
         assertThat(tiers.size()).isEqualTo(1);
         assertThat(tiers.get(0).get("boards").asInt()).isEqualTo(3);
@@ -210,13 +223,16 @@ class OverviewMarketFlowTest {
         assertThat(boards.get(2).get("board").asText()).isEqualTo("创业板");
         assertThat(boards.get(3).get("board").asText()).isEqualTo("科创板");
 
-        // trend：aboveMa 计数来自 MarketIndicators，pct 以装配 total 为分母
+        // trend：aboveMa 计数来自 MarketIndicators，pct 以装配 total 为分母；
+        // new_high/new_low 来自 60 日收盘极值——夹具只有 2 个分区（<60 行）→ 窗口
+        // 不足判 null → 0（M129 起是「窗口不足」而非「无此面」）
         var trend = body.get("trend");
         assertThat(trend.get("above_ma5").asInt()).isEqualTo(4);
         assertThat(trend.get("above_ma5_pct").asDouble()).isEqualTo(80.0, within(1e-9));
         assertThat(trend.get("above_ma20_pct").asDouble()).isEqualTo(60.0, within(1e-9));
         assertThat(trend.get("above_ma60_pct").asDouble()).isEqualTo(40.0, within(1e-9));
         assertThat(trend.get("new_high").asInt()).isEqualTo(0);
+        assertThat(trend.get("new_low").asInt()).isEqualTo(0);
 
         // indices：两日收→涨跌幅（百分比口径），单日条 prev 缺→null
         var indices = body.get("indices");
@@ -248,10 +264,12 @@ class OverviewMarketFlowTest {
         assertThat(score).isBetween(0, 100);
         assertThat(body.get("emotion").get("label").asText()).isIn("强势", "偏暖", "震荡", "偏冷", "冰点");
 
-        // activity：turnover 非空均值 (6+4+1+8+3)/5
+        // activity：turnover 非空均值 (6+4+1+8+3)/5；量比族需 6 行前置窗口，
+        // 夹具 2 个分区不足 → vol_ratio 回落上游默认 1、放量占比 0（M129 起真算路径）
         assertThat(body.get("activity").get("avg_turnover").asDouble()).isEqualTo(4.4, within(1e-9));
         assertThat(body.get("activity").get("high_turnover").asInt()).isEqualTo(2);
         assertThat(body.get("activity").get("vol_ratio").asDouble()).isEqualTo(1.0, within(1e-9));
+        assertThat(body.get("activity").get("high_vol_ratio").asDouble()).isEqualTo(0.0, within(1e-9));
 
         // concept/industry rank 无面 → 空表
         assertThat(body.get("concept_rank").get("leading").isArray()).isTrue();

@@ -544,6 +544,10 @@ interface MarketSnapshotRow {
 }
 ```
 - `GET /api/overview/market` — Query: `as_of?: string` → `OverviewMarket`（大对象，字段众多，完整形状见源 `api.ts` L416-452；含 `indices/breadth/amount/boards/limit/distribution/trend/activity/radar/emotion/top_gainers/top_losers/turnover_leaders/active_leaders/concept_rank/industry_rank`）[M2]
+  - **`limit.broken` / `limit.seal_rate`（M129 起真算）**：`broken` = 当日 `raw_high` 触及涨停价而 `raw_close` 未收在涨停价的标的数；涨停价按 `PriceLimits.limitPrice(prevRef, pct, true) − 0.005` 计算，`prevRef` 由「前一分区前复权收 × 今日 raw_close/close」还原（除权参考价口径，常态退化为原始昨收）。`seal_rate = limit_up / (limit_up + broken) × 100`。**M129 之前这两个值是常量（`broken=0` → `seal_rate` 恒 100）**，与真实盘面无关；2026-11-20 实测同一数据面 `limit_up=30 / broken=14 / seal_rate=68.18%`。参考价不可得（首日/停牌缺口/价格非正）与上市初期无涨跌幅窗口内的标的不判定。
+  - **`trend.new_high` / `trend.new_low`（M129 起真算）**：`close ≥ high_60d` / `close ≤ low_60d` 的家数，极值取**前复权 close** 的 60 行滚动极值（含当日），行数 < 60 → 不计数。同一数据面 2026-11-20 实测 `new_high=50 / new_low=4173`（此前恒 0）。
+  - **`activity.vol_ratio` / `activity.high_vol_ratio`（M129 起真算）**：`vol_ratio` = 非空 `vol_ratio_5d`（今日量 ÷ 前 5 行均量）的算术均值，全缺时按上游口径回落 **1.0**（上游无数据分支默认值，非本站补零）；`high_vol_ratio` = `vol_ratio_5d ≥ 1.5` 的家数占 `breadth.total` 的**百分比**（与 `avg_turnover` 的「均值」语义不同，对齐上游 `high_vol_pct`）。2026-11-20 实测 `1.1960 / 14.82%`。
+  - **仍无数据面、保持上游恒值的键**：`limit.failed`（上游同样恒 0）、`limit.fake_up`/`fake_down`（需 Pro+ 五档深度）、`activity.avg_turnover`/`high_turnover`（本部署 `turnover_rate` 全空，0/5545 有值）、`concept_rank`/`industry_rank`（空表 → `radar.mainline` 恒 50）。**这些 0 是「上游同口径」或「本部署真无该列」，不是 M129 遗漏**。
 - `GET /api/screener/limit-ladder` — Query: `as_of?: string; ext_columns?: string; direction?: 'down'` → `LimitLadderResult` [M3]
 ```ts
 interface LimitLadderResult {

@@ -95,8 +95,26 @@ export interface MarketOverview {
   boards: BoardRow[]
   limit: LimitInfo
   distribution: DistributionBand[]
-  trend: Record<string, number>
-  activity: Record<string, number>
+  /** [M129] 索引签名保留（上游可能加键），但已实现列显式列出——`new_high/new_low`
+   *  此前是常量 0，现在是 60 日收盘极值计数；写错键名会退化成 undefined 而不是编译错。 */
+  trend: Record<string, number> & {
+    above_ma5: number
+    above_ma20: number
+    above_ma60: number
+    above_ma5_pct: number
+    above_ma20_pct: number
+    above_ma60_pct: number
+    new_high: number
+    new_low: number
+  }
+  /** [M129] `vol_ratio` = 平均 5 日量比（全缺时上游回落 1.0）；
+   *  `high_vol_ratio` = 量比 ≥ 1.5 的**百分比**（不是家数，对齐上游 high_vol_pct）。 */
+  activity: Record<string, number> & {
+    avg_turnover: number
+    high_turnover: number
+    high_vol_ratio: number
+    vol_ratio: number
+  }
   radar: { key: string; label: string; value: number }[]
   emotion: Emotion
   top_gainers: TopStock[]

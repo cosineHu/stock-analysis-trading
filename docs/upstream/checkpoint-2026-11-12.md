@@ -8254,3 +8254,84 @@ null）。既有 20 号（官方池全栈）、21 号（3002 降级）、8 号�
 `exhaustive-deps`，属「刻意这么写」的反应式模式（如 `TrackPage` 的 load-in-effect），
 改造属于另一个批次的架构决定。设 0 会让 CI 立刻红且逼出假修；设现状值能把
 「新增」钉住——与 `check-contract-camel.py` 的基线棘轮同一套设计。
+
+## 补记二百零八（2026-11-24）：M129——首页市场总览的「炸板 / 封板率 / 新高新低 / 量比」是恒定假数
+
+**缺陷（第三个 ADR-0003 违例，比 M126/M127 更「日常」）**：`/api/overview/market`
+是移动端看盘页首屏、桌面 dashboard 六个 KPI 卡、AI 助手 `get_market_overview`
+工具的共同数据面。其中四个统计量是**写死的常量**，与真实盘面无关：
+
+| 键 | 原实现 | 真实值（2026-11-20 同一数据面复算） |
+|---|---|---|
+| `limit.broken` | `0` | **14** |
+| `limit.seal_rate` | `100.0`（= 30/(30+0)×100） | **68.18%** |
+| `trend.new_high` / `new_low` | `0` / `0` | **50** / **4173** |
+| `activity.vol_ratio` / `high_vol_ratio` | `1.0` / `0` | **1.1960** / **14.82%** |
+
+连带 `radar.money`（量能维）恒为 23、`radar.speculation` 因 `seal_rate` 恒 100 而虚高。
+上游 `market_overview_builder.py` 是从 enriched 的 `signal_broken_limit_up` /
+`high_60d` / `low_60d` / `vol_ratio_5d` 列**真算**的（L474/494/502-503/551-554），
+本仓移植时把这几列当成「无信号面」直接给常量——**数据面其实一直在位**。
+
+**证据（一次性探针，跑完即删）**：
+- `broken`：`raw_high` 触涨停价而 `raw_close` 未收在涨停价。5545 只里 14 只，
+  样例 `000410.SZ prev=5.56 涨停价=6.12 close=5.87 high=6.12`（触板未封住）。
+- **判定价口径交叉验证**：用「前分区前复权收 × 今日 raw/close」还原 `prevRef`，
+  复算涨停家数 = **30**，与 enriched 落盘的 `consecutive_limit_ups>0` 计数
+  **30 逐只零差异**（含 ST 历史口径 `2026-07-06` 前后判定）——证明参考价重建式
+  与 `LimitStreakCalculator.decide` 同解。
+- `high_60d/low_60d/vol_ratio_5d`：用 120 个 enriched 分区按 symbol 复算，
+  与 `market-snapshot` 同名列**逐值零差异**（5545 只，`mism_h=0 mism_l=0 mism_v=0`）。
+
+**修法**：
+1. `OverviewQryExe` 新增 `brokenCount()`：判定价 `PriceLimits.limitPrice(prevRef, pct, true) − 0.005`，
+   `prevRef = 前分区前复权收 × 今日 raw_close/close`；参考价不可得（首日/停牌/非正价）
+   与上市初期无涨跌幅窗口（`PriceLimits.isNoLimitDay`，dayRank 由分区行数精确算）的
+   标的**不判定**（缺料不臆造）。`seal_rate` 按上游公式随之成真值。
+2. 新增 `MarketWindowStatsExe`（app 层）：读 ≤120 个 enriched 分区，按标的分片
+   并行推进 60 日收盘极值 + 5 日量比；结果按 `asOf` 缓存 10 分钟（≤4 条）。
+3. 新增 `OverviewWindowCalculator`（domain 层）：**只算三列**的精简增量计算器。
+   为什么不复用 `DerivedIndicatorCalculator` + `TrendBasicIndicatorCalculator`：
+   那两个族级计算器每次 append 顺带算 EMA×5、动量×5、年化波动、均线×5、amplitude，
+   总览只要三列却付全族成本。实测 120 分区 × 5558 标的：全族 **2.2 s** → 精简 **0.8 s**。
+   口径一致性不靠人读公式，靠 `OverviewWindowCalculatorTest#matchesFullFamilies`
+   用 60 条随机序列（含未披露 volume / 停牌缺口 / 短序列）**逐行对拍两个全量实现**。
+4. `radar.money` 改用真实 `avg_vol_ratio` / `high_vol_pct`（区间 `0.6~1.8` / `2~12`，
+   与上游 `emotion_score.DEFAULT_CONFIG` 一致）。
+
+**性能（实测，冷/热）**：基线 0.166 s → 冷 0.68 s / 热 0.084 s。冷路径拆解：
+读今日+前日 45 ms、brokenCount 63 ms、windowStats 640 ms（分区并行读 0.3 s +
+按标的并行推进）。**为什么保留 120 分区而不是砍到 70**：实测 70 分区会让
+**12 只**长期停牌/新股丢掉 60 行有效窗口、新高新低静默少算，不能为速度牺牲口径。
+
+**仍保持常量/空的键（有据，不是遗漏）**：`limit.failed`（上游同恒 0）、
+`fake_up/fake_down`（需 Pro+ 五档深度）、`activity.avg_turnover`/`high_turnover`
+（本部署 `turnover_rate` **0/5545 有值**，真无此列）、`concept_rank`/`industry_rank`
+（空表 → `radar.mainline` 恒 50，上游同分支）。这些已在 `api-contract.md` 逐条标注。
+
+**测试**：
+- `MarketWindowStatsExeTest`（无容器，4/4）：61 日窗口计数、窗口不足回落上游默认 1、
+  当日停牌不参与、null/空集空形。
+- `OverviewWindowCalculatorTest`（domain，3/3）：**逐行对拍全量族**（核心）、
+  59 行窗口不足、未披露 volume 污染 5 行窗口的位移语义。
+- `OverviewMarketFlowTest`（5/5）：夹具把 `600519.SH` 的 `D2` 最高价改成 33.0
+  （昨收 30 → 涨停价 33.0，触板收 30.0）造**真炸板日**，断言
+  `broken==1` / `seal_rate==50.0`（此前断言的是 `broken==0` / `100.0` 常量本身）。
+- `e2e-mobile` 大盘断言从「`'breadth' in j`」升级为**语义自洽**：`seal_rate` 必须
+  等于 `limit_up/(limit_up+broken)×100`、`vol_ratio` 必须是正有限数——
+  形状断言抓不到「恒值冒充统计」，这正是 M129 潜伏这么久的原因。
+
+**真部署复测（8080，2026-11-20 分区）**：`limit_up=30 / broken=14 / seal_rate=68.18`
+`new_high=50 / new_low=4173`、`vol_ratio=1.1960 / high_vol_ratio=14.82`、
+`radar.money=65`（原 23）、`emotion=27/冰点`（原 21）——与探针复算**逐位一致**。
+历史 asOf 抽查三日（11-19/18/17）：`broken=25/29/22`、`new_high=63/90/118`，
+随日期单调变化，非常量。
+
+**守线全绿**：契约 camel 双面、e2e 断言审计、未移植端点（LIVE 0）、守护闸门、
+契约文档对账（524 端点）、附录幂等、移动端路由标题、tsc、`node:test` 128/128、
+oxlint 31 warning/0 error。
+
+**环境注记（非本轮缺陷，已在门控清单）**：`/api/stock-analysis/analyze` 流在
+DeepSeek 402 下只发 `meta` + `ping`、**不发 `error`/`done` 终态**，客户端会一直等到
+超时；同批 `/api/market-recap/analyze` 在同样 402 下正确落了 `error` 事件
+（`AI 分析失败: ... status 402`）。两条流的终态一致性缺口记入下一批。

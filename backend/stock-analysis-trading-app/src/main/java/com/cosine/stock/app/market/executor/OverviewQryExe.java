@@ -1,20 +1,26 @@
 package com.cosine.stock.app.market.executor;
 
+import com.cosine.stock.app.kline.executor.EnrichedUpdateExe;
 import com.cosine.stock.app.realtime.IntradayQuotePoller;
 import com.cosine.stock.domain.indicator.EnrichedRow;
+import com.cosine.stock.domain.indicator.LimitStreakCalculator;
 import com.cosine.stock.domain.market.KlineRow;
+import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import com.cosine.stock.infrastructure.storage.market.ParquetMarketIndicatorsRepository;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -24,12 +30,24 @@ import java.util.TreeMap;
  * 连板 tiers、板块=代码前缀、radar 六维 _score 公式、emotion 分带），数据面映射：
  * enriched 日分区（全市场行 + 前日分区前复权收 → change_pct 小数）、
  * MarketIndicators（aboveMa5/20/60 计数）、kline 分区（核心指数最近两日）。
- * 上游有而我们无数据面的键按上游「无信号列」口径出 0/空（broken/new_high/new_low、
- * vol_ratio_5d→1.0 恒定、concept/industry_rank 空表），null=未披露不补零。
- * 本地无个股名称，name 恒为 symbol（与 TspInstrumentCatalog 占位一致）。
+ *
+ * <p>此前 broken/new_high/new_low/vol_ratio 族按「无信号列」口径恒出 0/1.0，
+ * M129 起改为真算（数据面本就在位，只是没接线）：
+ * <ul>
+ *   <li>broken/seal_rate：{@code raw_high} 触涨停价而 {@code raw_close} 未收在
+ *       涨停价（{@link #brokenCount}，判定价口径同 LimitStreakCalculator）；</li>
+ *   <li>new_high/new_low/avg_vol_ratio/high_vol_ratio：60 日收盘极值 + 5 日量比，
+ *       由 {@link MarketWindowStatsExe} 从 120 个 enriched 分区增量算出（带缓存）。</li>
+ * </ul>
+ * 仍无数据面的键（turnover_rate 本部署全空、concept/industry_rank 空表、
+ * failed/fake_up/fake_down 上游同样恒 0）按上游口径原样保留。null=未披露不补零。
+ * 本地无个股名称时 name 回落 symbol（与 TspInstrumentCatalog 占位一致）。
  */
 @Component
 public class OverviewQryExe {
+
+    /** 上市初期无涨跌幅窗口的判定余量：30 日历日必然多于 5 个交易日。 */
+    static final int RECENT_LISTING_MARGIN_DAYS = 30;
 
     /** 行 + 当日涨跌幅（小数；前日分区前复权收缺失为 null）。 */
     private record Quote(EnrichedRow row, Double changePct) {}
@@ -39,17 +57,20 @@ public class OverviewQryExe {
     private final IntradayQuotePoller poller;
     private final IndexQuoteQryExe indexQuotes;
     private final ParquetInstrumentsRepository instruments;
+    private final MarketWindowStatsExe windowStats;
 
     public OverviewQryExe(ParquetEnrichedRepository enriched,
                           ParquetMarketIndicatorsRepository marketIndicators,
                           IntradayQuotePoller poller,
                           IndexQuoteQryExe indexQuotes,
-                          ParquetInstrumentsRepository instruments) {
+                          ParquetInstrumentsRepository instruments,
+                          MarketWindowStatsExe windowStats) {
         this.enriched = enriched;
         this.marketIndicators = marketIndicators;
         this.poller = poller;
         this.indexQuotes = indexQuotes;
         this.instruments = instruments;
+        this.windowStats = windowStats;
     }
 
     /** GET /api/overview/market（as_of 缺省=最新有数据日）。 */
@@ -109,16 +130,25 @@ public class OverviewQryExe {
         long limitUp = live.stream().filter(q -> q.row().consecutiveLimitUps() > 0).count();
         long limitDown = live.stream().filter(q -> q.row().consecutiveLimitDowns() > 0).count();
         int maxBoards = live.stream().mapToInt(q -> (int) q.row().consecutiveLimitUps()).max().orElse(0);
-        long broken = 0;
+        long broken = brokenCount(live, latest, prevClose);
         double sealRate = (limitUp + broken) > 0 ? limitUp / (double) (limitUp + broken) * 100 : 0;
+
+        // M129：60 日新高/新低 + 5 日量比族（窗口计算，带缓存；口径见类 javadoc）
+        Set<String> liveSymbols = new HashSet<>();
+        for (Quote q : live) {
+            liveSymbols.add(q.row().symbol());
+        }
+        MarketWindowStatsExe.WindowStats window = windowStats.stats(latest, liveSymbols);
 
         List<Map<String, Object>> tiers = buildTiers(live);
         List<Map<String, Object>> boards = buildBoards(live);
 
-        Map<String, Object> trend = buildTrend(latest, total);
+        Map<String, Object> trend = buildTrend(latest, total, window);
 
         double avgTurnover = mean(turnoverRates);
         long highTurnover = turnoverRates.stream().filter(v -> v >= 5).count();
+        double avgVolRatio = window.avgVolRatio();
+        double highVolPct = pct(window.highVolRatioCount(), total);
 
         List<Double> indexChanges = new ArrayList<>();
         for (Map<String, Object> o : indices) {
@@ -130,7 +160,8 @@ public class OverviewQryExe {
         double avgIndexPct = mean(indexChanges);
 
         List<Map<String, Object>> radar = buildRadar(avgIndexPct, upPct, avgPct, medianPct,
-                strongUp, strongDown, total, limitUp, sealRate, maxBoards, tiers, downPct);
+                strongUp, strongDown, total, limitUp, sealRate, maxBoards, tiers, downPct,
+                avgVolRatio, highVolPct);
         int emotionScore = (int) Math.round(radar.stream().mapToDouble(r -> ((Number) r.get("value")).doubleValue()).average().orElse(50));
         String emotionLabel = emotionScore >= 70 ? "强势" : emotionScore >= 55 ? "偏暖"
                 : emotionScore >= 45 ? "震荡" : emotionScore >= 30 ? "偏冷" : "冰点";
@@ -157,7 +188,7 @@ public class OverviewQryExe {
         body.put("trend", trend);
         body.put("activity", mapOf(
                 "avg_turnover", avgTurnover, "high_turnover", highTurnover,
-                "high_vol_ratio", 0.0, "vol_ratio", 1.0));
+                "high_vol_ratio", highVolPct, "vol_ratio", avgVolRatio));
         body.put("radar", radar);
         body.put("emotion", mapOf("score", emotionScore, "label", emotionLabel));
         body.put("top_gainers", topRows(live, "change_pct", true));
@@ -194,8 +225,12 @@ public class OverviewQryExe {
                 .orElseGet(Map::of);
     }
 
-    /** trend：aboveMa 计数/比率来自 MarketIndicators（站上均线的口径同源）；new_high/new_low 无信号面恒 0。 */
-    private Map<String, Object> buildTrend(LocalDate latest, int total) {
+    /**
+     * trend：aboveMa 计数/比率来自 MarketIndicators（站上均线的口径同源）；
+     * new_high/new_low 来自窗口统计（M129 起真算，此前恒 0）。
+     */
+    private Map<String, Object> buildTrend(LocalDate latest, int total,
+                                           MarketWindowStatsExe.WindowStats window) {
         var mi = marketIndicators.readLatest(latest);
         int above5 = 0;
         int above20 = 0;
@@ -213,9 +248,93 @@ public class OverviewQryExe {
         body.put("above_ma5_pct", pct(above5, total));
         body.put("above_ma20_pct", pct(above20, total));
         body.put("above_ma60_pct", pct(above60, total));
-        body.put("new_high", 0);
-        body.put("new_low", 0);
+        body.put("new_high", window.newHigh());
+        body.put("new_low", window.newLow());
         return body;
+    }
+
+    /**
+     * 炸板家数（M129）：{@code raw_high} 触及涨停价而 {@code raw_close} 未收在涨停价。
+     *
+     * <p>判定价口径与 {@link LimitStreakCalculator} 的
+     * {@code signal_broken_limit_up} 同式：{@code upPrice = limitPrice(prevRef, pct, true)
+     * − TOUCH_TOLERANCE}。prevRef 用「前分区前复权收 × 今日 raw/前复权比」还原——
+     * 同库同复权基下等于 {@code prevRaw × F(prev)/F(today)}（除权参考价），常态退化为
+     * 原始昨收。该式已用 2026-11-20 全市场 5545 只对拍落盘
+     * {@code consecutive_limit_ups}：涨停判定 30/30 零差异，炸板 14 家。
+     *
+     * <p>参考价不可得（新股首日/停牌缺口/价格非正）与上市初期无涨跌幅窗口的标的
+     * <b>不判定</b>（缺料不臆造，ADR-0003）。
+     */
+    private long brokenCount(List<Quote> live, LocalDate latest, Map<String, Double> prevAdjusted) {
+        Map<String, ParquetInstrumentsRepository.InstrumentRow> catalog = instruments.all();
+        Map<String, LocalDate> recentListings = recentListings(live, latest, catalog);
+        Map<String, Integer> dayRanks = recentListings.isEmpty()
+                ? Map.of() : recentDayRanks(recentListings, latest);
+        long broken = 0;
+        for (Quote q : live) {
+            EnrichedRow r = q.row();
+            Double prev = prevAdjusted.get(r.symbol());
+            if (prev == null || prev <= 0
+                    || r.close() <= 0 || r.rawClose() <= 0 || r.rawHigh() <= 0) {
+                continue;
+            }
+            LocalDate listing = recentListings.get(r.symbol());
+            if (listing != null && PriceLimits.isNoLimitDay(r.symbol(), listing, latest,
+                    dayRanks.get(r.symbol()))) {
+                continue;
+            }
+            ParquetInstrumentsRepository.InstrumentRow inst = catalog.get(r.symbol());
+            double pct = PriceLimits.priceLimitPct(r.symbol(), latest,
+                    PriceLimits.isRiskWarningName(inst == null ? null : inst.name()));
+            double prevRef = prev * r.rawClose() / r.close();
+            double upPrice = PriceLimits.limitPrice(prevRef, pct, true)
+                    - LimitStreakCalculator.TOUCH_TOLERANCE;
+            if (r.rawHigh() >= upPrice && r.rawClose() < upPrice) {
+                broken++;
+            }
+        }
+        return broken;
+    }
+
+    /** 上市初期无涨跌幅窗口可能覆盖 latest 的标的 → 上市日（正常日为 0 条，零额外读盘）。 */
+    private Map<String, LocalDate> recentListings(
+            List<Quote> live, LocalDate latest,
+            Map<String, ParquetInstrumentsRepository.InstrumentRow> catalog) {
+        Map<String, LocalDate> out = new HashMap<>();
+        for (Quote q : live) {
+            String symbol = q.row().symbol();
+            ParquetInstrumentsRepository.InstrumentRow inst = catalog.get(symbol);
+            LocalDate listing = inst == null ? null
+                    : EnrichedUpdateExe.parseListingDate(inst.listingDate());
+            if (listing == null || latest.isBefore(listing)
+                    || PriceLimits.noLimitWindowDays(symbol, listing) == 0
+                    || ChronoUnit.DAYS.between(listing, latest) >= RECENT_LISTING_MARGIN_DAYS) {
+                continue;
+            }
+            out.put(symbol, listing);
+        }
+        return out;
+    }
+
+    /** 近期上市标的的 dayRank（= 上市日起该标的有落盘行的分区数，含当日；与上游精确门控同语义）。 */
+    private Map<String, Integer> recentDayRanks(Map<String, LocalDate> recent, LocalDate latest) {
+        LocalDate from = recent.values().stream().min(Comparator.naturalOrder()).orElse(latest);
+        Map<String, Integer> ranks = new HashMap<>();
+        for (LocalDate date : enriched.partitionDatesDesc()) {
+            if (date.isAfter(latest)) {
+                continue;
+            }
+            if (date.isBefore(from)) {
+                break;
+            }
+            for (EnrichedRow row : enriched.readPartitionAll(date)) {
+                if (recent.containsKey(row.symbol())) {
+                    ranks.merge(row.symbol(), 1, Integer::sum);
+                }
+            }
+        }
+        return ranks;
     }
 
     /** 连板梯队：boards 降序，每档 amount 降序 top5。 */
@@ -286,7 +405,8 @@ public class OverviewQryExe {
     private List<Map<String, Object>> buildRadar(double avgIndexPct, double upPct, double avgPct,
                                                  double medianPct, long strongUp, long strongDown,
                                                  int total, long limitUp, double sealRate, int maxBoards,
-                                                 List<Map<String, Object>> tiers, double downPct) {
+                                                 List<Map<String, Object>> tiers, double downPct,
+                                                 double avgVolRatio, double highVolPct) {
         double strongDiffPct = total > 0 ? (strongUp - strongDown) / (double) total * 100 : 0;
         long tier2Count = tiers.stream().filter(t -> ((Number) t.get("boards")).intValue() >= 2)
                 .mapToLong(t -> ((Number) t.get("count")).longValue()).sum();
@@ -295,8 +415,9 @@ public class OverviewQryExe {
         radar.add(rad("profit", "赚钱", (int) Math.round(
                 score(upPct, 20, 80) * 0.45 + score(avgPct, -0.02, 0.02) * 0.25
                         + score(medianPct, -0.02, 0.02) * 0.20 + score(strongDiffPct, -8, 8) * 0.10)));
-        // vol_ratio_5d 无面：avg 恒 1.0（score(1,0.6,1.8)）、high_vol_pct 恒 0
-        radar.add(rad("money", "量能", (int) Math.round(score(1.0, 0.6, 1.8) * 0.70 + score(0, 2, 12) * 0.30)));
+        // M129：量能维改用真值（平均量比 / 放量股占比），权重区间对齐上游 emotion_score
+        radar.add(rad("money", "量能", (int) Math.round(
+                score(avgVolRatio, 0.6, 1.8) * 0.70 + score(highVolPct, 2, 12) * 0.30)));
         radar.add(rad("speculation", "投机", (int) Math.round(
                 score(limitUp, 5, 90) * 0.25 + score(sealRate, 30, 85) * 0.35
                         + score(maxBoards, 1, 8) * 0.25 + score(tier2Count, 0, 30) * 0.15)));

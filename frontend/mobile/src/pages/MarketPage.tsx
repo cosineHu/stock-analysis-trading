@@ -185,8 +185,13 @@ function EmotionStrip({ data }: { data: MarketOverview }) {
           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-center text-[11px] text-slate-400">
             炸板 {limit?.broken ?? 0}
           </span>
+          {/* M129：封板率此前恒 100%（后端 broken 恒 0）——现在是真值；
+              涨停+炸板都为 0 时后端给 0（无样本），此处显示 — 而不是 0% */}
           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-center text-[11px] text-slate-400">
-            封板率 {limit?.seal_rate == null ? '—' : `${limit.seal_rate.toFixed(0)}%`}
+            封板率{' '}
+            {limit?.seal_rate == null || (limit?.limit_up ?? 0) + (limit?.broken ?? 0) === 0
+              ? '—'
+              : `${limit.seal_rate.toFixed(0)}%`}
           </span>
           <span className="col-span-2 rounded bg-slate-800 px-1.5 py-0.5 text-center text-[11px] text-slate-400">
             成交 {fmtAmountYi(data.amount?.total)}
