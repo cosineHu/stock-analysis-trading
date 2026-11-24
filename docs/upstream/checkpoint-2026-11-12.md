@@ -8399,3 +8399,45 @@ DeepSeek 402 下只发 `meta` + `ping`、**不发 `error`/`done` 终态**，客�
 接不住 `Error`。它的语义是「持仓面失败不阻断分析」，但缺类时应阻断（缺类意味着构建
 不完整，静默继续只会产出残缺分析）。本次未改，因为修它需要先确定「哪些 Error 该吞、
 哪些该冒泡」的策略；当前外层兜底已保证用户看到 `AI 分析中断: ...` 而非静默。
+
+## 补记二百一十（2026-11-24）：M131——选股初筛的「排除 ST」从未生效（写好但没人调用）
+
+**缺陷**：`ScreenerStage1Exe.isStRisk()` 从 M2 就在，注释写「名称表接入后自动生效」，
+但 `select()` **从未取名称面**——该方法在整个仓库里**零调用点**（`grep -rn isStRisk`
+只有定义本身）。instruments 名称表早已在位（`OverviewQryExe` / `StockDetailQryExe`
+都在用，M129 还刚用它判 ST 历史涨跌幅口径），所以这不是「数据面缺失」，
+而是**注释描述的未来从未到来**。
+
+**影响量化（2026-11-20 真实分区）**：按 `DEFAULT_BASIC_FILTER` 共同核心
+（停牌剔除 + 价格带 [3,300] + 成交额 ≥ 0.2 亿）过闸的 **4842 只**里，
+**67 只**名称含 ST/\*ST（1.4%）——全部进入选股候选池。TSP 上游
+`DEFAULT_BASIC_FILTER` 明确含 `exclude_st`，这是**口径偏差**，不是可选特性。
+
+**A/B 决定性证据（8080 真部署，同一分区同一策略）**：
+| | `bullish_alignment` 结果 100 行中的 ST |
+|---|---|
+| 去掉 ST 判断 | **1 只**（`600079.SH ST人福`） |
+| 加回 ST 判断 | **0 只**，且 `600079.SH` 不在结果中 |
+
+**修法**：`ScreenerStage1Exe` 注入 `ParquetInstrumentsRepository`，`select()` 里
+对个股面一次性取名称（单文件懒加载 + mtime 缓存，与 `OverviewQryExe` 同一路径），
+名称含 ST 的候选跳过。三条边界：
+1. **名称缺失不排除**——缺料不臆造，且 TSP 的 `exclude_st` 在 name 为 null 时
+   同样不触发（宁宽勿严，初筛定位是性能门，过严会产生策略假阴性）；
+2. **ETF 面不套该闸门**——`kline_etf_enriched` 无名称表，且 ETF 无 ST 概念；
+3. 分区只读一次（名称集合与候选遍历共用同一份 `partition`，避免重复读盘）。
+
+**测试（反向验证过）**：新增 `ScreenerStage1StExclusionTest`（3/3）：
+ST 排除 / 无名称保留 / ETF 面不受影响。去掉 ST 判断后用例 1 立刻红，恢复即绿。
+`screener` 全包 21/21 绿（`ScreenerAssetFaceRoutingTest` 的 rig 同步补了第三个
+构造参数）。
+
+**为什么这条值得单独一批**：它和 M126/M129 是同一条纪律的第三次命中——
+**「代码写了」≠「代码在跑」**。M126 是上游守卫在移植中丢了；M129 是常量冒充统计；
+M131 是方法写好了但调用点从未接上。三者的共同点都是**编译绿、测试绿、接口有值**，
+只有把实现和「数据面实际在位」对撞才暴露。检验口诀：**每个 `static` 判定方法
+都该有一个调用点**，没有的就是死代码或未接线。
+
+**真部署复测**：`run_all` 十一个 preset 全部正常出数（5.06s）；
+`bullish_alignment` / `boll_breakout` / `consecutive_limit_ups` 结果中 ST 计数均为 0；
+`e2e-mobile` PASS 76 → EXIT 0；全守卫绿。

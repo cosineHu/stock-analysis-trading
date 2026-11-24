@@ -39,7 +39,10 @@ class ScreenerAssetFaceRoutingTest {
         ParquetEnrichedRepository stockEnriched = new ParquetEnrichedRepository(props.getDir());
         ParquetEnrichedRepository etfEnriched =
                 new ParquetEnrichedRepository(props.getDir(), "kline_etf_enriched");
-        return new Rig(new ScreenerStage1Exe(stockEnriched, etfEnriched),
+        // M131：Stage1 增名称面依赖（ST 排除）；本测试不涉及名称 → 空 instruments
+        return new Rig(new ScreenerStage1Exe(stockEnriched, etfEnriched,
+                new com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository(
+                        props.getDir())),
                 new ScreenerMarketView(stockEnriched, etfEnriched),
                 stockEnriched, etfEnriched);
     }

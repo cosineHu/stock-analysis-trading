@@ -1,10 +1,12 @@
 package com.cosine.stock.app.screener;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.indicator.HaltDayFilter;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -36,8 +39,8 @@ import org.springframework.stereotype.Component;
  *   <li>价格带 [3, 300]——前复权 close（TSP price_min/price_max）；</li>
  *   <li>成交额 ≥ 0.2 亿——当日 amount（TSP amount_min；null = 未披露 →
  *       条件不成立剔除，fail-closed）；</li>
- *   <li>排除 ST——name 含 "ST"（M2 无名称源、name 以 null 兜底 → 暂不触发，
- *       名称表接入后自动生效）；</li>
+ *   <li>排除 ST——name 含 "ST"（M131 起生效：instruments 名称面接入
+ *       {@link #isStRisk}；名称缺失的标的不排除——缺料不臆造，宁宽勿严）；</li>
  *   <li>market_cap_min / exclude_new_days / boards 需流通股本/上市日期/板块表，
  *       M2 数据面未接线，不判定（偏差记录，接入后补齐）。</li>
  * </ul>
@@ -55,12 +58,16 @@ public class ScreenerStage1Exe {
 
     private final ParquetEnrichedRepository enrichedRepository;
     private final ParquetEnrichedRepository etfEnrichedRepository;
+    /** 名称面（ST 排除用；ETF 面无名称表 → 不排除，见 passesBasicFilter 调用点）。 */
+    private final ParquetInstrumentsRepository instruments;
 
     public ScreenerStage1Exe(ParquetEnrichedRepository enrichedRepository,
                              @Qualifier("parquetEtfEnrichedRepository")
-                             ParquetEnrichedRepository etfEnrichedRepository) {
+                             ParquetEnrichedRepository etfEnrichedRepository,
+                             ParquetInstrumentsRepository instruments) {
         this.enrichedRepository = enrichedRepository;
         this.etfEnrichedRepository = etfEnrichedRepository;
+        this.instruments = instruments;
     }
 
     /**
@@ -158,10 +165,19 @@ public class ScreenerStage1Exe {
         if (wanted != null && wanted.isEmpty()) {
             return new Stage1Result(day, List.of());
         }
+        List<EnrichedRow> partition = repo(assetType).readPartitionAll(day);
+        // M131：ST 排除需要名称面。个股面一次性取全量名称（单文件懒加载 + mtime 缓存，
+        // 与 OverviewQryExe 同一路径）；ETF 面无名称表 → 空 map（不排除，宁宽勿严）。
+        Map<String, String> names = ASSET_STOCK.equals(assetType)
+                ? instruments.namesBySymbol(partition.stream().map(EnrichedRow::symbol).toList())
+                : Map.of();
         List<Candidate> candidates = new ArrayList<>();
-        for (var row : repo(assetType).readPartitionAll(day)) {
+        for (EnrichedRow row : partition) {
             if (wanted != null && !wanted.contains(row.symbol())) {
                 continue;
+            }
+            if (isStRisk(names.get(row.symbol()))) {
+                continue;   // exclude_st（TSP DEFAULT_BASIC_FILTER）
             }
             StrategyBar bar = new StrategyBar(row, null, null, null);
             if (gate.test(bar)) {
