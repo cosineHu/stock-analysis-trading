@@ -317,7 +317,9 @@ public class BacktestTspController {
                         p -> sendQuiet(emitter, "progress", json(p)), cancel::get);
                 sendQuiet(emitter, "done", json(result));
                 emitter.complete();
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // M130：Error（NoClassDefFoundError 等）会穿透 catch(Exception) 且本处
+                // 无 finally complete → 连接与配额句柄双双泄漏、客户端只等到超时。
                 sendQuiet(emitter, "error", json(Map.of("message",
                         e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
                 emitter.complete();
@@ -346,7 +348,9 @@ public class BacktestTspController {
                         p -> sendQuiet(emitter, "progress", json(p)), cancel::get);
                 sendQuiet(emitter, "done", json(result));
                 emitter.complete();
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // M130：Error（NoClassDefFoundError 等）会穿透 catch(Exception) 且本处
+                // 无 finally complete → 连接与配额句柄双双泄漏、客户端只等到超时。
                 sendQuiet(emitter, "error", json(Map.of("message",
                         e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
                 emitter.complete();

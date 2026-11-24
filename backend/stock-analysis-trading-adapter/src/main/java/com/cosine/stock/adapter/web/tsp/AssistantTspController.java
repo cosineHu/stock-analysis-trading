@@ -310,7 +310,9 @@ public class AssistantTspController {
                     trySend(emitter, line);
                     lastSend.set(System.nanoTime());
                 });
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // M130：Error（NoClassDefFoundError 等）此前穿透 catch(Exception)——
+                // finally 里仍会 complete，但客户端拿不到 error/done 终态，只能等超时。
                 log.warn("assistant chat failed: {}", e.toString());
                 trySend(emitter, "{\"type\":\"error\",\"kind\":\"model\",\"message\":\"对话生成失败\"}\n");
                 trySend(emitter, "{\"type\":\"done\"}\n");

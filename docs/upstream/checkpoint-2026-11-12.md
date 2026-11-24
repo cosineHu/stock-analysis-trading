@@ -8335,3 +8335,67 @@ oxlint 31 warning/0 error。
 DeepSeek 402 下只发 `meta` + `ping`、**不发 `error`/`done` 终态**，客户端会一直等到
 超时；同批 `/api/market-recap/analyze` 在同样 402 下正确落了 `error` 事件
 （`AI 分析失败: ... status 402`）。两条流的终态一致性缺口记入下一批。
+
+## 补记二百零九（2026-11-24）：M130——虚拟线程抛 Error 时 NDJSON 流永不终态（客户端只收 ping 到超时）
+
+**发现路径**：M129 收尾跑 e2e 时 `e2e-mobile` 在「个股分析流」一步 FATAL 超时
+（`DOMException TimeoutError`），而其余四条流正常。抓流复现：**400 秒内只收到
+1 个 `meta` + 18 个 `ping`，没有任何 `error` 或 `done`**——客户端只能等自身超时。
+
+**根因（两层，第一层才是真缺陷）**：
+1. `AiAnalyzeTspController.stream()` 的异常兜底写的是 `catch (Exception)`。虚拟线程里
+   抛的是 **`Error`**（`NoClassDefFoundError`），穿透 catch → `emitter.complete()`
+   永不执行 → 流挂着，只有 ping 心跳线程还在发。后端日志实证：
+   ```
+   Exception in thread "ai-analyze-" java.lang.NoClassDefFoundError:
+       com/cosine/stock/app/paper/PaperRules
+       at AiAnalyzeExe.paperPositionPart(AiAnalyzeExe.java:727)
+       at AiAnalyzeExe.streamStockAnalysis(AiAnalyzeExe.java:151)
+   ```
+   `paperPositionPart` 自己 `catch (Exception)` 兜底（持仓面失败不阻断分析），
+   但缺类抛的是 `NoClassDefFoundError`——兜底同样漏掉。
+2. 缺类本身是**环境态**：进程 16:31:47 启动，而 `mvnw -am install` 在 16:32 重写了
+   `~/.m2` 里的 app jar（devtools 热重启读到中间态，AGENTS.md 已记载的同族 hazard）。
+   重启即消失——但它**只是触发器**，不是缺陷。
+
+**为什么必须修**：任何 `Error`（缺类、OOM、StackOverflowError）都会让 NDJSON 面
+失去终态。而 NDJSON 的协议终止符就是 `error`/`done`——没有它，前端只能靠超时兜底，
+那是几十秒的空转，且**用户看不到任何失败原因**。这与 M126/M127 同族：不是「值算错了」，
+而是「本该有的东西没有」，且静默。
+
+**修法（三处同类，同一个判断：直接持有 emitter 的流都必须接住 Throwable）**：
+| 位置 | 原状 | 修后 |
+|---|---|---|
+| `AiAnalyzeTspController.stream()`（6 个 AI 端点共用） | `catch (Exception)` → 不 complete | `catch (Throwable)` → **先回填 `error` 事件再 complete**；写失败退化为 `completeWithError` 释放连接 |
+| `BacktestTspController` 两条 optimize 流 | `catch (Exception)`，且**无 finally complete** → 连接 + 配额句柄双泄漏 | `catch (Throwable)`（终态事件原本就齐备） |
+| `AssistantTspController` chat 流 | `catch (Exception)`；`finally` 里有 complete，但客户端拿不到终态 | `catch (Throwable)` |
+
+**为什么不只 `completeWithError`**：响应已提交（200 + 已 flush 的分片），
+`completeWithError` 对客户端表现为「流被截断」，Spring 无法再改状态码。NDJSON 消费者
+按 `error`/`done` 判定结束——所以必须**先写 error 事件**。这也是 `failTerminal()`
+分两步的原因。
+
+**审计覆盖面**：`GuardianTspController` / `MiningTspController` 的 SSE 走
+`SseBufferPump`（泵内已有兜底），`GuardianTspController` 其余五处 `catch (Exception)`
+都在普通 REST 方法里（无 emitter）——不需改。已逐个确认，不是「整批修」的漏项。
+
+**测试（反向验证过）**：新增 `AiAnalyzeStreamTerminalTest`（3/3），置于
+`org.springframework.web.servlet.mvc.method.annotation` 包内（`ResponseBodyEmitter.Handler`
+是包私有，同包才能驱动真实序列化链，`SseBufferPumpWireContractTest` 先例）：
+1. `errorIsConvertedToTerminalEvent`：业务侧抛 `NoClassDefFoundError` → wire 里必须有
+   `"type":"error"` 且含类名，且**不应**走 `completeWithError`；
+2. `sendFailureFallsBackToCompleteWithError`：客户端已断（send 抛 IOException）→
+   退化为 `completeWithError`，连接必须释放；
+3. `normalPathStillEndsWithBusinessTerminal`：正常路径 `done` 不受影响。
+
+**反向验证（证明测试不是空转）**：把 `catch (Throwable)` 临时改回 `catch (Exception)`，
+用例 1/2 立刻红（各卡满 10s 等待超时，正是线上「干等」的形态）；恢复即 3/3 绿。
+
+**真部署复测（8080，五条流逐条）**：402 环境下五条流全部在数秒内落到
+`error` 终态（`events=2`：meta + error）——此前个股分析流 400s 无终态。
+`e2e-mobile` 从 FATAL 超时恢复为 **PASS 76 → EXIT 0**。
+
+**附带发现（未修，记录在案）**：`paperPositionPart` 自己的 `catch (Exception)` 同样
+接不住 `Error`。它的语义是「持仓面失败不阻断分析」，但缺类时应阻断（缺类意味着构建
+不完整，静默继续只会产出残缺分析）。本次未改，因为修它需要先确定「哪些 Error 该吞、
+哪些该冒泡」的策略；当前外层兜底已保证用户看到 `AI 分析中断: ...` 而非静默。
