@@ -167,8 +167,11 @@ public final class EntryOverlay {
     /**
      * 条件组引用的扩展列（left 直接引用 + right {@code field:} 引用；去重保序）。
      * 扩展列 = 当日截面值，不进 {@link #minWindowBars()}（days 恒 0，无回看需求）。
+     *
+     * <p>M142 起公开：回测链 csg_ 定义需经同一规则收集 ext 引用列供值源装载
+     * （{@code StrategyBacktestService.extLookup} 缝的列清单来源）。
      */
-    private static java.util.Set<String> referencedExtColumns(
+    public static java.util.Set<String> referencedExtColumns(
             SignalAiDefinition.Definition definition) {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (SignalAiDefinition.Condition c : definition.conditions()) {

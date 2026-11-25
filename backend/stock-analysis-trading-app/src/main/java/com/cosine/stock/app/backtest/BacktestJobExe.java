@@ -1,6 +1,7 @@
 package com.cosine.stock.app.backtest;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.market.executor.ExtEvaluationContext;
 import com.cosine.stock.app.screener.CompositeStrategyStore;
 import com.cosine.stock.client.exception.BacktestErrors;
 import com.cosine.stock.app.strategy.CustomSignalLibrary;
@@ -17,8 +18,10 @@ import com.cosine.stock.domain.backtest.StrategyBacktestService;
 import com.cosine.stock.domain.backtest.TradeRecord;
 import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.MarketSessions;
+import com.cosine.stock.domain.signal.EntryOverlay;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
+import com.cosine.stock.domain.strategy.StrategyBar;
 import com.cosine.stock.domain.strategy.StrategyParams;
 import com.cosine.stock.domain.strategy.StrategyRegistry;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
@@ -36,6 +39,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableSet;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -99,6 +105,10 @@ public class BacktestJobExe {
     private final StrategyConfigExe configExe;
     private final BacktestRunRepository runStore;
     private final ParquetKlineRepository indexKline;
+    /** ext_ 评估列白名单源（M142：csg_ 定义校验 + overlay 白名单）。 */
+    private final ExtEvaluationContext extContext;
+    /** 回测扩展数据执行面（M142：entry_filters 门 + 运行级 ext 值源）。 */
+    private final BacktestExtFilterExe extFilters;
     private final StrategyRegistry strategyRegistry = StrategyRegistry.withBuiltinDefaults();
     /** 虚拟线程执行器（任务自身 CPU 密集但以 IO 等待/长循环为主；上限由配额闸约束）。 */
     private final ExecutorService executor;
@@ -110,7 +120,8 @@ public class BacktestJobExe {
                           CustomSignalLibrary signalLibrary, StrategyConfigExe configExe,
                           BacktestRunRepository runStore,
                           @Qualifier("parquetIndexKlineRepository")
-                          ParquetKlineRepository indexKline) {
+                          ParquetKlineRepository indexKline,
+                          ExtEvaluationContext extContext, BacktestExtFilterExe extFilters) {
         this.registry = registry;
         this.marketView = marketView;
         this.quota = quota;
@@ -122,6 +133,8 @@ public class BacktestJobExe {
         this.configExe = configExe;
         this.runStore = runStore;
         this.indexKline = indexKline;
+        this.extContext = extContext;
+        this.extFilters = extFilters;
         ThreadFactory factory = Thread.ofVirtual().name("backtest-run-", 0).factory();
         this.executor = Executors.newThreadPerTaskExecutor(factory);
     }
@@ -196,11 +209,26 @@ public class BacktestJobExe {
                                         List<String> exits, LocalDate start, LocalDate end,
                                         Double stopLossPct, Integer maxHoldDays, Double feesPct,
                                         Double slippageBps, String matching, String assetType) {
+        return runBasic(symbols, entries, exits, start, end, stopLossPct, maxHoldDays,
+                feesPct, slippageBps, matching, assetType, null);
+    }
+
+    /**
+     * 同上（M142）：{@code entryFiltersJson} = entry_filters 请求体（JSON 串或已
+     * 结构化的嵌套对象经控制器序列化）——结构校验在 {@link BacktestEntryFilters#parse}
+     * （400），语义校验在执行期装门（同步路径 400 / 上游 _err 同语义）；null = 不过滤。
+     */
+    public Map<String, Object> runBasic(List<String> symbols, List<String> entries,
+                                        List<String> exits, LocalDate start, LocalDate end,
+                                        Double stopLossPct, Integer maxHoldDays, Double feesPct,
+                                        Double slippageBps, String matching, String assetType,
+                                        String entryFiltersJson) {
         String face = assetType == null ? "stock" : assetType;
         if (!"stock".equals(face) && !"etf".equals(face)) {
             throw new BizException(BacktestErrors.PARAM_INVALID,
                     "asset_type must be 'stock' or 'etf': " + face);
         }
+        BacktestEntryFilters.parse(entryFiltersJson);   // 结构校验前移（400 连接前预检约定）
         long userId = quota.currentUserId();   // 请求线程固化（库文件按 userId 隔离）
         BacktestQuotaService.ReleaseHandle handle = quota.acquire(userId);
         try {
@@ -211,11 +239,12 @@ public class BacktestJobExe {
                     feesPct == null ? 0.0002 : feesPct, null, null,
                     slippageBps == null ? 5.0 : slippageBps,
                     10, 1.0, 1_000_000.0, "equal", "position", 5, face, false, null,
-                    null, null, false);
+                    null, null, entryFiltersJson, false);
+            Set<String> extAvailable = Set.copyOf(extContext.availableColumns());
             return executeBasic(normalized, entries == null ? List.of() : entries,
                     exits == null ? List.of() : exits,
                     stopLossPct, maxHoldDays,
-                    entryId -> signalLibrary.find(userId, entryId), userId);
+                    entryId -> signalLibrary.find(userId, entryId, extAvailable), userId);
         } finally {
             handle.release();
         }
@@ -239,10 +268,11 @@ public class BacktestJobExe {
                     0.0002, null, null,
                     5.0,
                     10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null,
-                    null, null, false);
+                    null, null, null, false);
             return executeBasic(normalized, List.of(entryId), List.of(),
                     null, null,
-                    id -> signalLibrary.find(userId, id), userId);
+                    id -> signalLibrary.find(userId, id,
+                            Set.copyOf(extContext.availableColumns())), userId);
         } finally {
             handle.release();
         }
@@ -346,6 +376,9 @@ public class BacktestJobExe {
         m.put("regime_filter", p.regimeJson());
         m.put("position_policy", p.positionPolicy());
         m.put("position_policy_params", p.positionPolicyParams());
+        // M142：entry_filters 契约自述（结构化形态；未携带 null 与历史留痕同形）
+        BacktestEntryFilters.EntryFilters ef = BacktestEntryFilters.parse(p.entryFiltersJson());
+        m.put("entry_filters", ef == null ? null : ef.asMap());
         return m;
     }
 
@@ -360,7 +393,18 @@ public class BacktestJobExe {
         StrategyBacktestService.PanelData panel = marketView.load(
                 params.symbols(), window.start(), window.end(), params.assetType());
         MatcherConfig matcher = matcherOf(params);
-        StrategyBacktestService.StrategyBacktestRequest request =
+        // M142：overlay 硬过滤逐策略解析（composite 自身 loud 拒，上游同文案）+
+        // entry_filters 装门（asset_type / minute_fill 前置闸，上游 L1451-1461 同族）
+        Set<String> extAvailable = Set.copyOf(extContext.availableColumns());
+        BacktestExtFilterExe.ExtRunIndex extIndex = extFilters.index();
+        BacktestEntryFilters.EntryFilters filters = BacktestEntryFilters.parse(params.entryFiltersJson());
+        if (filters != null && filters.enabled()) {
+            if (!"stock".equals(params.assetType()) || params.minuteFill()) {
+                throw new BizException(BacktestRequests.ERR_PARAM,
+                        "扩展回测过滤用于 A 股日线策略");
+            }
+        }
+        StrategyBacktestService.StrategyBacktestRequest.Builder builder =
                 StrategyBacktestService.StrategyBacktestRequest.builder()
                         .data(panel)
                         .registry(strategyRegistry)
@@ -379,7 +423,14 @@ public class BacktestJobExe {
                         .compositeLookup(id -> compositeStore.find(id).orElse(null))
                         // 评分覆盖档（checkpoint §三十）：META 截面分叠加用户档
                         .scoringOverrides(scoringOverrides(userId, List.of(params.strategyId())))
-                        .build();
+                        // M142：入场叠加门（M138 登记缝）+ 扩展列取值缝（惰性，无引用零 IO）
+                        .entryOverlays(resolveEntryOverlays(userId, params.strategyId(), extAvailable))
+                        .extLookup(extIndex::value);
+        if (filters != null && filters.enabled()) {
+            builder.extEntryGate(extFilters.gate(filters, tradingAxis(panel),
+                    window.start(), window.end()));
+        }
+        StrategyBacktestService.StrategyBacktestRequest request = builder.build();
         long t0 = System.nanoTime();
         SimResult sim = StrategyBacktestService.run(request, progress, cancel);
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
@@ -408,7 +459,52 @@ public class BacktestJobExe {
         return out;
     }
 
-    /** 基础回测：entries/exits 直入编排（同一 matrix 引擎、同一结果装配）。 */
+    /**
+     * 入场叠加门逐策略解析（M142，M138 登记缝接线；上游 strategy.py:1468
+     * 「叠加条件（每策略 overlay 硬过滤）：只 AND 进入场掩码」+ L1470 composite
+     * 拒绝同语义）：策略路径顶层 id 经用户覆盖档解析 overlay_filter；composite
+     * 自身 overlay loud 拒（domain 合并列在日循环后回填会吞掉前置门——静默无效
+     * 比拒绝更糟），子策略 overlay 各自生效（与选股 composite 路径同构）。
+     */
+    private Map<String, EntryOverlay> resolveEntryOverlays(long userId, String strategyId,
+                                                           Set<String> extAvailable) {
+        Map<String, EntryOverlay> out = new LinkedHashMap<>();
+        CompositeStrategy combo = compositeStore.find(strategyId).orElse(null);
+        if (combo != null) {
+            if (EntryOverlay.of(configExe.load(userId, strategyId), extAvailable).present()) {
+                throw new BizException(BacktestRequests.ERR_PARAM, "叠加条件不支持 composite 策略");
+            }
+            for (CompositeStrategy.Child child : combo.children()) {
+                addEntryOverlay(out, userId, child.strategyId(), extAvailable);
+            }
+            return out;
+        }
+        addEntryOverlay(out, userId, strategyId, extAvailable);
+        return out;
+    }
+
+    /** 单策略 overlay 解析（未配置不入 Map——none() 恒等元零成本由域内短路）。 */
+    private void addEntryOverlay(Map<String, EntryOverlay> out, long userId, String id,
+                                 Set<String> extAvailable) {
+        EntryOverlay overlay = EntryOverlay.of(configExe.load(userId, id), extAvailable);
+        if (overlay.present()) {
+            out.put(id, overlay);
+        }
+    }
+
+    /** 面板交易日轴（市场级 entry_filters 的「上一交易日」来源；升序）。 */
+    private static NavigableSet<LocalDate> tradingAxis(StrategyBacktestService.PanelData panel) {
+        TreeSet<LocalDate> axis = new TreeSet<>();
+        for (List<StrategyBar> bars : panel.barsBySymbol().values()) {
+            for (StrategyBar bar : bars) {
+                axis.add(bar.date());
+            }
+        }
+        return axis;
+    }
+
+    /** 基础回测：entries/exits 直入编排（同一 matrix 引擎、同一结果装配）。
+     * M142：entry_filters 装门 + csg_ 定义扩展列经 extLookup 缝求值。 */
     private Map<String, Object> executeBasic(BacktestRequests.StrategyParams params,
                                              List<String> entries, List<String> exits,
                                              Double stopLossPct, Integer maxHoldDays,
@@ -423,7 +519,8 @@ public class BacktestJobExe {
                 .stopLossPct(stopLossPct)
                 .maxHoldDays(maxHoldDays)
                 .build();
-        StrategyBacktestService.StrategyBacktestRequest request =
+        BacktestEntryFilters.EntryFilters filters = BacktestEntryFilters.parse(params.entryFiltersJson());
+        StrategyBacktestService.StrategyBacktestRequest.Builder builder =
                 StrategyBacktestService.StrategyBacktestRequest.builder()
                         .data(panel)
                         .registry(strategyRegistry)
@@ -437,7 +534,17 @@ public class BacktestJobExe {
                         .customSignalLookup(customLookup)
                         // 评分覆盖档（checkpoint §三十）：META 截面分叠加用户档
                         .scoringOverrides(scoringOverrides(userId, entries))
-                        .build();
+                        // M142：扩展列取值缝（csg_ 定义 ext 引用；惰性，无引用零 IO）
+                        .extLookup(extFilters.index()::value);
+        if (filters != null && filters.enabled()) {
+            if (!"stock".equals(params.assetType())) {
+                throw new BizException(BacktestRequests.ERR_PARAM,
+                        "扩展回测过滤用于 A 股日线策略");
+            }
+            builder.extEntryGate(extFilters.gate(filters, tradingAxis(panel),
+                    window.start(), window.end()));
+        }
+        StrategyBacktestService.StrategyBacktestRequest request = builder.build();
         long t0 = System.nanoTime();
         SimResult sim = StrategyBacktestService.run(request);
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
@@ -716,6 +823,9 @@ public class BacktestJobExe {
         // 上游 strategy.py config map 新增键（B 组 #16）：asset_type / position_policy
         config.put("asset_type", params.assetType());
         config.put("position_policy", params.positionPolicy());
+        // M142：entry_filters 自述（上游 config.entry_filters 同位；未携带 null）
+        BacktestEntryFilters.EntryFilters ef = BacktestEntryFilters.parse(params.entryFiltersJson());
+        config.put("entry_filters", ef == null ? null : ef.asMap());
         return config;
     }
 

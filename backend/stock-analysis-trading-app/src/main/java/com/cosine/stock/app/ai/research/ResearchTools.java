@@ -371,7 +371,7 @@ public class ResearchTools {
                     null, null, "close_t", null, null,
                     0.0002, null, null, 5.0,
                     10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null,
-                    null, null, false);
+                    null, null, null, false);
             BacktestJobExe.Launch launch = backtestJobs.launchStrategy(params);
             BacktestJobRegistry.Job job = launch.job();
             long deadline = System.nanoTime() + toolTimeout.toNanos();

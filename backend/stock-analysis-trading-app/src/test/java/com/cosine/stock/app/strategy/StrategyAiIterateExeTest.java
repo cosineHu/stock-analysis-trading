@@ -91,7 +91,8 @@ class StrategyAiIterateExeTest {
         final Queue<Object> answers = new ArrayDeque<>();
 
         ScriptedBacktest() {
-            super(null, null, null, null, null, null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, null, null, null, null,
+                    null, null);   // M142：+ extContext / extFilters
         }
 
         void offer(Object answer) {

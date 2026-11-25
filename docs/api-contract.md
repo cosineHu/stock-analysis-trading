@@ -887,13 +887,38 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
   start?: string; end?: string; stop_loss_pct?: number; max_hold_days?: number
   matching?: 'close_t' | 'open_t+1'; asset_type?: 'stock' | 'etf' | 'index' }
 ```
-  → `BacktestResult`（`{ run_id; config: any; stats: Record<string,any>; equity_curve: {date,value}[]; trades: any[]; per_symbol_stats: {symbol,total_return}[] }`；config/trades 源码为 `any`）。**本仓实现**：matrix 引擎重实现（不引 vectorbt），与策略回测共用 per-user 日配额（超限 429 `{detail}`）[M4]。**entries/exits 支持 `csg_{信号id}` 引用**（checkpoint §二十一）：经当前用户信号库白名单校验后逐窗口求值进掩码（kind entry/exit/both 决定列向；未知/损坏定义 → 400 fail-closed）；监控面 csg_ 列仍为 runtime_warning 未接线
+  → `BacktestResult`（`{ run_id; config: any; stats: Record<string,any>; equity_curve: {date,value}[]; trades: any[]; per_symbol_stats: {symbol,total_return}[] }`；config/trades 源码为 `any`）。**本仓实现**：matrix 引擎重实现（不引 vectorbt），与策略回测共用 per-user 日配额（超限 429 `{detail}`）[M4]。**entries/exits 支持 `csg_{信号id}` 引用**（checkpoint §二十一）：经当前用户信号库白名单校验后逐窗口求值进掩码（kind entry/exit/both 决定列向；未知/损坏定义 → 400 fail-closed）；**csg_ 条件可引用扩展列（M142，校验域=求值域同扩）**：定义 `left`/`field:` 右值可写 `ext_{config_id}_{field}` 合成列（当日截面标量比较，cross/days>0 loud 拒），回测经 extLookup 缝取严格 PIT 截面值（分区恰为信号日），监控 truth 闭包同源取评估日截面
 - **asset_type 求值资产面（2026-11-14，checkpoint §三十八）**：回测面收敛为
   `'stock' | 'etf'`（index → 400 不静默落个股表）；asset_type=etf →
   kline_etf_enriched 分表面板（上游 ScreenerService asset_type 路由同语义；
   面板缓存键含资产面；end 缺省最新交易日按面日历取）；策略路径
   （`/strategy/run`、SSE 流）与基础路径（`/run`）同路由。此前 asset_type 任意值
   静默落个股表的诚实缺位收口。
+- **entry_filters 扩展数据入场过滤（M142，上游 entry_filtering.py 移植）**：
+  `/run` 体与策略路径（体 `entry_filters` 嵌套对象 / stream Query `entry_filters`
+  JSON 串，两形态归一进 job key 摘要）接受：
+```ts
+{ market: { table_id: string; field: string; op: '>'|'>='|'<'|'<='|'=='|'!='|'contains'
+            value: string }[]   // ≤ 8 条，市场级表
+  stocks: { ...同形 }[] }         // ≤ 16 条，个股级表
+```
+  **双通道 PIT 语义**：个股级规则在<b>决策日当日分区</b>取值（严格 PIT，缺席/缺格
+  → fail-closed 不命中，上游 fill_null(False) 同口径）；市场级规则在<b>入场日
+  上一交易日</b>分区取值（入场决策时唯一确定可得）——分区缺席/值缺失 <b>400
+  loud</b>（「扩展表「X」缺少 Y 在 Z 入场前可用的市场数据」；静默 false = 悄悄
+  整段清零入场，比报错更危险）。dtype 通道：float/int 字段走数值 op + 有限数值
+  阈值；string 字段走 `== != contains`（概念/行业归属筛选）。**校验分工**：结构
+  （op 集/条数/长度/未知键，上游 pydantic 同语义）在请求解析期 400；表存在性/
+  market_level 通道匹配/字段声明/dtype-op 匹配/数值有限性在执行期装门 loud
+  （基础路径同步 → 400，策略路径 → 任务终态 FAILED）。**约束**：仅 A 股日线
+  （asset_type≠stock 或 minute_fill → 400「扩展回测过滤用于 A 股日线策略」）；
+  snapshot 表不进回测（回看即未来函数）。响应 `config.entry_filters` 回显
+  （未携带 null）。
+- **overlay_filter 回测消费（M142，M138 登记缝翻面）**：策略路径逐策略解析用户
+  覆盖档 `overlay_filter` → `EntryOverlay.allowsEntry` 逐 (日, 窗口) AND 进该策略
+  entry 列（**只进 entry，exit 不动**——上游 strategy.py:1468「不影响已持仓卖出」
+  同语义；composite 自身 overlay → 400「叠加条件不支持 composite 策略」，子策略
+  overlay 各自生效）。扩展列条件与 csg_ 同白名单同值源（extLookup 缝）。
 
 #### 策略回测（异步发起 + SSE）
 - `POST /api/backtest/strategy/run` — 体:
@@ -1355,19 +1380,23 @@ interface NotifyRouteVO { event_type: string; channel_ids: number[]
 - **列名合成** `ext_{config_id}_{field}`（`\W → _` Unicode 消毒，中文字段名保留；
   上游 ext_factors.ext_column_name 直移）。显示投影键独立命名空间
   `{config_id}__{field}`（双下划线，原始字段名）。
-- **消费面四处**：①`/api/screener/run` conditions/order_by（严格 PIT，SCREENER-008
-  未知列 loud）；②`overlay_filter` 覆盖条件（保存门 STRATEGY-005 与运行链白名单
-  同源——选股 run_preset / 组合子策略 / 监控 strategy 规则三处求值，值 = 当日
-  截面）；③`GET /api/watchlist/enriched` ext_columns（display 轨）；④
-  `GET /api/screener/limit-ladder` ext_columns（display 轨，未知 spec 静默跳过同
-  bar 列口径）。
+- **消费面四处（M140）→ 七处（M142 回测翻面）**：①`/api/screener/run`
+  conditions/order_by（严格 PIT，SCREENER-008 未知列 loud）；②`overlay_filter`
+  覆盖条件（保存门 STRATEGY-005 与运行链白名单同源——选股 run_preset / 组合
+  子策略 / 监控 strategy 规则 / **回测策略路径（M142，只进 entry，composite
+  自身 loud 拒）**四处求值，值 = 当日截面）；③`GET /api/watchlist/enriched`
+  ext_columns（display 轨）；④`GET /api/screener/limit-ladder` ext_columns
+  （display 轨，未知 spec 静默跳过同 bar 列口径）；⑤**回测 entry_filters**
+  （M142，个股级决策日分区 / 市场级上一交易日分区 loud，见 §2.8）；⑥**回测
+  csg_ 条件扩展列引用**（M142，extLookup 缝严格 PIT）；⑦**监控 truth 闭包
+  csg_ 扩展列**（M142，评估日截面——与⑥同批扩白名单：校验域=求值域，两个
+  消费面同扩才不产生死条件）。
 - **求值纪律**：snapshot 表不进评估面（回看即未来函数，上游
   numeric_timeseries_ext_columns 同口径）；扩展列仅支持当日截面标量比较（cross /
   days>0 loud 拒——无窗口历史可回看，放行即恒 false 的静默死条件）。
-- **诚实边界（登记尾巴）**：自定义信号（csg_）白名单未扩扩展列——回测求值面
-  （entry_filters / 面板注入）未接，校验域=求值域纪律下宁可 loud 拒也不产生死
-  条件，随回测 ext 批一并落地；因子矩阵注入 / scoring 表达式引用扩展列同批；
-  alerts 投影面未接。
+- **诚实边界（登记尾巴）**：因子矩阵注入 / scoring 表达式引用扩展列——本仓
+  scoring 取值面为固定目录（scoringValue），表达式引用不存在则不属缺口，因子
+  检验面板的 ext 列注册随因子平台批；alerts 投影面未接。
 
 - `GET /api/ext-data/{id}/values` — Query: `field: string; limit?: number`(默认200, ≤1000)
   → `{ id; field; date; total; distinct; values: [{ value; count }] }`；未知字段 → 400

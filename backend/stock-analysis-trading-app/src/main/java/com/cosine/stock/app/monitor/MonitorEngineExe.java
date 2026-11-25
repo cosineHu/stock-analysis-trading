@@ -626,6 +626,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         List<Map<String, Object>> conditions = conditionsOf(rule);
         String logic = text(rule.get("logic"), "and");
         String type = text(rule.get("type"), "price");
+        TruthExtSource truthExt = new TruthExtSource(budget.userId, asOf);
         for (String symbol : resolveSymbols(rule, budget.userId, bars)) {
             StrategyBarLike bar = bars.get(symbol);
             if (bar == null) {
@@ -642,8 +643,11 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                 continue;
             }
             // truth 信号列求值闭包（checkpoint §二十一）：csg_ → 用户信号库声明式
-            // 求值；signal_ → builtin registry（per-symbol 前缀窗口为求值输入）
-            MonitorEvaluate.TruthLookup truth = field -> signalTruth(budget.userId, field, bar.window());
+            // 求值；signal_ → builtin registry（per-symbol 前缀窗口为求值输入）。
+            // M142：extSource 规则级单例——csg_ 定义引用 ext_ 列时经它装载当日截面
+            // （列集按需增长 + 快照 memo，纯行情 truth 零 IO）
+            MonitorEvaluate.TruthLookup truth =
+                    field -> signalTruth(budget.userId, field, bar.window(), truthExt);
             if (!MonitorEvaluate.conditionsMet(conditions, logic, row, truth)) {
                 continue;
             }
@@ -657,7 +661,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             // 预算受理后才登记冷却（审查收口语义，EventSink 单点化——见 acceptAndArm）
             acceptAndArm(budget, cooldownKey,
                     thresholdEvent(rule, type, symbol, bar, overlay, snapshots,
-                            asOf, hitSignals, resolveSignalLabels(signalLibrary, budget.userId, hitSignals)));
+                            asOf, hitSignals, resolveSignalLabels(signalLibrary, budget.userId,
+                                    truthExt.availableColumns(), hitSignals)));
         }
     }
 
@@ -670,6 +675,13 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     static List<String> resolveSignalLabels(
             com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary, long userId,
             List<String> hitSignals) {
+        return resolveSignalLabels(signalLibrary, userId, java.util.Set.of(), hitSignals);
+    }
+
+    /** 同上（M142）：extColumns = 可评估扩展列白名单——ext 引用定义照常出标签。 */
+    static List<String> resolveSignalLabels(
+            com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary, long userId,
+            java.util.Set<String> extColumns, List<String> hitSignals) {
         if (hitSignals == null || hitSignals.isEmpty()) {
             return hitSignals;
         }
@@ -677,7 +689,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         for (String field : hitSignals) {
             if (field != null && field.startsWith("csg_") && signalLibrary != null) {
                 try {
-                    CustomSignalLookup.CustomSignal signal = signalLibrary.find(userId, field);
+                    CustomSignalLookup.CustomSignal signal =
+                            signalLibrary.find(userId, field, extColumns);
                     String name = signal != null && signal.definition() != null
                             ? signal.definition().name() : null;
                     labels.add(name != null && !name.isBlank() ? name : field);
@@ -756,19 +769,31 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
      * builtin registry 逐窗口评估（裸 id 去前缀，entry hit 语义）；未知 id →
      * false。窗口为 enriched 日频前缀（快照覆盖价不进窗口）。
      */
-    private boolean signalTruth(long userId, String field, StrategyWindow window) {
+    private boolean signalTruth(long userId, String field, StrategyWindow window,
+                                TruthExtSource extSource) {
         if (window == null || window.isEmpty()) {
             return false;
         }
         if (field.startsWith("csg_")) {
             CustomSignalLookup.CustomSignal signal;
             try {
-                signal = signalLibrary.find(userId, field);
+                signal = signalLibrary.find(userId, field, extSource.availableColumns());
             } catch (RuntimeException e) {
                 return false;   // 定义损坏/越界：fail-closed（保存面已警告）
             }
-            return signal != null && signal.entryEnabled()
-                    && SignalConditionEvaluator.matches(signal.definition(), window);
+            if (signal == null || !signal.entryEnabled()) {
+                return false;
+            }
+            try {
+                // M142：定义引用 ext_ 列时经规则级值源取当日截面（校验域=求值域
+                // 同步扩展——白名单放行了 ext 引用，求值面必须真能取值）
+                return SignalConditionEvaluator.matches(signal.definition(), window,
+                        extSource.valuesFor(
+                                EntryOverlay.referencedExtColumns(signal.definition()),
+                                window.symbol()));
+            } catch (RuntimeException e) {
+                return false;   // 扩展列反查/装载失败：fail-closed（不放大单规则故障）
+            }
         }
         if (field.startsWith("signal_")) {
             try {
@@ -791,6 +816,54 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             com.cosine.stock.app.market.executor.ExtEvaluationContext.ExtSnapshot snapshot,
             String symbol) {
         return column -> snapshot.value(symbol, column);
+    }
+
+    /**
+     * truth 闭包的规则级扩展值源（M142）：csg_ 定义引用 {@code ext_} 列时按需
+     * 装载当日截面（列集合只增不减——新列首触触发快照整体重装；纯行情 truth
+     * 零 IO）。单规则单实例，串行求值非线程安全。
+     */
+    private final class TruthExtSource {
+
+        private final LocalDate asOf;
+        private final java.util.Set<String> available;
+        private final java.util.Map<String, com.cosine.stock.app.market.executor.ExtColumns.Target>
+                targets = new java.util.LinkedHashMap<>();
+        private com.cosine.stock.app.market.executor.ExtEvaluationContext.ExtSnapshot snapshot =
+                com.cosine.stock.app.market.executor.ExtEvaluationContext.ExtSnapshot.empty();
+
+        TruthExtSource(long userId, LocalDate asOf) {
+            this.asOf = asOf;
+            this.available = java.util.Set.copyOf(extContext.availableColumns());
+        }
+
+        /** 可评估扩展列白名单（{@code CustomSignalLibrary.find} 校验域同源）。 */
+        java.util.Set<String> availableColumns() {
+            return available;
+        }
+
+        /** 定义引用列 → 标的绑定值源（unknown 列 loud——白名单校验后理论不可达）。 */
+        SignalConditionEvaluator.ExtValues valuesFor(java.util.Set<String> columns, String symbol) {
+            if (columns.isEmpty()) {
+                return SignalConditionEvaluator.ExtValues.MISSING;
+            }
+            boolean grew = false;
+            for (String column : columns) {
+                if (targets.containsKey(column)) {
+                    continue;
+                }
+                var resolved = extContext.resolve(java.util.List.of(column));
+                if (!resolved.unknown().isEmpty()) {
+                    throw new IllegalStateException("unknown ext column: " + column);
+                }
+                targets.putAll(resolved.known());
+                grew = true;
+            }
+            if (grew) {
+                snapshot = extContext.load(asOf, targets);
+            }
+            return extValuesFor(snapshot, symbol);
+        }
     }
 
     /** 默认消息（TSP _default_message 镜像）：条件摘要 + 现价/涨跌幅尾串。 */

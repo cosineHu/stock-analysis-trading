@@ -136,18 +136,33 @@ public class CustomSignalLibrary {
         return List.copyOf(out);
     }
 
-    /** 回测 entry 引用解析：两步 id 解析 + 白名单校验；未登记 → null（调用方报错）。 */
+    /** 回测 entry 引用解析：两步 id 解析 + 白名单校验；未登记 → null（调用方报错）。
+     * M142 前口径（白名单不含扩展列）——保留给无扩展面调用方。 */
     public CustomSignalLookup.CustomSignal find(long userId, String entryId) {
+        return find(userId, entryId, java.util.Set.of());
+    }
+
+    /**
+     * 同上（M142 csg_ 白名单扩展）：{@code extColumns} = 本站可评估扩展列
+     * （{@code ExtEvaluationContext.availableColumns()}）——定义从 this 可引用
+     * 扩展时序列（当日截面标量比较；cross/days&gt;0 校验器 loud 拒）。
+     * <b>求值面与校验域同扩</b>（M140「校验域=求值域」裁决的翻面条件成立）：
+     * 回测经 {@code StrategyBacktestRequest.extLookup} 缝、监控 truth 闭包经
+     * extContext 截面——两个消费面都已接线，扩白名单才不产生静默死条件。
+     */
+    public CustomSignalLookup.CustomSignal find(long userId, String entryId,
+                                                java.util.Set<String> extColumns) {
         String id = entryId.startsWith(ENTRY_PREFIX)
                 ? entryId.substring(ENTRY_PREFIX.length()) : entryId;
-        CustomSignalLookup.CustomSignal signal = read(userId, id);
+        CustomSignalLookup.CustomSignal signal = read(userId, id, extColumns);
         if (signal == null && !id.equals(entryId)) {
-            signal = read(userId, entryId);   // 库内 id 自带 csg_ 前缀的存量
+            signal = read(userId, entryId, extColumns);   // 库内 id 自带 csg_ 前缀的存量
         }
         return signal;
     }
 
-    private CustomSignalLookup.CustomSignal read(long userId, String id) {
+    private CustomSignalLookup.CustomSignal read(long userId, String id,
+                                                 java.util.Set<String> extColumns) {
         Path file = baseDir.resolve(String.valueOf(userId)).resolve(id + ".json");
         if (!Files.isRegularFile(file)) {
             return null;
@@ -155,7 +170,8 @@ public class CustomSignalLibrary {
         try {
             Map<String, Object> raw = JSON.readValue(file.toFile(), Map.class);
             // name/conditions 白名单校验（kind/enabled 等库内治理字段不参与定义）
-            SignalAiDefinition.Definition definition = SignalAiDefinition.parseAndValidate(raw);
+            SignalAiDefinition.Definition definition =
+                    SignalAiDefinition.parseAndValidate(raw, extColumns);
             String kind = String.valueOf(raw.getOrDefault("kind", "entry"));
             return new CustomSignalLookup.CustomSignal(id, kind, definition);
         } catch (RuntimeException e) {

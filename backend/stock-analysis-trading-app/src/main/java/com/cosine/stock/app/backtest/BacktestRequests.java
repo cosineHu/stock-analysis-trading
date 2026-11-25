@@ -72,6 +72,7 @@ public final class BacktestRequests {
             String regimeJson,
             String positionPolicy,
             String positionPolicyParams,
+            String entryFiltersJson,
             boolean force) {
 
         /** 生效入场口径：显式 entryFill 优先，否则回退 matching（TSP MatcherConfig 同式）。 */
@@ -240,6 +241,11 @@ public final class BacktestRequests {
         boolean minuteFill = Boolean.parseBoolean(raw.get("minute_fill", "false"));
         String positionPolicy = raw.get("position_policy");
         String positionPolicyParams = raw.get("position_policy_params");
+        // M142：entry_filters（JSON 串，stream Query / 体嵌套对象经 fromBody 归一）
+        // ——结构校验 loud 400（op 集/条数/长度/未知键，上游 pydantic 同语义）；
+        // 语义校验（表/字段/dtype）执行期装门 loud
+        String entryFiltersJson = raw.get("entry_filters");
+        BacktestEntryFilters.parse(entryFiltersJson);
         boolean force = optBool(raw, "force");
 
         // policy 档（策略化仓位）Java 引擎未实现——显式拒绝而非静默按 equal
@@ -260,7 +266,8 @@ public final class BacktestRequests {
         return new StrategyParams(strategyId, symbols, start, end, paramsJson, overridesJson,
                 matching, entryFill, exitFill, feesPct, commissionPct, stampTaxPct, slippageBps,
                 maxPositions, maxExposurePct, initialCapital, positionSizing, mode, holdingDays,
-                assetType, minuteFill, regimeJson, positionPolicy, positionPolicyParams, force);
+                assetType, minuteFill, regimeJson, positionPolicy, positionPolicyParams,
+                entryFiltersJson, force);
     }
 
     /** TSP _get_opt_bool：严格布尔解析（true/1/false/0），坏值 400 保证两端 key 同形。 */
@@ -354,7 +361,10 @@ public final class BacktestRequests {
                 nvl(p.regimeJson()),
                 nvl(p.positionPolicy()),
                 nvl(p.positionPolicyParams()),
-                "force=" + p.force());
+                "force=" + p.force(),
+                // M142：entry_filters 尾缀并入摘要（上游 raw += json.dumps 同位——
+                // 不同过滤参数不同 job，cancel 侧同口径保证两端同形）
+                nvl(p.entryFiltersJson()));
     }
 
     // ── 小工具 ────────────────────────────────────────────────────────
@@ -418,6 +428,6 @@ public final class BacktestRequests {
     public static StrategyParams minimal(String strategyId) {
         return new StrategyParams(strategyId, new ArrayList<>(), null, null, null, null,
                 "open_t+1", null, null, 0.0002, null, null, 5.0, 10, 1.0, 1_000_000.0,
-                "equal", "position", 5, "stock", false, null, null, null, false);
+                "equal", "position", 5, "stock", false, null, null, null, null, false);
     }
 }

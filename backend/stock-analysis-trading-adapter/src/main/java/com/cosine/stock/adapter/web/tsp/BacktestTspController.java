@@ -159,8 +159,28 @@ public class BacktestTspController {
         Map<String, Object> payload = jobExe.runBasic(symbols, entries, exits, start, end,
                 optDouble(body.get("stop_loss_pct")), optInt(body.get("max_hold_days")),
                 optDouble(body.get("fees_pct")), optDouble(body.get("slippage_bps")),
-                str(body.get("matching")), str(body.get("asset_type")));
+                str(body.get("matching")), str(body.get("asset_type")),
+                entryFiltersJson(body.get("entry_filters")));
         return stampDailyDataRevisions(payload, null);
+    }
+
+    /**
+     * entry_filters 请求体归一（M142）：JSON 串原样、嵌套对象序列化回串——与
+     * stream Query 的「JSON 字符串」形态归一（job key 摘要同口径）；null → null。
+     */
+    private String entryFiltersJson(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof String s) {
+            return s.isBlank() ? null : s;
+        }
+        try {
+            return new ObjectMapper().writeValueAsString(raw);
+        } catch (IOException e) {
+            throw new BizException(BacktestErrors.PARAM_INVALID,
+                    "entry_filters cannot be serialized: " + e.getMessage());
+        }
     }
 
     /** 响应戳 daily_data_revisions（TSP _stamp_daily_data；revisions 显式传 job 已捕获戳）。 */

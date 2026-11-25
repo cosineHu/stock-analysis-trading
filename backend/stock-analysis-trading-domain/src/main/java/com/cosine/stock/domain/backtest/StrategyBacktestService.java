@@ -1,5 +1,6 @@
 package com.cosine.stock.domain.backtest;
 
+import com.cosine.stock.domain.signal.EntryOverlay;
 import com.cosine.stock.domain.signal.SignalConditionEvaluator;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeMerge;
@@ -40,7 +41,9 @@ import java.util.function.Function;
  *       锁标志参考链从 start 起重建（TSP build_market_matrix 作用于过滤后 sim_panel 同
  *       语义）；</li>
  *   <li><b>掩码合并</b>：{@link SignalMaskBuilder#merge}——多策略 entry/exit 列逐列 OR
- *       （{@code signal_}/{@code csg_} 前缀规则）；</li>
+ *       （{@code signal_}/{@code csg_} 前缀规则）；合并后逐行过扩展入场门
+ *       （{@link ExtEntryGate}，M142 entry_filters——overlay 已在信号加载期逐策略
+ *       AND 进各自 entry 列）；</li>
  *   <li><b>锁标志现算</b>：{@link LimitLockFlags#compute}（PriceLimits + ST 名称口径 +
  *       创业板 2020-08-24 前回溯 10% + close/raw_close <b>除权双序列</b>参考价——除权日
  *       参考价 = 前复权昨收 ÷ 当日复权比（交易所除权参考价还原，TSP matrix.py
@@ -112,7 +115,10 @@ public final class StrategyBacktestService {
             BacktestEngine.MinuteFillLoader minuteFillLoader,
             CompositeLookup compositeLookup,
             CustomSignalLookup customSignalLookup,
-            Map<String, Map<String, Object>> scoringOverrides) {
+            Map<String, Map<String, Object>> scoringOverrides,
+            Map<String, EntryOverlay> entryOverlays,
+            ExtLookup extLookup,
+            ExtEntryGate extEntryGate) {
 
         /**
          * composite 组合解析缝（P2d：app 层注入 {@code store::find}；返回 null =
@@ -124,6 +130,31 @@ public final class StrategyBacktestService {
             CompositeStrategy lookup(String id);
         }
 
+        /**
+         * 扩展列取值缝（M142，上游 {@code attach_matrix_ext_fields} 的惰性对偶）：
+         * overlay / csg_ 条件引用 {@code ext_} 合成列时，domain 逐 (列, 标的,
+         * 截面日) 向 app 层要值——app 层实现负责严格 PIT（分区恰为截面日）与
+         * 未知列 loud。NaN = 缺值（条件 fail-closed 不命中，与矩阵路径
+         * 「缺失 (标的,日期) 为 NaN」同语义）。null（缺省）= 无扩展引用，
+         * 求值走 {@code ExtValues.MISSING} 恒缺。
+         */
+        @FunctionalInterface
+        public interface ExtLookup {
+            double value(String column, String symbol, LocalDate asOf);
+        }
+
+        /**
+         * 扩展入场过滤门缝（M142，上游 {@code entry_filtering.py}
+         * {@code apply_matrix_entry_filter} 的行级对偶）：entry_filters 规则
+         * （市场级 = 上一交易日分区，个股级 = 决策日当日分区）对合并后 entry
+         * 掩码逐行裁决。false = 否决该行入场；市场级数据缺席在实现里 loud 抛
+         * （上游同口径），个股级缺席 fail-closed false。null（缺省）= 不过滤。
+         */
+        @FunctionalInterface
+        public interface ExtEntryGate {
+            boolean allows(String symbol, LocalDate entryDate);
+        }
+
         public StrategyBacktestRequest {
             entryStrategies = entryStrategies == null ? List.of() : List.copyOf(entryStrategies);
             exitStrategies = exitStrategies == null ? List.of() : List.copyOf(exitStrategies);
@@ -132,6 +163,10 @@ public final class StrategyBacktestService {
             // checkpoint §三十——上游回测链 effective_scoring(默认, override) 同语义；
             // 缺省空 = 仅 META 种子评分）
             scoringOverrides = scoringOverrides == null ? Map.of() : Map.copyOf(scoringOverrides);
+            // 逐策略入场叠加门（M142：M138 登记的 allowsEntry 回测接线；上游
+            // 「叠加条件(每策略 overlay 硬过滤)：只 AND 进入场掩码，不影响已持仓
+            // 卖出」同语义——composite 自身的 overlay 由 app 层解析时 loud 拒）
+            entryOverlays = entryOverlays == null ? Map.of() : Map.copyOf(entryOverlays);
         }
 
         public static Builder builder() {
@@ -154,6 +189,9 @@ public final class StrategyBacktestService {
             private CompositeLookup compositeLookup;
             private CustomSignalLookup customSignalLookup;
             private Map<String, Map<String, Object>> scoringOverrides = Map.of();
+            private Map<String, EntryOverlay> entryOverlays = Map.of();
+            private ExtLookup extLookup;
+            private ExtEntryGate extEntryGate;
 
             public Builder data(PanelData data) {
                 this.data = data;
@@ -234,6 +272,24 @@ public final class StrategyBacktestService {
                 return this;
             }
 
+            /** 逐策略入场叠加门（策略 id → overlay；M142 回测接线）。 */
+            public Builder entryOverlays(Map<String, EntryOverlay> overlays) {
+                this.entryOverlays = overlays == null ? Map.of() : overlays;
+                return this;
+            }
+
+            /** 扩展列取值缝（overlay / csg_ 条件的 ext_ 引用；缺省 null = 恒缺）。 */
+            public Builder extLookup(ExtLookup lookup) {
+                this.extLookup = lookup;
+                return this;
+            }
+
+            /** 扩展入场过滤门（entry_filters；缺省 null = 不过滤）。 */
+            public Builder extEntryGate(ExtEntryGate gate) {
+                this.extEntryGate = gate;
+                return this;
+            }
+
             public StrategyBacktestRequest build() {
                 if (data == null) {
                     throw new IllegalArgumentException("PanelData is required");
@@ -244,7 +300,7 @@ public final class StrategyBacktestService {
                 return new StrategyBacktestRequest(data, registry, entryStrategies, exitStrategies,
                         params, range, path == null ? Path.PORTFOLIO : path, rawCandidates,
                         matcher, options, minuteFillLoader, compositeLookup, customSignalLookup,
-                        scoringOverrides);
+                        scoringOverrides, entryOverlays, extLookup, extEntryGate);
             }
         }
     }
@@ -330,6 +386,18 @@ public final class StrategyBacktestService {
                 rowCount);
         boolean[] mergedExit = SignalMaskBuilder.merge(columns.exit(), request.exitStrategies(),
                 rowCount);
+
+        // 2b. 扩展入场过滤门（M142，上游 entry_filtering.apply_matrix_entry_filter
+        // 行级对偶：overlay 之后 AND 进 entry；仅裁 entry 候选格——无格日不触发
+        // 门求值，市场级数据缺席的 loud 检查由门实现按需抛出）
+        if (request.extEntryGate() != null) {
+            for (int i = 0; i < rowCount; i++) {
+                if (mergedEntry[i] && !request.extEntryGate()
+                        .allows(rows.get(i).symbol, rows.get(i).bar.date())) {
+                    mergedEntry[i] = false;
+                }
+            }
+        }
 
         // 3. 涨跌停锁现算（close 前复权 + raw_close 未复权双序列 + PriceLimits + ST 名称口径）
         double[] closes = new double[rowCount];
@@ -682,7 +750,9 @@ public final class StrategyBacktestService {
                 }
             }
             // csg_ 自定义信号求值（checkpoint §二十一）：声明式条件逐窗口布尔，
-            // kind 决定 entry/exit 列向；score 恒缺省 0（信号定义不带评分面）
+            // kind 决定 entry/exit 列向；score 恒缺省 0（信号定义不带评分面）。
+            // M142：定义引用 ext_ 列时经 {@code extLookup} 缝取当日截面值（app 层
+            // 严格 PIT；null 缝 = 恒缺 fail-closed）
             for (Map.Entry<String, CustomSignalLookup.CustomSignal> entry : customSignals.entrySet()) {
                 String id = entry.getKey();
                 CustomSignalLookup.CustomSignal custom = entry.getValue();
@@ -691,13 +761,35 @@ public final class StrategyBacktestService {
                 double[] idScore = scoreById.get(id);
                 boolean[] idWritten = scoreWrittenById.get(id);
                 for (int i = 0; i < windows.size(); i++) {
-                    boolean hit = SignalConditionEvaluator.matches(custom.definition(), windows.get(i));
+                    boolean hit = SignalConditionEvaluator.matches(custom.definition(),
+                            windows.get(i), extValues(request, windows.get(i)));
                     if (!hit) {
                         continue;
                     }
                     recordSignal(dayRows.get(i),
                             StrategySignal.of(custom.entryEnabled(), custom.exitEnabled()),
                             entryColumn, exitColumn, idScore, idWritten);
+                }
+            }
+
+            // 入场叠加门逐策略落位（M142，M138 登记缝接线；上游 strategy.py:1468
+            // 「叠加条件(每策略 overlay 硬过滤)：只 AND 进入场掩码，不影响已持仓
+            // 卖出」同语义）。逐 (日, 窗口) 委托 allowsEntry（与 csg_ 同核求值，
+            // ext_ 引用经 extLookup 缝）；composite 合并列在日循环之后回填，
+            // 其自身 overlay 由 app 层解析时 loud 拒，子策略 overlay 先于合并生效。
+            for (Map.Entry<String, EntryOverlay> overlay : request.entryOverlays().entrySet()) {
+                boolean[] entryColumn =
+                        entryColumns.get(SignalMaskBuilder.resolveColumnName(overlay.getKey()));
+                if (entryColumn == null) {
+                    throw new IllegalArgumentException(
+                            "entry overlay for unknown strategy id: " + overlay.getKey());
+                }
+                for (int i = 0; i < windows.size(); i++) {
+                    int row = dayRows.get(i);
+                    if (entryColumn[row] && !overlay.getValue()
+                            .allowsEntry(windows.get(i), extValues(request, windows.get(i)))) {
+                        entryColumn[row] = false;
+                    }
                 }
             }
         }
@@ -769,6 +861,21 @@ public final class StrategyBacktestService {
         return attribution.isEmpty()
                 ? SignalColumns.of(entryColumns, exitColumns, score)
                 : new SignalColumns(entryColumns, exitColumns, score, attribution);
+    }
+
+    /**
+     * 窗口绑定扩展值源（M142）：{@code extLookup} 缝缺省（null）= 恒缺 MISSING
+     * （纯行情条件零行为变化）；有缝时逐列向 app 层取 (列, 标的, 窗口末根日期)
+     * 截面值——空窗口哨兵 NaN（上游矩阵路径缺格 NaN 同语义）。
+     */
+    private static SignalConditionEvaluator.ExtValues extValues(StrategyBacktestRequest request,
+                                                                StrategyWindow window) {
+        StrategyBacktestRequest.ExtLookup lookup = request.extLookup();
+        if (lookup == null || window.isEmpty()) {
+            return SignalConditionEvaluator.ExtValues.MISSING;
+        }
+        LocalDate asOf = window.latest().date();
+        return column -> lookup.value(column, window.symbol(), asOf);
     }
 
     private static void recordSignal(int row, StrategySignal signal, boolean[] entryColumn,

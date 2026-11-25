@@ -41,7 +41,8 @@ class GuardianRecheckExeTest {
         final List<Call> calls = new ArrayList<>();
 
         StubBacktest(List<Map<String, Object>> script) {
-            super(null, null, null, null, null, null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, null, null, null, null,
+                    null, null);   // M142：+ extContext / extFilters
             this.script = script;
         }
 

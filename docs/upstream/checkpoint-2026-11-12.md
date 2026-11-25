@@ -8970,3 +8970,90 @@ relocation（AI 配置门从流入口移至 LLM 调用期）后数据门先行�
 = M140 冒烟已验证可在 DSL 命中的列名（链路首尾对齐）。
 
 **测试**：mobile `tsc -b` + lint 0 错 + 全量 138/138（含新增 extColumns 锁 2）。
+
+## 补记二百二十二（2026-11-25）：M142——回测 ext 批（entry_filters / overlay 回测接线 / csg_ 白名单翻面，M137 P1 #1 清偿收口）
+
+**批次主旨**：登记尾巴里最大的一致性后端批——M137「未移植能力集群」P1 #1 的
+最后三件（ext 时序值入回测矩阵 / 自定义信号扩展列引用 / overlay 回测消费）+
+M138 登记的 `EntryOverlay.allowsEntry` 回测缝 + M140「校验域=求值域」裁决的
+翻面条件。派查上游 entry_filtering.py / entry_inputs.py / ext_factors.py /
+backtest/strategy.py L1440-2960（overlay 只 AND 进 entry、ext filters 在 overlay
+之后、市场级走 previous_date join 的完整次序）。
+
+**三件语义翻面（上游忠实分工）**：
+- **entry_filters 契约面**（entry_inputs.py EntryFilters 移植）：
+  `{market[≤8], stocks[≤16]}` 各 `{table_id, field, op, value}`，op 集
+  `> >= < <= == != contains`；结构校验请求解析期 400（pydantic 同语义，三入口
+  fromQuery/fromBody/fromQs 单点归一、job key 摘要尾缀并入）；语义校验执行期
+  装门 loud。**双通道 PIT**：个股级=决策日当日分区（缺席/缺格 fail-closed
+  false，上游 fill_null(False) 同口径）；市场级=入场日<b>上一交易日</b>分区
+  （缺席/缺值 loud「缺少 Y 在 Z 入场前可用的市场数据」——静默 false = 悄悄整段
+  清零入场，比报错危险）。交易日轴=面板 enriched 分区轴（上游 XSHG 日历同职
+  能）。仅 A 股日线（etf/minute_fill → 400 上游同文案）。字符串通道 contains/
+  ==/!=（概念/行业归属筛选；csg_/overlay 条件仍数值-only，与 M140 同界）。
+- **overlay_filter 回测消费**（M138 登记缝翻面）：策略路径逐策略解析覆盖档 →
+  `EntryOverlay.allowsEntry(window, ext)` 逐 (日,窗口) AND 进该策略 entry 列
+  （exit 不动，上游 strategy.py:1468「不影响已持仓卖出」逐字同语义）；composite
+  自身 overlay 400「叠加条件不支持 composite 策略」（上游 L1470 同文案——合并
+  列在日循环后回填会吞掉前置门，静默无效比拒绝更糟），子策略 overlay 各自生效
+  （与选股 composite 路径同构）。
+- **csg_ 白名单扩展（校验域=求值域翻面）**：M140 裁决「回测面到位才扩」的条件
+  成立——`CustomSignalLibrary.find(+extColumns)`，定义可引用 ext_ 合成列（当日
+  截面标量，cross/days>0 loud 拒）。<b>双消费面同批接线</b>：回测经
+  `StrategyBacktestRequest.extLookup` 缝（逐 (列,标的,窗口末根日期)，app 层
+  ExtRunIndex 严格 PIT）；监控 truth 闭包经 TruthExtSource（规则级单例，列集
+  按需增长+快照 memo，纯行情 truth 零 IO；resolveSignalLabels +extColumns 重载
+  保 3 参测试形）。单扩回测会让监控 ext 引用定义恒 false = 静默死条件，正是
+  M140 拒绝的事。
+
+**域缝设计（CompositeLookup/CustomSignalLookup 函数接口先例第四/五缝）**：
+`ExtLookup.value(column, symbol, asOf)` + `ExtEntryGate.allows(symbol, entryDate)`
++ `entryOverlays Map<String, EntryOverlay>` 三缝全 null-safe（缺省 = 既有请求
+字节级零行为变化）。entry_filters 门在掩码合并后逐行裁决（execute 2b 步，仅裁
+entry 候选格）。**市场级规则全域预评估（上游 apply_matrix_entry_filter 同口径，
+实施中纠偏）**：首版按行级惰性求值，复读上游 `market_pass(inputs,
+dates.filter(formal))` 发现其域是<b>全部正式交易日</b>——行级实现会让无候选日的
+缺数据静默通过，与「市场级缺数据必须可见」背离；改为装门期按 [start,end] 全域
+预评估市场级规则成「日期→放行」表（闭包内只查表），并把「表在区间内零分区 →
+loud」（上游 frame.is_empty() 文案）一并补齐。两个日期域刻意分开：预评估域 =
+正式区间，「上一交易日」查表域 = 面板全轴（含预热段，上游 calendar
+lower=start-32d 同职能）。`EntryOverlay.referencedExtColumns` 公开化（csg_ 列
+收集复用）。
+
+**执行面**：`BacktestExtFilterExe`（运行级 ExtRunIndex——引用分区惰性装载 +
+8 槽 LRU：日循环访问模式下单分区滑过即弃，全市场时序表不吃整段历史内存；
+未知列 loud「扩展字段数据不可用」）。BacktestJobExe 双路径接线（strategy:
+overlay+lookup+gate；basic: lookup+gate，无 overlay 面）。
+
+**测试**：域锁 7（overlay veto/裸 pass/ext 经缝/缺缝 fail-closed/门行级/门只裁
+entry/csg ext 命中与缺值/未知 overlay id loud——fixture 首版漏量比≥1.2 与
+收盘>MA60 两条件即基线不命中，对齐既有 harness 修正）；app 锁 28（filters
+结构 11 + 执行面 11 + 请求归一 6——fromBody 嵌套对象/JSON 串双形态、cancel
+qs 与 stream 两端 key 同形）。domain+app+adapter 全量回归绿（1701 tests，市场级
+预评估纠偏后 app 30 锁全绿）。
+
+**Docker 桥接修复（环境存量缺陷，同批根治）**：首次跑 FlowTest 撞
+「Container startup failed for image pgvector/...」——表象在 Flyway/DataSource，
+真因两处：①`~/.testcontainers.properties` 里 `docker.host` 与 `ryuk.disabled`
+是 **testcontainers 1.x 键名**，本仓依赖已升 2.0.5（2.x 只认
+`docker.client.strategy` / `DOCKER_HOST` 环境变量），旧键被静默忽略 → 退回
+Windows 套接字探测（Program Files\Docker 安装体已不在）→ 失败；②WSL NAT 下
+eth0 IP 随 `wsl --shutdown` 漂移且 WSL 空闲会被回收（TCP 2375 随之不可达）。
+固化 `scripts/dev/wsl-docker-env.sh`（现取 IP + 1s 循环保活 + 探活重试，导出
+`DOCKER_HOST`/`TESTCONTAINERS_RYUK_DISABLED`）+ properties 改 2.x 键
+（`transport.type=httpclient5`——默认 zerodep 传输在 NAT 下建容器偶发
+`NoHttpResponseException`）。用法：`source scripts/dev/wsl-docker-env.sh` 后再跑
+FlowTest。此坑自 Docker Desktop 消失后一直潜伏，此前 M136 全 reactor 是最后
+一次跑通（「定向绿≠全量可靠」的又一实证：FlowTest 全族长期未跑）。
+
+**FlowTest 本批结论（诚实登记）**：`@Order(13)` 十一条已写 + start test-compile
+绿，但<b>未能执行</b>——WSL NAT 下 docker-java 建容器时 POST 被中断
+（`NoHttpResponseException: 172.23.22.136:2375 failed to respond`，容器本身
+`docker run` 手工验证正常，故非镜像/资源问题）。已试：1.x 键名→2.x、
+`DOCKER_HOST` 导出、强制 `EnvironmentAndSystemPropertyClientProviderStrategy`、
+`transport.type=httpclient5`（2.x 该键似未生效，仍走 zerodep 传输）——均不通；
+WSL 内无 JDK 故不能本地跑 Maven 绕开 NAT。**恢复路径**：Windows 侧装回
+Docker Desktop（其 npipe 通道不受 NAT 影响），或在 `/etc/docker/daemon.json`
+改用 `hosts: ["tcp://0.0.0.0:2375"]` + 关防火墙过滤后重试（后者需用户决策，
+本批未擅动）。在此之前本批 FlowTest 级验证保持「已写未证」，语义覆盖由域锁 7 +
+app 锁 30 承担。

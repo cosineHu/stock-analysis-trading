@@ -796,4 +796,121 @@ class BacktestApiFlowTest {
         assertThat(candidates.get("status").asInt()).isEqualTo(200);
         assertThat(candidates.at("/body/items").size()).isEqualTo(0);
     }
+
+    // ── M142：entry_filters / overlay / csg_ ext_ 回测评估面端到端 ── */
+
+    /** 基础回测（consecutive_limit_ups，open_t+1）；entryFilters 为 null = 不带。 */
+    private JsonNode basicRun(HttpClient c, String entryFilters) throws Exception {
+        String body = """
+                {"symbols":["%s","%s"],"entries":["consecutive_limit_ups"],
+                 "exits":["consecutive_limit_ups"],"matching":"open_t+1",
+                 "start":"%s","end":"%s"%s}""".formatted(STREAK, PLAIN, FIRST, LAST,
+                entryFilters == null ? "" : ",\"entry_filters\":" + entryFilters);
+        JsonNode resp = call(c, "POST", "/api/backtest/run", body);
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        return resp.get("body");
+    }
+
+    @Test
+    @Order(13)
+    @Timeout(600)
+    void extEntryFiltersOverlayAndCsgEndToEnd() throws Exception {
+        String table = "bt_ext_e2e";
+        String column = "ext_bt_ext_e2e_净流入";
+        HttpClient c = loginClient("btexte2e");
+
+        // 0) 清场（重跑幂等）
+        call(c, "DELETE", "/api/ext-data/" + table, null);
+        call(c, "DELETE", "/api/ext-data/bt_mkt_e2e", null);
+        call(c, "DELETE", "/api/custom-signals/bt-ext-csg", null);
+
+        // 1) 建个股级时序表（中文列 + string 板块列）
+        assertThat(call(c, "POST", "/api/ext-data", """
+                {"id":"%s","label":"回测净流入","mode":"timeseries",
+                 "fields":[{"name":"净流入","dtype":"float"},
+                           {"name":"板块","dtype":"string"}]}
+                """.formatted(table)).get("status").asInt()).isEqualTo(200);
+
+        // 2) 全 36 日分区：STREAK=100（命中）/ PLAIN=1（不命中）；板块归属区分
+        for (LocalDate day : DAYS) {
+            JsonNode ingest = call(c, "POST", "/api/ext-data/" + table + "/ingest", """
+                    {"rows":[{"symbol":"%s","净流入":100.0,"板块":"半导体"},
+                             {"symbol":"%s","净流入":1.0,"板块":"消费"}],
+                     "date":"%s"}
+                    """.formatted(STREAK, PLAIN, day));
+            assertThat(ingest.get("status").asInt()).isEqualTo(200);
+        }
+
+        // 3) 基线（无 entry_filters）→ n_trades ≥ 1
+        int baselineTrades = basicRun(c, null).at("/stats/n_trades").asInt();
+        assertThat(baselineTrades).isGreaterThanOrEqualTo(1);
+
+        // 4) 放行规则（STREAK 100 > 50）→ 与基线同笔数 + config 自述回显
+        JsonNode passed = basicRun(c, """
+                {"stocks":[{"table_id":"%s","field":"净流入","op":">","value":"50"}]}
+                """.formatted(table));
+        assertThat(passed.at("/stats/n_trades").asInt()).isEqualTo(baselineTrades);
+        assertThat(passed.at("/config/entry_filters/stocks/0/table_id").asText()).isEqualTo(table);
+
+        // 5) 否决规则（恒假阈值）→ 0 笔（门只裁 entry 候选，语义 = Stage 2.5 同族）
+        JsonNode vetoed = basicRun(c, """
+                {"stocks":[{"table_id":"%s","field":"净流入","op":">","value":"999999"}]}
+                """.formatted(table));
+        assertThat(vetoed.at("/stats/n_trades").asInt()).isZero();
+
+        // 6) 字符串通道 contains（概念归属筛选）→ STREAK 板块命中 → 基线同笔数
+        JsonNode contains = basicRun(c, """
+                {"stocks":[{"table_id":"%s","field":"板块","op":"contains","value":"导体"}]}
+                """.formatted(table));
+        assertThat(contains.at("/stats/n_trades").asInt()).isEqualTo(baselineTrades);
+
+        // 7) 市场级通道 loud：市场级表无分区 → 400 +「缺少」（上游 covered 判定同语义）
+        assertThat(call(c, "POST", "/api/ext-data", """
+                {"id":"bt_mkt_e2e","label":"回测北向","mode":"timeseries","market_level":true,
+                 "fields":[{"name":"净买入","dtype":"float"}]}
+                """).get("status").asInt()).isEqualTo(200);
+        JsonNode marketMissing = call(c, "POST", "/api/backtest/run", """
+                {"symbols":["%s","%s"],"entries":["consecutive_limit_ups"],
+                 "exits":["consecutive_limit_ups"],"matching":"open_t+1",
+                 "start":"%s","end":"%s",
+                 "entry_filters":{"market":[{"table_id":"bt_mkt_e2e","field":"净买入",
+                                            "op":">=","value":"1"}]}}
+                """.formatted(STREAK, PLAIN, FIRST, LAST));
+        assertThat(marketMissing.get("status").asInt()).isEqualTo(400);
+        // 市场级表在区间内零分区 → 上游 frame.is_empty() 同文案（loud，不静默全 false）
+        assertThat(marketMissing.get("body").toString())
+                .contains("在回测区间内没有历史数据");
+
+        // 8) 结构校验 400：坏 op（连接前预检约定）
+        JsonNode badOp = call(c, "POST", "/api/backtest/run", """
+                {"symbols":["%s"],"entries":["consecutive_limit_ups"],
+                 "entry_filters":{"stocks":[{"table_id":"%s","field":"净流入",
+                                            "op":"≈","value":"1"}]}}
+                """.formatted(STREAK, table));
+        assertThat(badOp.get("status").asInt()).isEqualTo(400);
+
+        // 9) 未知表 400（装门期语义校验 loud——静默 NaN 等于悄悄放宽条件）
+        JsonNode ghost = basicRun(c, """
+                {"stocks":[{"table_id":"ghost_ts","field":"净流入","op":">","value":"1"}]}
+                """);
+        assertThat(ghost.get("status").asInt()).isEqualTo(400);
+        assertThat(ghost.get("body").toString()).contains("不可用");
+
+        // 10) csg_ 定义引用 ext_ 列：白名单扩展（校验域=求值域同扩）→ 回测评估真命中
+        assertThat(call(c, "POST", "/api/custom-signals", """
+                {"id":"bt-ext-csg","name":"扩列回测信号","kind":"entry","enabled":true,
+                 "conditions":[{"left":"%s","op":">","right":"50"}]}
+                """.formatted(column)).get("status").asInt()).isEqualTo(200);
+        JsonNode csgRun = call(c, "POST", "/api/backtest/run", """
+                {"symbols":["%s","%s"],"entries":["csg_bt-ext-csg"],
+                 "exits":[],"matching":"open_t+1","start":"%s","end":"%s"}
+                """.formatted(STREAK, PLAIN, FIRST, LAST));
+        assertThat(csgRun.get("status").asInt()).isEqualTo(200);
+        assertThat(csgRun.at("/body/stats/n_trades").asInt()).isGreaterThanOrEqualTo(1);
+
+        // 11) 清场（下次重跑幂等 + 不污染他测）
+        call(c, "DELETE", "/api/ext-data/" + table, null);
+        call(c, "DELETE", "/api/ext-data/bt_mkt_e2e", null);
+        call(c, "DELETE", "/api/custom-signals/bt-ext-csg", null);
+    }
 }
