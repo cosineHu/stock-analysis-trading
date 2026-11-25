@@ -857,7 +857,15 @@ interface AlertEvent {
   [key: string]: unknown
 }
 ```
-- `GET /api/alerts` — Query: `days?: number; limit?: number; source?: string; type?: string; ext_columns?: string`（本站 ext_columns 静默忽略——alerts 投影面未接扩展数据（评估/自选/天梯面已通，见 §2.12；登记尾巴））` → `{ alerts: AlertEvent[]; total: number }`（total=未过滤计数，TSP 同语义）[M3]
+- `GET /api/alerts` — Query: `days?: number; limit?: number; source?: string; type?: string; ext_columns?: string` → `{ alerts: AlertEvent[]; total: number }`（total=未过滤计数，TSP 同语义）[M3]
+  **ext_columns 显示投影（M143，2026-11-25，上游 api/alerts.py 同语义）**：逗号分隔
+  `configId.fieldName` → 每条告警附 `{configId}__{fieldName}` 键（与自选/天梯同形）；
+  数值字段出 double、字符串字段（概念/行业）出原值。**display 轨**：上游 alerts 传
+  `as_of=None` → 取最新分区（「当前值」语义——告警是历史记录，其 symbol 的扩展值本就
+  无「当日」可言，故本面不进严格 PIT；严格 PIT 是评估/回测面纪律，见 §2.12）。
+  坏 spec / 未知字段 / `@HH:MM` 时点 spec 静默跳过（上游 try/except pass 同语义，
+  展示面失败不阻断主路径）；无 symbol 的批量变更事件不投影；缺值不落键
+  （上游 `.get(sym)` 缺席为 None 同义）。
 - `DELETE /api/alerts`（清空）→ `{ ok: boolean; cleared: number }` [M3]
 - `DELETE /api/alerts/{ts}`（ts: number）→ `{ ok: boolean }` [M3]
 - `POST /api/alerts/seed` — Query: `count: number; recent: boolean` → `{ ok: boolean; generated: number }` [M3]
@@ -1390,13 +1398,14 @@ interface NotifyRouteVO { event_type: string; channel_ids: number[]
   （M142，个股级决策日分区 / 市场级上一交易日分区 loud，见 §2.8）；⑥**回测
   csg_ 条件扩展列引用**（M142，extLookup 缝严格 PIT）；⑦**监控 truth 闭包
   csg_ 扩展列**（M142，评估日截面——与⑥同批扩白名单：校验域=求值域，两个
-  消费面同扩才不产生死条件）。
+  消费面同扩才不产生死条件）；⑧**alerts ext_columns 显示投影**（M143，display
+  轨取最新分区，string 字段出原值）。
 - **求值纪律**：snapshot 表不进评估面（回看即未来函数，上游
   numeric_timeseries_ext_columns 同口径）；扩展列仅支持当日截面标量比较（cross /
   days>0 loud 拒——无窗口历史可回看，放行即恒 false 的静默死条件）。
 - **诚实边界（登记尾巴）**：因子矩阵注入 / scoring 表达式引用扩展列——本仓
   scoring 取值面为固定目录（scoringValue），表达式引用不存在则不属缺口，因子
-  检验面板的 ext 列注册随因子平台批；alerts 投影面未接。
+  检验面板的 ext 列注册随因子平台批。
 
 - `GET /api/ext-data/{id}/values` — Query: `field: string; limit?: number`(默认200, ≤1000)
   → `{ id; field; date; total; distinct; values: [{ value; count }] }`；未知字段 → 400

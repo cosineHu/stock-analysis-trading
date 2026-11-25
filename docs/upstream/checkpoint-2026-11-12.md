@@ -9057,3 +9057,35 @@ Docker Desktop（其 npipe 通道不受 NAT 影响），或在 `/etc/docker/daem
 改用 `hosts: ["tcp://0.0.0.0:2375"]` + 关防火墙过滤后重试（后者需用户决策，
 本批未擅动）。在此之前本批 FlowTest 级验证保持「已写未证」，语义覆盖由域锁 7 +
 app 锁 30 承担。
+
+## 补记二百二十三（2026-11-25）：M143——alerts ext_columns 显示投影（ext 消费面收口第八面）
+
+**批次主旨**：M140 登记、M142 之后唯一剩余的 ext 消费面——告警列表的扩展列投影。
+本仓旧注释断言「alerts 无扩展数据面 → ext_columns 忽略」，派查上游 api/alerts.py
+证伪：其 `list_alerts` 确实消费（`_load_ext_value_maps` + `_rows_with_ext`，输出
+`{configId}__{fieldName}` 键，与自选/天梯同形），且传 `as_of=None` → 取最新分区。
+「javadoc 写『待补/无此面』≠ 上游真无此语义」（AGENTS.md 同族教训：注释陈旧会
+把缺口说成设计）。
+
+**语义**：display 轨（刻意宽松，与自选 enriched / 天梯 ext_columns 同轨）——
+告警是历史记录，其 symbol 的扩展值本就无「当日」可言，故本面不进严格 PIT
+（PIT 是评估/回测面纪律，两轨在 javadoc 各自声明不可互换的既有约定）。
+坏 spec / 未知字段 / `@HH:MM` 时点 spec 静默跳过（上游 `try/except pass` 同
+语义：展示面失败不阻断主路径）；无 symbol 的批量变更事件不投影；缺值不落键
+（上游 `.get(sym)` 缺席为 None 同义）。
+
+**首触抓到既有边界（真缺陷）**：`ExtSnapshot` 只存 `Map<String, Double>`——
+`toDouble` 把**字符串字段**（概念/行业）整片丢弃，故 snapshot 表的 string 列在
+显示面恒缺。上游 `_safe_ext_value` 保留原类型（float 仍 float、str 仍 str）。
+修复：`ExtSnapshot` 改存原始值 + 双访问器——`value()` 保持数值口径（条件求值
+fail-closed 不变：非数值仍 NaN）、新增 `rawValue()` 保留原类型供显示投影；
+`load`/`loadDisplay` 的三处装载（partitionValues / snapshotValues）改为收原始值
+（空串视为缺）。alerts 投影按「数值 → double，否则 → 字符串原值」出键。
+
+**测试**：`AlertExeExtColumnsTest` 8 条（最新分区取值 / 多 spec 含 snapshot
+string / 缺值不落键 / 未知字段+坏 spec+裸名+@time 全静默 / 空白参数零变化 /
+批量事件不投影 / 既有契约键存活 / 空列表短路）+ `ExtEvaluationContextTest`
+新增 string rawValue 锁 1 条；ext 族回归 36 条全绿。
+
+**外部门控**：FlowTest 级验证仍受 WSL NAT docker-java 限制（见 M142 补记）；
+本面语义由 9 条单测锁承担。

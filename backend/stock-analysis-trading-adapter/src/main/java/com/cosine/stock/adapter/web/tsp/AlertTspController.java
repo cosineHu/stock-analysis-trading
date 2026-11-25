@@ -23,9 +23,11 @@ import java.util.Map;
  * POST   /api/alerts/seed   Query: count/recent → {ok, generated}（演示告警，落库+SSE 不外推）
  * </pre>
  *
- * <p>ext_columns 对 alerts 无扩展数据面 → 忽略（app 层 AlertExe 声明）；
- * days/limit 越界护栏收敛不报错。鉴权走统一 Spring Security 会话链（未登录
- * 401）；数据按当前登录用户隔离（含按 ts 删的谓词）。
+ * <p>ext_columns（M143）：逗号分隔 {@code configId.fieldName} → 每条告警附
+ * {@code configId__fieldName} 键（上游 api/alerts.py 同形，display 轨取最新分区）；
+ * 坏 spec/未知字段静默跳过（展示面不阻断主路径）。days/limit 越界护栏收敛不报错。
+ * 鉴权走统一 Spring Security 会话链（未登录 401）；数据按当前登录用户隔离
+ * （含按 ts 删的谓词）。
  */
 @RestController
 @RequestMapping("/api/alerts")
@@ -43,7 +45,7 @@ public class AlertTspController {
                                     @RequestParam(required = false) String source,
                                     @RequestParam(required = false) String type,
                                     @RequestParam(name = "ext_columns", required = false) String extColumns) {
-        return alertExe.list(days, limit, source, type);
+        return alertExe.list(days, limit, source, type, extColumns);
     }
 
     @DeleteMapping

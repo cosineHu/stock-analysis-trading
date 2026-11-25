@@ -1,5 +1,7 @@
 package com.cosine.stock.app.monitor;
 
+import com.cosine.stock.app.market.executor.ExtColumns;
+import com.cosine.stock.app.market.executor.ExtEvaluationContext;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.client.exception.AlertErrors;
 import com.cosine.stock.infrastructure.storage.monitor.AlertRepository;
@@ -8,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,10 +27,11 @@ import org.springframework.stereotype.Component;
  *       `days: int = 7`——<b>查询窗口缺省，非保留窗口</b>，保留窗口为
  *       {@link AlertEventPublisher} 的 30 天惰性清理）；limit 缺省 5000
  *       （TSP MAX_RECORDS）；护栏收敛 days∈[1,365]、limit∈[1,5000]（越界
- *       收口不报错）；source/type 精确过滤；<b>ext_columns 忽略</b>——
- *       alerts 无扩展数据面（watchlist/screener 的 ext JOIN 面不适用于
- *       告警记录），参数仅保持契约形状；total = 本人全部记录数（非过滤
- *       计数，TSP alert_store.count 同语义）；时间倒序；</li>
+ *       收口不报错）；source/type 精确过滤；<b>ext_columns 显示投影（M143）</b>——
+ *       逗号分隔 {@code configId.fieldName} → 每条告警附 {@code configId__fieldName}
+ *       键（上游 api/alerts.py 同形同语义：as_of=None 取最新分区，属 display 轨；
+ *       坏 spec/未知字段静默跳过，无 symbol 的批量事件不投影）；total = 本人全部
+ *       记录数（非过滤计数，TSP alert_store.count 同语义）；时间倒序；</li>
  *   <li><b>DELETE /api/alerts</b>：清本人全部，{ok, cleared}；</li>
  *   <li><b>DELETE /api/alerts/{ts}</b>：按 ts 删本人记录（SQL 谓词携带
  *       user_id——票03 审查教训），0 行 → 404 ALERT-001（TSP 404 同语义）；</li>
@@ -53,19 +57,39 @@ public class AlertExe {
     private final AlertEventPublisher publisher;
     private final UserContextResolver userContext;
     private final Clock clock;
+    /** ext 显示投影值源（M143；alerts 走 display 轨——as_of=null 取最新分区）。 */
+    private final ExtEvaluationContext extContext;
 
     public AlertExe(AlertRepository repository,
                     AlertEventPublisher publisher,
                     UserContextResolver userContext,
-                    Clock clock) {
+                    Clock clock,
+                    ExtEvaluationContext extContext) {
         this.repository = repository;
         this.publisher = publisher;
         this.userContext = userContext;
         this.clock = clock;
+        this.extContext = extContext;
     }
 
-    /** GET /api/alerts：{alerts, total}（days/limit/source/type 过滤 + ext_columns 忽略）。 */
+    /** GET /api/alerts：{alerts, total}（days/limit/source/type 过滤 + ext_columns 投影）。 */
     public Map<String, Object> list(Integer days, Integer limit, String source, String type) {
+        return list(days, limit, source, type, null);
+    }
+
+    /**
+     * 同上（M143 ext_columns 显示投影，上游 api/alerts.py 同语义）：逗号分隔
+     * {@code configId.fieldName} → 每条告警附 {@code {configId}__{fieldName}} 键。
+     *
+     * <p><b>显示轨（刻意宽松）</b>：上游 alerts 传 {@code as_of=None} → 取最新
+     * 分区（「当前值」语义，与自选/个股详情同轨）；告警是历史记录、其 symbol 的
+     * 扩展值本就无「当日」可言——故本面不进严格 PIT（那是评估/回测面纪律，
+     * 见 {@link ExtEvaluationContext#load}）。坏 spec / 未知字段静默跳过（上游
+     * try/except pass 同语义：展示面失败不阻断主路径）；无 symbol 的告警
+     * （批量变更事件）不投影。
+     */
+    public Map<String, Object> list(Integer days, Integer limit, String source, String type,
+                                    String extColumns) {
         int dayWindow = clamp(days == null ? DEFAULT_DAYS : days, 1, 365);
         int limitWindow = clamp(limit == null ? DEFAULT_LIMIT : limit, 1, DEFAULT_LIMIT);
         long userId = userContext.currentUserId();
@@ -74,10 +98,62 @@ public class AlertExe {
         for (AlertRepository.AlertRow row : repository.list(userId, cutoff, limitWindow, source, type)) {
             alerts.add(shape(row));
         }
+        attachExtColumns(alerts, extColumns);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("alerts", alerts);
         body.put("total", repository.count(userId));
         return body;
+    }
+
+    /**
+     * ext_columns 显示投影（上游 {@code _load_ext_value_maps} + {@code _rows_with_ext}
+     * 同语义）：{@code configId.fieldName} → {@code configId__fieldName} 输出键；
+     * as_of=null（最新分区）；缺值不落键（上游 {@code .get(sym)} 缺席为 None，
+     * 本仓以不落键表达同义——与天梯 display 投影一致）。
+     */
+    private void attachExtColumns(List<Map<String, Object>> alerts, String extColumns) {
+        if (alerts.isEmpty() || extColumns == null || extColumns.isBlank()) {
+            return;
+        }
+        Map<String, ExtColumns.Target> specs = new LinkedHashMap<>();
+        for (String raw : Arrays.stream(extColumns.split(",")).map(String::trim).toList()) {
+            if (raw.isEmpty() || raw.indexOf('.') <= 0) {
+                continue;   // 无 config 段的裸字段名不属 display spec 形态
+            }
+            try {
+                ExtColumns.DisplaySpec spec = ExtColumns.parseDisplaySpec(raw);
+                if (extContext.specExists(spec.configId(), spec.field())) {
+                    specs.put(ExtColumns.displayKey(spec.configId(), spec.field()),
+                            new ExtColumns.Target(spec.configId(), spec.field()));
+                }
+            } catch (IllegalArgumentException ignored) {
+                // 坏 spec / @time 时点 spec：展示面静默跳过（上游 try/except pass 同语义）
+            }
+        }
+        if (specs.isEmpty()) {
+            return;
+        }
+        ExtEvaluationContext.ExtSnapshot snapshot = extContext.loadDisplay(null, specs);
+        for (Map<String, Object> alert : alerts) {
+            Object symbol = alert.get("symbol");
+            String sym = symbol == null ? "" : String.valueOf(symbol);
+            if (sym.isEmpty()) {
+                continue;   // 批量变更事件无单标的口径（TSP 同语义）
+            }
+            for (String key : specs.keySet()) {
+                // 数值列出 double、字符串列（概念/行业）出原值——上游
+                // _safe_ext_value 保留原类型同语义（float 仍是 float，str 仍是 str）
+                double numeric = snapshot.value(sym, key);
+                if (!Double.isNaN(numeric)) {
+                    alert.put(key, numeric);
+                    continue;
+                }
+                Object raw = snapshot.rawValue(sym, key);
+                if (raw != null && !String.valueOf(raw).isBlank()) {
+                    alert.put(key, String.valueOf(raw));
+                }
+            }
+        }
     }
 
     /** DELETE /api/alerts：清本人全部，返回清除条数。 */

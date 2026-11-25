@@ -130,4 +130,25 @@ class ExtEvaluationContextTest {
         assertThat(ctx.load(D1, Map.of()).isEmpty()).isTrue();
         assertThat(ctx.loadDisplay(D1, null).isEmpty()).isTrue();
     }
+
+    @Test
+    void displayTrackKeepsStringFieldRawValue() {
+        // M143：显示面 string 字段（概念/行业）需原值——数值通道（value）只服务
+        // 条件求值，rawValue 保留原类型供 alerts 类投影使用
+        ExtDataStore store = new ExtDataStore(tempDir.toString());
+        store.writeConfig("gn_snap", Map.of("id", "gn_snap", "label", "概念",
+                "mode", "snapshot",
+                "fields", List.of(Map.of("name", "所属概念"))));
+        store.writeSnapshotRows("gn_snap", List.of("symbol", "所属概念"),
+                List.of(Map.of("symbol", "A.SZ", "所属概念", "半导体")));
+        var ctx = new ExtEvaluationContext(store);
+        var snapshot = ctx.loadDisplay(null,
+                Map.of("gn_snap__所属概念", new ExtColumns.Target("gn_snap", "所属概念")));
+        assertThat(snapshot.rawValue("A.SZ", "gn_snap__所属概念")).isEqualTo("半导体");
+        // 非数值字符串在数值通道为 NaN（条件求值 fail-closed 口径不变）
+        assertThat(snapshot.value("A.SZ", "gn_snap__所属概念")).isNaN();
+        // 缺失格：rawValue null / value NaN
+        assertThat(snapshot.rawValue("B.SZ", "gn_snap__所属概念")).isNull();
+        assertThat(snapshot.value("B.SZ", "gn_snap__所属概念")).isNaN();
+    }
 }

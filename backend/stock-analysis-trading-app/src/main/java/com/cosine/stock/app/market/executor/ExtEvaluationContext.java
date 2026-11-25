@@ -41,14 +41,17 @@ public class ExtEvaluationContext {
         this.store = store;
     }
 
-    /** 评估截面快照：column → symbol → value；缺格 = NaN（fail-closed）。 */
+    /**
+     * 评估截面快照：column → symbol → 原始值（数值列可经 {@link #value} 取 double，
+     * 字符串列经 {@link #rawValue} 取原值）；缺格 = NaN / null（fail-closed）。
+     */
     public static final class ExtSnapshot {
 
         private static final ExtSnapshot EMPTY = new ExtSnapshot(Map.of());
 
-        private final Map<String, Map<String, Double>> byColumn;
+        private final Map<String, Map<String, Object>> byColumn;
 
-        ExtSnapshot(Map<String, Map<String, Double>> byColumn) {
+        ExtSnapshot(Map<String, Map<String, Object>> byColumn) {
             this.byColumn = byColumn;
         }
 
@@ -57,11 +60,20 @@ public class ExtEvaluationContext {
             return EMPTY;
         }
 
-        /** 标的 × 评估列取值；缺失 = NaN（比较恒 false，不补零）。 */
+        /** 标的 × 评估列数值；缺失/非数值 = NaN（比较恒 false，不补零）。 */
         public double value(String symbol, String column) {
-            Map<String, Double> bySymbol = byColumn.get(column);
-            Double v = bySymbol == null ? null : bySymbol.get(symbol);
+            Object raw = rawValue(symbol, column);
+            Double v = toDouble(raw);
             return v == null ? Double.NaN : v;
+        }
+
+        /**
+         * 标的 × 评估列原始值（M143 显示面：string 字段如概念/行业需要原值，
+         * 数值列返回其字符串形态的原值）；缺失 = null。
+         */
+        public Object rawValue(String symbol, String column) {
+            Map<String, Object> bySymbol = byColumn.get(column);
+            return bySymbol == null ? null : bySymbol.get(symbol);
         }
 
         /** true = 全列全标的无任何可观测值（全 NaN——运行标注降级用）。 */
@@ -78,7 +90,7 @@ public class ExtEvaluationContext {
         if (columns == null || columns.isEmpty()) {
             return ExtSnapshot.empty();
         }
-        Map<String, Map<String, Double>> byColumn = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> byColumn = new LinkedHashMap<>();
         for (Map.Entry<String, ExtColumns.Target> e : columns.entrySet()) {
             byColumn.put(e.getKey(),
                     partitionValues(e.getValue().configId(), e.getValue().field(), asOf.toString()));
@@ -96,7 +108,7 @@ public class ExtEvaluationContext {
         if (columns == null || columns.isEmpty()) {
             return ExtSnapshot.empty();
         }
-        Map<String, Map<String, Double>> byColumn = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> byColumn = new LinkedHashMap<>();
         for (Map.Entry<String, ExtColumns.Target> e : columns.entrySet()) {
             ExtColumns.Target target = e.getValue();
             ExtDataStore.ExtConfigData config = store.get(target.configId()).orElse(null);
@@ -123,15 +135,15 @@ public class ExtEvaluationContext {
     }
 
     /** snapshot 表截面：整表行折叠（末行胜；显示面「当前值」口径）。 */
-    private Map<String, Double> snapshotValues(ExtDataStore.ExtConfigData config, String field) {
-        Map<String, Double> out = new LinkedHashMap<>();
+    private Map<String, Object> snapshotValues(ExtDataStore.ExtConfigData config, String field) {
+        Map<String, Object> out = new LinkedHashMap<>();
         for (Map<String, Object> row : store.readSnapshotRows(config.id())) {
             Object symbol = row.get("symbol");
             if (symbol == null) {
                 continue;
             }
-            Double value = toDouble(row.get(field));
-            if (value != null) {
+            Object value = row.get(field);
+            if (value != null && !String.valueOf(value).isBlank()) {
                 out.put(String.valueOf(symbol), value);
             }
         }
@@ -172,15 +184,15 @@ public class ExtEvaluationContext {
     }
 
     /** 单列单分区截面：symbol → double（同 symbol 多行末行胜；非数值跳过）。 */
-    private Map<String, Double> partitionValues(String configId, String field, String day) {
-        Map<String, Double> out = new LinkedHashMap<>();
+    private Map<String, Object> partitionValues(String configId, String field, String day) {
+        Map<String, Object> out = new LinkedHashMap<>();
         for (Map<String, Object> row : store.readRows(configId, "timeseries", day)) {
             Object symbol = row.get("symbol");
             if (symbol == null) {
                 continue;   // 市场级表无 symbol 列：不进标的截面
             }
-            Double value = toDouble(row.get(field));
-            if (value != null) {
+            Object value = row.get(field);
+            if (value != null && !String.valueOf(value).isBlank()) {
                 out.put(String.valueOf(symbol), value);   // 末行胜（上游 group_by.last）
             }
         }
