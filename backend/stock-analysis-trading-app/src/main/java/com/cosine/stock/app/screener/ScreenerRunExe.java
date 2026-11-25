@@ -1,11 +1,14 @@
 package com.cosine.stock.app.screener;
 
 import com.alibaba.cola.exception.BizException;
+import com.cosine.stock.app.market.executor.ExtColumns;
+import com.cosine.stock.app.market.executor.ExtEvaluationContext;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.app.valuation.ValuationQueryExe;
 import com.cosine.stock.app.valuation.ValuationRefreshExe;
 import com.cosine.stock.app.strategy.StrategyConfigExe;
 import com.cosine.stock.domain.signal.EntryOverlay;
+import com.cosine.stock.domain.signal.SignalConditionEvaluator;
 import com.cosine.stock.domain.strategy.BuiltinStrategy;
 import com.cosine.stock.domain.strategy.CompositeMerge;
 import com.cosine.stock.domain.strategy.CompositeStrategy;
@@ -123,6 +126,7 @@ public class ScreenerRunExe {
     private final ValuationRefreshExe valuationRefresh;
     private final CompositeStrategyStore compositeStore;
     private final StrategyConfigExe configExe;
+    private final ExtEvaluationContext extContext;
 
     public ScreenerRunExe(ScreenerStage1Exe stage1Exe,
                           ScreenerMarketView marketView,
@@ -133,7 +137,8 @@ public class ScreenerRunExe {
                           ValuationQueryExe valuationQuery,
                           ValuationRefreshExe valuationRefresh,
                           CompositeStrategyStore compositeStore,
-                          StrategyConfigExe configExe) {
+                          StrategyConfigExe configExe,
+                          ExtEvaluationContext extContext) {
         this.stage1Exe = stage1Exe;
         this.marketView = marketView;
         this.runRepository = runRepository;
@@ -144,6 +149,7 @@ public class ScreenerRunExe {
         this.valuationQuery = valuationQuery;
         this.valuationRefresh = valuationRefresh;
         this.configExe = configExe;
+        this.extContext = extContext;
     }
 
     // ---------------------------------------------------------- preset 运行
@@ -217,9 +223,11 @@ public class ScreenerRunExe {
                             "组合子策略不可用: " + child.strategyId()));
             // M138：子策略各自覆盖档（含 overlay_filter）——每子策略一次装载
             Map<String, Object> childOverrides = configExe.load(userId, child.strategyId());
+            EntryOverlay childOverlay = resolveOverlay(child.strategyId(), childOverrides);
             List<Map<String, Object>> rows = evaluate(strategy,
                     StrategyParams.defaults(strategy.paramsSchema()), stage1, windows,
-                    resolveOverlay(child.strategyId(), childOverrides), childOverrides);
+                    childOverlay, childOverrides,
+                    overlayExtSnapshot(stage1.asOf(), childOverlay));
             Map<String, Double> scores = new LinkedHashMap<>();
             for (Map<String, Object> row : rows) {
                 String symbol = String.valueOf(row.get("symbol"));
@@ -281,22 +289,47 @@ public class ScreenerRunExe {
         // SCREENER-002 loud fail（与 params 覆盖同错误族）。
         Map<String, Object> overrides = configExe.load(userId, strategy.id());
         EntryOverlay overlay = resolveOverlay(strategy.id(), overrides);
+        // M140：overlay 扩展列截面（无引用零成本；有引用严格 PIT 装载一次）
+        var extSnapshot = overlayExtSnapshot(stage1.asOf(), overlay);
         List<Map<String, Object>> rows = evaluate(strategy, params, stage1, windows, overlay,
-                overrides);
+                overrides, extSnapshot);
         ScreenerRunResult result = new ScreenerRunResult(
                 iso(stage1.asOf()), strategy.id(), rows, rows.size(), elapsedMs(t0));
         persist(strategy.id(), snapshotParams(params, overlay), result, userId);
         return result;
     }
 
-    /** overlay 解析（配置损坏 → SCREENER-002，message 与 params 覆盖同族）。 */
+    /**
+     * overlay 解析（配置损坏 → SCREENER-002，message 与 params 覆盖同族）。
+     * M140：白名单并入本站可评估扩展列（{@code ExtEvaluationContext
+     * .availableColumns()}）——overlay 条件从此可引用扩展时序列。
+     */
     private EntryOverlay resolveOverlay(String strategyId, Map<String, Object> overrides) {
         try {
-            return EntryOverlay.of(overrides);
+            return EntryOverlay.of(overrides,
+                    Set.copyOf(extContext.availableColumns()));
         } catch (IllegalArgumentException e) {
             throw new BizException("SCREENER-002",
                     "strategy override overlay_filter invalid: " + strategyId + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * overlay 扩列截面装载（M140）：无扩展引用 → 空（零成本）；有引用 → 反查
+     * （白名单快照与目录间可能漂移，未知列 SCREENER-002 loud——与解析失败同族）
+     * + 严格 PIT 截面装载一次。
+     */
+    private ExtEvaluationContext.ExtSnapshot
+            overlayExtSnapshot(LocalDate asOf, EntryOverlay overlay) {
+        if (overlay.extColumns().isEmpty()) {
+            return ExtEvaluationContext.ExtSnapshot.empty();
+        }
+        var resolved = extContext.resolve(overlay.extColumns());
+        if (!resolved.unknown().isEmpty()) {
+            throw new BizException("SCREENER-002", "strategy override overlay_filter invalid: 扩展列不可用: "
+                    + String.join(", ", resolved.unknown()));
+        }
+        return extContext.load(asOf, resolved.known());
     }
 
     /**
@@ -346,6 +379,14 @@ public class ScreenerRunExe {
         Comparator<Map<String, Object>> ordering = parseOrderBy(orderBy);
         int capped = clampLimit(limit);
 
+        // M140：ext_ 扩展列引用检测 → 反查（未知列 SCREENER-008 loud——静默
+        // NaN 等于悄悄放宽条件，上游 field_columns 校验同纪律）
+        var extResolved = extContext.resolve(extColumnsReferenced(parsed, orderBy));
+        if (!extResolved.unknown().isEmpty()) {
+            throw new BizException("SCREENER-008", "unknown ext column: "
+                    + String.join(", ", extResolved.unknown()) + "（可用扩展列见扩展数据管理面）");
+        }
+
         ScreenerStage1Exe.Stage1Result stage1 = stage1Exe.selectRaw(asOf, pool, assetType);
         Set<String> referencedValuation = stage1.ready()
                 ? valuationColumnsReferenced(parsed, orderBy)
@@ -361,6 +402,13 @@ public class ScreenerRunExe {
             }
             ctx = new ValuationContext(valuationQuery.views(stage1.candidates().stream()
                     .map(ScreenerStage1Exe.Candidate::symbol).toList()), referencedValuation);
+        }
+        // M140：扩展列严格 PIT 截面（分区恰为 as_of；缺席全 NaN fail-closed）
+        var extSnapshot = extContext.load(stage1.asOf(), extResolved.known());
+        if (!extResolved.known().isEmpty() && extSnapshot.isEmpty()) {
+            // 全列无值（分区缺席/表空）→ 降级标注（valuation 同族诚实面）
+            dataNotReady = dataNotReady.isEmpty()
+                    ? List.of("ext_data") : concat(dataNotReady, "ext_data");
         }
         List<Map<String, Object>> rows = new ArrayList<>();
         if (stage1.ready()) {
@@ -378,7 +426,8 @@ public class ScreenerRunExe {
                 var bar = window.latest();
                 boolean hit = true;
                 for (ScreenerFields.Condition condition : parsed) {
-                    if (!condition.test(evaluate(condition, candidate.symbol(), bar, ctx))) {
+                    if (!condition.test(evaluate(condition, candidate.symbol(), bar, ctx,
+                            extSnapshot))) {
                         hit = false;
                         break;
                     }
@@ -386,6 +435,7 @@ public class ScreenerRunExe {
                 if (hit) {
                     Map<String, Object> row = ScreenerRows.row(candidate.symbol(), bar);
                     decorateValuation(row, candidate.symbol(), ctx);
+                    decorateExt(row, candidate.symbol(), extSnapshot, extResolved.known().keySet());
                     rows.add(row);
                 }
             }
@@ -410,13 +460,21 @@ public class ScreenerRunExe {
         return result;
     }
 
-    /** 条件求值：估值列走估值视图，bar 列走字段表；null → NaN fail-closed。 */
+    /**
+     * 条件求值：估值列走估值视图，<b>ext_ 扩展列走扩展截面</b>（M140，严格 PIT
+     * 快照，缺格 NaN），bar 列走字段表；null/NaN → fail-closed（NaN 参与比较
+     * 恒 false，不补零）。
+     */
     private static double evaluate(ScreenerFields.Condition condition, String symbol,
                                    StrategyBar bar,
-                                   ValuationContext ctx) {
+                                   ValuationContext ctx,
+                                   ExtEvaluationContext.ExtSnapshot extSnapshot) {
         if (ScreenerFields.VALUATION_COLUMNS.contains(condition.column())) {
             Double v = ctx.value(symbol, condition.column());
             return v == null ? Double.NaN : v;
+        }
+        if (ExtColumns.isExtColumn(condition.column())) {
+            return extSnapshot.value(symbol, condition.column());
         }
         return ScreenerFields.value(bar, condition.column());
     }
@@ -427,6 +485,20 @@ public class ScreenerRunExe {
         for (String column : ScreenerFields.VALUATION_COLUMNS) {
             Double v = ctx.value(symbol, column);
             row.put(column, v == null ? null : v);
+        }
+    }
+
+    /**
+     * 行装饰（M140）：被引用的扩展列以<b>合成列名原键</b>透出——行里看到的值就是
+     * 条件用的值（自洽优先；上游 display 键 {@code id__field} 由 ext_columns
+     * 投影通道另行透出）。缺格 null（NaN→null，与估值列同形）。
+     */
+    private static void decorateExt(Map<String, Object> row, String symbol,
+                                    ExtEvaluationContext.ExtSnapshot extSnapshot,
+                                    Set<String> referencedColumns) {
+        for (String column : referencedColumns) {
+            double v = extSnapshot.value(symbol, column);
+            row.put(column, Double.isNaN(v) ? null : v);
         }
     }
 
@@ -449,6 +521,41 @@ public class ScreenerRunExe {
                 out.add(text);
             }
         }
+        return out;
+    }
+
+    /** 条件与 order_by 中被引用的 ext_ 扩展列（去重保序；反查存在性由调用方裁决）。 */
+    private static Set<String> extColumnsReferenced(List<ScreenerFields.Condition> parsed,
+                                                    String orderBy) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (ScreenerFields.Condition condition : parsed) {
+            if (ExtColumns.isExtColumn(condition.column())) {
+                out.add(condition.column());
+            }
+        }
+        if (orderBy != null && !orderBy.isBlank()) {
+            String text = orderBy.trim().toLowerCase(Locale.ROOT);
+            if (text.startsWith("-")) {
+                text = text.substring(1);
+            }
+            text = text.replaceFirst(":(asc|desc)$", "").trim();
+            if (ExtColumns.isExtColumn(text)) {
+                out.add(text);
+            }
+        }
+        return out;
+    }
+
+    /** 标的绑定截面值源（每窗口一个轻量 lambda；空快照值恒 NaN）。 */
+    private static SignalConditionEvaluator.ExtValues extValuesFor(
+            ExtEvaluationContext.ExtSnapshot snapshot,
+            String symbol) {
+        return column -> snapshot.value(symbol, column);
+    }
+
+    private static List<String> concat(List<String> base, String extra) {
+        List<String> out = new ArrayList<>(base);
+        out.add(extra);
         return out;
     }
 
@@ -477,7 +584,8 @@ public class ScreenerRunExe {
                                                ScreenerStage1Exe.Stage1Result stage1,
                                                Map<String, List<StrategyBar>> windows,
                                                EntryOverlay overlay,
-                                               Map<String, Object> overrides) {
+                                               Map<String, Object> overrides,
+                                               ExtEvaluationContext.ExtSnapshot extSnapshot) {
         List<ScreenerStage1Exe.Candidate> candidates = stage1.candidates();
         List<StrategyWindow> aligned = new ArrayList<>(candidates.size());
         for (ScreenerStage1Exe.Candidate candidate : candidates) {
@@ -496,15 +604,20 @@ public class ScreenerRunExe {
         // engine.py:1127「策略过滤之后、评分之前」）——门在 appendHit 处 AND 进
         // entry，先于 applyMetaScoring 与 PRESET_ROW_LIMIT 截断。未配置 = 恒等
         // 元，字节级零行为变化。（overlay 由调用方解析后传入——runStrategy /
-        // composite 子策略循环各解析一次，快照自述共用同一实例。）
+        // composite 子策略循环各解析一次，快照自述共用同一实例。M140：扩展列
+        // 条件经 extSnapshot 按标的绑定截面值源；无引用时快照为空、逐位同旧。）
         if (strategy instanceof CrossSectionalStrategy crossSectional) {
             List<StrategySignal> signals = crossSectional.evaluateCrossSection(aligned, params);
             for (int i = 0; i < aligned.size(); i++) {
-                appendHit(rows, aligned.get(i), overlay.andEntry(aligned.get(i), signals.get(i)));
+                appendHit(rows, aligned.get(i),
+                        overlay.andEntry(aligned.get(i), signals.get(i),
+                                extValuesFor(extSnapshot, aligned.get(i).symbol())));
             }
         } else {
             for (StrategyWindow window : aligned) {
-                appendHit(rows, window, overlay.andEntry(window, strategy.evaluate(window, params)));
+                appendHit(rows, window,
+                        overlay.andEntry(window, strategy.evaluate(window, params),
+                                extValuesFor(extSnapshot, window.symbol())));
             }
         }
         applyMetaScoring(strategy, rows, aligned, overrides);
@@ -696,7 +809,9 @@ public class ScreenerRunExe {
             column = column.substring(0, column.length() - ":asc".length());
         }
         column = column.trim();
-        if (!ScreenerFields.supported(column)) {
+        // M140：ext_ 扩展列形状放行（存在性由 resolve 反查裁决——未知列
+        // SCREENER-008 loud，比 parse 处一票拒更精准可报）
+        if (!ScreenerFields.supported(column) && !ExtColumns.isExtColumn(column)) {
             throw new BizException("SCREENER-004", "unsupported order_by column: " + orderBy);
         }
         final String resolved = column;

@@ -31,19 +31,33 @@ import java.util.Map;
  * {@code StrategyWindow.has(barsAgo)} 需 barsAgo &lt; size）。现状
  * LOOKBACK_DAYS=120 恒满足；不足时由 has()/NaN 契约自然 fail-closed false。
  *
+ * <p><b>扩展列引用（M140）</b>：{@code of(overrides, extFields)} 接受扩展时序
+ * 数值列进白名单（当日截面标量比较，cross/days&gt;0 loud 拒）；求值经
+ * {@link ExtValues} 值源（app 层按 (symbol, 截面日) 绑定截面快照传入），
+ * {@link #extColumns()} 供调用方判定是否需要装载。无引用时传
+ * {@link ExtValues#MISSING} 与旧签名逐位同值。
+ *
  * <p>命名避让：仓内 "overlay" 另有两义（监控快照覆盖价 / 回测组合归因列），
  * 本类只指策略覆盖档的入场叠加条件。
  */
 public final class EntryOverlay {
 
     /** 未配置单例。 */
-    private static final EntryOverlay NONE = new EntryOverlay(null);
+    private static final EntryOverlay NONE = new EntryOverlay(null, java.util.Set.of());
 
     /** 条件组；null = 未配置。 */
     private final SignalAiDefinition.Definition conditions;
 
-    private EntryOverlay(SignalAiDefinition.Definition conditions) {
+    /**
+     * 条件组引用的扩展列（M140，{@code ext_} 合成名集合）：调用方据此装载
+     * {@link ExtValues} 值源；未配置/纯行情条件 → 空集（不付装载成本）。
+     */
+    private final java.util.Set<String> extColumns;
+
+    private EntryOverlay(SignalAiDefinition.Definition conditions,
+                         java.util.Set<String> extColumns) {
         this.conditions = conditions;
+        this.extColumns = extColumns;
     }
 
     /** 恒等元（未配置）：{@link #andEntry} 恒返回入参同一实例。 */
@@ -62,6 +76,16 @@ public final class EntryOverlay {
      * {@link IllegalArgumentException}（中文文案同族）。
      */
     public static EntryOverlay of(Map<String, Object> overrides) {
+        return of(overrides, java.util.Set.of());
+    }
+
+    /**
+     * 同上（M140）：{@code extFields} = 本站可评估扩展列（app 层
+     * {@code ExtEvaluationContext.availableColumns()} 供应）——overlay 条件从
+     * 此可引用扩展时序列（当日截面标量比较；cross/days&gt;0 由校验器 loud 拒）。
+     */
+    public static EntryOverlay of(Map<String, Object> overrides,
+                                  java.util.Set<String> extFields) {
         Object raw = overrides == null ? null : overrides.get("overlay_filter");
         if (!(raw instanceof List<?> list) || list.isEmpty()) {
             return NONE;
@@ -69,12 +93,19 @@ public final class EntryOverlay {
         var wrapped = Map.<String, Object>of(
                 "name", "overlay_filter",
                 "conditions", list);
-        return new EntryOverlay(SignalAiDefinition.parseAndValidate(wrapped));
+        SignalAiDefinition.Definition definition =
+                SignalAiDefinition.parseAndValidate(wrapped, extFields);
+        return new EntryOverlay(definition, referencedExtColumns(definition));
     }
 
     /** true = 配置了条件组（调用方可整段短路）。 */
     public boolean present() {
         return conditions != null;
+    }
+
+    /** 条件组引用的扩展列（空 = 无扩展引用——值源可用 {@link ExtValues#MISSING}）。 */
+    public java.util.Set<String> extColumns() {
+        return extColumns;
     }
 
     /**
@@ -86,8 +117,14 @@ public final class EntryOverlay {
      * <p>求值次序：未配置 → 未命中 → 逐条件短路（先便宜后贵）。
      */
     public StrategySignal andEntry(StrategyWindow window, StrategySignal signal) {
+        return andEntry(window, signal, SignalConditionEvaluator.ExtValues.MISSING);
+    }
+
+    /** 同上（扩展列条件经 {@code ext} 值源取当日截面值；无引用时传 MISSING 等价）。 */
+    public StrategySignal andEntry(StrategyWindow window, StrategySignal signal,
+                                   SignalConditionEvaluator.ExtValues ext) {
         if (conditions == null || !signal.hit()
-                || SignalConditionEvaluator.matches(conditions, window)) {
+                || SignalConditionEvaluator.matches(conditions, window, ext)) {
             return signal;
         }
         return new StrategySignal(false, signal.exit(), signal.score(), signal.note());
@@ -98,7 +135,15 @@ public final class EntryOverlay {
      * 未配置 → true；空窗口/缺值 → false（kernel 同口径）。
      */
     public boolean allowsEntry(StrategyWindow window) {
-        return conditions == null || SignalConditionEvaluator.matches(conditions, window);
+        return conditions == null
+                || SignalConditionEvaluator.matches(conditions, window,
+                        SignalConditionEvaluator.ExtValues.MISSING);
+    }
+
+    /** 同上（扩展列经 {@code ext} 值源取当日截面值）。 */
+    public boolean allowsEntry(StrategyWindow window,
+                               SignalConditionEvaluator.ExtValues ext) {
+        return conditions == null || SignalConditionEvaluator.matches(conditions, window, ext);
     }
 
     /**
@@ -117,6 +162,25 @@ public final class EntryOverlay {
             min = Math.max(min, offset + (cross ? 2 : 1));
         }
         return min;
+    }
+
+    /**
+     * 条件组引用的扩展列（left 直接引用 + right {@code field:} 引用；去重保序）。
+     * 扩展列 = 当日截面值，不进 {@link #minWindowBars()}（days 恒 0，无回看需求）。
+     */
+    private static java.util.Set<String> referencedExtColumns(
+            SignalAiDefinition.Definition definition) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (SignalAiDefinition.Condition c : definition.conditions()) {
+            if (c.left().startsWith("ext_")) {
+                out.add(c.left());
+            }
+            if (c.right().startsWith("field:")
+                    && c.right().substring("field:".length()).startsWith("ext_")) {
+                out.add(c.right().substring("field:".length()));
+            }
+        }
+        return java.util.Set.copyOf(out);
     }
 
     /**

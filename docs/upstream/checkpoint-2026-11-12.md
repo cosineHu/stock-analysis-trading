@@ -8888,3 +8888,68 @@ recentDayRanks 在近期上市存在时可能读多分区。
 **方法学**：深化批次的价值密度来自「契约锁测试首触即抓缺陷」——Site 3 的
 prefixWindow 越界是存在已久、零调用方触发过的潜伏缺陷（空 bars 场景此前无人走），
 接口即测试面原则的直接兑现。三笔提交：05d7f75d7 / 8444e3758 / 19f57dad0。
+
+## 补记二百二十（2026-11-25）：M140——ext_ 扩展数据评估面（管理面→求值面翻面，M137 登记的 P1 #1 清偿）
+
+**批次主旨**：M137 审计登记「未移植能力集群」的 P1 首项——ext_ 扩展数据管理面已
+全接线（ExtDataTspController 十九端点）但评估面零钩子（命名层/注册表同步/PIT
+注入/白名单扩展四缺）本批翻面。派查先行（上游 ext_factors.py / custom_signals.py
+/ entry_filtering.py / api/screener.py 四文件逐语义），设计对齐仓内
+ValuationContext 先例（引用列一次解析 → 单次装载 → 求值分派 + 行装饰）。
+
+**上游语义的忠实分工（双轨刻意分歧，非含糊）**：
+- **评估轨（严格 PIT）**：扩展分区须<b>恰为</b> as_of，无前填无回落（join on
+  [symbol,_ext_date] 同口径）；缺格 NaN fail-closed；snapshot 表排除（回看即
+  未来函数，numeric_timeseries_ext_columns 同纪律）；全列无值 →
+  data_not_ready=["ext_data"] 降级标注（valuation 同族诚实面）。
+- **显示轨（宽松）**：请求日分区缺失回落最新分区（_load_ext_value_maps 刻意的
+  display 口径）、snapshot 表取整表最新值；显示值绝不回流条件求值（显示参与
+  比较 = 拿未来分区做回放判定）。两轨在 javadoc 各自声明不可互换。
+
+**四处消费面接线**：①`/api/screener/run` conditions/order_by 引用
+`ext_{id}_{field}` 合成列（Unicode 消毒——Java `\w` 缺省 ASCII 会把中文整段换
+下划线，须 UNICODE_CHARACTER_CLASS flag，上游 Python `\w` 是 Unicode 语义的
+静默漂移防线）；未知扩展列 SCREENER-008 loud（静默 NaN = 悄悄放宽条件）；命中行
+按合成列名原键透出（行里的值就是条件用的值）。②overlay_filter 扩展列条件——
+保存门（STRATEGY-005）/ 选股 run_preset / 组合子策略 / 监控 strategy 规则四处
+白名单与求值同源；扩展列仅支持当日截面标量比较，cross/days>0 loud 拒（无窗口
+历史可回看，放行即恒 false 的静默死条件——上游 allowed_fields 校验同纪律的
+加强形态）。③自选 enriched ext_columns `{id}.{field}` spec → `{id}__{field}`
+输出键（上游 parse_ext_columns 同形；`@HH:MM` 时点 spec 明确拒绝）。④天梯
+ext_columns 同 spec（展示面未知 spec 静默跳过同 bar 列口径）。
+
+**校验域=求值域裁决（本批最重要的 scope 决定）**：自定义信号（csg_）白名单
+<b>不扩</b>扩展列——CustomSignalLibrary.read 同时喂监控与回测，而回测求值面
+（entry_filters / 面板注入）本批不接；若扩白名单，ext 引用定义在回测里恒 false
+= 静默死条件，比 loud 报「字段不在白名单」更糟。自定义信号/因子矩阵注入/scoring
+表达式引用扩展列 → 随回测 ext 批（entry_filters、EntryOverlay.allowsEntry 回测
+接线，M138 已登记）一并落地。alerts 投影面同批登记。
+
+**域边界**：domain 三件套参数化（SignalAiDefinition.parseAndValidate(raw,
+extFields) / SignalConditionEvaluator.ExtValues 函数接口 + MISSING 恒缺源 /
+EntryOverlay.of(overrides, extFields) + extColumns() 访问器）——扩展表语义留在
+app 层（ExtColumns 命名/反查 + ExtEvaluationContext 双轨截面），domain 只认
+「列名 → double」值源接口，纯边界不破。
+
+**测试**：契约锁 28（域 16：白名单门 9 + overlay 扩展列 7；app 12：命名层 6 +
+截面上下文 6——严格 PIT/末行胜/非数值 NaN/display 回落/snapshot 显示轨/白名单
+时序限定）；ScreenerApiFlowTest 新增 @Order(33) 端到端十条（建表 → ingest 中文
+列 → 条件命中+行装饰 → order_by → SCREENER-008 → 分区缺席降级标注 → overlay
+保存门放行+Stage 2.5 杀伤 → 自选投影 WATCHLIST-007 → 清理重跑幂等）23/23；
+监控 16/16 + 自选 15/15 回归绿（两处构造器扩参零行为变化）。
+
+一笔提交。外部门控不变：Android 实机、CI 补跑。登记尾巴：collectList().block
+假流式（M139）、ExtDataTsp pull-config merge（M139）、自定义信号/回测 ext 批、
+alerts 投影。
+
+**补记二百二十追加（同批实测发现）**：①端到端首触抓到<b>第二个存量潜伏缺陷</b>
+——ExtDataFileExe 落盘 fieldOrder 只含声明字段，fields[] 未声明 symbol 的表
+（API 允许）parquet 里 symbol 列被剥掉 → 序列/评估面读 row.symbol 全空静默空
+结果（上游 rows_to_parquet 保留行全列；preset 表恰好显式声明 symbol 从未触发，
+fix-symbol 重写路径同形会把它刚归一的 symbol 再剥掉）——修复：write() 单点
+键列前置（symbol/code 在场即入 schema，withKeyColumns，preset 约定同形）。
+②AiAnalyzeFlowTest 3 失败为<b>存量</b>（HEAD 复跑实证，M140 无交集）：M31 门
+relocation（AI 配置门从流入口移至 LLM 调用期）后数据门先行，测试仍锁旧门序
+的「AI API Key 未配置」文案——放宽为协议锁（error 终态/永不 4xx/无 done 不放宽）
++ 消息面「配置门或数据门」门序无关；全 reactor 是 M136 后首次全量，定向回归
+缺席让它漏网至今（「定向绿≠全量可靠」口诀再次实证）。

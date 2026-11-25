@@ -67,6 +67,19 @@ public final class SignalAiDefinition {
      * {@link IllegalArgumentException}（中文错误，上游 ValueError 同文案族）。
      */
     public static Definition parseAndValidate(Object raw) {
+        return parseAndValidate(raw, java.util.Set.of());
+    }
+
+    /**
+     * 同上（M140 ext 扩展白名单）：{@code extFields} = 扩展时序数值列
+     * （{@code ext_{id}_{field}} 合成名，app 层 {@code ExtEvaluationContext}
+     * 供应）。扩展列约束（上游 allowed_fields ∪ registry 同口径 + 本站截面
+     * 边界）：仅支持<b>当日截面</b>标量比较——leftDays/rightDays 须为 0 且
+     * 操作符禁 cross（cross 需窗口历史，扩展截面无历史可回看，允许即恒 false
+     * 的静默死条件）。白名单外扩展列照常拒（fail-closed loud）。
+     */
+    public static Definition parseAndValidate(Object raw, java.util.Set<String> extFields) {
+        java.util.Set<String> ext = extFields == null ? java.util.Set.of() : extFields;
         if (!(raw instanceof Map<?, ?> map)) {
             throw new IllegalArgumentException("AI 返回的 JSON 不是对象");
         }
@@ -84,14 +97,14 @@ public final class SignalAiDefinition {
         }
         List<Condition> conditions = new ArrayList<>();
         for (Object item : list) {
-            conditions.add(normalizeCondition(item));
+            conditions.add(normalizeCondition(item, ext));
         }
-        validateConditions(conditions);
+        validateConditions(conditions, ext);
         return new Definition(name.strip(), List.copyOf(conditions));
     }
 
-    /** 单条件归一化（上游 _normalize_condition 直移）。 */
-    private static Condition normalizeCondition(Object item) {
+    /** 单条件归一化（上游 _normalize_condition 直移）；ext 白名单参与裸名兜底。 */
+    private static Condition normalizeCondition(Object item, java.util.Set<String> extFields) {
         if (!(item instanceof Map<?, ?> c)) {
             throw new IllegalArgumentException("条件的每一项必须是 JSON 对象");
         }
@@ -115,8 +128,9 @@ public final class SignalAiDefinition {
         if (right.isEmpty()) {
             throw new IllegalArgumentException("右值非法: " + rightRaw);
         }
-        // 兜底：AI 偶尔漏写 field: 前缀的裸字段名，补全为规范形式
-        if (!right.startsWith("field:") && ALLOWED_FIELDS.contains(right)) {
+        // 兜底：AI 偶尔漏写 field: 前缀的裸字段名，补全为规范形式（含扩展列）
+        if (!right.startsWith("field:")
+                && (ALLOWED_FIELDS.contains(right) || extFields.contains(right))) {
             right = "field:" + right;
         }
         return new Condition(
@@ -127,10 +141,12 @@ public final class SignalAiDefinition {
                 normDays(c.get("rightDays")));
     }
 
-    /** 白名单校验（上游 custom_signals.validate 安全闸门口径）。 */
-    private static void validateConditions(List<Condition> conditions) {
+    /** 白名单校验（上游 custom_signals.validate 安全闸门口径；ext 列带截面约束）。 */
+    private static void validateConditions(List<Condition> conditions,
+                                           java.util.Set<String> extFields) {
         for (Condition c : conditions) {
-            if (!ALLOWED_FIELDS.contains(c.left())) {
+            boolean leftExt = extFields.contains(c.left());
+            if (!ALLOWED_FIELDS.contains(c.left()) && !leftExt) {
                 throw new IllegalArgumentException(
                         "条件字段不在白名单: " + c.left() + "（可用: " + ALLOWED_FIELDS + "）");
             }
@@ -138,16 +154,35 @@ public final class SignalAiDefinition {
                 throw new IllegalArgumentException(
                         "操作符不在白名单: " + c.op() + "（可用: " + ALLOWED_OPS + "）");
             }
-            checkRight(c.right());
+            checkRight(c.right(), extFields);
             checkDays(c.leftDays(), "leftDays");
             checkDays(c.rightDays(), "rightDays");
+            // 扩展列 = 当日截面值（无窗口历史可回看）：days>0 或 cross 都是恒 false
+            // 的静默死条件——保存/读取时 loud 拒绝，不放行
+            if (leftExt) {
+                if (c.op().startsWith("cross")) {
+                    throw new IllegalArgumentException(
+                            "扩展列不支持 cross 操作符（扩展数据为当日截面，无窗口历史）: " + c.left());
+                }
+                if (c.leftDays() > 0) {
+                    throw new IllegalArgumentException(
+                            "扩展列不支持日期偏移（仅当日截面，leftDays 须为 0）: " + c.left());
+                }
+            }
+            if (c.right().startsWith("field:")
+                    && extFields.contains(c.right().substring("field:".length()).strip())
+                    && c.rightDays() > 0) {
+                throw new IllegalArgumentException(
+                        "扩展列不支持日期偏移（仅当日截面，rightDays 须为 0）: "
+                                + c.right().substring("field:".length()).strip());
+            }
         }
     }
 
-    private static void checkRight(String right) {
+    private static void checkRight(String right, java.util.Set<String> extFields) {
         if (right.startsWith("field:")) {
             String field = right.substring("field:".length()).strip();
-            if (!ALLOWED_FIELDS.contains(field)) {
+            if (!ALLOWED_FIELDS.contains(field) && !extFields.contains(field)) {
                 throw new IllegalArgumentException("右值引用字段不在白名单: " + field);
             }
             return;

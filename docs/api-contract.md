@@ -422,6 +422,11 @@ interface WatchlistGroup { id: string; name: string; color: WatchlistGroupColor 
 interface Quote { symbol: string; price?: number; pct?: number; close?: number; change_pct?: number; [key: string]: any }
 ```
 - `GET /api/watchlist/enriched` — Query: `ext_columns?: string` → `{ rows: any[]; as_of: string | null; elapsed_ms: number }`（rows 为 any[]，源码未约束）[M2]
+  **ext_columns 双通道（M140，2026-11-25）**：bar/估值列走既有白名单通道；
+  `{config_id}.{field}` spec 走扩展表显示投影（输出键 `{config_id}__{field}` 双下划线，
+  上游 parse_ext_columns 同形）——时序分区缺失回落最新分区、snapshot 表取整表最新值
+  （display 轨刻意宽松，与评估面严格 PIT 双轨）；缺格 null 保留。未知列/spec → 400
+  `WATCHLIST-007`；`@HH:MM` 盘中时点 spec 明确拒绝（不静默忽略）。
   - [M54]（2026-11-21，上游 51be43e95 回移）：**stock 行**附加 `limit_up_price` /
     `limit_down_price`（当日涨跌停判定价，交易所整数分半进位 ±0.005 容差烘焙——与
     daily 端点 M53 同一 `LimitStreakCalculator.signalRows` 单源 walk；ST 名称/上市日
@@ -468,6 +473,15 @@ interface ScreenerResultSummary { total: number; as_of: string }
   ext_columns: string | null; asset_type: 'stock' | 'etf' }
 ```
   → `ScreenerResult` [M2]
+  **ext_ 扩展列条件/order_by（M140 真做，2026-11-25）**：conditions/order_by 可引用
+  `ext_{config_id}_{field}` 合成列（时序表声明字段，中文字段名保留——上游
+  ext_column_name 同消毒口径）。求值 = 严格 PIT 截面：扩展分区须<b>恰为</b> as_of
+  （无前填无回落——上游 frame 路径 join on [symbol,_ext_date] 同口径），分区缺席
+  或标的缺格 → NaN fail-closed 不命中，全列无值时结果标注
+  `data_not_ready:["ext_data"]`；命中行按合成列名原键透出当日值（行里的值就是
+  条件用的值）。未知扩展列 → 400 `SCREENER-008`（loud——静默 NaN 等于悄悄放宽
+  条件）。snapshot 表不进评估面（回看即未来函数）。`ext_columns` 投影参数另见
+  §2.12 显示投影。
 - `POST /api/screener/run_all` — 体 `{ as_of: string | null; strategy_ids: string[] | null; asset_type: 'stock'|'etf'; timeframe: '1d'; summary_only: true }` → `{ as_of: string | null; results: Record<string, ScreenerResultSummary> }` [M2]
   （**批量含组合真做 2026-11-14，checkpoint §二十五**：strategy_ids null = 全部
   适用 builtin + 组合库全量（上游 engine.list_strategies 全量含 composite 同语义）；
@@ -843,7 +857,7 @@ interface AlertEvent {
   [key: string]: unknown
 }
 ```
-- `GET /api/alerts` — Query: `days?: number; limit?: number; source?: string; type?: string; ext_columns?: string`（本站 ext_columns 静默忽略——无 `{configId}__{fieldName}` 扩展数据面）` → `{ alerts: AlertEvent[]; total: number }`（total=未过滤计数，TSP 同语义）[M3]
+- `GET /api/alerts` — Query: `days?: number; limit?: number; source?: string; type?: string; ext_columns?: string`（本站 ext_columns 静默忽略——alerts 投影面未接扩展数据（评估/自选/天梯面已通，见 §2.12；登记尾巴））` → `{ alerts: AlertEvent[]; total: number }`（total=未过滤计数，TSP 同语义）[M3]
 - `DELETE /api/alerts`（清空）→ `{ ok: boolean; cleared: number }` [M3]
 - `DELETE /api/alerts/{ts}`（ts: number）→ `{ ok: boolean }` [M3]
 - `POST /api/alerts/seed` — Query: `count: number; recent: boolean` → `{ ok: boolean; generated: number }` [M3]
@@ -1335,6 +1349,25 @@ interface NotifyRouteVO { event_type: string; channel_ids: number[]
   策略缓存失效不做（本仓无 strategy_cache 依赖 ext 表）
 
 新增两个写端点（前端对话框一直调用、原先无后端）：
+
+**评估面（M140 真做，2026-11-25）**：扩展时序数值字段进入策略评估链——
+
+- **列名合成** `ext_{config_id}_{field}`（`\W → _` Unicode 消毒，中文字段名保留；
+  上游 ext_factors.ext_column_name 直移）。显示投影键独立命名空间
+  `{config_id}__{field}`（双下划线，原始字段名）。
+- **消费面四处**：①`/api/screener/run` conditions/order_by（严格 PIT，SCREENER-008
+  未知列 loud）；②`overlay_filter` 覆盖条件（保存门 STRATEGY-005 与运行链白名单
+  同源——选股 run_preset / 组合子策略 / 监控 strategy 规则三处求值，值 = 当日
+  截面）；③`GET /api/watchlist/enriched` ext_columns（display 轨）；④
+  `GET /api/screener/limit-ladder` ext_columns（display 轨，未知 spec 静默跳过同
+  bar 列口径）。
+- **求值纪律**：snapshot 表不进评估面（回看即未来函数，上游
+  numeric_timeseries_ext_columns 同口径）；扩展列仅支持当日截面标量比较（cross /
+  days>0 loud 拒——无窗口历史可回看，放行即恒 false 的静默死条件）。
+- **诚实边界（登记尾巴）**：自定义信号（csg_）白名单未扩扩展列——回测求值面
+  （entry_filters / 面板注入）未接，校验域=求值域纪律下宁可 loud 拒也不产生死
+  条件，随回测 ext 批一并落地；因子矩阵注入 / scoring 表达式引用扩展列同批；
+  alerts 投影面未接。
 
 - `GET /api/ext-data/{id}/values` — Query: `field: string; limit?: number`(默认200, ≤1000)
   → `{ id; field; date; total; distinct; values: [{ value; count }] }`；未知字段 → 400

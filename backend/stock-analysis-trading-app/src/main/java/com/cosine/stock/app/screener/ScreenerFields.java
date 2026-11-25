@@ -171,7 +171,10 @@ public final class ScreenerFields {
                         "condition must be 'field op value': " + raw);
             }
             String column = parts[0].toLowerCase(Locale.ROOT);
-            if (!supported(column)) {
+            // M140：ext_ 扩展列形状在 parse 放行（存在性由运行链 ExtColumns.resolve
+            // 反查裁决，未知列 SCREENER-008 loud）——白名单静态表不认识动态扩展列，
+            // 形状门在此、语义门在运行链，两层职责不混
+            if (!supported(column) && !column.startsWith("ext_")) {
                 throw new IllegalArgumentException("unknown screener column: " + parts[0]);
             }
             Op op = Op.parse(parts[1]);

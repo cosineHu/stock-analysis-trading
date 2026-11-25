@@ -45,17 +45,21 @@ public class ScreenerMarketQryExe {
     private final LadderOfficialExe ladderOfficial;
     private final ParquetInstrumentsRepository instruments;
     private final Clock clock;
+    /** M140：扩展表显示投影（id.field spec → display 截面）。 */
+    private final com.cosine.stock.app.market.executor.ExtEvaluationContext extContext;
 
     public ScreenerMarketQryExe(ParquetEnrichedRepository enrichedRepository,
                                 ScreenerMarketView marketView,
                                 LadderOfficialExe ladderOfficial,
                                 ParquetInstrumentsRepository instruments,
-                                Clock clock) {
+                                Clock clock,
+                                com.cosine.stock.app.market.executor.ExtEvaluationContext extContext) {
         this.enrichedRepository = enrichedRepository;
         this.marketView = marketView;
         this.ladderOfficial = ladderOfficial;
         this.instruments = instruments;
         this.clock = clock;
+        this.extContext = extContext;
     }
 
     /** GET /market-snapshot：{as_of, rows}（rows 按 symbol 升序）。 */
@@ -168,6 +172,7 @@ public class ScreenerMarketQryExe {
                     "limit_up", "broken");
         }
         attachExtColumns(tiers, bars, extColumns);
+        attachExtSpecs(tiers, day, extColumns);
 
         boolean officialMode = official.isPresent();
         int countsUp = officialMode ? official.get().limitUps().size() : rawUp;
@@ -308,7 +313,57 @@ public class ScreenerMarketQryExe {
                     continue;   // 官方池行无本地 bar（盘中当日）→ 无 ext 数据源，不加列
                 }
                 for (String column : extColumns) {
-                    ScreenerRows.putExt(stock, bar, column);
+                    if (column.indexOf('.') < 0) {
+                        ScreenerRows.putExt(stock, bar, column);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * ext_columns 扩展表投影（M140）：{@code id.field} spec → display 截面
+     * （时序分区缺失回落最新分区、snapshot 表整表最新值）以
+     * {@code id__field} 键附加进层内行（天梯为展示面：未知 spec/无值静默跳过，
+     * 与 bar 列「未知列忽略」同口径；spec 校验严格面在自选 enriched）。
+     */
+    private void attachExtSpecs(List<Map<String, Object>> tiers, LocalDate day,
+                                List<String> extColumns) {
+        if (extColumns == null || extColumns.isEmpty()) {
+            return;
+        }
+        Map<String, com.cosine.stock.app.market.executor.ExtColumns.Target> specs =
+                new LinkedHashMap<>();
+        for (String raw : extColumns) {
+            if (raw == null || raw.indexOf('.') <= 0) {
+                continue;
+            }
+            try {
+                var spec = com.cosine.stock.app.market.executor.ExtColumns.parseDisplaySpec(raw);
+                if (extContext.specExists(spec.configId(), spec.field())) {
+                    specs.put(com.cosine.stock.app.market.executor.ExtColumns.displayKey(
+                                    spec.configId(), spec.field()),
+                            new com.cosine.stock.app.market.executor.ExtColumns.Target(
+                                    spec.configId(), spec.field()));
+                }
+            } catch (IllegalArgumentException ignored) {
+                // 坏 spec 天梯面静默跳过（展示面口径；严格面在自选 enriched）
+            }
+        }
+        if (specs.isEmpty()) {
+            return;
+        }
+        var displaySnapshot = extContext.loadDisplay(day, specs);
+        for (Map<String, Object> tier : tiers) {
+            for (Object o : (List<?>) tier.get("stocks")) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> stock = (Map<String, Object>) o;
+                String symbol = String.valueOf(stock.get("symbol"));
+                for (String key : specs.keySet()) {
+                    double v = displaySnapshot.value(symbol, key);
+                    if (!Double.isNaN(v)) {
+                        stock.put(key, v);
+                    }
                 }
             }
         }

@@ -65,6 +65,8 @@ public class StrategyTspController {
     private final CompositeStrategyStore compositeStore;
     private final StrategyConfigExe configExe;
     private final UserContextResolver users;
+    /** M140：overlay 扩展列白名单供应（保存门与运行链同源，配置即所见即所得）。 */
+    private final com.cosine.stock.app.market.executor.ExtEvaluationContext extContext;
 
     public StrategyTspController(StrategyRegistry registry, StrategyPoolExe strategyPool,
                                  ScreenerRunExe runExe,
@@ -73,7 +75,8 @@ public class StrategyTspController {
                                  StrategyAiIterateExe iterateExe,
                                  CompositeStrategyStore compositeStore,
                                  StrategyConfigExe configExe,
-                                 UserContextResolver users) {
+                                 UserContextResolver users,
+                                 com.cosine.stock.app.market.executor.ExtEvaluationContext extContext) {
         this.registry = registry;
         this.strategyPool = strategyPool;
         this.runExe = runExe;
@@ -83,6 +86,7 @@ public class StrategyTspController {
         this.compositeStore = compositeStore;
         this.configExe = configExe;
         this.users = users;
+        this.extContext = extContext;
     }
 
     /**
@@ -196,13 +200,16 @@ public class StrategyTspController {
      * overlay_filter 保存门（M138，上游 validate_overlay_conditions 移植）：
      * 提交键在档时解析校验，非法 → 400（fail-closed——静默收下等于把「配置
      * 损坏」推迟到运行链才炸）；未配置（键缺席/null/空 List）恒通过。
+     * M140：白名单并入可评估扩展列（与 ScreenerRunExe/MonitorEngineExe 求值域
+     * 同源——保存即所见即所得）。
      */
     private void validateOverlay(Map<String, Object> overrides) {
         if (overrides == null || !overrides.containsKey("overlay_filter")) {
             return;
         }
         try {
-            EntryOverlay.of(overrides);
+            EntryOverlay.of(overrides,
+                    java.util.Set.copyOf(extContext.availableColumns()));
         } catch (IllegalArgumentException e) {
             throw new BizException("STRATEGY-005",
                     "overlay_filter invalid: " + e.getMessage());

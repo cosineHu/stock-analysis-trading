@@ -1353,4 +1353,139 @@ class ScreenerApiFlowTest {
                 """.formatted(sid, LAST));
         assertThat(rerun.at("/body/total").asInt()).isEqualTo(1);
     }
+
+    /**
+     * M140：ext_ 扩展数据评估面端到端——扩展表管理面（create/ingest）→ 选股条件
+     * DSL ext_ 列（严格 PIT：分区恰为 as_of）→ 行装饰（合成列名原键）→ order_by
+     * → 未知列 SCREENER-008 loud → 分区缺席 data_not_ready 降级 → overlay_filter
+     * 扩展列条件（保存门放行合法扩展列 + Stage 2.5 生效）→ 自选 ext_columns
+     * {@code id.field} 显示投影（{@code id__field} 输出键，上游 parse_ext_columns
+     * 同形）。收尾清理扩展表与策略覆盖（重跑幂等）。
+     */
+    @Test
+    @Order(33)
+    void extEvaluationPlaneEndToEnd() throws Exception {
+        String table = "flow_e2e";
+        String column = "ext_flow_e2e_净流入";
+        // 0) 清场（重跑幂等）：删旧表 + 策略覆盖重置
+        Api.call(port, bob, "DELETE", "/api/ext-data/" + table, null);
+        Api.call(port, bob, "DELETE", "/api/strategies/config/consecutive_limit_ups", null);
+
+        // 1) 建时序扩展表（中文列名——消毒保留语义的实证面）
+        var created = callPost("/api/ext-data", """
+                {"id":"%s","label":"净流入端到端","mode":"timeseries",
+                 "fields":[{"name":"净流入"},{"name":"备注"}]}
+                """.formatted(table));
+        assertThat(created.get("status").asInt()).isEqualTo(200);
+
+        // 2) 写 LAST 分区（夹具覆盖三类角色：000001.SZ=88.5 条件命中面；
+        //    600001.SH=30.0 preset 连板命中股（overlay 求值面主标的）；
+        //    600003.SH=5.0 不命中对照）
+        var ingest = callPost("/api/ext-data/" + table + "/ingest", """
+                {"rows":[
+                  {"symbol":"000001.SZ","净流入":88.5,"备注":"hit"},
+                  {"symbol":"600001.SH","净流入":30.0,"备注":"preset-hit"},
+                  {"symbol":"600003.SH","净流入":5.0,"备注":"miss"}],
+                 "date":"%s"}
+                """.formatted(LAST));
+        assertThat(ingest.get("status").asInt()).isEqualTo(200);
+
+        // 3) 条件 DSL ext_ 列：严格 PIT（分区恰为 as_of）→ 仅 000001.SZ 命中 +
+        //    行装饰合成列名原键（行里的值就是条件用的值）
+        JsonNode run = callPost("/api/screener/run", """
+                {"conditions":["%s > 50"],"limit":30,"asset_type":"stock",
+                 "as_of":"%s"}
+                """.formatted(column, LAST));
+        assertThat(run.get("status").asInt()).isEqualTo(200);
+        assertThat(run.at("/body/total").asInt()).isEqualTo(1);
+        assertThat(run.at("/body/rows/0/symbol").asText()).isEqualTo("000001.SZ");
+        assertThat(run.at("/body/rows/0/" + column).asDouble()).isEqualTo(88.5);
+        assertThat(run.at("/body/data_not_ready").isMissingNode()).isTrue();
+
+        // 4) order_by ext_ 列（降序——行装饰先于排序的自然验证；88.5/30/5 三行）
+        JsonNode ordered = callPost("/api/screener/run", """
+                {"conditions":["ext_flow_e2e_净流入 > 0"],
+                 "order_by":"-ext_flow_e2e_净流入","limit":30,
+                 "asset_type":"stock","as_of":"%s"}
+                """.formatted(LAST));
+        assertThat(ordered.at("/body/rows/0/symbol").asText()).isEqualTo("000001.SZ");
+        assertThat(ordered.at("/body/rows/1/symbol").asText()).isEqualTo("600001.SH");
+        assertThat(ordered.at("/body/rows/2/symbol").asText()).isEqualTo("600003.SH");
+
+        // 5) 未知扩展列 → 400 SCREENER-008（loud——静默 NaN 等于悄悄放宽条件）
+        JsonNode ghost = callPost("/api/screener/run", """
+                {"conditions":["ext_ghost_x > 1"],"limit":30,"asset_type":"stock"}
+                """);
+        assertThat(ghost.get("status").asInt()).isEqualTo(400);
+        assertThat(ghost.at("/body/errCode").asText()).isEqualTo("SCREENER-008");
+
+        // 6) 分区缺席（前一交易日无该表分区）→ 0 行 + data_not_ready=["ext_data"]
+        JsonNode stale = callPost("/api/screener/run", """
+                {"conditions":["%s > 0"],"limit":30,"asset_type":"stock",
+                 "as_of":"%s"}
+                """.formatted(column, DAYS.get(DAYS.size() - 2)));
+        assertThat(stale.get("status").asInt()).isEqualTo(200);
+        assertThat(stale.at("/body/total").asInt()).isZero();
+        assertThat(stale.at("/body/data_not_ready/0").asText()).isEqualTo("ext_data");
+
+        // 7) overlay 扩展列条件：保存门放行合法扩展列（STRATEGY-005 不再误伤），
+        //    恒假阈值 → Stage 2.5 杀死唯一命中 total 1→0；恒真阈值 → 1 不变
+        JsonNode baseline = callPost("/api/screener/run_preset", """
+                {"strategy_id":"consecutive_limit_ups","as_of":"%s",
+                 "asset_type":"stock","timeframe":"1d"}
+                """.formatted(LAST));
+        assertThat(baseline.at("/body/total").asInt())
+                .as("overlay 前基线（无覆盖档）应为 1，rows=%s", baseline.at("/body/rows"))
+                .isEqualTo(1);
+        var saveExt = callPost("/api/strategies/config", """
+                {"strategy_id":"consecutive_limit_ups","overrides":{"overlay_filter":[
+                    {"left":"%s","op":">","right":"999999"}]}}
+                """.formatted(column));
+        assertThat(saveExt.get("status").asInt()).isEqualTo(200);
+        JsonNode vetoed = callPost("/api/screener/run_preset", """
+                {"strategy_id":"consecutive_limit_ups","as_of":"%s",
+                 "asset_type":"stock","timeframe":"1d"}
+                """.formatted(LAST));
+        assertThat(vetoed.at("/body/total").asInt()).isZero();
+        callPost("/api/strategies/config", """
+                {"strategy_id":"consecutive_limit_ups","overrides":{"overlay_filter":[
+                    {"left":"%s","op":">","right":"-999999"}]}}
+                """.formatted(column));
+        JsonNode passed = callPost("/api/screener/run_preset", """
+                {"strategy_id":"consecutive_limit_ups","as_of":"%s",
+                 "asset_type":"stock","timeframe":"1d"}
+                """.formatted(LAST));
+        assertThat(passed.at("/body/total").asInt()).isEqualTo(1);
+        // ④族重置：覆盖回默认态（Order(32) 语义）
+        Api.call(port, bob, "DELETE", "/api/strategies/config/consecutive_limit_ups", null);
+
+        // 8) 自选 ext_columns 显示投影：id.field spec → id__field 键（display 轨
+        //    ——LAST 分区精确命中；600003.SH 拿到 5.0）。先种自选（本类不依赖
+        //    其他类的自选状态；收尾清理）
+        var added = callPost("/api/watchlist",
+                "{\"symbol\":\"000001.SZ\"}");
+        assertThat(added.get("status").asInt()).isEqualTo(200);
+        JsonNode watch = Api.call(port, bob, "GET",
+                "/api/watchlist/enriched?ext_columns=flow_e2e.净流入", null);
+        assertThat(watch.get("status").asInt()).isEqualTo(200);
+        boolean sawProjected = false;
+        for (JsonNode row : watch.at("/body/rows")) {
+            if ("000001.SZ".equals(row.at("/symbol").asText())) {
+                assertThat(row.at("/flow_e2e__净流入").asDouble()).isEqualTo(88.5);
+                sawProjected = true;
+            }
+        }
+        assertThat(sawProjected).isTrue();
+        Api.call(port, bob, "DELETE", "/api/watchlist/000001.SZ", null);
+
+        // 9) 未知投影 spec → 400 WATCHLIST-007（显式投影请求拼错应报错不静默空列）
+        JsonNode badSpec = Api.call(port, bob, "GET",
+                "/api/watchlist/enriched?ext_columns=ghost.nofield", null);
+        assertThat(badSpec.get("status").asInt()).isEqualTo(400);
+        assertThat(badSpec.at("/body/errCode").asText()).isEqualTo("WATCHLIST-007");
+
+        // 10) 收尾：删扩展表（评估面恢复空——后续用例不受本表影响）
+        var cleanup = Api.call(port, bob, "DELETE", "/api/ext-data/" + table, null);
+        assertThat(cleanup.get("status").asInt()).isEqualTo(200);
+    }
 }

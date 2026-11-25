@@ -93,10 +93,15 @@ class AiAnalyzeFlowTest {
                 assertThat(node.has("type")).isTrue();
                 assertThat(node.get("type").asText()).isIn("meta", "delta", "error", "done", "ping");
             }
-            // 首行 error（未配 AI 在 meta 之前拦截）+ 终态无 done
+            // 首行 error（终态在位）+ 终态无 done。M31 门 relocation 后数据门
+            // （财务/日K/市场同步面，入口同步校验）先行于 AI 配置门（LLM 调用期
+            // 判定）——消息面放宽为「配置门或数据门」，协议锁（error 终态、永不
+            // 4xx、无 done）不放宽。
             var first = Api.JSON.readTree(lines.get(0));
             assertThat(first.get("type").asText()).isEqualTo("error");
-            assertThat(first.get("message").asText()).contains("AI API Key 未配置");
+            assertThat(first.get("message").asText()).satisfiesAnyOf(
+                    m -> assertThat(m).contains("未配置"),
+                    m -> assertThat(m).contains("同步"));
             var last = Api.JSON.readTree(lines.get(lines.size() - 1));
             assertThat(last.get("type").asText()).isEqualTo("error");
         }
@@ -114,24 +119,28 @@ class AiAnalyzeFlowTest {
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("\"type\":\"error\"");
-        // 逐行解析（未配 AI 只发 error 一行；ping 心跳在 15s 后才可能插入）
+        // 逐行解析（未配 AI 只发 error 一行；ping 心跳在 15s 后才可能插入）；
+        // 消息面同上放宽（门序不可锁定），error 单行形态不放宽
         for (String line : response.body().split("\\n")) {
             if (!line.isBlank()) {
                 var node = Api.JSON.readTree(line);
                 assertThat(node.get("type").asText()).isEqualTo("error");
-                assertThat(node.get("message").asText()).contains("AI API Key 未配置");
+                assertThat(node.get("message").asText()).satisfiesAnyOf(
+                        m -> assertThat(m).contains("未配置"),
+                        m -> assertThat(m).contains("同步"));
             }
         }
     }
 
     @Test
     void emptySymbolStillErrorEventUnderUnconfiguredAi() throws Exception {
-        // 空 symbol：上游 400；本仓「错误走事件、HTTP 恒 200」。未配 AI 环境
-        // 一律先命中「AI 未配置」拦截（更前置层）——空 symbol 分支仅配钥环境可达。
+        // 空 symbol：上游 400；本仓「错误走事件、HTTP 恒 200」。M31 门 relocation
+        // 后入口校验（symbol 非空 / 数据门）先行于 AI 配置门——断言 error 事件
+        // 在位（协议一致），消息面不锁具体门。
         var lines = readNdjson("/api/stock-analysis/analyze", "{\"symbol\":\"\"}");
         var first = Api.JSON.readTree(lines.get(0));
         assertThat(first.get("type").asText()).isEqualTo("error");
-        assertThat(first.get("message").asText()).contains("AI API Key 未配置");
+        assertThat(first.get("message").asText()).isNotBlank();
     }
 
     @Test

@@ -247,6 +247,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private final com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary;
     /** M138：规则属主覆盖档（overlay_filter 前置解析；monitor 首个用户覆盖消费面）。 */
     private final com.cosine.stock.app.strategy.StrategyConfigExe configExe;
+    /** M140：扩展列评估截面（overlay_filter 扩展列条件的值源；白名单供应点）。 */
+    private final com.cosine.stock.app.market.executor.ExtEvaluationContext extContext;
     private final Clock clock;
     private final boolean pipelineEnabled;
     private final int maxEventsPerUserPerTick;
@@ -296,6 +298,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                             ParquetMarketIndicatorsRepository marketIndicatorRepository,
                             com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary,
                             com.cosine.stock.app.strategy.StrategyConfigExe configExe,
+                            com.cosine.stock.app.market.executor.ExtEvaluationContext extContext,
                             Clock clock,
                             @Value("${app.pipeline.enabled:true}") boolean pipelineEnabled,
                             @Value("${app.monitor.max-events-per-user-per-tick:"
@@ -316,6 +319,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         this.marketIndicatorRepository = marketIndicatorRepository;
         this.signalLibrary = signalLibrary;
         this.configExe = configExe;
+        this.extContext = extContext;
         this.clock = clock;
         this.pipelineEnabled = pipelineEnabled;
         this.maxEventsPerUserPerTick = Math.max(1, maxEventsPerUserPerTick);
@@ -782,6 +786,13 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         return value instanceof Number n ? n.doubleValue() : Double.NaN;
     }
 
+    /** 标的绑定扩展截面值源（M140，每窗口一个轻量 lambda；空快照值恒 NaN）。 */
+    private static com.cosine.stock.domain.signal.SignalConditionEvaluator.ExtValues extValuesFor(
+            com.cosine.stock.app.market.executor.ExtEvaluationContext.ExtSnapshot snapshot,
+            String symbol) {
+        return column -> snapshot.value(symbol, column);
+    }
+
     /** 默认消息（TSP _default_message 镜像）：条件摘要 + 现价/涨跌幅尾串。 */
     static String defaultThresholdMessage(Map<String, Object> rule, Double price, Double changePct) {
         return defaultThresholdMessage(rule, price, changePct, null);
@@ -924,9 +935,11 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         // M138：规则属主的 overlay_filter 覆盖（monitor 首个用户覆盖消费面）——
         // 每规则解析一次（非逐标的）；配置损坏 fail-closed：跳过该规则本轮、基线
         // 照常保留（上方 poolKey 已入 activePoolKeys），由签名折叠保证修复后重置。
+        // M140：白名单并入可评估扩展列（截面口径与选股链同源）。
         EntryOverlay overlay;
         try {
-            overlay = EntryOverlay.of(configExe.load(budget.userId, strategyId));
+            overlay = EntryOverlay.of(configExe.load(budget.userId, strategyId),
+                    java.util.Set.copyOf(extContext.availableColumns()));
         } catch (IllegalArgumentException e) {
             log.warn("monitor rule {} overlay_filter invalid, skip this round: {}",
                     rule.get("id"), e.getMessage());
@@ -974,19 +987,36 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         Double scoreMax = number(rule.get("score_max"));
         boolean scoreGate = scoreMin != null || scoreMax != null;
 
+        // M140：overlay 扩展列截面（规则级一次装载；分区缺席 = 全 NaN fail-closed，
+        // 不告警不补零——与停牌跳过同纪律。反查未知列（表被删等漂移）按配置损坏
+        // 同族处理：跳过本轮，基线照常保留。）
+        var extSnapshot =
+                com.cosine.stock.app.market.executor.ExtEvaluationContext.ExtSnapshot.empty();
+        if (!overlay.extColumns().isEmpty()) {
+            var resolved = extContext.resolve(overlay.extColumns());
+            if (!resolved.unknown().isEmpty()) {
+                log.warn("monitor rule {} overlay ext columns unavailable ({}), skip this round",
+                        rule.get("id"), String.join(", ", resolved.unknown()));
+                return;
+            }
+            extSnapshot = extContext.load(stage1.asOf(), resolved.known());
+        }
+
         Set<String> entryCurrent = new LinkedHashSet<>();
         Set<String> exitCurrent = new LinkedHashSet<>();
         if (strategy instanceof CrossSectionalStrategy crossSectional) {
             List<StrategySignal> signals = crossSectional.evaluateCrossSection(aligned, params);
             for (int i = 0; i < aligned.size(); i++) {
                 collectSignal(aligned.get(i).symbol(),
-                        overlay.andEntry(aligned.get(i), signals.get(i)), scoreGate,
+                        overlay.andEntry(aligned.get(i), signals.get(i),
+                                extValuesFor(extSnapshot, aligned.get(i).symbol())), scoreGate,
                         scoreMin, scoreMax, entryCurrent, exitCurrent);
             }
         } else {
             for (StrategyWindow window : aligned) {
                 collectSignal(window.symbol(),
-                        overlay.andEntry(window, strategy.evaluate(window, params)), scoreGate,
+                        overlay.andEntry(window, strategy.evaluate(window, params),
+                                extValuesFor(extSnapshot, window.symbol())), scoreGate,
                         scoreMin, scoreMax, entryCurrent, exitCurrent);
             }
         }

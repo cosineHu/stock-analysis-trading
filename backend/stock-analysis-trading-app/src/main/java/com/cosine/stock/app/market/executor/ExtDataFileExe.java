@@ -212,14 +212,16 @@ public class ExtDataFileExe {
             for (String day : store.partitionDates(configId)) {
                 List<Map<String, Object>> rows = store.readRows(configId, config.mode(), day);
                 if (normalizeSymbols(rows, lookup)) {
-                    store.writePartitionRows(configId, day, fields, rows);
+                    // 键列前置同 withKeyColumns（重写不得把它刚归一的 symbol 剥掉）
+                    store.writePartitionRows(configId, day,
+                            withKeyColumns(fields, rows), rows);
                     fixedFiles++;
                 }
             }
         } else {
             List<Map<String, Object>> rows = store.readSnapshotRows(configId);
             if (normalizeSymbols(rows, lookup)) {
-                store.writeSnapshotRows(configId, fields, rows);
+                store.writeSnapshotRows(configId, withKeyColumns(fields, rows), rows);
                 fixedFiles++;
             }
         }
@@ -605,15 +607,43 @@ public class ExtDataFileExe {
     /** 落盘：timeseries → 该日分区（与已有行按 symbol(+时间列) 合并去重）；snapshot → 覆盖写。 */
     private int write(ExtDataStore.ExtConfigData config, List<Map<String, Object>> rows,
                       List<String> fieldOrder, String date) {
+        List<String> columns = withKeyColumns(fieldOrder, rows);
         if (!"timeseries".equals(config.mode())) {
-            return store.writeSnapshotRows(config.id(), fieldOrder, rows);
+            return store.writeSnapshotRows(config.id(), columns, rows);
         }
         List<Map<String, Object>> merged = new ArrayList<>(store.readRows(config.id(), config.mode(), date));
         merged.addAll(rows);
         String timeField = str(asMap(plain(config.raw().path("pull"))).get("time_field"));
         List<String> key = timeField.isEmpty() ? List.of("symbol") : List.of("symbol", timeField);
         merged = dedupeKeepLast(merged, key);
-        return store.writePartitionRows(config.id(), date, fieldOrder, merged);
+        return store.writePartitionRows(config.id(), date, columns, merged);
+    }
+
+    /**
+     * 键列前置（M140 端到端首触抓到的存量潜伏缺陷）：fields[] 未声明 symbol 的
+     * 表（API 允许——上游 rows_to_parquet 保留行全列，本仓 write 侧「只保留声明
+     * 列」的收紧把 symbol 一并剥掉），落盘后序列/评估面读 row.symbol 全空 →
+     * 静默空结果。修复：prepared 行携带的键列（symbol/code，applyConfigMapping
+     * 生成或归一的）在场即前置进 schema——与 preset fieldOrder 约定
+     * [symbol, code, …声明字段] 同形，声明了的不重复。
+     */
+    private static List<String> withKeyColumns(List<String> fieldOrder,
+                                               List<Map<String, Object>> rows) {
+        boolean hasSymbol = rows.stream().anyMatch(r -> r.containsKey("symbol"));
+        boolean hasCode = rows.stream().anyMatch(r -> r.containsKey("code"));
+        List<String> out = new ArrayList<>(fieldOrder.size() + 2);
+        if (hasSymbol) {
+            out.add("symbol");
+        }
+        if (hasCode) {
+            out.add("code");
+        }
+        for (String f : fieldOrder) {
+            if (!out.contains(f)) {
+                out.add(f);
+            }
+        }
+        return out;
     }
 
     /** 按 key 去重（保留最后一条；上游 unique(subset=key, keep="last", maintain_order=True) 同语义）。 */

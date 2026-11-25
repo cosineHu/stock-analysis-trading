@@ -55,9 +55,11 @@ public class WatchlistEnrichedQryExe {
     private final ParquetInstrumentsRepository instruments;
     private final ScreenerMarketView marketView;
     private final ValuationQueryExe valuationQuery;
-    /** M54 涨跌停判定价 walk 的资产面路由与因子面（仅 stock 行出列，与 daily exe 同源）。 */
+
     private final AssetTypeResolver assetTypeResolver;
     private final ParquetAdjFactorRepository adjFactorRepository;
+    /** M140：扩展表投影（id.field spec → display 截面）。 */
+    private final com.cosine.stock.app.market.executor.ExtEvaluationContext extContext;
 
     public WatchlistEnrichedQryExe(WatchlistRepository repository,
                                    UserContextResolver userContext,
@@ -65,7 +67,8 @@ public class WatchlistEnrichedQryExe {
                                    ValuationQueryExe valuationQuery,
             ParquetInstrumentsRepository instruments,
             AssetTypeResolver assetTypeResolver,
-            ParquetAdjFactorRepository adjFactorRepository) {
+            ParquetAdjFactorRepository adjFactorRepository,
+            com.cosine.stock.app.market.executor.ExtEvaluationContext extContext) {
         this.repository = repository;
         this.userContext = userContext;
         this.instruments = instruments;
@@ -73,6 +76,7 @@ public class WatchlistEnrichedQryExe {
         this.valuationQuery = valuationQuery;
         this.assetTypeResolver = assetTypeResolver;
         this.adjFactorRepository = adjFactorRepository;
+        this.extContext = extContext;
     }
 
     /** {rows, as_of, dates, elapsed_ms}（api-contract §2.4 + 上游 dates/added_at 契约）。 */
@@ -82,8 +86,8 @@ public class WatchlistEnrichedQryExe {
         List<String> symbols = items.stream()
                 .map(WatchlistRepository.ItemRow::symbol)
                 .toList();
-        List<String> ext = parseExtColumns(extColumns);
-        List<String> valuationRequested = ext.stream()
+        ExtProjection ext = parseExtProjection(extColumns);
+        List<String> valuationRequested = ext.columns().stream()
                 .filter(ScreenerFields.VALUATION_COLUMNS::contains)
                 .toList();
 
@@ -132,6 +136,18 @@ public class WatchlistEnrichedQryExe {
                     windows.get(symbol), day));
         }
         decorateValuation(rows, symbols, valuationRequested);
+        // M140：扩展表投影 spec 装饰（display 截面——时序分区缺失回落最新分区，
+        // snapshot 表取整表最新值；缺格 null 保留，不臆造）
+        if (!ext.specs().isEmpty()) {
+            var displaySnapshot = extContext.loadDisplay(day, ext.specs());
+            for (Map<String, Object> row : rows) {
+                String symbol = String.valueOf(row.get("symbol"));
+                for (String key : ext.specs().keySet()) {
+                    double v = displaySnapshot.value(symbol, key);
+                    row.put(key, Double.isNaN(v) ? null : v);
+                }
+            }
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("rows", rows);
@@ -276,18 +292,38 @@ public class WatchlistEnrichedQryExe {
     }
 
     /**
-     * ext_columns 白名单守卫（barColumns 语义）：未知列 fail-closed 400
-     * （区别于 screener 缓存端点的「未知列忽略」——本端点 ext_columns 是显式
-     * 投影请求，拼错列名应报错而非静默空列）。
+     * ext_columns 投影请求（M140 双通道）：bar/估值列走既有通道（ScreenerFields
+     * 白名单），{@code id.field} 形态走扩展表投影 spec（输出键 {@code id__field}，
+     * 上游 parse_ext_columns 同形；@盘中时点 spec 明确拒绝）。未知列/spec 一律
+     * fail-closed 400（区别于 screener 缓存端点的「未知列忽略」——本端点
+     * ext_columns 是显式投影请求，拼错列名应报错而非静默空列）。
      */
-    private static List<String> parseExtColumns(String extColumns) {
+    private record ExtProjection(List<String> columns,
+                                 Map<String, com.cosine.stock.app.market.executor.ExtColumns.Target> specs) {
+    }
+
+    private ExtProjection parseExtProjection(String extColumns) {
         if (extColumns == null || extColumns.isBlank()) {
-            return List.of();
+            return new ExtProjection(List.of(), Map.of());
         }
         List<String> columns = new ArrayList<>();
+        Map<String, com.cosine.stock.app.market.executor.ExtColumns.Target> specs =
+                new LinkedHashMap<>();
         for (String raw : extColumns.split(",")) {
             String column = raw.trim();
             if (column.isEmpty()) {
+                continue;
+            }
+            if (column.indexOf('.') > 0) {
+                com.cosine.stock.app.market.executor.ExtColumns.DisplaySpec spec =
+                        com.cosine.stock.app.market.executor.ExtColumns.parseDisplaySpec(column);
+                if (!extContext.specExists(spec.configId(), spec.field())) {
+                    throw WatchlistErrors.extColumnUnknown(column);
+                }
+                specs.put(com.cosine.stock.app.market.executor.ExtColumns.displayKey(
+                        spec.configId(), spec.field()),
+                        new com.cosine.stock.app.market.executor.ExtColumns.Target(
+                                spec.configId(), spec.field()));
                 continue;
             }
             if (!ScreenerFields.supported(column)) {
@@ -297,6 +333,6 @@ public class WatchlistEnrichedQryExe {
                 columns.add(column);
             }
         }
-        return columns;
+        return new ExtProjection(List.copyOf(columns), Map.copyOf(specs));
     }
 }
