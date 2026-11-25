@@ -9089,3 +9089,26 @@ string / 缺值不落键 / 未知字段+坏 spec+裸名+@time 全静默 / 空白
 
 **外部门控**：FlowTest 级验证仍受 WSL NAT docker-java 限制（见 M142 补记）；
 本面语义由 9 条单测锁承担。
+
+## 补记二百二十四（2026-11-25）：M144——移动端告警扩展列投影（M143 后端能力的移动消费）
+
+**批次主旨**：M143 把 alerts `ext_columns` 显示投影在后端翻面，本批补移动端消费
+（用户目标「补充加强移动端上的功能」的直接延续）。此前移动端告警页只渲染
+ts/symbol/name/change_pct/message 五键，后端新附的 `configId__fieldName` 键
+虽在 `AlertEvent` 索引签名内可容纳，但无人展示。
+
+**实现**：
+- `src/lib/alertExt.ts` 纯函数 `extProjections(alert)`——挑出非契约键且形如
+  `configId__fieldName` 的条目（**只认双下划线**：config id 自身可含单下划线，
+  单分隔会误判；契约键集显式排除，永不误吞）；值格式化到 4 位小数（后端
+  round4 同口径）；缺值/null/空串/空分隔段不产出。
+- `api/monitor.ts` `listAlerts` 增 `extColumns` 参数（对外 camelCase，落 query
+  时转 `ext_columns` 契约键——AGENTS.md「snake 契约键」纪律的客户端侧同款）。
+- `AlertsPage.tsx`：折叠式选择器（默认收起不占屏，惰性拉扩展表清单填快捷
+  标签，拉取失败静默——手输仍可用，主路径不阻断，与选股条件构建器同策略）+
+  卡片底部投影标签行。
+
+**测试**：`tests/alertExt.test.ts` 6 条（双下划线解析 / 单下划线不误判 /
+契约键不误吞 / 缺值与 0 的区别 / 4 位小数格式化 / 空分隔段）。mobile 全量
+**144/144**（含新增 6），`tsc -b` 0 错，lint **31 警告 = 基线 31**（零新增，
+已用 git stash 对比确认）。

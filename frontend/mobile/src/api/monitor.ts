@@ -238,9 +238,29 @@ export const monitorApi = {
         body: JSON.stringify(rule),
       },
     ),
-  /** GET /api/alerts（days 护栏 [1,365] 缺省 7；limit [1,5000] 缺省 5000；时间倒序） */
-  listAlerts: (params?: { days?: number; limit?: number; source?: string; type?: string }) =>
-    apiGet<AlertList>(`/alerts${query(params)}`),
+  /**
+   * GET /api/alerts（days 护栏 [1,365] 缺省 7；limit [1,5000] 缺省 5000；时间倒序）
+   *
+   * extColumns（M143 后端 / M144 移动端）：逗号分隔 `configId.fieldName` → 每条
+   * 告警附 `configId__fieldName` 键（后端显示轨取最新分区；坏 spec/未知字段静默
+   * 跳过，故前端无需防御性校验）。
+   */
+  listAlerts: (params?: {
+    days?: number
+    limit?: number
+    source?: string
+    type?: string
+    extColumns?: string
+  }) =>
+    apiGet<AlertList>(
+      `/alerts${query({
+        days: params?.days,
+        limit: params?.limit,
+        source: params?.source,
+        type: params?.type,
+        ext_columns: params?.extColumns,
+      })}`,
+    ),
 }
 
 export const trackApi = {
