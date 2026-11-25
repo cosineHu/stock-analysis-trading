@@ -8953,3 +8953,20 @@ relocation（AI 配置门从流入口移至 LLM 调用期）后数据门先行�
 的「AI API Key 未配置」文案——放宽为协议锁（error 终态/永不 4xx/无 done 不放宽）
 + 消息面「配置门或数据门」门序无关；全 reactor 是 M136 后首次全量，定向回归
 缺席让它漏网至今（「定向绿≠全量可靠」口诀再次实证）。
+
+## 补记二百二十一（2026-11-25）：M141——移动端 ext 消费第一块（选股条件构建器扩展列组）
+
+**批次主旨**：M140 后端评估面的移动端消费增量。选股页自定义条件构建器的字段
+选择器追加「扩展列（时序表）」optgroup——用户自建时序表字段（净流入/北向等）
+在手机端直入条件 DSL（合成列名 `ext_{id}_{field}` → /api/screener/run）。
+
+**实现**：`src/lib/extColumns.ts` 纯函数合成（后端 ExtColumns 的移动端镜像——
+`\p{L}\p{N}` Unicode 消毒同形，中文字段名保留，两端不可漂移；node --test 可直测）；
+`api/extdata.ts` `evaluationColumnOptions()` 装配（仅时序表、排除 symbol/code
+键列、snapshot 不进评估面口径与后端反查一致）；`ScreenerPage.tsx` 面板首次
+展开惰性拉取（不常开面板的用户零请求；失败静默空组，构建器主路径不阻断）。
+
+**活证据**：真后端 configs 响应 → 时序过滤 → 合成列名 `ext_smoke_north_flow_net_inflow`
+= M140 冒烟已验证可在 DSL 命中的列名（链路首尾对齐）。
+
+**测试**：mobile `tsc -b` + lint 0 错 + 全量 138/138（含新增 extColumns 锁 2）。

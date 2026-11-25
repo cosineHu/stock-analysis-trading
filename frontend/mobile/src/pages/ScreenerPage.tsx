@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Play, Search, Sparkles, Target } from 'lucide-react'
 import { Button, PullToRefresh, SpinLoading, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
+import { evaluationColumnOptions } from '../api/extdata'
 import { screenerApi } from '../api/screener'
 import type { HitStatRow, ScreenerPreset, ScreenerResult, ScreenerRow } from '../api/screener'
 import { fmtPrice, pctTone } from '../lib/format'
@@ -299,6 +300,20 @@ export default function ScreenerPage() {
   const [err, setErr] = useState<string | null>(null)
   // M46 自定义条件面板
   const [customOpen, setCustomOpen] = useState(false)
+  // M141 扩展列选项（时序表声明字段，合成列名直入 DSL）：面板首次展开时惰性
+  // 拉取（不常开自定义面板的用户零请求）；失败静默空组（构建器主路径不阻断）
+  const [extFields, setExtFields] = useState<{ field: string; label: string }[]>([])
+  const extLoadedRef = useRef(false)
+  const toggleCustom = () => {
+    setCustomOpen(v => {
+      const next = !v
+      if (next && !extLoadedRef.current) {
+        extLoadedRef.current = true
+        evaluationColumnOptions().then(setExtFields).catch(() => setExtFields([]))
+      }
+      return next
+    })
+  }
   // M68 今日缓存展开的策略 key（null=收起）
   const [cachedKey, setCachedKey] = useState<string | null>(null)
   const queryClient = useQueryClient()
@@ -387,7 +402,7 @@ export default function ScreenerPage() {
       <div className="mb-3 rounded-xl border border-slate-800 bg-slate-900/60">
         <button
           type="button"
-          onClick={() => setCustomOpen(v => !v)}
+          onClick={() => toggleCustom()}
           className="flex w-full items-center justify-between px-3 py-2.5 text-left"
         >
           <span className="text-[13px] font-medium text-slate-200">自定义条件选股</span>
@@ -408,6 +423,13 @@ export default function ScreenerPage() {
                       {CONDITION_FIELDS.map(f => (
                         <option key={f.field} value={f.field}>{f.label}</option>
                       ))}
+                      {extFields.length > 0 && (
+                        <optgroup label="扩展列（时序表）">
+                          {extFields.map(f => (
+                            <option key={f.field} value={f.field}>{f.label}</option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                     <select
                       value={d.op}

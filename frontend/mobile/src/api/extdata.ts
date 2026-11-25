@@ -2,6 +2,9 @@
 // 配置列表 → 维度行（columns 投影轻量拉取，客户端拆标签计数）→ 成分股
 // （dimension-members 服务端边界匹配 + instruments 真名 enrich）。
 import { apiGet, apiPost } from './client'
+import { extColumnName } from '../lib/extColumns'
+
+export { extColumnName }
 
 export interface ExtField {
   name: string
@@ -20,6 +23,24 @@ export interface ExtConfig {
 }
 
 export type ExtRow = Record<string, string | null>
+
+/**
+ * 时序表可评估列选项（选股条件构建器「扩展列」组）：仅时序表声明字段——
+ * snapshot 表不进评估面（回看即未来函数，后端反查同口径）；symbol/code 键列
+ * 不作条件字段。表拉取失败 → 抛给调用方（构建器侧静默空组，主路径不阻断）。
+ */
+export async function evaluationColumnOptions(): Promise<
+  { field: string; label: string }[]
+> {
+  const { items } = await extDataApi.configs()
+  return items
+    .filter(c => c.mode === 'timeseries')
+    .flatMap(c =>
+      c.fields
+        .filter(f => f.name && f.name !== 'symbol' && f.name !== 'code')
+        .map(f => ({ field: extColumnName(c.id, f.name), label: `${c.label}·${f.name}` })),
+    )
+}
 
 export const extDataApi = {
   configs: () => apiGet<{ items: ExtConfig[] }>('/ext-data'),
