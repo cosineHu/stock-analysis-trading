@@ -427,6 +427,10 @@ interface Quote { symbol: string; price?: number; pct?: number; close?: number; 
   上游 parse_ext_columns 同形）——时序分区缺失回落最新分区、snapshot 表取整表最新值
   （display 轨刻意宽松，与评估面严格 PIT 双轨）；缺格 null 保留。未知列/spec → 400
   `WATCHLIST-007`；`@HH:MM` 盘中时点 spec 明确拒绝（不静默忽略）。
+  **值类型（M145，2026-11-26）**：数值列落 `number`（存储为文本的数值也折成数值），
+  **string 字段（概念/行业）落原字符串**——上游 `join` 后 `to_dicts()` 任意 dtype 直出；
+  此前只走数值通道把 string 整列丢成 null。缺格/空白串落 `null` 但键恒在（列存在性
+  稳定，消费方据键判有无）。移动端自选行投影消费此键面（`configId · fieldName` 标签）。
   - [M54]（2026-11-21，上游 51be43e95 回移）：**stock 行**附加 `limit_up_price` /
     `limit_down_price`（当日涨跌停判定价，交易所整数分半进位 ±0.005 容差烘焙——与
     daily 端点 M53 同一 `LimitStreakCalculator.signalRows` 单源 walk；ST 名称/上市日

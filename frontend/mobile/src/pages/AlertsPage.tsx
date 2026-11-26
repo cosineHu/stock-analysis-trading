@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Button, Dialog, DotLoading, Popup, PullToRefresh, Tabs, Toast } from 'antd-mobile'
 import { ALERT_SSE_EVENT, ALERT_STREAM_PATH, monitorApi } from '../api/monitor'
 import { extProjections } from '../lib/alertExt'
-import { evaluationColumnOptions } from '../api/extdata'
+import { ExtChips, ExtColumnsPicker } from '../components/ExtColumnsPicker'
 import type {
   AlertEvent,
   LadderTestResult,
@@ -216,106 +216,11 @@ interface HistoryProps {
 }
 
 /**
- * 扩展列投影选择器（M144）：折叠式输入 `configId.fieldName`（逗号分隔多个）。
- * 惰性——默认收起不占屏幕；展开后从扩展表清单拉可选时序表字段填充提示，
- * 拉取失败静默（手输仍可用，主路径不阻断，与选股条件构建器同策略）。
- */
-function ExtColumnsPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState(value)
-  const [options, setOptions] = useState<string[]>([])
-
-  useEffect(() => {
-    if (!open || options.length > 0) return
-    void evaluationColumnOptions()
-      .then(opts => setOptions(opts.map(o => o.field)))
-      .catch(() => setOptions([]))
-  }, [open, options.length])
-
-  return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/40">
-      <button
-        type="button"
-        onClick={() => setOpen(v => !v)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] text-slate-400"
-      >
-        <span>
-          扩展列投影
-          {value.trim() ? <span className="ml-1 text-emerald-400">已启用</span> : null}
-        </span>
-        <span className="text-slate-600">{open ? '收起' : '展开'}</span>
-      </button>
-      {open && (
-        <div className="space-y-2 border-t border-slate-800 px-3 py-2">
-          <p className="text-[10px] leading-relaxed text-slate-500">
-            输入 <code className="text-slate-400">表id.字段名</code>（逗号分隔多个），
-            告警卡片将附该标的的扩展数据（如概念归属/资金流）。取最新分区，缺数据不显示。
-          </p>
-          <input
-            value={draft}
-            onChange={e => setDraft(e.target.value)}
-            placeholder="concept_snap.所属概念"
-            className={inputCls}
-          />
-          {options.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {options.slice(0, 12).map(opt => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => {
-                    const sep = opt.indexOf('__')
-                    const spec = sep > 0 ? `${opt.slice(0, sep)}.${opt.slice(sep + 2)}` : opt
-                    setDraft(prev => (prev.trim() ? `${prev.trim()},${spec}` : spec))
-                  }}
-                  className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-400 active:bg-slate-800"
-                >
-                  {opt}
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="flex gap-2">
-            <Button size="mini" color="primary" onClick={() => onChange(draft.trim())}>
-              应用
-            </Button>
-            <Button
-              size="mini"
-              onClick={() => {
-                setDraft('')
-                onChange('')
-              }}
-            >
-              清除
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-/**
- * 扩展列投影行（M144）：后端 M143 显示轨把 `configId__fieldName` 附在告警事件上，
- * 本组件按 `lib/alertExt` 挑出非契约键渲染成紧凑标签行。缺值/坏键不渲染任何内容
- * （后端已静默跳过，前端同口径不做二次校验）。
+ * 告警卡片投影行（M144）：后端 M143 显示轨把 `configId__fieldName` 附在事件上，
+ * 按 `lib/alertExt` 挑出非契约键渲染（缺值/坏键不渲染，后端已静默跳过）。
  */
 function ExtRows({ alert }: { alert: AlertEvent }) {
-  const items = extProjections(alert)
-  if (items.length === 0) return null
-  return (
-    <div className="mt-1 flex flex-wrap gap-1">
-      {items.map(item => (
-        <span
-          key={item.key}
-          className="rounded border border-slate-700/70 bg-slate-800/40 px-1.5 py-0.5 text-[10px] text-slate-400"
-        >
-          {item.label}
-          <span className="ml-1 text-slate-200">{item.value}</span>
-        </span>
-      ))}
-    </div>
-  )
+  return <ExtChips items={extProjections(alert)} />
 }
 
 function HistoryTab({ alerts, total, visible, loading, error, onMore, reload, streamStatus,
@@ -324,7 +229,11 @@ function HistoryTab({ alerts, total, visible, loading, error, onMore, reload, st
   return (
     <PullToRefresh onRefresh={reload}>
       <div className="space-y-2">
-        <ExtColumnsPicker value={extColumns} onChange={onExtColumnsChange} />
+        <ExtColumnsPicker
+          value={extColumns}
+          onChange={onExtColumnsChange}
+          hint="告警卡片将附该标的的扩展数据（如概念归属/资金流）。取最新分区，缺数据不显示。"
+        />
         {loading && alerts.length === 0 && (
           <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
             <DotLoading color="primary" /> 加载告警…

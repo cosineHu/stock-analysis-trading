@@ -9112,3 +9112,46 @@ ts/symbol/name/change_pct/message 五键，后端新附的 `configId__fieldName`
 契约键不误吞 / 缺值与 0 的区别 / 4 位小数格式化 / 空分隔段）。mobile 全量
 **144/144**（含新增 6），`tsc -b` 0 错，lint **31 警告 = 基线 31**（零新增，
 已用 git stash 对比确认）。
+
+## 补记二百二十五（2026-11-26）：M145——自选扩展列投影（后端 string 值修复 + 移动端消费）
+
+**批次主旨**：ext 消费面收官。M140–M144 依次接通选股条件（合成列名）、回测
+（entry_filters 双通道 PIT + overlay + csg_ 白名单）、监控真值、告警投影；
+自选 enriched 的 `ext_columns` 后端 M140 已接（桌面 vendor 自选表消费），移动
+端自选页仍是纯 quotes 轻面（无扩展列），故本批补移动端消费，并顺手修掉该面
+一处**只走数值通道**的存量缺陷。
+
+**首触抓到既有缺陷（真缺陷）**：`WatchlistEnrichedQryExe` 落扩展列用的是
+`displaySnapshot.value(symbol, key)`——数值通道对 string 字段恒 NaN，于是
+`row.put(key, null)`，概念/行业这类 string 扩展列在自选行**整列恒 null**。上游
+`watchlist.py` 是 DuckDB `join` 后 `to_dicts()`，任意 dtype 原样透出（string
+照出字符串）。修复抽出 `putExtValue`：数值通道优先（存储为文本的数值也折成
+数值，与条件求值口径一致）→ 非数值回落 `rawValue()` 原值 → 缺格/空白串落
+null 但键恒在（列存在性稳定）。
+
+**移动端实现**：
+- `src/lib/extProjection.ts`（新，M144 `alertExt` 的泛化）：`parseDisplayKey`
+  （只认 `__`）、`specKeys`（`configId.field` 逗号串 → 期望行键，半成品段静默
+  跳过、保序去重）、`extProjections`（契约键排除法，告警用）、
+  `extProjectionsForKeys`（显式键列表，自选用）、`formatExtValue`（4 位小数）。
+  `alertExt.ts` 退化为契约键集薄壳（对外 API 不变，M144 测试零改动仍绿）。
+- `components/ExtColumnsPicker.tsx`（新，从 AlertsPage 抽出）：`ExtColumnsPicker`
+  + `ExtChips` 两件共享件，`hint` 参数让各页写自己的投影语义（告警=取最新分区；
+  自选=按行情截面日取分区）。
+- `api/watch.ts`：`WatchlistEnrichedRow` / `WatchlistEnriched` 类型 +
+  `watchApi.enriched(extColumns?)` + `watchQK.enriched(extColumns)`（键带 spec——
+  不同 spec 是不同取数）。`ext_columns` 仅在非空时拼入（空串不发参数）。
+- `WatchlistPage.tsx`：折叠选择器 + spec 非空才启用 enriched 查询（重面端点，
+  无请求即不发）；取数失败只出琥珀提示不阻断主列表（未知 spec 后端 400 是
+  fail-closed 显式投影语义）；行内投影标签行（分组内每只标的各一组）。
+
+**测试**：`tests/extProjection.test.ts` 6 条（只认双下划线 / spec→键保序去重与
+半成品跳过 / 显式键取值保序 / 缺值与 0 的区别与坏键 / 契约键排除 / 格式化）。
+mobile 全量 **150/150**（144 + 6），`tsc -b` 0 错，lint **31 = 基线 31**
+（抽取组件时新增的一条 set-state-in-effect 已删除，未抬基线）。后端
+`WatchlistExtValueTest` 4 条（string 原值落行 / 文本数值折成 number / 缺格键在
+值为 null / 空白串折 null）。
+
+**诚实边界**：个股详情页不做任意 ext_columns 投影——上游无对应端点（其详情面
+自带 `ext_gn_ths` 概念热度，本仓 StockDetailQryExe 已同源消费），凭空造一个
+「详情页扩展列」会是无上游语义的新面；如需，应作为本站扩展独立设计而非本批顺带。

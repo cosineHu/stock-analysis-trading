@@ -7,6 +7,9 @@ import { ApiError } from '../api/client'
 import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/watch'
 import type { WatchlistEntry, WatchlistGroup } from '../api/watch'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
+import { extProjectionsForKeys, specKeys } from '../lib/extProjection'
+import type { ExtProjection } from '../lib/extProjection'
+import { ExtChips, ExtColumnsPicker } from '../components/ExtColumnsPicker'
 
 // 自选页（/watchlist，tab2，票 M9-02）：
 //  - GET /api/watchlist（列表序）+ GET /api/watchlist/groups → 分组折叠分区
@@ -64,6 +67,25 @@ export default function WatchlistPage() {
     [quotesQ.data],
   )
   const inList = useMemo(() => new Set(entries.map(e => e.symbol)), [entries])
+
+  // 扩展列投影（M145）：请求 spec（configId.field 逗号分隔）→ 行键列表；仅在
+  // spec 非空时取数（enriched 是重面端点，无请求即不发）。未知 spec 后端 400，
+  // 本页只提示不阻断（价格/分组主路径仍用轻面 quotes）。
+  const [extColumns, setExtColumns] = useState('')
+  const extKeys = useMemo(() => specKeys(extColumns), [extColumns])
+  const enrichedQ = useQuery({
+    queryKey: watchQK.enriched(extColumns),
+    queryFn: () => watchApi.enriched(extColumns),
+    enabled: extKeys.length > 0,
+  })
+  const extBySymbol = useMemo(() => {
+    const map = new Map<string, ExtProjection[]>()
+    for (const row of enrichedQ.data?.rows ?? []) {
+      const items = extProjectionsForKeys(row as Record<string, unknown>, extKeys)
+      if (items.length > 0) map.set(row.symbol, items)
+    }
+    return map
+  }, [enrichedQ.data, extKeys])
 
   // 分组分区：标记持仓固定分区居首（布尔条目标记非真分组，桌面「持仓」页签同语义）；
   // 组序 = 分组栏序；未分组恒居末
@@ -350,6 +372,20 @@ export default function WatchlistPage() {
         )}
       </div>
 
+      {/* 扩展列投影（M145）：折叠选择器 + 取数失败提示（未知 spec 400 不阻断主列表） */}
+      <div className="space-y-1">
+        <ExtColumnsPicker
+          value={extColumns}
+          onChange={setExtColumns}
+          hint="自选行将附该标的的扩展数据（如概念归属/资金流）。按行情截面日取分区，缺数据不显示。"
+        />
+        {extKeys.length > 0 && enrichedQ.isError && (
+          <p className="px-1 text-[10px] text-amber-400/90">
+            扩展列取数失败：{enrichedQ.error?.message ?? '未知错误'}
+          </p>
+        )}
+      </div>
+
       {/* 分组列表 */}
       {loading ? (
         <div className="flex justify-center py-16">
@@ -429,56 +465,59 @@ export default function WatchlistPage() {
                       return (
                         <div
                           key={e.symbol}
-                          className="flex items-center gap-2 rounded-lg px-2 py-2 active:bg-slate-800/50"
+                          className="rounded-lg px-2 py-2 active:bg-slate-800/50"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm text-slate-100">
-                              {quote?.name ?? '—'}
+                          <div className="flex items-center gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-sm text-slate-100">
+                                {quote?.name ?? '—'}
+                              </div>
+                              <div className="font-mono text-xs text-slate-500">{e.symbol}</div>
                             </div>
-                            <div className="font-mono text-xs text-slate-500">{e.symbol}</div>
+                            <div className="shrink-0 text-right">
+                              <div className={`font-mono text-sm tabular-nums ${pctTone(chg)}`}>
+                                {fmtPrice(quote?.price)}
+                              </div>
+                              <div className={`font-mono text-xs tabular-nums ${pctTone(chg)}`}>
+                                {fmtPct(chg)}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={e.position_flag ? `取消持仓 ${e.symbol}` : `标记持仓 ${e.symbol}`}
+                              disabled={flagPending}
+                              onClick={() => void onTogglePosition(e)}
+                              className={`shrink-0 rounded-lg p-1.5 active:bg-slate-800 disabled:opacity-50 ${
+                                e.position_flag ? 'text-amber-400' : 'text-slate-500'
+                              }`}
+                            >
+                              <Flag size={15} fill={e.position_flag ? 'currentColor' : 'none'} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`分组 ${e.symbol}`}
+                              onClick={() => openGroupSheet(e)}
+                              className="shrink-0 rounded-lg p-1.5 text-slate-500 active:bg-slate-800"
+                            >
+                              <Folder size={15} />
+                            </button>
+                            <Link
+                              to={`/stock-detail?symbol=${encodeURIComponent(e.symbol)}`}
+                              className="shrink-0 rounded-lg px-1 py-1.5 text-[10px] text-sky-400"
+                            >
+                              详情
+                            </Link>
+                            <button
+                              type="button"
+                              aria-label={`移除 ${e.symbol}`}
+                              disabled={removing}
+                              onClick={() => void onRemove(e.symbol)}
+                              className="shrink-0 rounded-lg p-1.5 text-slate-500 active:bg-slate-800 disabled:opacity-50"
+                            >
+                              <X size={15} />
+                            </button>
                           </div>
-                          <div className="shrink-0 text-right">
-                            <div className={`font-mono text-sm tabular-nums ${pctTone(chg)}`}>
-                              {fmtPrice(quote?.price)}
-                            </div>
-                            <div className={`font-mono text-xs tabular-nums ${pctTone(chg)}`}>
-                              {fmtPct(chg)}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            aria-label={e.position_flag ? `取消持仓 ${e.symbol}` : `标记持仓 ${e.symbol}`}
-                            disabled={flagPending}
-                            onClick={() => void onTogglePosition(e)}
-                            className={`shrink-0 rounded-lg p-1.5 active:bg-slate-800 disabled:opacity-50 ${
-                              e.position_flag ? 'text-amber-400' : 'text-slate-500'
-                            }`}
-                          >
-                            <Flag size={15} fill={e.position_flag ? 'currentColor' : 'none'} />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`分组 ${e.symbol}`}
-                            onClick={() => openGroupSheet(e)}
-                            className="shrink-0 rounded-lg p-1.5 text-slate-500 active:bg-slate-800"
-                          >
-                            <Folder size={15} />
-                          </button>
-                          <Link
-                            to={`/stock-detail?symbol=${encodeURIComponent(e.symbol)}`}
-                            className="shrink-0 rounded-lg px-1 py-1.5 text-[10px] text-sky-400"
-                          >
-                            详情
-                          </Link>
-                          <button
-                            type="button"
-                            aria-label={`移除 ${e.symbol}`}
-                            disabled={removing}
-                            onClick={() => void onRemove(e.symbol)}
-                            className="shrink-0 rounded-lg p-1.5 text-slate-500 active:bg-slate-800 disabled:opacity-50"
-                          >
-                            <X size={15} />
-                          </button>
+                          {extKeys.length > 0 && <ExtChips items={extBySymbol.get(e.symbol) ?? []} />}
                         </div>
                       )
                     })

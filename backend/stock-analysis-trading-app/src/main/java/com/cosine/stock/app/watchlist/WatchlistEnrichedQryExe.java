@@ -136,15 +136,16 @@ public class WatchlistEnrichedQryExe {
                     windows.get(symbol), day));
         }
         decorateValuation(rows, symbols, valuationRequested);
-        // M140：扩展表投影 spec 装饰（display 截面——时序分区缺失回落最新分区，
-        // snapshot 表取整表最新值；缺格 null 保留，不臆造）
+        // M140/M145：扩展表投影 spec 装饰（display 截面——时序分区缺失回落最新
+        // 分区，snapshot 表取整表最新值；缺格 null 保留，不臆造）。M145 修：只走
+        // 数值通道会把 string 字段（概念/行业）整列丢成 null——上游是 join 后
+        // to_dicts 任意 dtype 直出，故数值优先、字符串回落原值。
         if (!ext.specs().isEmpty()) {
             var displaySnapshot = extContext.loadDisplay(day, ext.specs());
             for (Map<String, Object> row : rows) {
                 String symbol = String.valueOf(row.get("symbol"));
                 for (String key : ext.specs().keySet()) {
-                    double v = displaySnapshot.value(symbol, key);
-                    row.put(key, Double.isNaN(v) ? null : v);
+                    putExtValue(row, key, displaySnapshot, symbol);
                 }
             }
         }
@@ -334,5 +335,23 @@ public class WatchlistEnrichedQryExe {
             }
         }
         return new ExtProjection(List.copyOf(columns), Map.copyOf(specs));
+    }
+
+    /**
+     * 扩展投影单格落行（M145）：数值通道优先（字符串数字也折成数值，与条件
+     * 求值口径一致），非数值回落原值——string 字段（概念/行业）上游 join 后
+     * {@code to_dicts} 原样透出，本仓此前只读数值通道把它们整列丢成 null。
+     * 缺格/空白串落 null 但键恒在（列存在性稳定，前端据键判有无）。
+     */
+    static void putExtValue(Map<String, Object> row, String key,
+                            com.cosine.stock.app.market.executor.ExtEvaluationContext.ExtSnapshot snapshot,
+                            String symbol) {
+        double numeric = snapshot.value(symbol, key);
+        if (!Double.isNaN(numeric)) {
+            row.put(key, numeric);
+            return;
+        }
+        Object raw = snapshot.rawValue(symbol, key);
+        row.put(key, raw == null || String.valueOf(raw).isBlank() ? null : raw);
     }
 }

@@ -141,6 +141,39 @@ export interface InstrumentSearchResult {
   asset_type?: string
 }
 
+// ------------------------------------------------------------ enriched（§2.4）
+
+/**
+ * GET /api/watchlist/enriched 行（WatchlistEnrichedQryExe#enriched）。
+ *
+ * 相比 /quotes（缓存命中子集、仅价格面），本端点是「自选全量 + 指标列 + 扩展列
+ * 投影」的重面：股票行额外带涨跌停判定价与 `pct_since_added`；请求
+ * `ext_columns=configId.fieldName` 时行上附 `configId__fieldName` 键（数值列为
+ * number，string 字段如概念/行业为原字符串，缺格 null 但键恒在）。
+ */
+export interface WatchlistEnrichedRow {
+  symbol: string
+  name?: string | null
+  date?: string | null
+  close?: number | null
+  change_pct?: number | null
+  /** 加入以来涨跌幅（小数口径）；加入日超窗口/无 added_at → null */
+  pct_since_added?: number | null
+  added_at?: string | null
+  limit_up_price?: number | null
+  limit_down_price?: number | null
+  [key: string]: unknown
+}
+
+export interface WatchlistEnriched {
+  rows: WatchlistEnrichedRow[]
+  /** 行情截面日（无数据 → null） */
+  as_of: string | null
+  /** 按资产类型的行情日期（本仓三类同源同 as_of） */
+  dates?: Record<string, string | null>
+  elapsed_ms?: number
+}
+
 // ------------------------------------------------------------ query key
 
 export const watchQK = {
@@ -149,6 +182,8 @@ export const watchQK = {
   entries: ['watchlist', 'entries'] as const,
   quotes: ['watchlist', 'quotes'] as const,
   groups: ['watchlist', 'groups'] as const,
+  /** 扩展列投影截面（键带 spec——不同 spec 是不同取数） */
+  enriched: (extColumns: string) => ['watchlist', 'enriched', extColumns] as const,
 }
 
 // ------------------------------------------------------------ DELETE 补位
@@ -238,6 +273,18 @@ export const watchApi = {
     ),
   /** GET /api/watchlist/quotes → { quotes: Quote[] }（缓存命中子集；空集 200 不报错） */
   quotes: () => apiGet<{ quotes: Quote[] }>('/watchlist/quotes'),
+  /**
+   * GET /api/watchlist/enriched?ext_columns=（M145）：自选全量指标行 + 扩展列投影。
+   *
+   * extColumns 为逗号分隔 `configId.fieldName`；未知 spec 后端 400（显式投影请求
+   * fail-closed，区别于 screener 缓存端点的「未知列忽略」），调用方需兜错误。
+   */
+  enriched: (extColumns?: string) =>
+    apiGet<WatchlistEnriched>(
+      `/watchlist/enriched${extColumns && extColumns.trim()
+        ? `?ext_columns=${encodeURIComponent(extColumns.trim())}`
+        : ''}`,
+    ),
 }
 
 export const klineApi = {
