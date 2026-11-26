@@ -9255,3 +9255,30 @@ lint **31 = 基线**。
 **诚实边界**：`/api/watchlist/enriched` 行未附 freshness——上游有，但那面是日线
 截面（as_of 日期 + 无 quote_ts），所有行恒 `historical`，信息量为零；真需要时接
 同一判定器即可（登记）。
+
+## 补记二百二十九（2026-11-27）：M149——IntegrityRepair → enriched 重算（P2 尾巴）
+
+**批次主旨**：M137 审计 P2 尾巴「IntegrityRepair→enriched 重算与缓存失效链」。
+派查确认是真缺口而非口径差异：`IntegrityRepairExe` 只按日重取<b>原始</b>日K分区
+（kline_daily / kline_etf_daily），而选股、回测、自选指标、监控真值全部<b>优先读
+enriched 分区</b>（kline_daily_enriched）。结果就是「修补报告变绿、分析面仍读修补
+前的陈旧/缺失行」——扫描面只看原始分区，没人会发现这一环断了。上游用
+repository_state 的 revisions + `invalidate_daily_asset` 表达同一约束。
+
+**实现**：
+- `IntegrityEnrichedRecompute`（新组件）：按族重算——stock → `EnrichedUpdateExe.sync`、
+  etf → `EtfEnrichedUpdateExe.sync`（两者都是「自标的全历史递推 + (symbol,date) upsert」，
+  重跑幂等；**不做窗口裁剪**：连板计数是递推状态，局部重算会丢继承段）；index 无
+  enriched 生产面（本仓 `index_enriched` 由盘后管道另行产出）→ `skipped_assets`
+  如实列出。单族失败按族收集进 `errors`（不连坐另一族）；空输入零成本。
+- `IntegrityRepairExe`：`fetchDay` 从「返回写入行数」改为「返回实际写入的<b>标的</b>」
+  （enriched 重算的输入面），修补循环按族累计 touched；复检报告新增 `enriched_sync`
+  键，`errors` 非空时并入 `repair_error`（不谎报修好）。javadoc 边界同步改写。
+
+**测试**：`IntegrityEnrichedRecomputeTest` 5 条（真实 parquet 临时目录：stock 修补后
+enriched 真落盘 2 行 / etf 分表隔离 / index 如实跳过 / 非法代码失败按族收集且 etf
+照常完成 / 空输入零成本）。
+
+**诚实边界（缓存面）**：查询侧 TtlMemo（自选日线兜底 60s、热力图/概况 60s、分钟
+面 30s 等）不在修补时显式失效——TTL 上限一分钟，最坏一分钟陈旧；为一条低频运维
+路径建跨切失效总线不划算（登记，非缺陷）。

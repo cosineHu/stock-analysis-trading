@@ -1523,6 +1523,12 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 - `GET /api/data/integrity` → `{ report: IntegrityReport | null }`（null=未自检）
 - `POST /api/data/integrity/scan` — 体 `{ lookback_days: number; asset_types: ('stock'|'etf'|'index')[] }` → `{ job_id }`（异步，轮询 job）
 - `POST /api/data/integrity/repair` — 体 `{ report_id: string }`(32 位十六进制) → `{ job_id }`（异步：按报告逐日精准回补 missing/corrupt → 自动复检落新报告；409=报告已变化，400=无可修补项，403=日K能力缺失；仍有可修补项时任务失败并带原因）
+  **`enriched_sync`（M149，2026-11-27）**：复检报告新增该键——修补只写原始日K分区，
+  而分析面（选股/回测/自选/监控真值）优先读 enriched 分区，故修补后按**被触摸标的**
+  重算 enriched（stock → kline_daily_enriched，etf → kline_etf_enriched）。
+  形 `{ stock?: {symbols, rows}, etf?: {...}, skipped_assets?: string[], errors?: string[] }`；
+  index 无 enriched 生产面 → `skipped_assets` 如实列出；单族失败进 `errors` 且并入
+  `repair_error`（不报「修好了」）。
 - `POST /api/pipeline/adj-factor/run` → `{ job_id: string; reused: boolean }`（单飞行；进度轮询 `GET /api/pipeline/jobs/{id}`）
 - `GET /api/backtest/mining/lock` → `{ held; mine; holder; holder_source; holder_alive; pid_consistent; active_runs; store_idle_seconds; stale_after_seconds; force_releasable; reason }`（本部署受管语义：held=活 worker）
 - `POST /api/backtest/mining/lock/recover` → 同 GET（幂等回显）

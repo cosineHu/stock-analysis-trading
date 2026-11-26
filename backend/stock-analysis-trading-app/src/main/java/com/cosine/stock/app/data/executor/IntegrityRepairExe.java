@@ -15,8 +15,11 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,10 +38,15 @@ import org.springframework.stereotype.Component;
  * <p>修完立即复检并落新报告（上游 {@code run_check} 同口径）；仍有可修补项 →
  * 报告带 {@code repair_error} 且任务失败（前端可见原因），不谎报成功。
  *
- * <p><b>边界</b>：上游还有 snapshot/invalid/unconfirmed 三类与 enriched 等依赖表
- * 的重算，本仓扫描面本身就不判这三类（{@link IntegrityScanExe} javadoc 已述），
- * 修复面与扫描面同宽。写入是 upsert 合并（不清空既有行），故不建备份目录
- * （上游 {@code integrity_backups} 用于 destructive 重写；本仓无破坏性写）。
+ * <p>修补完成后按<b>被触摸标的</b>重算 enriched 依赖（M149，
+ * {@link IntegrityEnrichedRecompute}）：选股/回测/自选/监控全都优先读 enriched
+ * 分区，只补原始面会让报告变绿而分析面仍读修补前的陈旧行。重算失败如实进
+ * {@code repair_error}（不谎报修好）。
+ *
+ * <p><b>边界</b>：上游还有 snapshot/invalid/unconfirmed 三类，本仓扫描面本身就不判
+ * 这三类（{@link IntegrityScanExe} javadoc 已述），修复面与扫描面同宽。写入是 upsert
+ * 合并（不清空既有行），故不建备份目录（上游 {@code integrity_backups} 用于
+ * destructive 重写；本仓无破坏性写）。
  */
 @Component
 public class IntegrityRepairExe {
@@ -62,6 +70,7 @@ public class IntegrityRepairExe {
     private final ParquetInstrumentsRepository instruments;
     private final SystemDataSourceKeys systemKeys;
     private final TickFlowDailyNormalizer normalizer = new TickFlowDailyNormalizer();
+    private final IntegrityEnrichedRecompute enrichedRecompute;
     private final Path dataDir;
 
     public IntegrityRepairExe(IntegrityScanExe scanExe,
@@ -71,6 +80,7 @@ public class IntegrityRepairExe {
                               @Qualifier("parquetIndexKlineRepository") ParquetKlineRepository indexRepo,
                               ParquetInstrumentsRepository instruments,
                               SystemDataSourceKeys systemKeys,
+                              IntegrityEnrichedRecompute enrichedRecompute,
                               DataProperties dataProperties) {
         this.scanExe = scanExe;
         this.tickFlow = tickFlow;
@@ -79,6 +89,7 @@ public class IntegrityRepairExe {
         this.indexRepo = indexRepo;
         this.instruments = instruments;
         this.systemKeys = systemKeys;
+        this.enrichedRecompute = enrichedRecompute;
         this.dataDir = Path.of(dataProperties.getDir());
     }
 
@@ -113,6 +124,7 @@ public class IntegrityRepairExe {
         String apiKey = resolveApiKey();
         int repairedDays = 0;
         List<String> failures = new ArrayList<>();
+        Map<String, Set<String>> touched = new LinkedHashMap<>();
         for (Map<String, Object> issue : issues) {
             String asset = String.valueOf(issue.get("asset_type"));
             LocalDate day;
@@ -129,9 +141,10 @@ public class IntegrityRepairExe {
                 if ("corrupt".equals(issue.get("kind"))) {
                     clearCorruptPartition(table, day);   // 先清掉空/损坏文件，避免 upsert 读坏文件
                 }
-                int written = fetchDay(asset, day, apiKey);
-                if (written > 0) {
+                List<String> written = fetchDay(asset, day, apiKey);
+                if (!written.isEmpty()) {
                     repairedDays++;
+                    touched.computeIfAbsent(asset, k -> new LinkedHashSet<>()).addAll(written);
                 } else {
                     failures.add(asset + " " + day + "：数据源未返回当日数据");
                 }
@@ -141,8 +154,19 @@ public class IntegrityRepairExe {
             }
         }
 
+        // M149：原始面补完 → 依赖面重算（enriched）。失败如实并入 failures，
+        // 避免「报告绿、分析面仍读陈旧行」的假修好。
+        Map<String, Object> enriched = enrichedRecompute.run(touched);
+        Object enrichedErrors = enriched.get("errors");
+        if (enrichedErrors instanceof List<?> list) {
+            for (Object item : list) {
+                failures.add(String.valueOf(item));
+            }
+        }
+
         // 复检并落新报告（同 lookback/asset_types，与上游 run_check 复检同口径）
         Map<String, Object> after = scanExe.scan(lookbackDays, assets);
+        after.put("enriched_sync", enriched);
         Object remaining = after.get("repairable_count");
         if (failures.isEmpty() && Integer.valueOf(0).equals(remaining)) {
             return after;
@@ -198,7 +222,7 @@ public class IntegrityRepairExe {
     }
 
     /** 按日重取该族日K → upsert；返回落盘行数（0 = 数据源无当日数据）。 */
-    private int fetchDay(String asset, LocalDate day, String apiKey) {
+    private List<String> fetchDay(String asset, LocalDate day, String apiKey) {
         List<String> symbols = universe(asset);
         if (symbols.isEmpty()) {
             throw new IllegalStateException("标的目录缺失，无法确定该族标的");
@@ -208,9 +232,11 @@ public class IntegrityRepairExe {
         var raw = tickFlow.dailyBatch(apiKey, symbols, 1, startMs, endMs);
         List<KlineRow> rows = normalizer.normalize(raw);
         if (rows.isEmpty()) {
-            return 0;
+            return List.of();
         }
-        return repository(asset).upsert(rows);
+        repository(asset).upsert(rows);
+        // 返回实际写入的标的（M149：enriched 重算的输入面；上游 batch 后同源）
+        return rows.stream().map(KlineRow::symbol).distinct().toList();
     }
 
     private ParquetKlineRepository repository(String asset) {
