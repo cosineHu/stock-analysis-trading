@@ -1,5 +1,6 @@
 package com.cosine.stock.app.ai.analyze;
 
+import com.cosine.stock.app.ai.AiStreamPump;
 import com.cosine.stock.app.kline.executor.KlineDailyQryExe;
 import com.cosine.stock.app.market.executor.BoardFlowQryExe;
 import com.cosine.stock.app.market.executor.IndexMinuteQryExe;
@@ -24,7 +25,6 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.SystemMessage;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
-import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 
 import java.io.IOException;
@@ -636,22 +636,21 @@ public class AiAnalyzeExe {
                 new UserMessage(userPrompt));
         StringBuilder text = new StringBuilder();
         try {
-            List<ChatResponse> responses = model.stream(messages, null, null)
-                    .collectList()
-                    .block(Duration.ofMinutes(3));
-            if (responses != null) {
-                for (ChatResponse response : responses) {
-                    if (response.getContent() == null) {
-                        continue;
-                    }
-                    for (ContentBlock block : response.getContent()) {
-                        if (block instanceof TextBlock t && t.getText() != null && !t.getText().isEmpty()) {
-                            text.append(t.getText());
-                            emit(out, AiAnalyzeEvents.delta(t.getText()));
+            // M146：逐 chunk 消费（真流式）——此前 collectList().block 把整轮生成
+            // 缓冲后才回放，SSE 首字要等全文生成完（接口承诺增量、实现批达）
+            AiStreamPump.pump(model.stream(messages, null, null), Duration.ofMinutes(3),
+                    response -> {
+                        if (response.getContent() == null) {
+                            return;
                         }
-                    }
-                }
-            }
+                        for (ContentBlock block : response.getContent()) {
+                            if (block instanceof TextBlock t && t.getText() != null
+                                    && !t.getText().isEmpty()) {
+                                text.append(t.getText());
+                                emit(out, AiAnalyzeEvents.delta(t.getText()));
+                            }
+                        }
+                    });
         } catch (Exception e) {
             emit(out, AiAnalyzeEvents.error("AI 分析失败: "
                     + SafeEcho.sanitize(e.getMessage() == null

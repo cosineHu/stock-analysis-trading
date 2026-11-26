@@ -1,5 +1,6 @@
 package com.cosine.stock.app.ai.assistant;
 
+import com.cosine.stock.app.ai.AiStreamPump;
 import com.cosine.stock.client.util.SafeEcho;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -12,7 +13,6 @@ import io.agentscope.core.message.ThinkingBlock;
 import io.agentscope.core.message.ToolResultMessage;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.message.UserMessage;
-import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ToolSchema;
 
@@ -205,34 +205,31 @@ public class AssistantChatExe {
     /** 一次模型调用的产出：正文累积 + 工具调用 + 推理内容 + 原始块（回填用）。 */
     private RoundOutcome callModel(List<Msg> messages, List<ToolSchema> schemas, Consumer<String> out) {
         RoundOutcome outcome = new RoundOutcome();
-        List<ChatResponse> responses = model.stream(messages, schemas, null)
-                .collectList()
-                .block(MODEL_CALL_TIMEOUT);
-        if (responses == null) {
-            return outcome;
-        }
-        for (ChatResponse response : responses) {
-            if (response.getContent() == null) {
-                continue;
-            }
-            for (ContentBlock block : response.getContent()) {
-                if (block instanceof TextBlock text) {
-                    String delta = text.getText();
-                    if (delta != null && !delta.isEmpty()) {
-                        outcome.text.append(delta);
-                        emit(out, AssistantEvents.delta(delta));
+        // M146：逐 chunk 消费（真流式）——此前 collectList().block 把整轮生成缓冲
+        // 后才回放正文增量（助手对话的首字时延 = 整轮生成时长）
+        AiStreamPump.pump(model.stream(messages, schemas, null), MODEL_CALL_TIMEOUT,
+                response -> {
+                    if (response.getContent() == null) {
+                        return;
                     }
-                } else if (block instanceof ThinkingBlock thinking) {
-                    String reasoning = thinking.getThinking();
-                    if (reasoning != null && !reasoning.isEmpty()) {
-                        outcome.reasoning = (outcome.reasoning == null ? "" : outcome.reasoning) + reasoning;
+                    for (ContentBlock block : response.getContent()) {
+                        if (block instanceof TextBlock text) {
+                            String delta = text.getText();
+                            if (delta != null && !delta.isEmpty()) {
+                                outcome.text.append(delta);
+                                emit(out, AssistantEvents.delta(delta));
+                            }
+                        } else if (block instanceof ThinkingBlock thinking) {
+                            String reasoning = thinking.getThinking();
+                            if (reasoning != null && !reasoning.isEmpty()) {
+                                outcome.reasoning = (outcome.reasoning == null ? "" : outcome.reasoning) + reasoning;
+                            }
+                        } else if (block instanceof ToolUseBlock call) {
+                            outcome.toolCalls.add(call);
+                        }
+                        outcome.blocks.add(block);
                     }
-                } else if (block instanceof ToolUseBlock call) {
-                    outcome.toolCalls.add(call);
-                }
-                outcome.blocks.add(block);
-            }
-        }
+                });
         return outcome;
     }
 

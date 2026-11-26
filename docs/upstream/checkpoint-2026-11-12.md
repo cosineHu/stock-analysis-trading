@@ -9155,3 +9155,29 @@ mobile 全量 **150/150**（144 + 6），`tsc -b` 0 错，lint **31 = 基线 31*
 **诚实边界**：个股详情页不做任意 ext_columns 投影——上游无对应端点（其详情面
 自带 `ext_gn_ths` 概念热度，本仓 StockDetailQryExe 已同源消费），凭空造一个
 「详情页扩展列」会是无上游语义的新面；如需，应作为本站扩展独立设计而非本批顺带。
+
+## 补记二百二十六（2026-11-27）：M146——真流式消费单点（清偿 M139 登记小票）
+
+**批次主旨**：M139 深化批登记的小票「`collectList().block(3min)` 假流式——接口
+承诺增量、实现批达」本批清偿。两处消费点同病：`AiAnalyzeExe.runStream`（六类
+分析报告）与 `AssistantChatExe.callModel`（助手对话每轮）——都把整轮生成
+`collectList()` 缓冲后才逐块回放给 SSE，**首字时延 = 整轮生成时长**。同仓
+`SignalGenerateExe` 早已是 `.toIterable()` 逐块形态（对照样本），两处是漏网。
+
+**实现**：新增 `app/ai/AiStreamPump.pump(Flux<ChatResponse>, Duration, Consumer)`
+——单点封装「`take(timeout).toIterable()` 逐块回调」。超时语义从「抛
+TimeoutException」改为「停止收听、已收到的保留」（流式面截断 ≠ 失败；空正文仍
+由调用方按「AI 未返回正文」报错，助手侧整轮异常仍由 `run()` 收敛为 error 事件
+——外层错误路径未改）。两处消费点改为回调形态，块级处理（正文/推理/工具调用/
+原始块回填）保持不变。
+
+**契约锁（`AiStreamPumpTest`，5 条）**：①**门闩流**——上游发首块后等消费方
+确认才发次块，增量实现自然放行（`["A","B"]`）；②**反证**——同一条门闩流走旧
+形态 `collectList().block()` 必然超时报错（`batched: 首个增量在流结束前未被
+消费`），防止将来「优化」回缓冲形态而测试照绿；③超时截断保留已收增量；
+④流中错误上抛；⑤null 流空操作。AI 族回归 **61/61**（StreamPump 5 + Assistant
+44 + Analyze 1 + SignalGenerate 4 + …）。
+
+**诚实边界**：真流式只在供应商确实分块返回时生效（部分 provider 一次性回一整个
+块，此时增量数 = 1，与批达无差别）；本批只保证「收到即转发」，不承诺 token 级
+粒度。SSE 写面线程语义不变（回调在生产者/迭代线程上顺序执行，`out` 为顺序写）。

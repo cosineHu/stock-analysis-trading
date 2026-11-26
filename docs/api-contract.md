@@ -785,7 +785,7 @@ interface AssistantSession { id: string; title: string; createdAt: number; messa
 | `tool_result` | `call_id` `name` `ok` `summary` `elapsed_ms` `charts?` | 工具结果（`summary` 一行摘要，不回传原始 JSON）；`charts` 见 M56（get_stock_daily 附日K / get_stock_quote 单标的附分时） |
 | `action_confirm` | `call_id` `name` `label` `risk` `expires_in` | 写操作确认卡（等 decision 端点唤醒，超时 120s 视为拒绝） |
 | `rounds_confirm` | `call_id` `reached` `expires_in` | 连续 N 轮工具调用的检查点（「继续/停止」） |
-| `delta` | `content` | 正文增量（可多次） |
+| `delta` | `content` | 正文增量（可多次）——**真流式（M146）**：模型每投递一个 chunk 即转发，不整轮缓冲 |
 | `assistant_context` | `reasoning_content` `reasoning_context` | 隐藏的模型上下文（随正文持久化，后续提问回传） |
 | `error` | `kind` `message` `hint?` | `kind ∈ no_key/provider/input_too_long/model/timeout/network` |
 | `done` | — | 本轮结束（含失败）——前端靠它收敛残留确认卡 |
