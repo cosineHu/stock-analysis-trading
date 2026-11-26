@@ -960,11 +960,18 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
   **分钟级精确成交（minute_fill / signal_next_minute，撤 M4 拒面）**：`minute_fill=true` 按当日分钟K细化成交价——有参考线（ma 剔除当根，当日开盘即已知）按分钟穿越成交（开盘已越线按开盘、盘中触线按线价、未穿越按收盘）、无参考线按 VWAP（Σamount/(Σvolume×100)）、无分钟数据诚实退日K口径；`exit_fill='signal_next_minute'` 仅 signal 理由出场生效：分钟收盘向下穿越触发线 → **下一分钟开盘**成交，未穿越/无下一分钟 → pending_exit + 次日开盘续卖（`sell_minute_trigger_fallback` 计数）。运行期闸门（TSP SSE error 同语义）：Pro+ 能力 `kline.minute.batch`（403）+ 本地分钟K覆盖回测起始日（400，消息指引先用「扩展分钟K历史」）；参数级校验：`signal_next_minute` 仅限 exit_fill 且须先开 `minute_fill=true`（400）。
 - `GET /api/backtest/strategy/stream` — **SSE**；Query（全部可省略，params/overrides/regime_filter 为 JSON 字符串）:
   `strategy_id, symbols(逗号), start, end, matching, entry_fill, exit_fill, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, params, overrides, mode('position'|'full'), holding_days, asset_type, minute_fill, regime_filter, entry_filters, filter_data_version` [M4][M142][M147]
-  - **`price_basis` / `snapshot` 显式拒绝（M147）**：上游 `BacktestPriceBasis = qfq|hfq|dynamic`
-    与 `DailySnapshotRef`，本仓只有 qfq 日线口径。`price_basis=qfq`/缺省放行；
-    `hfq`/`dynamic` → 400「不在本仓支持范围，仅支持 qfq」；其余值 → 400
-    `price_basis must be qfq`；携带非空 `snapshot` → 400「每日快照回测不在本仓支持
-    范围」。**此前这两个键完全不读**——传 hfq 拿到的是前复权结果且无任何提示。
+  **`price_basis`（M147 显式拒绝 → M150 真语义）**：上游 `BacktestPriceBasis =
+  qfq|hfq|dynamic`。`qfq`（缺省）与 **`hfq`（后复权）** 放行；`dynamic` → 400
+  「需要交易所报价回放，本仓未支持」；其余值 → 400 `price_basis must be qfq or hfq`；
+  携带非空 `snapshot` → 400「每日快照回测不在本仓支持范围」。
+  - **hfq 口径（M150）**：面板 qfq 四价 × 标的 `total = ∏ 全部事件复权因子`（常数缩放，
+    指标在缩放后的行上计算）；逐 bar 附 `cum_t = total × forwardFactor(t)`，**整手
+    取整与成交金额回到交易所口径**（一手成本 = 面板价 ÷ cum_t × 100 × 成本系数，
+    份额留在缩放空间 `lots×100/cum_t`，故「份额 × 面板价 = 交易所金额」恒等）；
+    逐笔 `entry_price`/`exit_price` 亦回交易所口径展示。两口径在无分红送转窗口内
+    收益率等价，差异出现在绝对价位面（整手/按价过滤/金额分位取整）。
+  - `hfq` + `minute_fill` → 400（分钟细化价需按 cum_t 回交易所口径，未接线），
+    `snapshot` 一律 400。
   - **`filter_data_version`（M147）**：仅并入 job key（上游 `_make_job_key` 同字段位），
     不参与求值；cancel 侧按同一摘要重算，两端同形。params 回显含该键（未携带 null）。
   SSE 事件:

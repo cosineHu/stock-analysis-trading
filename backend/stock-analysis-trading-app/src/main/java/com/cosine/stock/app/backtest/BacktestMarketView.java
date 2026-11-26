@@ -2,6 +2,7 @@ package com.cosine.stock.app.backtest;
 
 import com.cosine.stock.app.screener.ScreenerMarketView;
 import com.cosine.stock.domain.backtest.PanelCache;
+import com.cosine.stock.domain.backtest.PriceBasis;
 import com.cosine.stock.domain.backtest.StrategyBacktestService;
 import com.cosine.stock.domain.indicator.EnrichedRow;
 import com.cosine.stock.domain.strategy.StrategyBar;
@@ -62,22 +63,27 @@ public class BacktestMarketView {
 
     private final ParquetEnrichedRepository enrichedRepository;
     private final ParquetEnrichedRepository etfEnrichedRepository;
+    private final BackwardAdjustmentFactors backwardFactors;
     private final PanelCache<StrategyBacktestService.PanelData> cache;
 
     /** 生产构造（双构造需显式指认注入点）。 */
     @Autowired
     public BacktestMarketView(ParquetEnrichedRepository enrichedRepository,
                               @org.springframework.beans.factory.annotation.Qualifier("parquetEtfEnrichedRepository")
-                              ParquetEnrichedRepository etfEnrichedRepository) {
-        this(enrichedRepository, etfEnrichedRepository, new PanelCache<>(4, 180_000L));
+                              ParquetEnrichedRepository etfEnrichedRepository,
+                              BackwardAdjustmentFactors backwardFactors) {
+        this(enrichedRepository, etfEnrichedRepository, backwardFactors,
+                new PanelCache<>(4, 180_000L));
     }
 
     /** 测试注厂（注入小 TTL/容量或受控时钟）。 */
     BacktestMarketView(ParquetEnrichedRepository enrichedRepository,
                        ParquetEnrichedRepository etfEnrichedRepository,
+                       BackwardAdjustmentFactors backwardFactors,
                        PanelCache<StrategyBacktestService.PanelData> cache) {
         this.enrichedRepository = enrichedRepository;
         this.etfEnrichedRepository = etfEnrichedRepository;
+        this.backwardFactors = backwardFactors;
         this.cache = cache;
     }
 
@@ -91,14 +97,26 @@ public class BacktestMarketView {
      */
     public StrategyBacktestService.PanelData load(List<String> symbols, LocalDate start,
                                                   LocalDate end) {
-        return load(symbols, start, end, "stock");
+        return load(symbols, start, end, "stock", PriceBasis.QFQ);
     }
 
     /** 同上（asset_type 路由求值资产面，checkpoint §三十八；缓存键含面）。 */
     public StrategyBacktestService.PanelData load(List<String> symbols, LocalDate start,
                                                   LocalDate end, String assetType) {
-        return cache.getOrCompute(cacheKey(symbols, start, end, assetType),
-                () -> doLoad(symbols, start, end, assetType));
+        return load(symbols, start, end, assetType, PriceBasis.QFQ);
+    }
+
+    /**
+     * 同上并指定价格口径（M150）：{@link PriceBasis#HFQ} 时面板 qfq 四价 × 标的
+     * {@code total}，并附逐日 {@code cum_t} 供整手/成交价回交易所口径（上游
+     * {@code load_panel_for_backtest} 的 {@code BackwardAdjustment.panel} 同位——
+     * 指标在缩放后的行上计算，不存在「价缩了指标没缩」的半缩放态）。
+     */
+    public StrategyBacktestService.PanelData load(List<String> symbols, LocalDate start,
+                                                  LocalDate end, String assetType,
+                                                  PriceBasis priceBasis) {
+        return cache.getOrCompute(cacheKey(symbols, start, end, assetType, priceBasis),
+                () -> doLoad(symbols, start, end, assetType, priceBasis));
     }
 
     /** 区间前缀缓存身份（#517 对偶）：数据世代 = 「截至 end 的分区面」快照身份。 */
@@ -126,7 +144,8 @@ public class BacktestMarketView {
     }
 
     private StrategyBacktestService.PanelData doLoad(List<String> symbols, LocalDate start,
-                                                     LocalDate end, String assetType) {
+                                                     LocalDate end, String assetType,
+                                                     PriceBasis priceBasis) {
         ParquetEnrichedRepository repo = repoOf(assetType);
         // 分区升序（旧→新）；区间内分区 + start 前预热分区
         List<LocalDate> partitions = new ArrayList<>(repo.partitionDatesDesc());
@@ -157,31 +176,64 @@ public class BacktestMarketView {
             }
         }
 
+        boolean hfq = priceBasis == PriceBasis.HFQ;
+        BackwardAdjustmentFactors.Snapshot factors = hfq ? backwardFactors.load(assetType) : null;
+        Map<String, Map<LocalDate, Double>> scales = new LinkedHashMap<>();
         Map<String, List<StrategyBar>> barsBySymbol = new LinkedHashMap<>();
         for (Map.Entry<String, Map<LocalDate, EnrichedRow>> e : grid.entrySet()) {
-            List<StrategyBar> bars = ScreenerMarketView.barsOf(e.getValue());
+            Map<LocalDate, EnrichedRow> days = e.getValue();
+            if (hfq) {
+                days = scaleBackward(days, factors.total(e.getKey()));
+                Map<LocalDate, Double> byDate = new LinkedHashMap<>();
+                for (LocalDate date : days.keySet()) {
+                    byDate.put(date, factors.scale(e.getKey(), date));
+                }
+                scales.put(e.getKey(), byDate);
+            }
+            List<StrategyBar> bars = ScreenerMarketView.barsOf(days);
             if (!bars.isEmpty()) {
                 barsBySymbol.put(e.getKey(), bars);
             }
         }
-        log.info("backtest panel loaded: symbols={}, bars={}, partitions={}",
+        log.info("backtest panel loaded: symbols={}, bars={}, partitions={}, basis={}",
                 barsBySymbol.size(),
                 barsBySymbol.values().stream().mapToInt(List::size).sum(),
-                scan.size());
+                scan.size(), priceBasis.wire());
         // 名称表：无 instruments 名称数据面 → 空表（PanelData 记空串，非 ST 判定）
-        return new StrategyBacktestService.PanelData(barsBySymbol, Map.of());
+        return new StrategyBacktestService.PanelData(barsBySymbol, Map.of(), priceBasis, scales);
+    }
+
+    /**
+     * 后复权投影（M150，上游 {@code BackwardAdjustment.panel} 的 PRICE_COLS 同集）：
+     * 只缩放 qfq 四价；{@code rawClose/rawHigh/rawLow} 保持原始（交易所口径的既有
+     * 消费面不变），量额/换手/连板不动。总因子为 1（无除权事件）时整段零拷贝。
+     */
+    private static Map<LocalDate, EnrichedRow> scaleBackward(Map<LocalDate, EnrichedRow> days,
+                                                             double total) {
+        if (total == 1.0 || days.isEmpty()) {
+            return days;
+        }
+        Map<LocalDate, EnrichedRow> out = new TreeMap<>();
+        for (Map.Entry<LocalDate, EnrichedRow> entry : days.entrySet()) {
+            EnrichedRow row = entry.getValue();
+            out.put(entry.getKey(), row.withPrices(row.open() * total, row.high() * total,
+                    row.low() * total, row.close() * total));
+        }
+        return out;
     }
 
     /**
      * 缓存键 = symbols+区间+预热窗+<b>数据世代</b>摘要（md5 前 16 位足防碰撞，键短好排障）。
      * 世代入键（TSP #517 区间前缀缓存身份对偶）：数据面刷新（新分区落盘）即换键，
      * 陈旧面板不再靠 TTL 过期——新鲜构建即时生效（上游以「世代重试 2 次」达成，
-     * 本仓以键含世代结构性规避同问题，登记实现偏差）。
+     * 本仓以键含世代结构性规避同问题，登记实现偏差）。价格口径入键（M150：同区间
+     * qfq/hfq 是两份面板）。
      */
     private String cacheKey(List<String> symbols, LocalDate start, LocalDate end,
-                            String assetType) {
+                            String assetType, PriceBasis priceBasis) {
         List<String> normalized = symbols == null ? List.of() : symbols;
-        String raw = "bt|" + assetType + "|" + start + "|" + end + "|" + LOOKBACK_DAYS + "|"
+        String raw = "bt|" + assetType + "|" + priceBasis.wire() + "|" + start + "|" + end
+                + "|" + LOOKBACK_DAYS + "|"
                 + dataGeneration(end, assetType) + "|"
                 + String.join(",", normalized);
         try {

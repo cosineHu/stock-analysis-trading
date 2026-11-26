@@ -68,6 +68,8 @@ public final class BacktestRequests {
             String mode,
             int holdingDays,
             String assetType,
+            /** M150 价格口径：qfq（缺省）| hfq（后复权；dynamic 请求层已拒）。 */
+            String priceBasis,
             boolean minuteFill,
             String regimeJson,
             String positionPolicy,
@@ -252,13 +254,18 @@ public final class BacktestRequests {
         // （qfq/hfq/dynamic）与 DailySnapshotRef，本仓只有 qfq 日线口径。此前
         // 完全不读这两个键：调用方传 hfq 拿到的是前复权结果且无任何提示
         // （长区间复权口径差别是数量级级别，静默按 qfq 跑比拒绝更贵）。
-        String priceBasis = raw.get("price_basis");
-        if (priceBasis != null && !"qfq".equals(priceBasis)) {
-            if ("hfq".equals(priceBasis) || "dynamic".equals(priceBasis)) {
-                throw new BizException(ERR_PARAM, "price_basis=" + priceBasis
-                        + "（后复权/动态复权）不在本仓支持范围，仅支持 qfq（显式拒绝，不静默按前复权跑）");
-            }
-            throw new BizException(ERR_PARAM, "price_basis must be qfq: " + priceBasis);
+        // M150：qfq（缺省）/ hfq（后复权，面板 × total + 整手回交易所口径）放行；
+        // dynamic 需交易所报价回放（上游 dynamic_daily），本仓未移植 → 显式拒绝
+        String priceBasis = raw.get("price_basis", "qfq");
+        if (priceBasis == null || priceBasis.isBlank()) {
+            priceBasis = "qfq";
+        }
+        if ("dynamic".equals(priceBasis)) {
+            throw new BizException(ERR_PARAM,
+                    "price_basis=dynamic（动态复权）需要交易所报价回放，本仓未支持（显式拒绝，不静默按前复权跑）");
+        }
+        if (!"qfq".equals(priceBasis) && !"hfq".equals(priceBasis)) {
+            throw new BizException(ERR_PARAM, "price_basis must be qfq or hfq: " + priceBasis);
         }
         String snapshot = raw.get("snapshot");
         if (snapshot != null && !snapshot.isBlank() && !"null".equals(snapshot)) {
@@ -281,6 +288,10 @@ public final class BacktestRequests {
             throw new BizException(ERR_PARAM,
                     "position_policy（策略化仓位）不在本仓支持范围（M4 未实现，显式拒绝）");
         }
+        if ("hfq".equals(priceBasis) && minuteFill) {
+            throw new BizException(ERR_PARAM,
+                    "price_basis=hfq 与 minute_fill 组合暂不支持（分钟细化价需按 scale 回交易所口径，未接线）");
+        }
         validate(strategyId, matching, entryFill, exitFill, positionSizing, mode,
                 maxPositions, minuteFill, regimeJson);
         // 布尔解析容错（TSP _get_opt_bool 注释同因：stream/cancel 两端解析不一致
@@ -289,7 +300,7 @@ public final class BacktestRequests {
         return new StrategyParams(strategyId, symbols, start, end, paramsJson, overridesJson,
                 matching, entryFill, exitFill, feesPct, commissionPct, stampTaxPct, slippageBps,
                 maxPositions, maxExposurePct, initialCapital, positionSizing, mode, holdingDays,
-                assetType, minuteFill, regimeJson, positionPolicy, positionPolicyParams,
+                assetType, priceBasis, minuteFill, regimeJson, positionPolicy, positionPolicyParams,
                 entryFiltersJson, filterDataVersion, force);
     }
 
@@ -389,7 +400,11 @@ public final class BacktestRequests {
                 // 不同过滤参数不同 job，cancel 侧同口径保证两端同形）
                 nvl(p.entryFiltersJson()),
                 // M147：filter_data_version 尾缀（上游 raw += json.dumps([...]) 同位）
-                nvl(p.filterDataVersion()));
+                nvl(p.filterDataVersion()),
+                // M150：price_basis 只在非 qfq 时并入（上游 `if price_basis != "qfq"`
+                // 同位——qfq 存量 job key 逐字节不变，cancel 两侧仍同形）
+                "qfq".equals(p.priceBasis()) || p.priceBasis() == null
+                        ? "" : "price_basis=" + p.priceBasis());
     }
 
     // ── 小工具 ────────────────────────────────────────────────────────
@@ -453,6 +468,6 @@ public final class BacktestRequests {
     public static StrategyParams minimal(String strategyId) {
         return new StrategyParams(strategyId, new ArrayList<>(), null, null, null, null,
                 "open_t+1", null, null, 0.0002, null, null, 5.0, 10, 1.0, 1_000_000.0,
-                "equal", "position", 5, "stock", false, null, null, null, null, null, false);
+                "equal", "position", 5, "stock", "qfq", false, null, null, null, null, null, false);
     }
 }

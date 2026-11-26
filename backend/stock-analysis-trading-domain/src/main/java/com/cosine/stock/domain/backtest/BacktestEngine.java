@@ -741,8 +741,25 @@ public final class BacktestEngine {
                 }
                 double entryPrice = refillPrice(timeId, assetId, "buy",
                         entryPrice(matrix, config, timeId, assetId));
-                double shares = Math.floor(allocation / (entryPrice * (1 + buyCostPct)) / 100) * 100;
-                double entryValue = shares * entryPrice * (1 + buyCostPct);
+                // M150：hfq 面板价 = 交易所价 × scale；整手约束必须回交易所口径取整
+                //（一手成本 = 交易所价 × 100 × 成本系数），份额留在缩放空间
+                //（lots×100/scale）以保持「份额 × 面板价 = 交易所金额」恒等。
+                // qfq（无 scale 列）走原表达式，逐位不变。
+                double shares;
+                double lots;
+                double entryValue;
+                double entryScale = matrix.hfq() ? matrix.scaleAt(timeId, assetId) : 1.0;
+                if (matrix.hfq()) {
+                    double fillPrice = entryPrice / entryScale;
+                    double lotCost = fillPrice * 100 * (1 + buyCostPct);
+                    lots = Math.floor(allocation / lotCost);
+                    shares = lots * 100 / entryScale;
+                    entryValue = NumericCompat.pyRound(lots * lotCost, 2);
+                } else {
+                    shares = Math.floor(allocation / (entryPrice * (1 + buyCostPct)) / 100) * 100;
+                    lots = shares / 100;
+                    entryValue = shares * entryPrice * (1 + buyCostPct);
+                }
                 if (shares <= 0) {
                     execution.merge("buy_lot_size", 1L, Long::sum);
                     continue;
@@ -764,7 +781,8 @@ public final class BacktestEngine {
                 pos.entryPrice = entryPrice;
                 pos.entryValue = entryValue;
                 pos.shares = shares;
-                pos.lots = shares / 100;
+                pos.lots = lots;
+                pos.entryScale = entryScale;
                 pos.positionPct = equityBefore > 0 ? entryValue / equityBefore : 0.0;
                 pos.entryScore = entryScore;
                 pos.maxHigh = entryPrice;
@@ -820,6 +838,12 @@ public final class BacktestEngine {
             double exitPrice = overridePrice != null ? overridePrice
                     : refillPrice(timeId, assetId, "sell",
                             exitPrice(matrix, config, timeId, assetId));
+            // M150：hfq 逐笔回交易所口径展示（上游 exit_price/scale 同式）；
+            // 金额在缩放空间算（份额已按 scale 归一，乘积即交易所金额）
+            double entryPriceOut = matrix.hfq()
+                    ? pos.entryPrice / pos.entryScale : pos.entryPrice;
+            double exitPriceOut = matrix.hfq()
+                    ? exitPrice / matrix.scaleAt(timeId, assetId) : exitPrice;
             double exitValue = pos.shares * exitPrice * (1 - sellCostPct);
             cash += exitValue;
             double pnlAmount = exitValue - pos.entryValue;
@@ -828,7 +852,7 @@ public final class BacktestEngine {
             trades.add(new TradeRecord(
                     matrix.symbol(assetId), matrix.name(assetId),
                     LocalDate.parse(pos.entryDate), LocalDate.parse(matrix.timestampLabel(timeId)),
-                    NumericCompat.pyRound(pos.entryPrice, 4), NumericCompat.pyRound(exitPrice, 4),
+                    NumericCompat.pyRound(entryPriceOut, 4), NumericCompat.pyRound(exitPriceOut, 4),
                     NumericCompat.pyRound(pnlPct, 6), pos.holdDays, reason,
                     NumericCompat.pyRound(pos.shares, 4), NumericCompat.pyRound(pos.lots, 2),
                     NumericCompat.pyRound(pos.positionPct, 6),
@@ -1630,6 +1654,8 @@ public final class BacktestEngine {
         double entryValue;
         double shares;
         double lots;
+        /** M150：入场时的 cum_t（hfq 用；qfq 恒 1.0）——逐笔成交价回交易所口径要它。 */
+        double entryScale = 1.0;
         double positionPct;
         double entryScore;
         double maxHigh;

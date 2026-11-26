@@ -47,6 +47,11 @@ class StrategyOptimizeExeTest {
         ParquetEnrichedRepository etf =
                 new ParquetEnrichedRepository(props.getDir(), "kline_etf_enriched");
         BacktestMarketView view = new BacktestMarketView(stock, etf,
+                new BackwardAdjustmentFactors(
+                        new com.cosine.stock.infrastructure.storage.market
+                                .ParquetAdjFactorRepository(props.getDir()),
+                        new com.cosine.stock.infrastructure.storage.market
+                                .ParquetAdjFactorRepository(props.getDir(), "adj_factor_etf")),
                 new PanelCache<>(4, 180_000L));
         return new StrategyOptimizeExe(view,
                 com.cosine.stock.domain.strategy.StrategyRegistry.withBuiltinDefaults(),

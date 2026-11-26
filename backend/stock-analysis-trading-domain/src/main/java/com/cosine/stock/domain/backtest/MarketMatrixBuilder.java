@@ -213,9 +213,19 @@ public final class MarketMatrixBuilder {
             }
         }
 
+        // M150：hfq 面板逐行携带 cum_t（qfq → null，消费方走原路径）
+        double[] scale = null;
+        if (panel.hfq()) {
+            scale = new double[cellCount];
+            for (int row = 0; row < panel.rowCount(); row++) {
+                int timeId = timeIndex.get(panel.date(row));
+                int assetId = assetIndex.get(panel.symbol(row));
+                scale[timeId * assetCount + assetId] = panel.scale(row);
+            }
+        }
         return new MarketMatrix(timeCount, assetCount, timestampLabels, symbolArray, names,
                 widen(open), widen(high), widen(low), widen(close), widen(volume), widen(score),
-                entry, exit, tradable, limitUp, limitDown, widen(reference),
+                entry, exit, tradable, limitUp, limitDown, widen(reference), scale,
                 entrySignalTime, exitSignalTime, entrySignalCode, exitSignalCode,
                 panel.entrySignalIds().toArray(new String[0]),
                 panel.exitSignalIds().toArray(new String[0]));

@@ -30,8 +30,17 @@ class BacktestMarketViewFaceRoutingTest {
 
     private BacktestMarketView view(ParquetEnrichedRepository stock,
                                     ParquetEnrichedRepository etf) {
-        return new BacktestMarketView(stock, etf,
+        return new BacktestMarketView(stock, etf, factors(),
                 new com.cosine.stock.domain.backtest.PanelCache<>(4, 180_000L));
+    }
+
+    /** M150：hfq 因子面（本测试只跑 qfq，因子表空目录即恒等）。 */
+    private BackwardAdjustmentFactors factors() {
+        String root = dir.toAbsolutePath().toString();
+        return new BackwardAdjustmentFactors(
+                new com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository(root),
+                new com.cosine.stock.infrastructure.storage.market.ParquetAdjFactorRepository(
+                        root, "adj_factor_etf"));
     }
 
     private static void seed(ParquetEnrichedRepository repo, String symbol,

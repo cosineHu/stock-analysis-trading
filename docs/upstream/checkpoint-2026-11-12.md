@@ -9282,3 +9282,46 @@ enriched 真落盘 2 行 / etf 分表隔离 / index 如实跳过 / 非法代码�
 **诚实边界（缓存面）**：查询侧 TtlMemo（自选日线兜底 60s、热力图/概况 60s、分钟
 面 30s 等）不在修补时显式失效——TTL 上限一分钟，最坏一分钟陈旧；为一条低频运维
 路径建跨切失效总线不划算（登记，非缺陷）。
+
+## 补记二百三十（2026-11-27）：M150——hfq 后复权回测口径落地（P1 #3 主体第一刀）
+
+**批次主旨**：M147 把 `price_basis=qfq|hfq|dynamic` 从「静默忽略」钉成显式拒绝；
+本批把其中 **hfq 真正实现**（P1 #3 price_basis 复权集群的主体第一刀）。上游语义
+（`backtest/price_basis.py` `BackwardAdjustment`）：
+
+- **两把标尺**（本仓 adj_factor 存单事件 `ex_factor`，累积链读侧构建，与上游
+  `cum`/`total` 两列数学等价）：
+  `total = ∏ 全部事件因子`（常数缩放：面板 qfq 价 × total = 后复权价）；
+  `cum_t = total × forwardFactor(t)`（累计因子：**交易所口径价 = 面板价 ÷ cum_t**）。
+- **为什么必须带上 cum**：面板价被放大后，`floor(资金 / (价×100×(1+费)))` 算出的
+  手数会掉到 1/total——一手=100 股的约束只在交易所口径成立。上游用
+  `LEGACY_PRICE_SCALE` 列承载它（`simulator._one_price_limit` / `_refill` /
+  买入整手），本仓等价实现为逐 bar `scale`。
+
+**实现**：
+- domain：`PriceBasis`（QFQ/HFQ，`parse`/`wire`）；`PanelData` 增 `priceBasis` +
+  逐 (标的,日) `scales`（2 参构造兼容既有 18 处调用）；`BacktestPanel` 逐行 `scale`
+  （缺省 1.0）；`MarketMatrix.scaleAt/​hfq` + builder 填 scale 列；
+  `BacktestEngine` 买入分叉——hfq 走「交易所价取整 + 份额留缩放空间 + 金额分位
+  取整」，**qfq 原表达式一字未动**（矩阵无 scale 列即原路径，逐位不变）；逐笔
+  `entry_price`/`exit_price` 回交易所口径（`Position.entryScale` 记住入场 cum）。
+- app：`BackwardAdjustmentFactors`（total/cum 快照，stock/etf 各读各的因子表）；
+  `BacktestMarketView.load(..., PriceBasis)` 在**指标计算前**做后复权投影
+  （上游 `load_panel_for_backtest` 同序：避免「价缩了指标没缩」的半缩放态），
+  `rawClose/rawHigh/rawLow`/量额/换手不动，缓存键含价格口径；
+  `BacktestJobExe` 透传口径 + params 回显 `price_basis`。
+- 请求层：hfq 放行、入 job key 仅当非 qfq（上游 `if price_basis != "qfq"` 同位——
+  存量 qfq job key 逐字节不变，cancel 两侧仍同形）；`dynamic` 仍 400；
+  `hfq + minute_fill` → 400（分钟细化价需按 cum_t 回交易所口径，未接线）。
+
+**测试**：domain `HfqBacktestScaleTest`（同 fixture 双口径对拍：手数/交易所现金/
+交易所成交价三面相等，份额相差 scale 倍，交易所口径整百股）+ 全 domain **683/683**
+（qfq 路径回归零变化）；app `BackwardAdjustmentFactorsTest` 4 条（total 乘积 /
+cum 含当日事件 / hfq=cum 恢复原始价 / 空表恒等）+ `BacktestMarketViewPriceBasisTest`
+3 条（qfq 不动 / hfq 面板 ×total 且 cum 入 PanelData / 无事件恒等）+ 请求面 8 条
+（hfq 放行入 key、dynamic 拒、未知值参数错、qfq 不入 key、hfq+minute_fill 拒、Query
+面同形）；app 回测包 **67/67**；全 reactor test-compile + 契约守卫通过。
+
+**剩余（登记）**：`dynamic`（需交易所报价回放 `dynamic_daily`，含 attach_exchange_quotes
++ continuous_panel）；hfq × minute_fill（细化价按 cum_t 回口径）；`position_policy` /
+`lang=python` 因子仍属未移植面。

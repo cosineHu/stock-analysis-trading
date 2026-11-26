@@ -80,9 +80,19 @@ public final class StrategyBacktestService {
      * （ST 风险警示判定与矩阵名列来源；名称缺失记空串）。
      */
     public record PanelData(Map<String, List<StrategyBar>> barsBySymbol,
-                            Map<String, String> names) {
+                            Map<String, String> names,
+                            PriceBasis priceBasis,
+                            Map<String, Map<LocalDate, Double>> scales) {
+
+        /** 兼容构造（qfq 口径、无 scale 列）：既有调用方与测试零改动。 */
+        public PanelData(Map<String, List<StrategyBar>> barsBySymbol,
+                         Map<String, String> names) {
+            this(barsBySymbol, names, PriceBasis.QFQ, Map.of());
+        }
 
         public PanelData {
+            priceBasis = priceBasis == null ? PriceBasis.QFQ : priceBasis;
+            scales = scales == null ? Map.of() : Map.copyOf(scales);
             barsBySymbol = barsBySymbol == null ? Map.of() : Map.copyOf(barsBySymbol);
             if (names == null) {
                 names = Map.of();
@@ -410,7 +420,7 @@ public final class StrategyBacktestService {
                 closes, raws, rowNames(rows));
 
         // 4. 面板装配：merged 掩码 + 命名列（信号编码）+ score/ma 参考列物化
-        BacktestPanel panel = assemblePanel(rows, columns, mergedEntry, mergedExit, locks);
+        BacktestPanel panel = assemblePanel(rows, columns, mergedEntry, mergedExit, locks, data);
         int entryDelay = matcher.entryFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1 ? 1 : 0;
         int exitDelay = matcher.exitFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1 ? 1 : 0;
         // signal_next_minute 出场：出场信号格参考列用反解触发线覆写（minute_exit_trigger）
@@ -902,8 +912,11 @@ public final class StrategyBacktestService {
 
     private static BacktestPanel assemblePanel(List<Row> rows, SignalColumns columns,
                                                boolean[] mergedEntry, boolean[] mergedExit,
-                                               LimitLockFlags locks) {
+                                               LimitLockFlags locks,
+                                               PanelData data) {
         BacktestPanel.Builder builder = BacktestPanel.builder();
+        boolean hfq = data.priceBasis() == PriceBasis.HFQ;
+        builder.hfq(hfq);
         boolean[] upFlags = locks.limitUp();
         boolean[] downFlags = locks.limitDown();
         for (int i = 0; i < rows.size(); i++) {
@@ -912,7 +925,8 @@ public final class StrategyBacktestService {
                     bar.open(), bar.high(), bar.low(), bar.close(), bar.volume(),
                     columns.score[i], rows.get(i).name,
                     upFlags[i], downFlags[i],
-                    mergedEntry[i], mergedExit[i]);
+                    mergedEntry[i], mergedExit[i],
+                    hfq ? scaleOf(data, rows.get(i).symbol, bar.date()) : 1.0);
         }
         // 信号命名列（矩阵 signal code 编码按注入顺序 first-true-wins）。
         // 组合列替换为逐子归因覆盖列（checkpoint §三十一；上游 composite.py
@@ -936,6 +950,16 @@ public final class StrategyBacktestService {
         builder.referenceColumn("ma10", trendColumn(rows, StrategyBar::ma10));
         builder.referenceColumn("ma20", trendColumn(rows, StrategyBar::ma20));
         return builder.build();
+    }
+
+    /** hfq 的逐 (标的, 日) 累计因子；缺项 1.0（无事件标的——上游 by_symbol.get(·, 1.0) 同义）。 */
+    private static double scaleOf(PanelData data, String symbol, LocalDate date) {
+        Map<LocalDate, Double> byDate = data.scales().get(symbol);
+        if (byDate == null) {
+            return 1.0;
+        }
+        Double value = byDate.get(date);
+        return value == null || !(value > 0) ? 1.0 : value;
     }
 
     private static double[] trendColumn(List<Row> rows, Function<StrategyBar, Double> getter) {

@@ -53,6 +53,16 @@ public record EnrichedRow(
         return new KlineRow(symbol, date, open, high, low, close, volume, amount);
     }
 
+    /**
+     * 价四列替换副本（M150 后复权投影）：只换 qfq 四价，raw 三价/量额/连板/
+     * 换手/quote_ts 原样——raw 是交易所口径的既有消费面，不得跟着缩放。
+     */
+    public EnrichedRow withPrices(double newOpen, double newHigh, double newLow, double newClose) {
+        return new EnrichedRow(symbol, date, newOpen, newHigh, newLow, newClose, volume, amount,
+                rawClose, rawHigh, rawLow, turnoverRate, consecutiveLimitUps,
+                consecutiveLimitDowns, quoteTs);
+    }
+
     /** 组装 builder：raw 与 adjusted 须同 symbol/date；缺省 streaks=(0,0)。 */
     public static Builder builder(KlineRow raw, KlineRow adjusted) {
         if (!raw.symbol().equals(adjusted.symbol()) || !raw.date().equals(adjusted.date())) {

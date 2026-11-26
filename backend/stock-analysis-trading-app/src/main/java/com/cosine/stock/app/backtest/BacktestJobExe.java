@@ -12,6 +12,7 @@ import com.cosine.stock.domain.backtest.BenchmarkMetrics;
 import com.cosine.stock.domain.backtest.CustomSignalLookup;
 import com.cosine.stock.domain.backtest.MatcherConfig;
 import com.cosine.stock.domain.backtest.NumericCompat;
+import com.cosine.stock.domain.backtest.PriceBasis;
 import com.cosine.stock.domain.backtest.SimResult;
 import com.cosine.stock.domain.backtest.SimStats;
 import com.cosine.stock.domain.backtest.StrategyBacktestService;
@@ -238,7 +239,7 @@ public class BacktestJobExe {
                     matching == null ? "close_t" : matching, null, null,
                     feesPct == null ? 0.0002 : feesPct, null, null,
                     slippageBps == null ? 5.0 : slippageBps,
-                    10, 1.0, 1_000_000.0, "equal", "position", 5, face, false, null,
+                    10, 1.0, 1_000_000.0, "equal", "position", 5, face, "qfq", false, null,
                     null, null, entryFiltersJson, null, false);
             Set<String> extAvailable = Set.copyOf(extContext.availableColumns());
             return executeBasic(normalized, entries == null ? List.of() : entries,
@@ -267,7 +268,7 @@ public class BacktestJobExe {
                     "close_t", null, null,
                     0.0002, null, null,
                     5.0,
-                    10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null,
+                    10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", "qfq", false, null,
                     null, null, null, null, false);
             return executeBasic(normalized, List.of(entryId), List.of(),
                     null, null,
@@ -349,6 +350,12 @@ public class BacktestJobExe {
         }
     }
 
+    /** M150：请求价格口径串 → 枚举（请求层已校验，未知值退 qfq 不静默扩面）。 */
+    private static PriceBasis priceBasisOf(BacktestRequests.StrategyParams params) {
+        PriceBasis basis = PriceBasis.parse(params.priceBasis());
+        return basis == null ? PriceBasis.QFQ : basis;
+    }
+
     /** 请求参数 → JSON map（canonicalKeyPayload 字段集的 map 形状，可复现面）。 */
     static Map<String, Object> paramsPayload(BacktestRequests.StrategyParams p) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -381,6 +388,8 @@ public class BacktestJobExe {
         m.put("entry_filters", ef == null ? null : ef.asMap());
         // M147：过滤数据版本（上游 filter_data_version；未携带 null 与历史留痕同形）
         m.put("filter_data_version", p.filterDataVersion());
+        // M150：价格口径自述（qfq 为缺省；hfq 的复权基准见结果的 daily_price_basis 同键）
+        m.put("price_basis", p.priceBasis() == null ? "qfq" : p.priceBasis());
         return m;
     }
 
@@ -391,9 +400,11 @@ public class BacktestJobExe {
                                                 BooleanSupplier cancel, long userId) {
         ResolvedWindow window = resolveWindow(params.start(), params.end(), params.assetType());
         checkMinuteFillSupport(params, window);
-        // 资产面路由（checkpoint §三十八）：etf → kline_etf_enriched 分表
+        // 资产面路由（checkpoint §三十八）：etf → kline_etf_enriched 分表；
+        // 价格口径（M150）：hfq 面板 qfq 四价 × total + 逐日 cum_t（整手回交易所口径）
         StrategyBacktestService.PanelData panel = marketView.load(
-                params.symbols(), window.start(), window.end(), params.assetType());
+                params.symbols(), window.start(), window.end(), params.assetType(),
+                priceBasisOf(params));
         MatcherConfig matcher = matcherOf(params);
         // M142：overlay 硬过滤逐策略解析（composite 自身 loud 拒，上游同文案）+
         // entry_filters 装门（asset_type / minute_fill 前置闸，上游 L1451-1461 同族）
@@ -513,7 +524,8 @@ public class BacktestJobExe {
                                              CustomSignalLookup customLookup, long userId) {
         ResolvedWindow window = resolveWindow(params.start(), params.end(), params.assetType());
         StrategyBacktestService.PanelData panel = marketView.load(
-                params.symbols(), window.start(), window.end(), params.assetType());
+                params.symbols(), window.start(), window.end(), params.assetType(),
+                priceBasisOf(params));
         MatcherConfig matcher = MatcherConfig.builder()
                 .matching(fill(params.matching()))
                 .feesPct(params.feesPct())

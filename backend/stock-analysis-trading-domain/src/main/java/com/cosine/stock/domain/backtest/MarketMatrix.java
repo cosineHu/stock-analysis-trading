@@ -36,6 +36,8 @@ public final class MarketMatrix {
     private final boolean[] limitUpLocked;
     private final boolean[] limitDownLocked;
     private final double[] referencePrice;
+    /** M150：逐格价格缩放（hfq 的 cum_t；qfq 为 null）。 */
+    private final double[] scale;
     private final int[] entrySignalTime;
     private final int[] exitSignalTime;
     private final int[] entrySignalCode;
@@ -47,7 +49,8 @@ public final class MarketMatrix {
                  String[] names, double[] open, double[] high, double[] low, double[] close,
                  double[] volume, double[] score, boolean[] entry, boolean[] exit,
                  boolean[] tradable, boolean[] limitUpLocked, boolean[] limitDownLocked,
-                 double[] referencePrice, int[] entrySignalTime, int[] exitSignalTime,
+                 double[] referencePrice, double[] scale,
+                 int[] entrySignalTime, int[] exitSignalTime,
                  int[] entrySignalCode, int[] exitSignalCode, String[] entrySignalIds,
                  String[] exitSignalIds) {
         this.timeCount = timeCount;
@@ -67,6 +70,7 @@ public final class MarketMatrix {
         this.limitUpLocked = limitUpLocked;
         this.limitDownLocked = limitDownLocked;
         this.referencePrice = referencePrice;
+        this.scale = scale;
         this.entrySignalTime = entrySignalTime;
         this.exitSignalTime = exitSignalTime;
         this.entrySignalCode = entrySignalCode;
@@ -142,6 +146,23 @@ public final class MarketMatrix {
 
     public boolean limitDownLocked(int timeId, int assetId) {
         return limitDownLocked[timeId * assetCount + assetId];
+    }
+
+    /**
+     * M150 价格缩放（hfq 的 cum_t；qfq 恒 1.0）：交易所口径价 = 面板价 ÷ scale。
+     * 无缩放列时恒 1.0（消费方据 {@link #hfq()} 决定是否走缩放分支）。
+     */
+    public double scaleAt(int timeId, int assetId) {
+        if (scale == null) {
+            return 1.0;
+        }
+        double value = scale[timeId * assetCount + assetId];
+        return Double.isFinite(value) && value > 0 ? value : 1.0;
+    }
+
+    /** true = 面板携带缩放列（后复权口径）。 */
+    public boolean hfq() {
+        return scale != null;
     }
 
     public double referencePrice(int timeId, int assetId) {

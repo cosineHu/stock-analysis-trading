@@ -38,6 +38,9 @@ public final class BacktestPanel {
     private final List<boolean[]> exitSignalColumns;
     private final List<String> referenceNames;
     private final List<double[]> referenceColumns;
+    /** M150：逐行价格缩放（hfq 的 cum_t；qfq 恒 1.0——消费方按 1.0 短路保持原行为）。 */
+    private final List<Double> scales;
+    private final boolean hfq;
 
     private BacktestPanel(Builder builder) {
         // 行值列允许 null（score/name/缺失价），不能用 List.copyOf
@@ -61,6 +64,8 @@ public final class BacktestPanel {
         this.exitSignalColumns = List.copyOf(builder.exitSignalColumns);
         this.referenceNames = List.copyOf(builder.referenceNames);
         this.referenceColumns = List.copyOf(builder.referenceColumns);
+        this.scales = immutable(builder.scales);
+        this.hfq = builder.hfq;
     }
 
     private static <T> List<T> immutable(List<T> values) {
@@ -156,6 +161,20 @@ public final class BacktestPanel {
         return exitSignalColumns.get(index);
     }
 
+    /** 逐行价格缩放（交易所口径 = 面板价 ÷ scale；qfq 恒 1.0）。 */
+    public double scale(int row) {
+        if (scales.isEmpty()) {
+            return 1.0;
+        }
+        Double value = scales.get(row);
+        return value == null ? 1.0 : value;
+    }
+
+    /** true = 后复权面板（价格已按 total 缩放，整手/记账须回交易所口径）。 */
+    public boolean hfq() {
+        return hfq;
+    }
+
     public int referenceColumnCount() {
         return referenceNames.size();
     }
@@ -197,14 +216,31 @@ public final class BacktestPanel {
         private final List<boolean[]> entrySignalColumns = new ArrayList<>();
         private final List<String> exitSignalIds = new ArrayList<>();
         private final List<boolean[]> exitSignalColumns = new ArrayList<>();
+        private final List<Double> scales = new ArrayList<>();
+        private boolean hfq;
         private final List<String> referenceNames = new ArrayList<>();
         private final List<double[]> referenceColumns = new ArrayList<>();
 
         /** 追加一行（score/name 传 null 记为缺失/空名；缺失价记 NaN、缺失量记 0——TSP null_fill 口径）。 */
+        /** M150：声明面板为后复权口径（价格已按 total 缩放）。 */
+        public Builder hfq(boolean value) {
+            this.hfq = value;
+            return this;
+        }
+
         public Builder addRow(String symbol, LocalDate date, Double openPrice, Double highPrice,
                               Double lowPrice, Double closePrice, Double volume, Double score,
                               String name, boolean limitUp, boolean limitDown,
                               boolean entry, boolean exit) {
+            return addRow(symbol, date, openPrice, highPrice, lowPrice, closePrice, volume, score,
+                    name, limitUp, limitDown, entry, exit, 1.0);
+        }
+
+        /** 同上并携带该行价格缩放（hfq 的 cum_t；qfq 传 1.0 或走上面重载）。 */
+        public Builder addRow(String symbol, LocalDate date, Double openPrice, Double highPrice,
+                              Double lowPrice, Double closePrice, Double volume, Double score,
+                              String name, boolean limitUp, boolean limitDown,
+                              boolean entry, boolean exit, Double scale) {
             symbols.add(symbol);
             dates.add(date);
             open.add(openPrice);
@@ -218,6 +254,7 @@ public final class BacktestPanel {
             signalLimitDown.add(limitDown);
             entrySignals.add(entry);
             exitSignals.add(exit);
+            scales.add(scale == null ? 1.0 : scale);
             return this;
         }
 

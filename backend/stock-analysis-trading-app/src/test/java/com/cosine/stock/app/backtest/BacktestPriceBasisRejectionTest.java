@@ -11,13 +11,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 价格口径 / 快照面显式拒绝 + filter_data_version 并入 job key（M147）。
+ * 价格口径 / 快照面请求面契约（M147 + M150）。
  *
- * <p>上游 {@code BacktestPriceBasis = Literal["qfq","hfq","dynamic"]} 与
- * {@code snapshot: DailySnapshotRef} 两个请求键此前在本仓**完全不读**：调用方
- * 传 {@code price_basis=hfq} 拿到的是前复权结果、传 {@code snapshot} 拿到的是
- * 普通日线回测，均无任何提示。长区间复权口径差别是数量级级别，静默按 qfq 跑
- * 比拒绝更贵——本锁把「显式拒绝」钉住。
+ * <p>M147：上游 {@code BacktestPriceBasis} 与 {@code snapshot} 两个请求键此前
+ * 在本仓**完全不读**（传 hfq 拿前复权结果、传 snapshot 拿普通日线回测，零提示），
+ * 先钉成显式拒绝。M150：hfq 真落地（面板 × total + 整手回交易所口径），故 hfq
+ * 转为放行；仍拒 dynamic（需交易所报价回放）与 hfq+minute_fill（分钟细化价未接
+ * scale）；snapshot 仍拒。
  */
 class BacktestPriceBasisRejectionTest {
 
@@ -31,40 +31,53 @@ class BacktestPriceBasisRejectionTest {
     }
 
     @Test
-    void hfqAndDynamicRejectedLoud() {
-        assertThatThrownBy(() -> BacktestRequests.fromBody(body("price_basis", "hfq")))
-                .isInstanceOf(BizException.class)
-                .hasMessageContaining("hfq")
-                .hasMessageContaining("仅支持 qfq");
+    void hfqAcceptedDynamicRejectedLoud() {
+        // M150：hfq 已落地（面板 × total），放行且入 job key
+        var hfq = BacktestRequests.fromBody(body("price_basis", "hfq"));
+        assertThat(hfq.priceBasis()).isEqualTo("hfq");
+        assertThat(BacktestRequests.canonicalKeyPayload(hfq))
+                .contains("price_basis=hfq");
+        // dynamic 需交易所报价回放，仍显式拒绝
         assertThatThrownBy(() -> BacktestRequests.fromBody(body("price_basis", "dynamic")))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("dynamic")
-                .hasMessageContaining("仅支持 qfq");
+                .hasMessageContaining("未支持");
     }
 
     @Test
     void unknownPriceBasisRejectedAsParamError() {
         assertThatThrownBy(() -> BacktestRequests.fromBody(body("price_basis", "raw")))
                 .isInstanceOf(BizException.class)
-                .hasMessageContaining("price_basis must be qfq");
+                .hasMessageContaining("price_basis must be qfq or hfq");
     }
 
     @Test
-    void qfqAcceptedAndAbsentMeansQfq() {
-        assertThat(BacktestRequests.fromBody(body("price_basis", "qfq")).strategyId())
-                .isEqualTo("ma_golden_cross");
-        assertThat(BacktestRequests.fromBody(body()).strategyId())
-                .isEqualTo("ma_golden_cross");
+    void qfqAcceptedAndAbsentMeansQfqAndKeyUnchanged() {
+        var explicit = BacktestRequests.fromBody(body("price_basis", "qfq"));
+        var absent = BacktestRequests.fromBody(body());
+        assertThat(explicit.priceBasis()).isEqualTo("qfq");
+        assertThat(absent.priceBasis()).isEqualTo("qfq");
+        // qfq 不并入 key（上游 if price_basis != "qfq" 同位）——存量 job key 逐字节不变
+        assertThat(BacktestRequests.canonicalKeyPayload(explicit))
+                .doesNotContain("price_basis=")
+                .isEqualTo(BacktestRequests.canonicalKeyPayload(absent));
     }
 
     @Test
-    void queryFaceSameRejection() {
+    void hfqWithMinuteFillRejected() {
+        assertThatThrownBy(() -> BacktestRequests.fromBody(
+                body("price_basis", "hfq", "minute_fill", "true")))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("minute_fill")
+                .hasMessageContaining("暂不支持");
+    }
+
+    @Test
+    void queryFaceAcceptsHfq() {
         Map<String, String> query = new LinkedHashMap<>();
         query.put("strategy_id", "ma_golden_cross");
         query.put("price_basis", "hfq");
-        assertThatThrownBy(() -> BacktestRequests.fromQuery(query))
-                .isInstanceOf(BizException.class)
-                .hasMessageContaining("仅支持 qfq");
+        assertThat(BacktestRequests.fromQuery(query).priceBasis()).isEqualTo("hfq");
     }
 
     @Test
