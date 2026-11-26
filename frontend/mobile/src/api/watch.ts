@@ -49,6 +49,23 @@ export interface WatchlistGroup {
   avg_change_pct?: number | null
 }
 
+/**
+ * 行级行情新鲜度（M148，后端 QuoteFreshness 投影）：每行带「这条报价是什么状态、
+ * 为什么」的自述。state 取值 live / delayed / stale / historical / missing /
+ * unknown / paused / disabled（historical = 历史面或休盘，非异常）。
+ */
+export interface QuoteFreshnessState {
+  state: 'live' | 'delayed' | 'stale' | 'historical' | 'missing' | 'unknown' | 'paused' | 'disabled' | string
+  /** 人类可读原因（后端中文文案，原样展示） */
+  message: string
+  /** 数据日期 yyyy-MM-dd（有 quote_ts 时以它为准） */
+  data_date?: string | null
+  /** 行情时间戳（epoch ms；日线兜底行 null） */
+  quote_ts?: number | null
+  checked_at?: number
+  max_age_ms?: number
+}
+
 /** GET /api/watchlist/quotes 行（缓存命中子集，按自选列表序） */
 export interface Quote {
   symbol: string
@@ -59,6 +76,8 @@ export interface Quote {
   /** 昨收 */
   close: number | null
   change_pct: number | null
+  /** 行级新鲜度（M148；历史后端无此键 → undefined，前端按「无自述」处理） */
+  quote_freshness?: QuoteFreshnessState | null
 }
 
 // ------------------------------------------------------------ 类型（§2.3）

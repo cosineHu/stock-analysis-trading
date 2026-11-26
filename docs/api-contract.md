@@ -421,6 +421,17 @@ interface WatchlistGroup { id: string; name: string; color: WatchlistGroupColor 
 ```ts
 interface Quote { symbol: string; price?: number; pct?: number; close?: number; change_pct?: number; [key: string]: any }
 ```
+  **`quote_freshness` 行级自述（M148，2026-11-27，上游 `quote_freshness.py` 直移）**：
+  每行附 `{data_date, quote_ts, checked_at, max_age_ms, state, message}`——判定只读
+  不取数。`state` 判定次序（前者命中即返回）：`missing`（价格缺/非正）→ `unknown`
+  （时间戳在未来 60s 外）→ `historical`（历史面/非交易日/未到 09:30）→ `stale`
+  （数据日期早于今天）→ `unknown`（日期晚于今天）→ `historical`（日K补齐：见下）→
+  `paused`/`disabled` → `unknown`（当日缺时间戳）→ `delayed`（超
+  `max_age_ms = max(90s, 3×轮询间隔)`）→ `live`；非竞价时段回落 `historical`
+  （休盘，参考时点取 11:30/15:00——上半场末/收盘，不因时间流逝误判延迟）。
+  日线兜底行（`source: "daily"`）恒 `historical` 且 `quote_ts=null`（上游
+  `prepared_daily` 同判：日期是今天也不是实时行情）。移动端只在非 live/historical
+  时出徽标（延迟/过期琥珀，未开启/缺数据灰）。
 - `GET /api/watchlist/enriched` — Query: `ext_columns?: string` → `{ rows: any[]; as_of: string | null; elapsed_ms: number }`（rows 为 any[]，源码未约束）[M2]
   **ext_columns 双通道（M140，2026-11-25）**：bar/估值列走既有白名单通道；
   `{config_id}.{field}` spec 走扩展表显示投影（输出键 `{config_id}__{field}` 双下划线，

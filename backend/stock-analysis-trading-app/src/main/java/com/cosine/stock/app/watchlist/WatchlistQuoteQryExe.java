@@ -1,6 +1,8 @@
 package com.cosine.stock.app.watchlist;
 
 import com.cosine.stock.app.common.TtlMemo;
+import com.cosine.stock.app.realtime.QuoteSurfaceState;
+import com.cosine.stock.app.realtime.executor.QuoteFreshness;
 import com.cosine.stock.app.realtime.executor.SnapshotCache;
 import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.indicator.EnrichedRow;
@@ -39,17 +41,20 @@ public class WatchlistQuoteQryExe {
     private final SnapshotCache snapshotCache;
     private final ParquetEnrichedRepository enrichedRepository;
     private final Clock clock;
+    /** M148：行级新鲜度判定的实时面状态（enabled/interval/交易日探针）。 */
+    private final QuoteSurfaceState surface;
     private final TtlMemo.Keyed<String, Optional<List<EnrichedRow>>> dailyMemo;
 
     public WatchlistQuoteQryExe(WatchlistRepository repository, UserContextResolver userContext,
                                 SnapshotCache snapshotCache,
                                 ParquetEnrichedRepository enrichedRepository,
-                                Clock clock) {
+                                Clock clock, QuoteSurfaceState surface) {
         this.repository = repository;
         this.userContext = userContext;
         this.snapshotCache = snapshotCache;
         this.enrichedRepository = enrichedRepository;
         this.clock = clock;
+        this.surface = surface;
         // 日线兜底快照 60s TTL（15s 轮询面降读压；日线低频更新）
         this.dailyMemo = new TtlMemo.Keyed<>(60_000L, clock);
     }
@@ -65,17 +70,20 @@ public class WatchlistQuoteQryExe {
         // 注意：快照缓存为空（实时关/无权限）不再早退——日线兜底仍出报价
         Map<String, SnapshotQuote> bySymbol = new HashMap<>();
         snapshotCache.values().forEach(q -> bySymbol.put(q.symbol(), q));
+        // M148：单请求一个判定器（checked_at/max_age 同轮一致）
+        QuoteFreshness freshness = QuoteFreshness.at(clock, surface.trading(),
+                surface.enabled(), surface.intervalSec());
         List<Map<String, Object>> quotes = new ArrayList<>(symbols.size());
         for (String symbol : symbols) {
             SnapshotQuote quote = bySymbol.get(symbol);
             if (quote != null) {
-                quotes.add(shape(quote));
+                quotes.add(shape(quote, freshness));
                 continue;
             }
             // 日线兜底（用户反馈 2026-09-13：/m/ 自选卡无股价）：实时快照缺失
             // 时回退 enriched 日线口径（最新前复权收/前日收/涨跌/量额），不补零
             var daily = dailyMemo.get(symbol, k -> Optional.ofNullable(loadDaily(symbol)));
-            daily.ifPresent(rows -> quotes.add(dailyShape(symbol, rows)));
+            daily.ifPresent(rows -> quotes.add(dailyShape(symbol, rows, freshness)));
         }
         return quotes;
     }
@@ -89,7 +97,7 @@ public class WatchlistQuoteQryExe {
 
     /** 日线口径报价形状：price=最新前复权收 / close=前日收 / pct=涨跌百分数。 */
     static Map<String, Object> dailyShape(String symbol,
-            List<EnrichedRow> rows) {
+            List<EnrichedRow> rows, QuoteFreshness freshness) {
         var last = rows.get(rows.size() - 1);
         Double prevClose = rows.size() >= 2 ? rows.get(rows.size() - 2).close() : null;
         Double changePct = prevClose != null && prevClose != 0
@@ -103,11 +111,14 @@ public class WatchlistQuoteQryExe {
         row.put("close", prevClose);
         row.put("change_pct", changePct);
         row.put("source", "daily");
+        // 日K补齐 = 历史面（上游 prepared_daily 同判：即使日期是今天也不是实时行情）
+        row.put("quote_freshness", freshness.describe(
+                last.date() == null ? null : last.date().toString(), null, last.close(), true));
         return row;
     }
 
     /** Quote 契约形状（§2.4；缺源字段 null 不补零）。 */
-    static Map<String, Object> shape(SnapshotQuote quote) {
+    static Map<String, Object> shape(SnapshotQuote quote, QuoteFreshness freshness) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("symbol", quote.symbol());
         row.put("name", quote.name());
@@ -115,6 +126,8 @@ public class WatchlistQuoteQryExe {
         row.put("pct", quote.changePct());
         row.put("close", quote.prevClose());
         row.put("change_pct", quote.changePct());
+        row.put("quote_freshness", freshness.describe(null, quote.epochMillis(),
+                quote.lastPrice(), false));
         return row;
     }
 }

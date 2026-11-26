@@ -8,6 +8,7 @@ import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/
 import type { WatchlistEntry, WatchlistGroup } from '../api/watch'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 import { extProjectionsForKeys, specKeys } from '../lib/extProjection'
+import { freshnessBadge } from '../lib/quoteFreshness'
 import type { ExtProjection } from '../lib/extProjection'
 import { ExtChips, ExtColumnsPicker } from '../components/ExtColumnsPicker'
 
@@ -462,6 +463,7 @@ export default function WatchlistPage() {
                     sec.entries.map(e => {
                       const quote = quoteBy.get(e.symbol)
                       const chg = quotePct(quote)
+                      const fresh = freshnessBadge(quote?.quote_freshness)
                       return (
                         <div
                           key={e.symbol}
@@ -472,7 +474,21 @@ export default function WatchlistPage() {
                               <div className="truncate text-sm text-slate-100">
                                 {quote?.name ?? '—'}
                               </div>
-                              <div className="font-mono text-xs text-slate-500">{e.symbol}</div>
+                              <div className="flex items-center gap-1">
+                              <span className="font-mono text-xs text-slate-500">{e.symbol}</span>
+                              {fresh && (
+                                <span
+                                  title={fresh.title}
+                                  className={`rounded px-1 py-px text-[9px] ${
+                                    fresh.tone === 'warn'
+                                      ? 'bg-amber-500/15 text-amber-400'
+                                      : 'bg-slate-800 text-slate-400'
+                                  }`}
+                                >
+                                  {fresh.label}
+                                </span>
+                              )}
+                            </div>
                             </div>
                             <div className="shrink-0 text-right">
                               <div className={`font-mono text-sm tabular-nums ${pctTone(chg)}`}>

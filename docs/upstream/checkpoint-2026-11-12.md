@@ -9220,3 +9220,38 @@ ResearchTools / GuardianRecheck ×2）同步补 null——编译器一次报全�
 ALLOW 豁免，将来真的把 `ExtColumns.Target` 放进响应时会被静默放过。守卫复绿
 （返回面 53 条存量、请求面 7 条存量，均基线内）。CI 配额受限期间无人跑到这一步，
 本批是它第一次被本机执行。
+
+## 补记二百二十八（2026-11-27）：M148——quotes 行级新鲜度自述（P2 尾巴首项）
+
+**批次主旨**：M137 审计 P2 尾巴里的「quote_freshness 行级戳」——上游
+`services/quote_freshness.py` 给每个读方一行「这条报价什么状态、为什么」，本仓
+此前完全没有：前端只能看到价格，不知道它是实时的、延迟的、还是昨天的日线兜底。
+
+**实现**：
+- `app/realtime/executor/QuoteFreshness`（纯判定，上游状态机直移）：`describe(data_date,
+  quote_ts, price, historical)` → `{data_date, quote_ts, checked_at, max_age_ms, state,
+  message}`。判定次序即上游次序：missing → unknown(未来 60s 外) → historical(历史面/
+  非交易日/未到 09:30) → stale(日期早于今天) → unknown(日期晚于今天) → historical(daily
+  补齐) → paused/disabled → unknown(缺时间戳) → delayed → live；非竞价时段回落
+  historical，参考时点取 11:30/15:00（午休/收盘后不因时间流逝误判延迟）。
+  `max_age_ms = max(90_000, 3×interval)`。
+- `app/realtime/QuoteSurfaceState`（端口）+ `IntradayQuoteSurfaceState`（生产实现）：
+  enabled = 轮询器在跑、interval = 配置、trading = 交易日探针结论（未注入/UNKNOWN/
+  异常 → null，判定侧退化周几近似——与轮询器「UNKNOWN 不阻塞」同口径）。独立端口
+  的理由：新鲜度是读侧自述，不该把 fetcher/push/调度器整条链拖进查询执行器。
+- `WatchlistQuoteQryExe`：单请求一个判定器（checked_at/max_age 同轮一致）；快照行
+  按 `quote.epochMillis` + lastPrice 判；日线兜底行 `historical=true, quote_ts=null`
+  （上游 prepared_daily 同判：日期是今天也不是实时行情）。
+- 移动端：`lib/quoteFreshness`（状态→短标签徽标，纯函数）+ 自选行符号旁徽标
+  （延迟/过期琥珀，未开启/缺数据灰；live/historical 不占位，未知状态灰「待确认」
+  不猜语义）。
+
+**测试**：`QuoteFreshnessTest` 9 条（live/delayed/max_age 口径/stale/missing/
+historical 三形态/unknown 两形态/disabled/午休参考 11:30/收盘后参考 15:00）+
+`WatchlistQuoteShapeFreshnessTest` 2 条（快照行 live 接线、日K兜底恒 historical）；
+移动端 `tests/quoteFreshness.test.ts` 5 条。mobile 全量 **155/155**，tsc 0 错，
+lint **31 = 基线**。
+
+**诚实边界**：`/api/watchlist/enriched` 行未附 freshness——上游有，但那面是日线
+截面（as_of 日期 + 无 quote_ts），所有行恒 `historical`，信息量为零；真需要时接
+同一判定器即可（登记）。
