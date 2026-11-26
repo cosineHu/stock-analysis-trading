@@ -9181,3 +9181,42 @@ TimeoutException」改为「停止收听、已收到的保留」（流式面截�
 **诚实边界**：真流式只在供应商确实分块返回时生效（部分 provider 一次性回一整个
 块，此时增量数 = 1，与批达无差别）；本批只保证「收到即转发」，不承诺 token 级
 粒度。SSE 写面线程语义不变（回调在生产者/迭代线程上顺序执行，`out` 为顺序写）。
+
+## 补记二百二十七（2026-11-27）：M147——回测价格口径/快照面显式拒绝（P1 #3 的第一刀）
+
+**批次主旨**：M137 审计 P1 集群第 3 项（price_basis 复权集群）记为「Java 显式
+拒绝或 qfq 单口径，默认行为无损」。本批派查发现这句判断**对 half**：Java 根本
+不读 `price_basis` / `snapshot` 两个键——调用方传 `price_basis=hfq`（后复权）或
+`dynamic`（动态复权）拿到的是**前复权结果**，传 `snapshot`（每日快照回测）拿到
+的是普通日线回测，全程零提示。长区间口径差别是数量级级别，静默按 qfq 跑比
+拒绝更贵（AGENTS.md「静默即放宽」同族）。
+
+**实现**：
+- `price_basis`：缺省/`qfq` 放行；`hfq`/`dynamic` → 400「（后复权/动态复权）不在
+  本仓支持范围，仅支持 qfq（显式拒绝，不静默按前复权跑）」；其余值 → 400
+  `price_basis must be qfq`（上游 pydantic Literal 同口径）。
+- `snapshot`：非空且非 `null` 字面量 → 400「每日快照回测不在本仓支持范围（无
+  快照存储面；显式拒绝）」。
+- `filter_data_version`：新增 `StrategyParams.filterDataVersion`，仅并入
+  `canonicalKeyPayload` 尾段（上游 `_make_job_key` 同字段位）+ params 回显；不参与
+  求值（上游同为缓存/身份键）。cancel 侧 `fromQs` 重算同形（契约锁验证逐字节一致）。
+
+**测试**：`BacktestPriceBasisRejectionTest` 7 条（hfq/dynamic 专属文案、未知值
+参数错、qfq 与缺省放行、Query 面同拒绝、snapshot 拒绝、版本进 job key、body×qs
+key 同形）。回测参数族回归 24/24（新增 7 + entry_filters 11 + requests 6）。
+
+**顺带修复**：`StrategyParams` 加组件后 5 处直造点（runBasic / runIterateEvidence /
+ResearchTools / GuardianRecheck ×2）同步补 null——编译器一次报全，无静默偏移。
+
+**剩余（P1 #3 主体，登记）**：hfq/dynamic 的**实现**本身（复权因子面板、scale_at
+一字板容差、position_policy / lang=python 因子）仍是未移植能力。本批只保证
+「要什么给什么，给不了就说」——请求侧不再有静默失真。
+
+**顺带修复（CI 红单）**：契约驼峰守卫 `check-contract-camel.py --check` 在干净树上
+已红——M140 引入的 `ExtColumns.Resolved` 与 M7 的控制面 `SettingResolveQryExe.Resolved`
+**简单名相同**，守卫按简单名索引 record 依赖（其注释明写跨模块同名是常态），于是
+`ExtColumns.Resolved.known`（`Map<String, Target>`）被当作控制器返回面可达，误报
+`Target#configId`。改名 `ExtColumns.Resolution`（+三处引用）从根上消除碰撞——若改用
+ALLOW 豁免，将来真的把 `ExtColumns.Target` 放进响应时会被静默放过。守卫复绿
+（返回面 53 条存量、请求面 7 条存量，均基线内）。CI 配额受限期间无人跑到这一步，
+本批是它第一次被本机执行。

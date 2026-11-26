@@ -239,7 +239,7 @@ public class BacktestJobExe {
                     feesPct == null ? 0.0002 : feesPct, null, null,
                     slippageBps == null ? 5.0 : slippageBps,
                     10, 1.0, 1_000_000.0, "equal", "position", 5, face, false, null,
-                    null, null, entryFiltersJson, false);
+                    null, null, entryFiltersJson, null, false);
             Set<String> extAvailable = Set.copyOf(extContext.availableColumns());
             return executeBasic(normalized, entries == null ? List.of() : entries,
                     exits == null ? List.of() : exits,
@@ -268,7 +268,7 @@ public class BacktestJobExe {
                     0.0002, null, null,
                     5.0,
                     10, 1.0, 1_000_000.0, "equal", "position", 5, "stock", false, null,
-                    null, null, null, false);
+                    null, null, null, null, false);
             return executeBasic(normalized, List.of(entryId), List.of(),
                     null, null,
                     id -> signalLibrary.find(userId, id,
@@ -379,6 +379,8 @@ public class BacktestJobExe {
         // M142：entry_filters 契约自述（结构化形态；未携带 null 与历史留痕同形）
         BacktestEntryFilters.EntryFilters ef = BacktestEntryFilters.parse(p.entryFiltersJson());
         m.put("entry_filters", ef == null ? null : ef.asMap());
+        // M147：过滤数据版本（上游 filter_data_version；未携带 null 与历史留痕同形）
+        m.put("filter_data_version", p.filterDataVersion());
         return m;
     }
 

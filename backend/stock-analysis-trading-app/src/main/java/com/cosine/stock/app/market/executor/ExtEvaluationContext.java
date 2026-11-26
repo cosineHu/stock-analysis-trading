@@ -169,7 +169,7 @@ public class ExtEvaluationContext {
     }
 
     /** 反查直通（{@link ExtColumns#resolve}）：调用方单一依赖本上下文即可完成解析+装载。 */
-    public ExtColumns.Resolved resolve(Collection<String> columns) {
+    public ExtColumns.Resolution resolve(Collection<String> columns) {
         return ExtColumns.resolve(columns, store);
     }
 

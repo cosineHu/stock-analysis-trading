@@ -73,6 +73,8 @@ public final class BacktestRequests {
             String positionPolicy,
             String positionPolicyParams,
             String entryFiltersJson,
+            /** M147：过滤数据版本摘要（上游 filter_data_version，仅并入 job key；不改变求值） */
+            String filterDataVersion,
             boolean force) {
 
         /** 生效入场口径：显式 entryFill 优先，否则回退 matching（TSP MatcherConfig 同式）。 */
@@ -246,6 +248,27 @@ public final class BacktestRequests {
         // 语义校验（表/字段/dtype）执行期装门 loud
         String entryFiltersJson = raw.get("entry_filters");
         BacktestEntryFilters.parse(entryFiltersJson);
+        // M147：价格口径与快照面显式拒绝——上游 BacktestPriceBasis 三档
+        // （qfq/hfq/dynamic）与 DailySnapshotRef，本仓只有 qfq 日线口径。此前
+        // 完全不读这两个键：调用方传 hfq 拿到的是前复权结果且无任何提示
+        // （长区间复权口径差别是数量级级别，静默按 qfq 跑比拒绝更贵）。
+        String priceBasis = raw.get("price_basis");
+        if (priceBasis != null && !"qfq".equals(priceBasis)) {
+            if ("hfq".equals(priceBasis) || "dynamic".equals(priceBasis)) {
+                throw new BizException(ERR_PARAM, "price_basis=" + priceBasis
+                        + "（后复权/动态复权）不在本仓支持范围，仅支持 qfq（显式拒绝，不静默按前复权跑）");
+            }
+            throw new BizException(ERR_PARAM, "price_basis must be qfq: " + priceBasis);
+        }
+        String snapshot = raw.get("snapshot");
+        if (snapshot != null && !snapshot.isBlank() && !"null".equals(snapshot)) {
+            throw new BizException(ERR_PARAM,
+                    "snapshot（每日快照回测）不在本仓支持范围（无快照存储面；显式拒绝）");
+        }
+        String filterDataVersion = raw.get("filter_data_version");
+        if (filterDataVersion != null && filterDataVersion.isBlank()) {
+            filterDataVersion = null;
+        }
         boolean force = optBool(raw, "force");
 
         // policy 档（策略化仓位）Java 引擎未实现——显式拒绝而非静默按 equal
@@ -267,7 +290,7 @@ public final class BacktestRequests {
                 matching, entryFill, exitFill, feesPct, commissionPct, stampTaxPct, slippageBps,
                 maxPositions, maxExposurePct, initialCapital, positionSizing, mode, holdingDays,
                 assetType, minuteFill, regimeJson, positionPolicy, positionPolicyParams,
-                entryFiltersJson, force);
+                entryFiltersJson, filterDataVersion, force);
     }
 
     /** TSP _get_opt_bool：严格布尔解析（true/1/false/0），坏值 400 保证两端 key 同形。 */
@@ -364,7 +387,9 @@ public final class BacktestRequests {
                 "force=" + p.force(),
                 // M142：entry_filters 尾缀并入摘要（上游 raw += json.dumps 同位——
                 // 不同过滤参数不同 job，cancel 侧同口径保证两端同形）
-                nvl(p.entryFiltersJson()));
+                nvl(p.entryFiltersJson()),
+                // M147：filter_data_version 尾缀（上游 raw += json.dumps([...]) 同位）
+                nvl(p.filterDataVersion()));
     }
 
     // ── 小工具 ────────────────────────────────────────────────────────
@@ -428,6 +453,6 @@ public final class BacktestRequests {
     public static StrategyParams minimal(String strategyId) {
         return new StrategyParams(strategyId, new ArrayList<>(), null, null, null, null,
                 "open_t+1", null, null, 0.0002, null, null, 5.0, 10, 1.0, 1_000_000.0,
-                "equal", "position", 5, "stock", false, null, null, null, null, false);
+                "equal", "position", 5, "stock", false, null, null, null, null, null, false);
     }
 }

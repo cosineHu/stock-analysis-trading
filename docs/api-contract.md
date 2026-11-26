@@ -948,7 +948,14 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
   **面板 score 语义（checkpoint §三十）**：panel score 列 = META 截面评分逐日回灌（上游 MatrixStrategyPipeline 同链）——universe=当日 entry 命中集，`score = 100 × Σ[(v−截面min)/截面range × w/Σw]`（§2.5 run_preset 同式；不变化截面 0.5、directions=low 翻转、任一评分字段缺档/非有限 → 该行 0 fail-closed）；用户覆盖档 scoring/scoring_replace/scoring_directions 生效（上游 effective_scoring(meta, overrides) 同语义）。`score_min/score_max` 过滤、`score_weight` 仓位、逐笔 `entry_score` 由此获得真值（此前 builtin 策略恒 0 的诚实缺口收口）；组合子融合分子亦升级为真分排名。
   **分钟级精确成交（minute_fill / signal_next_minute，撤 M4 拒面）**：`minute_fill=true` 按当日分钟K细化成交价——有参考线（ma 剔除当根，当日开盘即已知）按分钟穿越成交（开盘已越线按开盘、盘中触线按线价、未穿越按收盘）、无参考线按 VWAP（Σamount/(Σvolume×100)）、无分钟数据诚实退日K口径；`exit_fill='signal_next_minute'` 仅 signal 理由出场生效：分钟收盘向下穿越触发线 → **下一分钟开盘**成交，未穿越/无下一分钟 → pending_exit + 次日开盘续卖（`sell_minute_trigger_fallback` 计数）。运行期闸门（TSP SSE error 同语义）：Pro+ 能力 `kline.minute.batch`（403）+ 本地分钟K覆盖回测起始日（400，消息指引先用「扩展分钟K历史」）；参数级校验：`signal_next_minute` 仅限 exit_fill 且须先开 `minute_fill=true`（400）。
 - `GET /api/backtest/strategy/stream` — **SSE**；Query（全部可省略，params/overrides/regime_filter 为 JSON 字符串）:
-  `strategy_id, symbols(逗号), start, end, matching, entry_fill, exit_fill, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, params, overrides, mode('position'|'full'), holding_days, asset_type, minute_fill, regime_filter` [M4]
+  `strategy_id, symbols(逗号), start, end, matching, entry_fill, exit_fill, fees_pct, commission_pct, stamp_tax_pct, slippage_bps, max_positions, max_exposure_pct, initial_capital, position_sizing, params, overrides, mode('position'|'full'), holding_days, asset_type, minute_fill, regime_filter, entry_filters, filter_data_version` [M4][M142][M147]
+  - **`price_basis` / `snapshot` 显式拒绝（M147）**：上游 `BacktestPriceBasis = qfq|hfq|dynamic`
+    与 `DailySnapshotRef`，本仓只有 qfq 日线口径。`price_basis=qfq`/缺省放行；
+    `hfq`/`dynamic` → 400「不在本仓支持范围，仅支持 qfq」；其余值 → 400
+    `price_basis must be qfq`；携带非空 `snapshot` → 400「每日快照回测不在本仓支持
+    范围」。**此前这两个键完全不读**——传 hfq 拿到的是前复权结果且无任何提示。
+  - **`filter_data_version`（M147）**：仅并入 job key（上游 `_make_job_key` 同字段位），
+    不参与求值；cancel 侧按同一摘要重算，两端同形。params 回显含该键（未携带 null）。
   SSE 事件:
   - `progress` → data `BacktestProgress { day: number; total: number; date: string; equity: number }`
   - `done` → data `StrategyBacktestResult`

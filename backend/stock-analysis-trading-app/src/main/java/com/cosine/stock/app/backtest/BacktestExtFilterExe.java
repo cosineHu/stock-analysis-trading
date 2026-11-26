@@ -98,7 +98,7 @@ public class BacktestExtFilterExe {
             if (target != null) {
                 return target;
             }
-            ExtColumns.Resolved r = ExtColumns.resolve(List.of(column), store);
+            ExtColumns.Resolution r = ExtColumns.resolve(List.of(column), store);
             if (!r.unknown().isEmpty()) {
                 throw new BizException(BacktestErrors.PARAM_INVALID,
                         "扩展字段数据不可用: " + r.unknown().get(0)

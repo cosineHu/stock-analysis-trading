@@ -314,7 +314,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
                     null, null, "close_t", null, null,
                     0.0002, null, null, 5.0,
                     10, 1.0, 1_000_000.0, "equal", "position", 5, "stock",
-                    false, null, null, null, null, false);
+                    false, null, null, null, null, null, false);
             Map<String, Object> payload = backtest.executeSync(params);
             if (payload.get("error") != null) {
                 return null;
@@ -467,7 +467,7 @@ public class GuardianRecheckExe implements GuardianRunExe.GuardianRunExecutor {
                     null, null, "close_t", null, null,
                     0.0002, null, null, 5.0,
                     10, 1.0, 1_000_000.0, "equal", "position", 5, "stock",
-                    false, null, null, null, null, false);
+                    false, null, null, null, null, null, false);
             Map<String, Object> payload = backtest.executeSync(params);
             if (payload.get("error") != null) {
                 return null;

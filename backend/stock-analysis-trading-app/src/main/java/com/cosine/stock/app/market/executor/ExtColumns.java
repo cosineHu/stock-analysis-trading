@@ -96,8 +96,14 @@ public final class ExtColumns {
     public record Target(String configId, String field) {
     }
 
-    /** 反查结果：known（保序）+ unknown（ext_ 形态但无表可依——响亮失败面）。 */
-    public record Resolved(Map<String, Target> known, List<String> unknown) {
+    /**
+     * 反查结果：known（保序）+ unknown（ext_ 形态但无表可依——响亮失败面）。
+     *
+     * <p>命名不用 {@code Resolved}：那是控制面 {@code SettingResolveQryExe.Resolved} 的
+     * 简单名，契约驼峰守卫按简单名索引 record 依赖（跨模块同名是常态），同名的本类
+     * 会被当作控制器返回面可达而误报 {@code Target#configId}（M147 实测）。
+     */
+    public record Resolution(Map<String, Target> known, List<String> unknown) {
 
         /** 引用列里是否存在 ext_ 形态（含 unknown——调用方先裁决 unknown 再用）。 */
         public boolean hasExtReferences() {
@@ -110,11 +116,11 @@ public final class ExtColumns {
      * 各自通道处理）。只匹配<b>时序</b>配置的声明字段；snapshot 表与未声明字段
      * 一律落 unknown。
      */
-    public static Resolved resolve(Collection<String> columns, ExtDataStore store) {
+    public static Resolution resolve(Collection<String> columns, ExtDataStore store) {
         Map<String, Target> known = new LinkedHashMap<>();
         List<String> unknown = new ArrayList<>();
         if (columns == null || columns.isEmpty()) {
-            return new Resolved(known, unknown);
+            return new Resolution(known, unknown);
         }
         List<ExtDataStore.ExtConfigData> configs = store.list();
         for (String column : new LinkedHashSet<>(columns)) {
@@ -142,7 +148,7 @@ public final class ExtColumns {
                 unknown.add(column);
             }
         }
-        return new Resolved(known, unknown);
+        return new Resolution(known, unknown);
     }
 
     /** 配置声明的字段名（fields[].name；未声明 → 空表 = 无可评估列）。 */
