@@ -1,4 +1,5 @@
 import { apiGet } from './client'
+import { appendLaunchOptions, type LaunchOptions } from '../lib/backtestLaunch'
 
 // 回测 API（M14-P3 票）：策略回测的移动面——历史 runs（V40 backtest_runs 留痕
 // 表读面）+ 发起（/strategy/stream SSE，桌面 TSP strategy_stream 同构直连）。
@@ -73,11 +74,18 @@ export const backtestApi = {
     apiGet<BacktestRunDetail>(`/backtest/runs/${encodeURIComponent(runKey)}`),
 }
 
-/** SSE 流 URL（Query 全参数；strategy_id 必填，start/end 缺省由后端 resolveWindow 补） */
-export function strategyStreamUrl(strategyId: string, start?: string, end?: string): string {
+/** SSE 流 URL（Query 全参数；strategy_id 必填，start/end 缺省由后端 resolveWindow 补；
+ * options 携带价格口径/策略化仓位——缺省值不发，与旧链接同形） */
+export function strategyStreamUrl(
+  strategyId: string,
+  start?: string,
+  end?: string,
+  options?: LaunchOptions,
+): string {
   const qs = new URLSearchParams({ strategy_id: strategyId })
   if (start) qs.set('start', start)
   if (end) qs.set('end', end)
+  if (options) appendLaunchOptions(qs, options)
   return `/api/backtest/strategy/stream?${qs}`
 }
 

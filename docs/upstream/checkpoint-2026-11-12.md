@@ -9418,3 +9418,34 @@ WSL NAT 已登记）全绿。
 **P1 #3 收口**：price_basis 集群（qfq/hfq/minute_fill/双口径对拍）M150+M151
 落地；`dynamic`/`lang=python`/用户自写仓位政策 = 口径裁决（结构性不可吸收面，
 逐条给了不可移植证据）。P1 集群剩余面转入移动端功能补强与既有登记项。
+
+## 补记二百三十三（2026-11-27）：M153——移动端回测发起接价格口径与策略化仓位
+
+**批次主旨**：M150/M151/M152 在后端落地的价格口径（hfq）与策略化仓位（policy 档
+内置模板）在移动端是盲区——全移动端对 `price_basis`/`position_policy` 零引用，
+用户在手机上发起回测拿不到新口径。本批把两个面接进 mobile `BacktestPage` 发起卡，
+纯函数装配 + 表单域钳制与后端一致。
+
+**实现**：
+- `lib/backtestLaunch.ts`（新，纯函数）：`appendLaunchOptions`（Query 装配——
+  **缺省值不发键**：qfq/equal 与旧链接同形，同参命中既有任务的行为不变）；
+  `policyParamJson`（vol_target 只发 `window`、drawdown 只发 `max_drawdown`/
+  `floor_scale`，空白/非数值整个键省略 → 后端模板缺省兜底）；`clampNum`（表单域
+  钳制：window 5–60、max_drawdown 5–50、floor_scale 0–1，与
+  `BuiltinPositionPolicies` 同域）；
+- `api/backtest.ts`：`strategyStreamUrl` 增第四参 `options`（三参调用方不受影响）；
+- `pages/BacktestPage.tsx`：发起卡加「价格口径」双 chip（前复权缺省 / 后复权含
+  分红送转）+「仓位分配」select（等权/按评分加权/策略化）——选策略化展开内置
+  策略 select（波动率目标/回撤自适应）与参数输入（按策略面切换），附一行口径
+  说明（每个买入日按当日 ctx 计算、算不动回退等权）；历史详情「参数摘要」行追加
+  口径/策略化仓位回显（读 run 留痕 `request` jsonb 的 `price_basis`/
+  `position_policy` 键——qfq/等权不显示，与「缺省不发」同口径）。
+
+**测试**：`tests/backtestLaunch.test.ts` 7 条（钳制域边界/取整、vol_target 窗口
+JSON、drawdown 双键独立钳制与缺省省略、缺省不发键、hfq/score_weight/policy 三键
+齐发、policy 缺 id 防御不发）；mobile 全套 **162/162**；`tsc --noEmit` 干净；
+oxlint **31 warnings = 基线**（0 error）。
+
+**验证面说明**：SSE Query 三入口共用 `BacktestRequests.parse`（fromQuery 同链），
+移动端发出的 `price_basis`/`position_sizing=policy`/`position_policy(_params)` 走
+M150–M152 已验证的后端路径——本批不加后端代码。

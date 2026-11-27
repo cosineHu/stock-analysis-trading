@@ -10,6 +10,13 @@ import {
   type BacktestResultPayload,
   type BacktestRunRow,
 } from '../api/backtest'
+import {
+  DEFAULT_POLICY_INPUTS,
+  type LaunchOptions,
+  type PolicyId,
+  type PositionSizing,
+  type PriceBasis,
+} from '../lib/backtestLaunch'
 
 // 回测页（M14-P3 票）：策略回测的移动面——发起（SSE 直连 /strategy/stream，
 // 服务端 launchStrategy：同参任务只跑一次，断线重连自动回放 progress；关闭
@@ -207,6 +214,10 @@ function LaunchCard() {
   const [strategyId, setStrategyId] = useState('')
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
+  const [priceBasis, setPriceBasis] = useState<PriceBasis>('qfq')
+  const [positionSizing, setPositionSizing] = useState<PositionSizing>('equal')
+  const [positionPolicy, setPositionPolicy] = useState<PolicyId>('vol_target')
+  const [policyInputs, setPolicyInputs] = useState(DEFAULT_POLICY_INPUTS)
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
 
   const strategiesQ = useQuery({
@@ -226,7 +237,13 @@ function LaunchCard() {
   const launch = () => {
     if (!strategyId) return
     esRef.current?.close()
-    const es = new EventSource(strategyStreamUrl(strategyId, start || undefined, end || undefined))
+    const options: LaunchOptions = {
+      priceBasis,
+      positionSizing,
+      positionPolicy,
+      policyInputs,
+    }
+    const es = new EventSource(strategyStreamUrl(strategyId, start || undefined, end || undefined, options))
     esRef.current = es
     setPhase({ kind: 'running', progress: null })
     es.addEventListener('progress', e => {
@@ -303,6 +320,93 @@ function LaunchCard() {
             />
           </div>
         </div>
+        <label className="mb-1 block text-[10px] text-slate-500">价格口径</label>
+        <div className="mb-2 flex gap-1.5">
+          {([['qfq', '前复权', '缺省'], ['hfq', '后复权', '含分红送转']] as const).map(
+            ([value, label, hint]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setPriceBasis(value)}
+                className={`flex-1 rounded-lg border px-2 py-1.5 text-[11px] ${
+                  priceBasis === value
+                    ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                    : 'border-slate-700 bg-slate-800/60 text-slate-400'
+                }`}
+              >
+                {label}
+                <span className="ml-1 text-[9px] text-slate-600">{hint}</span>
+              </button>
+            ),
+          )}
+        </div>
+        <label className="mb-1 block text-[10px] text-slate-500">仓位分配</label>
+        <select
+          value={positionSizing}
+          onChange={e => setPositionSizing(e.target.value as PositionSizing)}
+          className="mb-2 w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200"
+        >
+          <option value="equal">等权（缺省）</option>
+          <option value="score_weight">按评分加权</option>
+          <option value="policy">策略化仓位</option>
+        </select>
+        {positionSizing === 'policy' && (
+          <div className="mb-2 rounded-lg border border-slate-800 bg-slate-900/40 p-2">
+            <select
+              value={positionPolicy}
+              onChange={e => setPositionPolicy(e.target.value as PolicyId)}
+              className="mb-1.5 w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200"
+            >
+              <option value="vol_target">波动率目标（波动大少买）</option>
+              <option value="drawdown">回撤自适应（反鞅缩预算）</option>
+            </select>
+            {positionPolicy === 'vol_target' ? (
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-500">
+                  波动率窗口（日，5–60，缺省 20）
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={policyInputs.window}
+                  onChange={e => setPolicyInputs({ ...policyInputs, window: e.target.value })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200"
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[10px] text-slate-500">
+                    容忍回撤 %（缺省 20）
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={policyInputs.maxDrawdown}
+                    onChange={e => setPolicyInputs({ ...policyInputs, maxDrawdown: e.target.value })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-slate-500">
+                    最低预算比例（0–1，缺省 0.3）
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.05"
+                    value={policyInputs.floorScale}
+                    onChange={e => setPolicyInputs({ ...policyInputs, floorScale: e.target.value })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[12px] text-slate-200"
+                  />
+                </div>
+              </div>
+            )}
+            <p className="mt-1 text-[9px] text-slate-600">
+              每个买入日按当日候选/近期收益/组合状态计算权重与预算缩放；算不动时当日回退等权。
+            </p>
+          </div>
+        )}
         <p className="mb-2 text-[9px] leading-relaxed text-slate-600">
           区间缺省 = 最近 180 日；同参数重复发起会命中既有任务（不重复执行）。
         </p>
@@ -462,7 +566,14 @@ function RunDetail({ runKey, onBack }: { runKey: string; onBack: () => void }) {
       <p className="mb-2 text-[9px] leading-relaxed text-slate-600">
         参数摘要：matching {String(d.request.matching ?? '—')} · 初始资金{' '}
         {String(d.request.initial_capital ?? '—')} · 手续费率{' '}
-        {String(d.request.fees_pct ?? '—')} · 滑点 {String(d.request.slippage_bps ?? '—')} bps
+        {String(d.request.fees_pct ?? '—')} · 滑点{' '}
+        {String(d.request.slippage_bps ?? '—')} bps
+        {d.request.price_basis != null && d.request.price_basis !== 'qfq' && (
+          <> · 价格口径 {String(d.request.price_basis)}</>
+        )}
+        {d.request.position_policy != null && (
+          <> · 策略化仓位 {String(d.request.position_policy)}</>
+        )}
       </p>
       <p className="text-[9px] leading-relaxed text-slate-600">{d.disclaimer}</p>
     </div>
