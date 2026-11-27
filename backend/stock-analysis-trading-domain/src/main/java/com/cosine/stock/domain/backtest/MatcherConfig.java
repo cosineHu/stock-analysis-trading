@@ -37,7 +37,9 @@ public record MatcherConfig(
         Double scoreMax,
         double initialCapital,
         PositionSizing positionSizing,
-        boolean minuteFill) {
+        boolean minuteFill,
+        PositionPolicyContract.ComputeFn positionPolicyCompute,
+        java.util.Map<String, Object> positionPolicyParams) {
 
     /** 成交口径（TSP Literal["close_t", "open_t+1", "signal_next_minute"]；末者仅限出场）。 */
     public enum FillPolicy {
@@ -54,7 +56,10 @@ public record MatcherConfig(
         /** 等权：当日入选候选均分预算。 */
         EQUAL,
         /** 按 score 归一化加权（score ≤ 0 的候选权重取 0，全 0 时回退等权）。 */
-        SCORE_WEIGHT
+        SCORE_WEIGHT,
+        /** 策略化仓位（M152）：compute 按当日 ctx 给候选权重 + 预算缩放；compute
+         * 缺席/抛错/输出非法当日回退等权（position_policy_fallback 计数）。 */
+        POLICY
     }
 
     /** TSP dataclass 同款默认值。 */
@@ -103,6 +108,8 @@ public record MatcherConfig(
         private double initialCapital = 1_000_000.0;
         private PositionSizing positionSizing = PositionSizing.EQUAL;
         private boolean minuteFill;
+        private PositionPolicyContract.ComputeFn positionPolicyCompute;
+        private java.util.Map<String, Object> positionPolicyParams;
 
         private Builder() {
         }
@@ -194,6 +201,17 @@ public record MatcherConfig(
             return this;
         }
 
+        /** 策略化仓位注入（M152）：compute + params（上游 position_policy_compute/_params 同位）。 */
+        public Builder positionPolicyCompute(PositionPolicyContract.ComputeFn compute) {
+            this.positionPolicyCompute = compute;
+            return this;
+        }
+
+        public Builder positionPolicyParams(java.util.Map<String, Object> params) {
+            this.positionPolicyParams = params;
+            return this;
+        }
+
         public Builder positionSizing(PositionSizing positionSizing) {
             this.positionSizing = positionSizing;
             return this;
@@ -227,7 +245,8 @@ public record MatcherConfig(
                     slippageBps, stopLossPct, takeProfitPct, trailingStopPct,
                     trailingTakeProfitActivatePct, trailingTakeProfitDrawdownPct,
                     maxHoldDays, maxPositions, maxExposurePct, scoreMin, scoreMax,
-                    initialCapital, positionSizing, minuteFill);
+                    initialCapital, positionSizing, minuteFill,
+                    positionPolicyCompute, positionPolicyParams);
         }
     }
 }

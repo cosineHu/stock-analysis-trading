@@ -10,6 +10,7 @@ import com.cosine.stock.app.user.executor.UserContextResolver;
 import com.cosine.stock.domain.backtest.BacktestEngine;
 import com.cosine.stock.domain.backtest.BenchmarkMetrics;
 import com.cosine.stock.domain.backtest.CustomSignalLookup;
+import com.cosine.stock.domain.backtest.BuiltinPositionPolicies;
 import com.cosine.stock.domain.backtest.MatcherConfig;
 import com.cosine.stock.domain.backtest.NumericCompat;
 import com.cosine.stock.domain.backtest.PriceBasis;
@@ -610,10 +611,16 @@ public class BacktestJobExe {
                 .maxPositions(params.maxPositions())
                 .maxExposurePct(params.maxExposurePct())
                 .initialCapital(params.initialCapital())
-                .positionSizing("score_weight".equals(params.positionSizing())
-                        ? MatcherConfig.PositionSizing.SCORE_WEIGHT
-                        : MatcherConfig.PositionSizing.EQUAL)
+                .positionSizing(sizingOf(params.positionSizing()))
                 .minuteFill(params.minuteFill());
+        // 策略化仓位（M152）：builtin 注册表解析 compute + params（parse 层已校验
+        // id 与 mode 组合，此处 resolve 不会返回 null）
+        if (MatcherConfig.PositionSizing.POLICY == sizingOf(params.positionSizing())
+                && params.positionPolicy() != null) {
+            builder.positionPolicyParams(params.positionPolicyParamsMap())
+                    .positionPolicyCompute(BuiltinPositionPolicies.resolve(
+                            params.positionPolicy(), params.positionPolicyParamsMap()));
+        }
         Object scoreMin = overrides.get("score_min");
         Object scoreMax = overrides.get("score_max");
         if (scoreMin instanceof Number n) {
@@ -623,6 +630,15 @@ public class BacktestJobExe {
             builder.scoreMax(n.doubleValue());
         }
         return builder.build();
+    }
+
+    /** 仓位分配档位映射（M152：policy = 策略化仓位；未知值按缺省等权）。 */
+    private static MatcherConfig.PositionSizing sizingOf(String value) {
+        if ("score_weight".equals(value)) {
+            return MatcherConfig.PositionSizing.SCORE_WEIGHT;
+        }
+        return "policy".equals(value) ? MatcherConfig.PositionSizing.POLICY
+                : MatcherConfig.PositionSizing.EQUAL;
     }
 
     private static MatcherConfig.FillPolicy fill(String value) {

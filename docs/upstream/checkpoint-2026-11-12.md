@@ -9359,3 +9359,62 @@ domain **686/686**（qfq 路径回归零变化）；app 请求面 8 条（hfq+mi
 **剩余（登记）**：`dynamic`（需交易所报价回放 `dynamic_daily`，含
 attach_exchange_quotes + continuous_panel）——price_basis 集群最后一个未移植面；
 `position_policy` / `lang=python` 因子仍属未移植面。
+
+## 补记二百三十二（2026-11-27）：M152——策略化仓位引擎落地（P1 #3 收口：dynamic/lang=python 转口径裁决）
+
+**批次主旨**：上游 `position_sizing=policy` + `position_policy`（用户自定义仓位策略）
+此前整面 400（M4 拒面）。本批把**引擎侧**全量移植（上游
+`tivelo_backtest/legacy/position_sizing.py` 契约 + `simulator._apply_position_policy`
+接线），**定义面**以 builtin 参数化注册表等价承接。
+
+**实现**：
+- domain `PositionPolicyContract`（契约零引擎依赖）：Candidate/TradeSnapshot/
+  PortfolioState/PositionSizingContext/PositionSizingResult + `normalizeResult`
+  强校验（长度=候选数、全有限值、和>0、负权重归零再归一、budget_scale 钳 (0,1]
+  只缩不放）——上游口径红线逐条同式；
+- domain `BuiltinPositionPolicies`：`vol_target`（波动率倒数权重，np.std=总体
+  标准差 ddof=0，样本 <5 按 2% 兜底；window 缺 20 钳 5–60）、`drawdown`
+  （scale = max(floor, 1−|回撤|/max(容忍,1e-6))，等权；max_drawdown 缺 20% 钳
+  5–50、floor_scale 缺 0.3 钳 0–1）——上游随附模板公式的可移植两个（blank 即
+  引擎缺省等权，无需政策面）；
+- domain `MatcherConfig`：`PositionSizing.POLICY` + `positionPolicyCompute`/
+  `positionPolicyParams`（上游 `position_policy_compute/_params` 同位）；
+- domain `BacktestEngine.processEntries`：policy 分支——近 60 日收益窗**截止
+  入场信号日**（open_t+1 成交日 K 线对决策是未来数据，上游同注释口径）→
+  `applyPositionPolicy`（最近 50 笔已平仓快照 + drawdown=(equity−peak)/peak +
+  params）→ normalize → weights 进资金分配、`budget_scale<1` 缩当日总预算；
+  fail-closed 兜底：compute 抛错/输出非法**当日回退等权** +
+  `position_policy_fallback` 计数（不中断回测）；
+- app `BacktestRequests`：撤两条 M4 400——`policy` 档 + 内置 id 组合放行（job key
+  字段位 M4 起就在，存量键不受影响）；缺搭配/未知 id/无 policy 档 400（消息列
+  内置 id 表）；`BacktestJobExe.matcherOf` 解析注册表注入 compute；
+  `CandidateExe` 配置白名单补 `position_policy(_params)` 回显位。
+
+**定义面偏差（登记）**：上游政策 = `user_data/position_policies/*.py`（设置页
+表单 + AST 安全校验 + `exec` 进程内执行）——Python 用户代码面在 Java 仓无执行
+语义，本仓以 builtin 参数化注册表（两个上游模板公式 + 表单域钳制）等价承接；
+用户自写政策不支持。同口径裁决收口 P1 #3 剩余两项：
+- **`dynamic` 复权 → 口径裁决（不移植）**：上游实现是 `tivelo.pro.dynamic`
+  **签名原生扩展**（`EnginePackageStore.resolve` + device lease + `load_native_entry`
+  的 `create_host_replay` 工厂，`dynamic_daily.py` 全文为授权回放的 Python 数据
+  接线面）——闭源二进制 + 授权基础设施，结构性不可吸收；其可见 Python 部分
+  （`exact_execution_prices` = 原始价 × price_scale 恢复成交精度）数学上与 hfq
+  面板价恒等（hfq = qfq×total = raw×cum），增量仅 float 精度差。400 拒绝语义
+  维持（消息已指引后复权等价面），从「剩余未移植」改记「口径裁决」。
+- **`lang=python` 因子面 → 口径裁决（不移植）**：用户 Python 因子 = 同一
+  exec 信任模型；本仓因子面已有 builtin 因子板（FactorPanelLoader），用户自定义
+  因子的增量能力无 Java 可执行语义，同记口径裁决。
+
+**测试**：domain `PositionPolicyEngineTest` 8 条（normalize 三面含负权重归零/
+scale 钳制、vol_target 总体标准差 golden + <5 样本兜底、drawdown 0.75/触底
+golden、引擎接线四条——权重进分配（49245/24960 手数取整真值）、budget_scale
+缩预算（12480 精确减半、脱钳 37185）、compute 抛错与形状非法当日回退等权 +
+`position_policy_fallback=1`、vol_target 高波动候选低于一手被 `buy_lot_size`
+拒入）+ 全 domain **694/694**；app `BacktestPositionPolicyRequestTest` 5 条（组合
+放行 + 双维度 key 差异、缺搭配/未知 id/无 policy 档 400、空串 id 容错）。
+app 套件 884 中除 6 个 Docker Testcontainers 环境错误（ValuationRefreshExeTest，
+WSL NAT 已登记）全绿。
+
+**P1 #3 收口**：price_basis 集群（qfq/hfq/minute_fill/双口径对拍）M150+M151
+落地；`dynamic`/`lang=python`/用户自写仓位政策 = 口径裁决（结构性不可吸收面，
+逐条给了不可移植证据）。P1 集群剩余面转入移动端功能补强与既有登记项。

@@ -55,7 +55,7 @@ public class CandidateExe {
             "strategy_id", "symbols", "start", "end", "params", "overrides", "matching",
             "entry_fill", "exit_fill", "fees_pct", "commission_pct", "stamp_tax_pct",
             "slippage_bps", "max_positions", "max_exposure_pct", "initial_capital",
-            "position_sizing", "mode", "holding_days", "asset_type", "minute_fill",
+            "position_sizing", "position_policy", "position_policy_params", "mode", "holding_days", "asset_type", "minute_fill",
             "regime_filter", "factor_names", "directions", "weights");
 
     /** metrics 白名单（candidates.py _METRIC_FIELDS；仅标量值）。 */

@@ -2,6 +2,7 @@ package com.cosine.stock.app.backtest;
 
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.BacktestErrors;
+import com.cosine.stock.domain.backtest.BuiltinPositionPolicies;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.net.URLDecoder;
@@ -92,6 +93,11 @@ public final class BacktestRequests {
         /** overrides 结构化视图（stream 侧原始 JSON 串的解析产物；坏 JSON 已在解析期拒绝）。 */
         public Map<String, Object> overridesMap() {
             return parseJsonObject(overridesJson);
+        }
+
+        /** position_policy_params 结构化视图（M152；坏 JSON 已在 parse 拒绝）。 */
+        public Map<String, Object> positionPolicyParamsMap() {
+            return parseJsonObject(positionPolicyParams);
         }
 
         /** params 结构化视图（per-strategy 参数；键 = 策略 id）。 */
@@ -278,15 +284,26 @@ public final class BacktestRequests {
         }
         boolean force = optBool(raw, "force");
 
-        // policy 档（策略化仓位）Java 引擎未实现——显式拒绝而非静默按 equal
-        //（先于通用 position_sizing 校验，给出专属 detail）
-        if ("policy".equals(positionSizing)) {
-            throw new BizException(ERR_PARAM,
-                    "position_sizing=policy（策略化仓位）不在本仓支持范围（M4 未实现，显式拒绝）");
+        // 策略化仓位（M152）：position_sizing=policy + position_policy 内置 id 组合
+        // 放行（引擎按当日 ctx 计算候选权重 + 预算缩放，compute 抛错/输出非法当日
+        // 回退等权并计数）；定义面上游是用户 .py + exec，本仓以 builtin 注册表等价
+        // 承接（BuiltinPositionPolicies），用户自写 Python 面登记为实现偏差
+        if (positionPolicy != null && positionPolicy.isBlank()) {
+            positionPolicy = null;
         }
-        if (positionPolicy != null) {
+        if ("policy".equals(positionSizing) && positionPolicy == null) {
             throw new BizException(ERR_PARAM,
-                    "position_policy（策略化仓位）不在本仓支持范围（M4 未实现，显式拒绝）");
+                    "position_sizing=policy 需要同时提供 position_policy（内置策略: "
+                            + String.join(", ", BuiltinPositionPolicies.IDS) + "）");
+        }
+        if (positionPolicy != null && !"policy".equals(positionSizing)) {
+            throw new BizException(ERR_PARAM,
+                    "position_policy 需要搭配 position_sizing=policy 使用: " + positionPolicy);
+        }
+        if (positionPolicy != null && !BuiltinPositionPolicies.IDS.contains(positionPolicy)) {
+            throw new BizException(ERR_PARAM,
+                    "position_policy 未知: " + positionPolicy + "（内置策略: "
+                            + String.join(", ", BuiltinPositionPolicies.IDS) + "）");
         }
         // M151：hfq × minute_fill 放行——分钟细化价在引擎侧按 scale 双向换算
         //（参考线回交易所口径比对、细化价乘回面板空间；BacktestEngine.refill /
@@ -344,9 +361,10 @@ public final class BacktestRequests {
         if ("signal_next_minute".equals(exitFill) && !minuteFill) {
             throw new BizException(ERR_PARAM, "触发后下一分钟成交需要先开启分钟成交");
         }
-        if (!"equal".equals(positionSizing) && !"score_weight".equals(positionSizing)) {
+        if (!"equal".equals(positionSizing) && !"score_weight".equals(positionSizing)
+                && !"policy".equals(positionSizing)) {
             throw new BizException(ERR_PARAM,
-                    "position_sizing must be equal or score_weight: " + positionSizing);
+                    "position_sizing must be equal, score_weight or policy: " + positionSizing);
         }
         if (!"position".equals(mode) && !"full".equals(mode)) {
             throw new BizException(ERR_PARAM, "mode must be position or full: " + mode);

@@ -632,7 +632,59 @@ public final class BacktestEngine {
             return config.minuteFill() && !minuteCache.isEmpty();
         }
 
-        /** _mark_pending：首阻记 pending + blocked 递增；next_open 置次日开盘续卖。 */
+        /** 策略化仓位单日结果：候选权重（已归一化）+ 预算缩放。 */
+    private record PolicyOutcome(double[] weights, double scale) {
+    }
+
+    /**
+     * _apply_position_policy（M152，上游同名函数同式——矩阵/legacy 两路径共用的
+     * 单点）：组装 ctx（最近 50 笔已平仓快照、回撤 = (equity−peak)/peak、60 日
+     * 收益窗、策略参数）→ compute → normalize_result 强校验。fail-closed 兜底：
+     * compute 抛错或输出非法时当日回退等权、scale=1，并计入 execution
+     * {@code position_policy_fallback} 供结果统计暴露——不中断整个回测。
+     */
+    private PolicyOutcome applyPositionPolicy(MatcherConfig config, List<double[]> selected,
+                                              Map<String, List<Double>> recentReturns,
+                                              List<TradeRecord> trades, double cash,
+                                              double equity, double peak, int openPositions,
+                                              Map<String, Long> execution) {
+        int n = selected.size();
+        double[] fallback = new double[n];
+        Arrays.fill(fallback, 1.0 / n);
+        PositionPolicyContract.ComputeFn compute = config.positionPolicyCompute();
+        if (n == 0 || compute == null) {
+            return new PolicyOutcome(fallback, 1.0);
+        }
+        try {
+            int from = Math.max(0, trades.size() - PositionPolicyContract.MAX_CLOSED_TRADES);
+            List<PositionPolicyContract.TradeSnapshot> snapshots = new ArrayList<>();
+            for (TradeRecord trade : trades.subList(from, trades.size())) {
+                snapshots.add(new PositionPolicyContract.TradeSnapshot(trade.symbol(),
+                        trade.pnlPct(), trade.duration(), trade.exitReason()));
+            }
+            double drawdown = peak > 0 ? (equity - peak) / peak : 0.0;
+            List<PositionPolicyContract.Candidate> candidates = new ArrayList<>(n);
+            for (double[] item : selected) {
+                candidates.add(new PositionPolicyContract.Candidate(
+                        matrix.symbol((int) item[0]), item[1]));
+            }
+            PositionPolicyContract.PositionSizingContext ctx =
+                    new PositionPolicyContract.PositionSizingContext(candidates, recentReturns,
+                            snapshots,
+                            new PositionPolicyContract.PortfolioState(cash, equity, drawdown,
+                                    openPositions),
+                            config.positionPolicyParams() == null
+                                    ? Map.of() : config.positionPolicyParams());
+            PositionPolicyContract.Normalized normalized =
+                    PositionPolicyContract.normalizeResult(compute.compute(ctx), n);
+            return new PolicyOutcome(normalized.weights(), normalized.budgetScale());
+        } catch (Exception e) {
+            execution.merge("position_policy_fallback", 1L, Long::sum);
+            return new PolicyOutcome(fallback, 1.0);
+        }
+    }
+
+    /** _mark_pending：首阻记 pending + blocked 递增；next_open 置次日开盘续卖。 */
         private void markPending(int assetId, String reason, String signalDate,
                                  String signalId, boolean nextOpen) {
             Position pos = positions.get(assetId);
@@ -729,7 +781,45 @@ public final class BacktestEngine {
                     }
                 }
             }
+            // 策略化仓位（M152，上游 simulate_market_matrix 的 policy 分支同位）：
+            // compute 按当日 ctx 给候选权重 + 预算缩放，单仓上限/现金/敞口钳制仍在
+            // 引擎侧（budget_scale 只缩不放）
+            double policyScale = 1.0;
+            if (config.positionSizing() == MatcherConfig.PositionSizing.POLICY
+                    && config.positionPolicyCompute() != null) {
+                Map<String, List<Double>> policyReturns = new HashMap<>();
+                for (double[] item : selected) {
+                    // 窗口截止到入场信号日（与评分同时刻）——open_t+1 成交日的 K 线
+                    // 对决策是未来数据，不得进入（上游同注释口径）
+                    int assetId = (int) item[0];
+                    int sourceTime = matrix.entrySignalTime(timeId, assetId);
+                    if (sourceTime < 0) {
+                        sourceTime = timeId;
+                    }
+                    List<Double> closes = new ArrayList<>();
+                    for (int t = Math.max(0, sourceTime - 59); t <= sourceTime; t++) {
+                        double closeValue = matrix.close(t, assetId);
+                        if (Double.isFinite(closeValue)) {
+                            closes.add(closeValue);
+                        }
+                    }
+                    if (closes.size() >= 2) {
+                        List<Double> rets = new ArrayList<>(closes.size() - 1);
+                        for (int i = 1; i < closes.size(); i++) {
+                            rets.add((closes.get(i) - closes.get(i - 1)) / closes.get(i - 1));
+                        }
+                        policyReturns.put(matrix.symbol(assetId), rets);
+                    }
+                }
+                PolicyOutcome outcome = applyPositionPolicy(config, selected, policyReturns,
+                        trades, cash, equityBefore, peak, positions.size(), execution);
+                weights = outcome.weights();
+                policyScale = outcome.scale();
+            }
             double totalBudget = Math.min(Math.min(cash, exposureCapacity), targetValue * n);
+            if (policyScale < 1.0) {
+                totalBudget = Math.max(totalBudget * policyScale, 0.0);
+            }
             for (int i = 0; i < n; i++) {
                 int assetId = (int) selected.get(i)[0];
                 double entryScore = selected.get(i)[1];
