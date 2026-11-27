@@ -284,14 +284,21 @@ public final class BacktestEngine {
                 : refill(matrix, config, minuteCache, timeId, assetId, "sell",
                         exitPrice(matrix, config, timeId, assetId));
         double shares = 100.0;
-        double entryValue = shares * pos.entryPrice * (1 + buyCostPct);
-        double exitValue = shares * exitPrice * (1 - sellCostPct);
+        // M151（补 M150 尾，上游 _simulate_independent_matrix._try_close 同式）：
+        // hfq 面板价 ×total，逐笔价/额回交易所口径——入场金额按入场 cum 折算，
+        // 出场金额按 shares/入场 cum × 面板出场价（份额留缩放空间，比率即复权
+        // 记账口径，与 portfolio 路径同语义）；qfq scale 恒 1.0 逐位不变。
+        double entryScale = matrix.scaleAt(pos.entryTime, assetId);
+        double entryValue = shares * (pos.entryPrice / entryScale) * (1 + buyCostPct);
+        double exitValue = (shares / entryScale) * exitPrice * (1 - sellCostPct);
         double pnlAmount = exitValue - entryValue;
         double pnlPct = entryValue > 0 ? pnlAmount / entryValue : 0.0;
+        double entryPriceOut = pos.entryPrice / entryScale;
+        double exitPriceOut = exitPrice / matrix.scaleAt(timeId, assetId);
         trades.add(new TradeRecord(
                 matrix.symbol(assetId), matrix.name(assetId),
                 LocalDate.parse(pos.entryDate), LocalDate.parse(matrix.timestampLabel(timeId)),
-                NumericCompat.pyRound(pos.entryPrice, 4), NumericCompat.pyRound(exitPrice, 4),
+                NumericCompat.pyRound(entryPriceOut, 4), NumericCompat.pyRound(exitPriceOut, 4),
                 NumericCompat.pyRound(pnlPct, 6), pos.holdDays, reason,
                 shares, 1.0, 0.0,
                 NumericCompat.pyRound(entryValue, 2), NumericCompat.pyRound(exitValue, 2),
@@ -1210,9 +1217,13 @@ public final class BacktestEngine {
         if (rows == null) {
             return dailyPrice;
         }
-        double reference = matrix.referencePrice(timeId, assetId);
+        // M151：分钟K是交易所（原始）口径，hfq 面板价 = 交易所价 × scale——参考线
+        // 除以 scale 回交易所口径比对，细化价乘回 scale 落面板空间（上游 _refill
+        // 的 reference/scale 与 precise*scale 同式；qfq scale 恒 1.0，除乘逐位不变）
+        double scale = matrix.scaleAt(timeId, assetId);
+        double reference = matrix.referencePrice(timeId, assetId) / scale;
         Double precise = resolveMinuteFill(rows, validPrice(reference) ? reference : null, side);
-        return precise != null ? precise : dailyPrice;
+        return precise != null ? precise * scale : dailyPrice;
     }
 
     /** _minute_trigger_price：分钟收盘向下穿越触发线 → 下一分钟开盘价；无 → null。 */
@@ -1232,8 +1243,12 @@ public final class BacktestEngine {
         if (rows == null) {
             return null;
         }
-        double reference = matrix.referencePrice(timeId, assetId);
-        return resolveMinuteExitTrigger(rows, validPrice(reference) ? reference : null);
+        // M151：参考线回交易所口径比对，触发价乘回 scale 落面板空间（上游
+        // _minute_trigger_price 同式；qfq scale 恒 1.0，除乘逐位不变）
+        double scale = matrix.scaleAt(timeId, assetId);
+        double reference = matrix.referencePrice(timeId, assetId) / scale;
+        Double trigger = resolveMinuteExitTrigger(rows, validPrice(reference) ? reference : null);
+        return trigger != null ? trigger * scale : null;
     }
 
     /** 该格建仓是否盘中成交（_intraday_entry；entry_price 逐格覆盖不移植）：
@@ -1365,7 +1380,10 @@ public final class BacktestEngine {
         }
         double max = Math.max(Math.max(open, high), Math.max(low, close));
         double min = Math.min(Math.min(open, high), Math.min(low, close));
-        boolean same = max - min <= Math.max(Math.abs(close) * 1e-4, 0.01);
+        // 0.01 元容差是交易所口径绝对值，hfq 面板价下随 scale 放大（上游
+        // _one_price_limit 的 0.01*scale_at 同式；qfq scale 恒 1.0 逐位不变）
+        boolean same = max - min <= Math.max(Math.abs(close) * 1e-4,
+                0.01 * matrix.scaleAt(timeId, assetId));
         boolean locked = up ? matrix.limitUpLocked(timeId, assetId)
                 : matrix.limitDownLocked(timeId, assetId);
         return locked && same;

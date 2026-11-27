@@ -16,8 +16,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>M147：上游 {@code BacktestPriceBasis} 与 {@code snapshot} 两个请求键此前
  * 在本仓**完全不读**（传 hfq 拿前复权结果、传 snapshot 拿普通日线回测，零提示），
  * 先钉成显式拒绝。M150：hfq 真落地（面板 × total + 整手回交易所口径），故 hfq
- * 转为放行；仍拒 dynamic（需交易所报价回放）与 hfq+minute_fill（分钟细化价未接
- * scale）；snapshot 仍拒。
+ * 转为放行。M151：hfq × minute_fill 组合放行（分钟细化价按 scale 双向换算，
+ * {@code BacktestEngine.refill}/​{@code minuteTriggerPrice}）；仍拒 dynamic
+ * （需交易所报价回放）与 snapshot。
  */
 class BacktestPriceBasisRejectionTest {
 
@@ -64,12 +65,13 @@ class BacktestPriceBasisRejectionTest {
     }
 
     @Test
-    void hfqWithMinuteFillRejected() {
-        assertThatThrownBy(() -> BacktestRequests.fromBody(
-                body("price_basis", "hfq", "minute_fill", "true")))
-                .isInstanceOf(BizException.class)
-                .hasMessageContaining("minute_fill")
-                .hasMessageContaining("暂不支持");
+    void hfqWithMinuteFillAccepted() {
+        // M151：hfq × minute_fill 放行（引擎按 scale 双向换算细化价）；入 key 同前
+        var combo = BacktestRequests.fromBody(body("price_basis", "hfq", "minute_fill", "true"));
+        assertThat(combo.priceBasis()).isEqualTo("hfq");
+        assertThat(combo.minuteFill()).isTrue();
+        assertThat(BacktestRequests.canonicalKeyPayload(combo))
+                .contains("price_basis=hfq");
     }
 
     @Test

@@ -288,10 +288,9 @@ public final class BacktestRequests {
             throw new BizException(ERR_PARAM,
                     "position_policy（策略化仓位）不在本仓支持范围（M4 未实现，显式拒绝）");
         }
-        if ("hfq".equals(priceBasis) && minuteFill) {
-            throw new BizException(ERR_PARAM,
-                    "price_basis=hfq 与 minute_fill 组合暂不支持（分钟细化价需按 scale 回交易所口径，未接线）");
-        }
+        // M151：hfq × minute_fill 放行——分钟细化价在引擎侧按 scale 双向换算
+        //（参考线回交易所口径比对、细化价乘回面板空间；BacktestEngine.refill /
+        // minuteTriggerPrice 上游 _refill/_minute_trigger_price 同式）
         validate(strategyId, matching, entryFill, exitFill, positionSizing, mode,
                 maxPositions, minuteFill, regimeJson);
         // 布尔解析容错（TSP _get_opt_bool 注释同因：stream/cancel 两端解析不一致

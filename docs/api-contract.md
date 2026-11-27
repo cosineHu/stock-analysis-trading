@@ -970,8 +970,11 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
     份额留在缩放空间 `lots×100/cum_t`，故「份额 × 面板价 = 交易所金额」恒等）；
     逐笔 `entry_price`/`exit_price` 亦回交易所口径展示。两口径在无分红送转窗口内
     收益率等价，差异出现在绝对价位面（整手/按价过滤/金额分位取整）。
-  - `hfq` + `minute_fill` → 400（分钟细化价需按 cum_t 回交易所口径，未接线），
-    `snapshot` 一律 400。
+  - **hfq × minute_fill（M151）**：分钟K是交易所（原始）口径——参考线除以 `cum_t`
+    回交易所口径比对穿越，细化/触发价乘回 `cum_t` 落面板空间（上游 `_refill`/
+    `_minute_trigger_price` 同式）；mode=full（independent）逐笔价/额同步回交易所
+    口径（入场金额按入场 `cum_t` 折算、出场金额按 `shares/入场 cum_t × 面板出场价`，
+    pnl 比率保持复权记账口径）。`snapshot` 一律 400。
   - **`filter_data_version`（M147）**：仅并入 job key（上游 `_make_job_key` 同字段位），
     不参与求值；cancel 侧按同一摘要重算，两端同形。params 回显含该键（未携带 null）。
   SSE 事件:

@@ -9325,3 +9325,37 @@ cum 含当日事件 / hfq=cum 恢复原始价 / 空表恒等）+ `BacktestMarket
 **剩余（登记）**：`dynamic`（需交易所报价回放 `dynamic_daily`，含 attach_exchange_quotes
 + continuous_panel）；hfq × minute_fill（细化价按 cum_t 回口径）；`position_policy` /
 `lang=python` 因子仍属未移植面。
+
+## 补记二百三十一（2026-11-27）：M151——hfq × minute_fill 分钟细化价接线（P1 #3 主体第二刀）
+
+**批次主旨**：M150 给面板装上了逐 bar `scale`（cum_t）缝，但分钟细化价（`refill`/
+`minuteTriggerPrice`）还拒着 hfq。本批把 M147 钉下的最后一道组合 400 摘掉：
+分钟K是交易所（原始）口径、hfq 面板价 = 交易所价 × scale，两个口径的换算发生在
+上游 `_refill`/`_minute_trigger_price` 消费点（`legacy/simulator.py` L1503-1519），
+本仓同式补上——**qfq scale 恒 1.0，除乘逐位不变**（IEEE-754 除/乘 1.0 精确）。
+
+**实现**（全部复用 M150 的 `MarketMatrix.scaleAt` 缝，无新数据面）：
+- domain `BacktestEngine.refill`：参考线 `÷ scale` 回交易所口径比对穿越，细化价
+  `× scale` 落面板空间（买入份额/金额链路 M150 已就位，细化价落面板后自动同链）；
+- domain `BacktestEngine.minuteTriggerPrice`：同式（穿越判定在交易所口径、触发价
+  乘回 scale），`signal_next_minute` 出场两路径（portfolio/independent）共用；
+- domain `BacktestEngine.onePriceLimit`：一字板 0.01 元容差是交易所口径绝对值，
+  hfq 面板价下随 scale 放大（上游 `0.01*scale_at` 同式；qfq 逐位不变）；
+- domain `BacktestEngine.tryCloseIndependent`（补 M150 尾）：mode=full 逐笔此前
+  直接记面板价/额（×total 虚高），按上游 `_simulate_independent_matrix._try_close`
+  同式回交易所口径——入场金额 `shares×(entryPrice/入场 cum)`、出场金额
+  `(shares/入场 cum)×exitPrice`（份额留缩放空间，比率保持复权记账口径）、展示价
+  各除当日 cum；pnlPct 数学上逐位不变（两价同除各自的 cum，比率抵消）；
+- app `BacktestRequests.parse`：摘掉 `hfq+minute_fill` 400（`dynamic`/`snapshot`
+  拒绝不动，job key 纪律不变）。
+
+**测试**：domain `HfqMinuteFillScaleTest` 3 条（同一份交易所口径 fixture + 固定
+分钟K跑 qfq/scale=2 双口径对拍：买入细化 9.9、卖出触发 9.8、independent VWAP
+9.875——交易所价/手数/金额三面对齐、份额差 scale 倍、pnl 比率相等；若参考线未
+除 scale 则穿越判定错位、细化价不乘 scale 则面板空间失配，双锁立刻红）+ 全
+domain **686/686**（qfq 路径回归零变化）；app 请求面 8 条（hfq+minute_fill 由拒
+转收、入 key 同前）+ app 回测包 **67/67**。
+
+**剩余（登记）**：`dynamic`（需交易所报价回放 `dynamic_daily`，含
+attach_exchange_quotes + continuous_panel）——price_basis 集群最后一个未移植面；
+`position_policy` / `lang=python` 因子仍属未移植面。
