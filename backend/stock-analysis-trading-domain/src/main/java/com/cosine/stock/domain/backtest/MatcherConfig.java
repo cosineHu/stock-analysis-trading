@@ -41,10 +41,15 @@ public record MatcherConfig(
         PositionPolicyContract.ComputeFn positionPolicyCompute,
         java.util.Map<String, Object> positionPolicyParams) {
 
-    /** 成交口径（TSP Literal["close_t", "open_t+1", "signal_next_minute"]；末者仅限出场）。 */
+    /** 成交口径（TSP Literal["close_t", "open_t", "open_t+1", "signal_next_minute"]；
+     * open_t 仅限入场，signal_next_minute 仅限出场）。 */
     public enum FillPolicy {
         /** 信号当日收盘成交。 */
         CLOSE_T,
+        /** 信号当日开盘成交（上游 2f27d5394：竞价/开盘前信号专用——9:25 定型、
+         * 开盘前下单，当日开盘价才是真实可成交价；不延后信号、一字板由
+         * onePriceLimit 拦截）。 */
+        OPEN_T,
         /** 信号右移一日、次日开盘成交。 */
         OPEN_T_PLUS_1,
         /** 分钟触发出场：分钟收盘向下穿越触发线 → 下一分钟开盘成交（仅 exitFill 合法）。 */
@@ -74,6 +79,18 @@ public record MatcherConfig(
     /** 佣金生效值：显式 commission_pct 优先，否则回退 fees_pct（双边佣金）。 */
     public double commissionPctResolved() {
         return commissionPct != null ? commissionPct : feesPct;
+    }
+
+    /**
+     * _refines_daily_fill（上游 simulator.py:133-136，b832a9dac 信号时序门）：
+     * 全日分钟行情只能细化<b>前一交易日已知</b>的信号（open_t+1 次日执行侧）——
+     * close_t 收盘确认的信号保留日K价（同日分钟价对收盘确认信号是<b>前视</b>：
+     * 15:00 才知道信号，9:31 的价填不进去）；open_t 竞价口径同理不细化（开盘
+     * 定价成交）。显式分钟触发（exit_fill=signal_next_minute）另行处理，不经此门。
+     */
+    public boolean refinesDailyFill(String side) {
+        FillPolicy timing = "buy".equals(side) ? entryFill : exitFill;
+        return minuteFill && timing == FillPolicy.OPEN_T_PLUS_1;
     }
 
     /** 买入腿成本：佣金 + 滑点。 */

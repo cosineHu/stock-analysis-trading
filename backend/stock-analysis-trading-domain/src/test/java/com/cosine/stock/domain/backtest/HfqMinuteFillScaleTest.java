@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.within;
 class HfqMinuteFillScaleTest {
 
     private static final LocalDate D0 = LocalDate.of(2026, 1, 5);
+    private static final LocalDate D1 = LocalDate.of(2026, 1, 6);
     private static final LocalDate D2 = LocalDate.of(2026, 1, 7);
     private static final double SCALE = 2.0;
     private static final LocalDate[] DAYS = {D0, LocalDate.of(2026, 1, 6), D2,
@@ -46,7 +47,9 @@ class HfqMinuteFillScaleTest {
         return (symbol, date) -> byKey.get(symbol + "|" + date);
     }
 
-    /** 四日平底面板（交易所基准价 10.0）：D0 入场、可选 D2 出场信号；价格按 scale 缩放。 */
+    /** 四日平底面板（交易所基准价 10.0）：D0 入场信号（entryDelay=1 → fill 日
+     * = D1，b832a9dac 时序门后 minute_fill 只细化次日执行侧）、可选 D2 出场信号；
+     * 价格按 scale 缩放。 */
     private static MarketMatrix flatPanel(double scale, boolean exitAtD2, String referenceName,
                                           double[] referenceValues) {
         BacktestPanel.Builder builder = BacktestPanel.builder();
@@ -66,7 +69,7 @@ class HfqMinuteFillScaleTest {
             }
             builder.referenceColumn(referenceName, scaled);
         }
-        return MarketMatrixBuilder.build(builder.build(), 0, 0);
+        return MarketMatrixBuilder.build(builder.build(), 1, 0);
     }
 
     /** 同上并补 signal_ma20_breakdown 出场信号列（minuteExitTrigger=true 覆写触发线）。 */
@@ -89,25 +92,27 @@ class HfqMinuteFillScaleTest {
         }
         builder.referenceColumn("ma20", ma20);
         // minuteExitTrigger=true → 出场格参考列被反解触发线覆写
-        return MarketMatrixBuilder.build(builder.build(), 0, 0, true);
+        return MarketMatrixBuilder.build(builder.build(), 1, 0, true);
     }
 
-    /** 交易所口径固定分钟K（两口径共用同一份）。 */
+    /** 交易所口径固定分钟K（两口径共用同一份；fill 日 = D1）。 */
     private static final Map<String, List<MinuteKlineRow>> ENTRY_BARS = Map.of(
-            "A.SZ|" + D0, List.of(
-                    bar(D0, 31, 9.8, 9.9, 9.7, 9.85, 100),
-                    bar(D0, 32, 9.85, 9.9, 9.8, 9.9, 100)));
+            "A.SZ|" + D1, List.of(
+                    bar(D1, 31, 9.8, 9.9, 9.7, 9.85, 100),
+                    bar(D1, 32, 9.85, 9.9, 9.8, 9.9, 100)));
 
     @Test
     void hfqBuyRefillMatchesQfqInExchangeSpace() {
-        // D0 参考线 = stripped ma5 = (5×10 − 10)/4 = 10.0（交易所口径）；分钟K全天
-        // 未触及 10.0 → 按末分钟收盘 9.9 细化（≠ 日K收盘 10.0，证明分钟数据被消费）
+        // fill 日（D1）参考线 = stripped ma5 = (5×10 − 10)/4 = 10.0（交易所口径）；
+        // 分钟K全天未触及 10.0 → 按末分钟收盘 9.9 细化（≠ 日K收盘 10.0，证明分钟
+        // 数据被消费）。b832a9dac 时序门后细化只发生在 open_t+1 次日执行侧
         MarketMatrix qfqMatrix = flatPanel(1.0, true, "ma5",
-                new double[] {10.0, Double.NaN, Double.NaN, Double.NaN});
+                new double[] {Double.NaN, 10.0, Double.NaN, Double.NaN});
         MarketMatrix hfqMatrix = flatPanel(SCALE, true, "ma5",
-                new double[] {10.0, Double.NaN, Double.NaN, Double.NaN});
+                new double[] {Double.NaN, 10.0, Double.NaN, Double.NaN});
         MatcherConfig config = MatcherConfig.builder()
-                .matching(MatcherConfig.FillPolicy.CLOSE_T)
+                .entryFill(MatcherConfig.FillPolicy.OPEN_T_PLUS_1)
+                .exitFill(MatcherConfig.FillPolicy.CLOSE_T)
                 .minuteFill(true)
                 .feesPct(0.0).slippageBps(0.0)
                 .maxPositions(1).maxExposurePct(1.0)
@@ -121,7 +126,7 @@ class HfqMinuteFillScaleTest {
         // 交易所口径成交价：两口径同价且确为分钟细化价（日K收盘是 10.0）
         assertThat(qfq.entryPrice()).isCloseTo(9.9, within(1e-9));
         assertThat(hfq.entryPrice()).isCloseTo(qfq.entryPrice(), within(1e-9));
-        // 出场（D2 无分钟数据）诚实退日K口径，两口径同为交易所价
+        // 出场（D2 close_t，无分钟数据）诚实退日K口径，两口径同为交易所价
         assertThat(qfq.exitPrice()).isCloseTo(10.0, within(1e-9));
         assertThat(hfq.exitPrice()).isCloseTo(qfq.exitPrice(), within(1e-9));
         // 手数/金额三面对齐，份额差 scale 倍
@@ -136,7 +141,7 @@ class HfqMinuteFillScaleTest {
         // D2 出场参考线 = ma20 反解 = (20×10 − 10)/19 = 10.0；分钟收盘 10.1 → 9.9
         // 下穿 → 下一分钟开盘 9.8 触发成交（面板空间 = 9.8×scale）
         MatcherConfig config = MatcherConfig.builder()
-                .matching(MatcherConfig.FillPolicy.CLOSE_T)
+                .entryFill(MatcherConfig.FillPolicy.OPEN_T_PLUS_1)
                 .exitFill(MatcherConfig.FillPolicy.SIGNAL_NEXT_MINUTE)
                 .minuteFill(true)
                 .feesPct(0.0).slippageBps(0.0)
@@ -169,10 +174,11 @@ class HfqMinuteFillScaleTest {
 
     @Test
     void hfqIndependentMinuteFillRecordsExchangeSpace() {
-        // independent 路径（M151 补 M150 尾）：无参考线 → VWAP 细化入场；逐笔价/额
-        // 回交易所口径——两口径的成交价/金额/pnl 比率三面相等
+        // independent 路径（M151 补 M150 尾）：无参考线 → VWAP 细化入场（open_t+1
+        // 次日执行侧，b832a9dac 时序门）；逐笔价/额回交易所口径——两口径的成交价/
+        // 金额/pnl 比率三面相等
         MatcherConfig config = MatcherConfig.builder()
-                .matching(MatcherConfig.FillPolicy.CLOSE_T)
+                .entryFill(MatcherConfig.FillPolicy.OPEN_T_PLUS_1)
                 .minuteFill(true)
                 .feesPct(0.0).slippageBps(0.0)
                 .maxHoldDays(1)
@@ -190,7 +196,7 @@ class HfqMinuteFillScaleTest {
                 / bars.stream().mapToDouble(b -> b.volume() * 100).sum();
         assertThat(qfq.entryPrice()).isCloseTo(expectedVwap, within(1e-9));
         assertThat(hfq.entryPrice()).isCloseTo(qfq.entryPrice(), within(1e-9));
-        // 出场回交易所口径（D1 日K收盘 = 10.0）
+        // 出场回交易所口径（D2 日K收盘 = 10.0，max_hold_days=1）
         assertThat(qfq.exitPrice()).isCloseTo(10.0, within(1e-9));
         assertThat(hfq.exitPrice()).isCloseTo(qfq.exitPrice(), within(1e-9));
         // 金额与 pnl 比率三面对齐（panel 比率 ×total 原样保持复权记账口径）

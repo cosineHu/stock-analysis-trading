@@ -402,10 +402,12 @@ public final class FactorRegistry {
         c.add(FactorSpec.virtual("distance_from_low_60d", "距60日低点", "价格位置",
                 "收盘价 / 60日最低收盘价 - 1", Set.of("close", "low_60d"),
                 "close / low_60d - 1"));
+        // 估值族用未复权交易所收盘 raw_close（上游 beeb06245：前复权 close 在除权日
+        // 会扭曲估值比——raw_close 与成交额/成交量同处交易所口径，比率才是真实估值）
         c.add(FactorSpec.virtual("vwap_bias", "VWAP乖离", "价格位置",
-                "收盘价 / 当日成交均价 - 1, 成交均价 = 成交额 / (成交量x100)",
-                Set.of("close", "volume", "amount"),
-                "close / (amount / (volume * 100)) - 1"));
+                "交易所收盘价 / 当日成交均价 - 1, 成交均价 = 成交额 / (成交量x100)",
+                Set.of("raw_close", "volume", "amount"),
+                "raw_close / (amount / (volume * 100)) - 1"));
         // --- 收益形态 (virtual x3, 滚动窗口) ---
         c.add(FactorSpec.virtual("max_ret_20d", "20日最大单日涨幅", "收益形态",
                 "近20个交易日单日涨幅最大值(彩票效应, 高值代表博彩型特征强)",
@@ -459,9 +461,9 @@ public final class FactorRegistry {
                 "最新已公告资产负债率(%)"));
         // --- 扩充批次 (2026-09-05, virtual x16): 规模/收益分解/长窗口/下行风险/量能潮/换手水平 ---
         c.add(FactorSpec.virtual("log_float_mv", "流通市值对数", "规模",
-                "ln(收盘价 x 当日成交量 / 换手率), 由换手率反推流通股本, 高值代表大盘",
-                Set.of("close", "volume", "turnover_rate"),
-                "log(close * volume / turnover_rate)").scaleFree(false));
+                "ln(交易所收盘价 x 当日成交量 / 换手率), 由换手率反推流通股本, 高值代表大盘",
+                Set.of("raw_close", "volume", "turnover_rate"),
+                "log(raw_close * volume / turnover_rate)").scaleFree(false));
         c.add(FactorSpec.virtual("momentum_120d", "120日动量", "动量",
                 "120个交易日累计收益率 (中期动量, 与短窗口互补)", Set.of("close"),
                 "close / ts_delay(close, 120) - 1").withWarmup(121));

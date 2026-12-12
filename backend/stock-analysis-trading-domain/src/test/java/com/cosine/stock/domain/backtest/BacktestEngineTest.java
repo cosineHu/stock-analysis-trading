@@ -561,6 +561,97 @@ class BacktestEngineTest {
         assertThat(empty.nTrades()).isEqualTo(0L);
     }
 
+    // ── open_t 建仓口径（2f27d5394） ───────────────────────────────── */
+
+    @Test
+    void openTEntryFillsAtSignalDayOpen() {
+        // 同一信号日 open=9.5 / close=13.5 / 次日 open=14.0：open_t=9.5（信号当日
+        // 开盘，竞价/开盘前信号专用）、close_t=13.5（对照）；open_t+1=14.0 另有
+        // 既有用例覆盖（上游 test_limit_up_close_fill.py 同景）
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        builder.addRow("A.SZ", D0, 9.5, 13.0, 9.4, 13.5, 1000.0, 1.0, "甲",
+                false, false, true, false);
+        builder.addRow("A.SZ", D1, 14.0, 14.2, 13.8, 14.0, 1000.0, 1.0, "甲",
+                false, false, false, true);
+        builder.addRow("A.SZ", D2, 13.0, 13.2, 12.8, 13.0, 1000.0, 1.0, "甲",
+                false, false, false, false);
+        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 0, 0);
+        MatcherConfig openT = MatcherConfig.builder()
+                .feesPct(0.0).slippageBps(0.0)
+                .matching(MatcherConfig.FillPolicy.OPEN_T)
+                .maxPositions(1).maxExposurePct(1.0)
+                .initialCapital(1_000_000.0)
+                .build();
+        SimResult result = engine.simulateMarketMatrix(matrix, openT, SimulationOptions.DEFAULT);
+        assertThat(result.trades()).hasSize(1);
+        TradeRecord trade = result.trades().get(0);
+        assertThat(trade.entryDate()).isEqualTo(D0);
+        assertThat(trade.entryPrice()).isCloseTo(9.5, within(1e-9));
+        // 出场档回退到 open_t → 引擎侧隐式按 close_t（当日开盘卖出无意义）
+        assertThat(trade.exitDate()).isEqualTo(D1);
+        assertThat(trade.exitPrice()).isCloseTo(14.0, within(1e-9));
+
+        // 同面板 close_t 对照：入场必须是收盘 13.5（三口径互异的 open_t/close_t 半边）
+        MatcherConfig closeT = MatcherConfig.builder()
+                .feesPct(0.0).slippageBps(0.0)
+                .matching(MatcherConfig.FillPolicy.CLOSE_T)
+                .maxPositions(1).maxExposurePct(1.0)
+                .initialCapital(1_000_000.0)
+                .build();
+        SimResult closeRun = engine.simulateMarketMatrix(matrix, closeT, SimulationOptions.DEFAULT);
+        assertThat(closeRun.trades().get(0).entryPrice()).isCloseTo(13.5, within(1e-9));
+    }
+
+    @Test
+    void openTOneWordLimitUpBlocksBuy() {
+        // 一字板（四价一致 + limitUp）开盘即封死 → open_t 买不进（既有
+        // onePriceLimit 闸门口径无关，直接复用）
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        builder.addRow("A.SZ", D0, 13.0, 13.0, 13.0, 13.0, 1000.0, 1.0, "甲",
+                true, false, true, false);
+        builder.addRow("A.SZ", D1, 13.5, 13.5, 13.5, 13.5, 1000.0, 1.0, "甲",
+                false, false, false, true);
+        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 0, 0);
+        MatcherConfig openT = MatcherConfig.builder()
+                .feesPct(0.0).slippageBps(0.0)
+                .matching(MatcherConfig.FillPolicy.OPEN_T)
+                .maxPositions(1).maxExposurePct(1.0)
+                .initialCapital(1_000_000.0)
+                .build();
+        SimResult result = engine.simulateMarketMatrix(matrix, openT, SimulationOptions.DEFAULT);
+        assertThat(result.trades()).isEmpty();
+        assertThat(result.stats().execution()).containsEntry("buy_limit_up", 1L);
+    }
+
+    // ── 首笔亏损计入回撤（478ce89c2） ─────────────────────────────── */
+
+    @Test
+    void initialLossesCountTowardsIndependentDrawdown() {
+        // 峰值锚 1.0 + 逐日增量口径：三笔连 -10% → max_drawdown == total_return
+        // == -0.271（修复前由 round 净值反推、峰值锚首日净值 → 首笔亏损整段丢失）
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        addBar(builder, D0, 10.0, true, false);
+        builder.addRow("A.SZ", D1, 9.0, 9.0, 9.0, 9.0, 1000.0, 1.0, "甲",
+                false, false, true, true);
+        builder.addRow("A.SZ", D2, 8.1, 8.1, 8.1, 8.1, 1000.0, 1.0, "甲",
+                false, false, true, true);
+        builder.addRow("A.SZ", D3, 7.29, 7.29, 7.29, 7.29, 1000.0, 1.0, "甲",
+                false, false, false, true);
+        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 0, 0);
+        SimResult result = engine.simulateIndependentMarketMatrix(matrix, 3, zeroCostConfig(),
+                SimulationOptions.DEFAULT);
+        assertThat(result.trades()).hasSize(3);
+        assertThat(result.stats().totalReturn()).isCloseTo(-0.271, within(1e-9));
+        assertThat(result.stats().maxDrawdown()).isCloseTo(-0.271, within(1e-9));
+
+        // MC 抽样与逐笔统计同值（pnls 全等 → 每条抽样路径同形，p50 == p95）
+        SimResult withMc = engine.simulateIndependentMarketMatrix(matrix, 3, zeroCostConfig(),
+                new SimulationOptions(true, false, false, false, false, true));
+        assertThat(withMc.stats().mcMaxddP50()).isCloseTo(-0.271, within(1e-9));
+        assertThat(withMc.stats().mcMaxddP95()).isCloseTo(withMc.stats().mcMaxddP50(),
+                within(1e-9));
+    }
+
     private static TradeRecord trade(double pnlPct, int duration) {
         return new TradeRecord("A.SZ", "", D0, D1, 10.0, 10.0 * (1 + pnlPct), pnlPct,
                 duration, "signal", 100.0, 1.0, 0.0, 1000.0, 1000.0 * (1 + pnlPct),

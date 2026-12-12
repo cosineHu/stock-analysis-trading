@@ -14,7 +14,9 @@ import com.cosine.stock.domain.strategy.StrategyWindow;
 import com.cosine.stock.infrastructure.storage.market.ParquetEnrichedRepository;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +73,25 @@ public class ScreenerMarketView {
     /** 同上（asset_type 路由求值资产面）。 */
     public Optional<LocalDate> latestDate(String assetType) {
         return Optional.ofNullable(repo(assetType).latestPartitionDate());
+    }
+
+    /**
+     * 策略可选交易日升序（M154 对齐上游 /api/screener/trading-dates 的
+     * {@code enriched_partition_dates} 侧）：enriched 分区日期（= 数据实际到达
+     * 的交易日，休市日无分区天然排除）≤ 今天。上游还会把「今日盘中快照已到、
+     * 分区未落盘」的当日并进可选集——本仓 enriched 分区是唯一数据面（无独立
+     * 盘中快照缓存），今日分区落盘即自动入选，否则当日不可选，如实偏差。
+     */
+    public List<LocalDate> tradingDates(String assetType) {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        List<LocalDate> out = new ArrayList<>();
+        for (LocalDate date : repo(assetType).partitionDatesDesc()) {
+            if (!date.isAfter(today)) {
+                out.add(date);
+            }
+        }
+        Collections.reverse(out);
+        return out;
     }
 
     /**

@@ -1952,12 +1952,13 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `GET /api/events/{}` | EventController |
 | `POST /api/events/{}/analyze` | EventController |
 
-### /api/ext-data（25）
+### /api/ext-data（26）
 
 | 条目 | 控制器 |
 |---|---|
 | `GET /api/ext-data` | ExtDataTspController |
 | `POST /api/ext-data` | ExtDataTspController |
+| `GET /api/ext-data/collectors` | ExtDataTspController |
 | `POST /api/ext-data/config/import` | ExtDataTspController |
 | `POST /api/ext-data/config/inspect` | ExtDataTspController |
 | `POST /api/ext-data/detect-fields` | ExtDataTspController |
@@ -2005,6 +2006,21 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `POST /api/extension-packages/frontend` | SettingsTabsTspController |
 | `POST /api/extension-packages/install` | SettingsTabsTspController |
 | `POST /api/extension-packages/{}/manage` | SettingsTabsTspController |
+
+### /api/extensions（10）
+
+| 条目 | 控制器 |
+|---|---|
+| `DELETE /api/extensions/{}` | ExtensionsTspController |
+| `GET /api/extensions/{}` | ExtensionsTspController |
+| `PATCH /api/extensions/{}` | ExtensionsTspController |
+| `POST /api/extensions/{}` | ExtensionsTspController |
+| `PUT /api/extensions/{}` | ExtensionsTspController |
+| `DELETE /api/extensions/{}/**` | ExtensionsTspController |
+| `GET /api/extensions/{}/**` | ExtensionsTspController |
+| `PATCH /api/extensions/{}/**` | ExtensionsTspController |
+| `POST /api/extensions/{}/**` | ExtensionsTspController |
+| `PUT /api/extensions/{}/**` | ExtensionsTspController |
 
 ### /api/factors（11）
 
@@ -2094,7 +2110,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `DELETE /api/intraday/subscriptions/{}` | CapabilityGapsTspController |
 | `PUT /api/intraday/subscriptions/{}` | CapabilityGapsTspController |
 
-### /api/kline（17）
+### /api/kline（18）
 
 | 条目 | 控制器 |
 |---|---|
@@ -2110,6 +2126,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `GET /api/kline/minute-gaps` | KlineTspController |
 | `GET /api/kline/minute-range` | KlineTspController |
 | `POST /api/kline/rebuild_enriched` | SystemTspController |
+| `POST /api/kline/reload_minute_day` | SystemTspController |
 | `POST /api/kline/repair_daily` | SystemTspController |
 | `POST /api/kline/repair_minute_gaps` | KlineTspController |
 | `POST /api/kline/sync` | KlineTspController |
@@ -2256,7 +2273,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `GET /api/rps/rotation` | RpsTspController |
 | `POST /api/rps/rotation-analyze` | AiAnalyzeTspController |
 
-### /api/screener（11）
+### /api/screener（12）
 
 | 条目 | 控制器 |
 |---|---|
@@ -2271,6 +2288,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `POST /api/screener/run_all` | ScreenerTspController |
 | `POST /api/screener/run_preset` | ScreenerTspController |
 | `GET /api/screener/strategies` | ScreenerTspController |
+| `GET /api/screener/trading-dates` | ScreenerTspController |
 
 ### /api/sector-rotation（1）
 

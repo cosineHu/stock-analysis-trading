@@ -124,6 +124,19 @@ public class ExtDataTspController {
         return node;
     }
 
+    /**
+     * GET /api/ext-data/collectors（M154 对齐上游同端点）：已注册扩展采集器
+     * （ExtCollector）元数据列表。上游实现读后端扩展注册表
+     * （MarketAccess facade + Page Pack 运行时槽位），注册表缺失时**上游自定义
+     * 的降级分支就是 {@code {items: []}}**——本仓无扩展引擎执行面（M100 研究引擎
+     * 同口径，补记二百三十四），按该分支移植为恒空列表：部署内确无采集器注册，
+     * 建配置弹窗呈空选择集，与「机制未建」如实一致。
+     */
+    @GetMapping("/collectors")
+    public Map<String, Object> collectors() {
+        return Map.of("items", List.of());
+    }
+
     /** GET /api/ext-data：{items: [config + latest_sync_date + date_range]}。 */
     @GetMapping
     public Map<String, Object> list() {
@@ -595,6 +608,7 @@ public class ExtDataTspController {
                 "field_map", "schedule_minutes", "schedule_seconds", "enabled", "schedule_time",
                 "schedule_period", "schedule_day", "schedule_trading_only", "time_window_start",
                 "time_window_end", "date_param", "date_format", "time_field", "since_param",
+                "full_pull_after",
                 "timeout_seconds", "page_param", "page_size_param", "page_size", "page_start",
                 "max_pages"}) {
             if (body.containsKey(key)) {

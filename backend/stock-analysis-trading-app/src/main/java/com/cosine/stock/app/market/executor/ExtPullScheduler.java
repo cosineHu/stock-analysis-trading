@@ -5,6 +5,7 @@ import com.cosine.stock.infrastructure.storage.market.ExtDataStore;
 import jakarta.annotation.PreDestroy;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -133,10 +134,36 @@ public class ExtPullScheduler {
     /** 间隔制：时间窗口内即拉（last_run 防抖交给幂等写盘——同日覆盖合并）。 */
     private void maybeRunInterval(ExtDataStore.ExtConfigData config,
                                   ExtPullService.PullConfig pull, ZonedDateTime now) {
-        if (!inTimeWindow(pull, now)) {
+        // 全量兜底例外（bf7766918）：窗口已过但今天的 full_pull_after 兜底还没跑 →
+        // 放行一次窗口外补做（今天已兜过 → fullPullPending=false 恢复窗口闸）
+        if (!inTimeWindow(pull, now) && !fullPullPending(pull, now)) {
             return;
         }
         dispatch(config);
+    }
+
+    /**
+     * 今日全量兜底是否欠着（上游 _full_pull_due 同式）：配置了 since_param +
+     * full_pull_after、兜底时刻已到，且今天尚未在兜底时刻后跑过。last_run 解析
+     * 失败按欠着（拉取幂等，宁可重拉也不静默缺兜底）。
+     */
+    static boolean fullPullPending(ExtPullService.PullConfig pull, ZonedDateTime now) {
+        if (pull.sinceParam() == null || pull.sinceParam().isBlank()
+                || !pull.fullPullDue(now)) {
+            return false;
+        }
+        String raw = pull.lastRun();
+        if (raw == null || raw.isBlank()) {
+            return true;
+        }
+        try {
+            ZonedDateTime ran = ZonedDateTime.parse(raw).withZoneSameInstant(CN_TZ);
+            LocalDate today = now.withZoneSameInstant(CN_TZ).toLocalDate();
+            LocalTime fallback = LocalTime.parse(pull.fullPullAfter().trim());
+            return ran.isBefore(today.atTime(fallback).atZone(CN_TZ));
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     /** 固定时刻：计划日 + 时刻已到 + 今日未跑过 → 拉一次。 */

@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -97,6 +98,7 @@ public class ExtPullService {
             String scheduleTime, String schedulePeriod, Integer scheduleDay,
             boolean scheduleTradingOnly, String timeWindowStart, String timeWindowEnd,
             String dateParam, String dateFormat, String timeField, String sinceParam,
+            String fullPullAfter,
             Map<String, String> auth, int timeoutSeconds,
             String pageParam, String pageSizeParam, int pageSize, int pageStart,
             int maxPages, boolean fanout, String lastRun) {
@@ -110,6 +112,20 @@ public class ExtPullService {
         public long intervalSeconds() {
             long raw = scheduleSeconds != null ? scheduleSeconds : scheduleMinutes * 60L;
             return Math.max(raw, 10);
+        }
+
+        /**
+         * 全量兜底时刻已到（上游 bf7766918 {@code since_cursor} 同式）：北京墙钟
+         * ≥ full_pull_after（HH:MM）→ 本轮不带 since 整日重拉一次，修复增量游标
+         * 漂移（源改历史/漏行）；兜底前维持增量。缺省/非法 = 永不兜底。
+         */
+        public boolean fullPullDue(ZonedDateTime now) {
+            if (fullPullAfter == null || fullPullAfter.isBlank()) {
+                return false;
+            }
+            String clock = now.withZoneSameInstant(CN_TZ)
+                    .format(DateTimeFormatter.ofPattern("HH:mm"));
+            return clock.compareTo(fullPullAfter.trim()) >= 0;
         }
     }
 
@@ -135,6 +151,7 @@ public class ExtPullService {
                 p.path("date_format").asText("iso"),
                 p.path("time_field").asText(null),
                 p.path("since_param").asText(null),
+                p.path("full_pull_after").asText(null),
                 stringMap(p.path("auth")),
                 p.path("timeout_seconds").asInt(DEFAULT_TIMEOUT_SECONDS),
                 p.path("page_param").asText(null),
@@ -556,6 +573,11 @@ public class ExtPullService {
             return null;
         }
         if (!"timeseries".equals(config.mode())) {
+            return null;
+        }
+        // 全量兜底（bf7766918）：过了兜底时刻本轮不带 since——每天一次整日重拉
+        // 修复增量漂移，兜底时刻前维持增量（上游 since_cursor 同式短路）
+        if (pull.fullPullDue(ZonedDateTime.now(CN_TZ))) {
             return null;
         }
         try {

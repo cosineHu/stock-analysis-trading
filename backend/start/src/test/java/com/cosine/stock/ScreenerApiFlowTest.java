@@ -504,6 +504,33 @@ class ScreenerApiFlowTest {
         assertThat(past.at("/body/rows").size()).isEqualTo(7);   // 含 600002.SH
     }
 
+    /**
+     * M154 对齐上游 /api/screener/trading-dates：策略可选交易日 = enriched
+     * 分区日期升序（种子恰好 DAYS 全 36 日），holiday_dates 上游取自
+     * tivelo_market_cn 规则包（本部署未接入）→ 如实空列表。
+     */
+    @Test
+    @Order(75)
+    void tradingDatesListsSeededPartitionsAscending() throws Exception {
+        JsonNode resp = callGet("/api/screener/trading-dates");
+        assertThat(resp.get("status").asInt()).isEqualTo(200);
+        JsonNode dates = resp.at("/body/available_dates");
+        assertThat(dates.isArray()).isTrue();
+        assertThat(dates.size()).isEqualTo(DAYS.size());
+        assertThat(dates.get(0).asText()).isEqualTo(DAYS.get(0).toString());
+        assertThat(dates.get(dates.size() - 1).asText()).isEqualTo(LAST.toString());
+        for (int i = 1; i < dates.size(); i++) {
+            assertThat(dates.get(i).asText()).isGreaterThan(dates.get(i - 1).asText());
+        }
+        assertThat(resp.at("/body/holiday_dates").isArray()).isTrue();
+        assertThat(resp.at("/body/holiday_dates").size()).isZero();
+        // etf 面（无种子分区）→ 空数组；非法 asset_type → SCREENER-007 400
+        JsonNode etf = callGet("/api/screener/trading-dates?asset_type=etf");
+        assertThat(etf.at("/body/available_dates").size()).isZero();
+        JsonNode bad = callGet("/api/screener/trading-dates?asset_type=index");
+        assertThat(bad.get("status").asInt()).isEqualTo(400);
+    }
+
     @Test
     @Order(8)
     void limitLadderTiersByStreak() throws Exception {

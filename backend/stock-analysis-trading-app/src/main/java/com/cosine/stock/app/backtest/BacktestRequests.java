@@ -36,7 +36,8 @@ public final class BacktestRequests {
     /** 端点参数校验错误码（GlobalExceptionHandler 映射 400）。 */
     public static final String ERR_PARAM = BacktestErrors.PARAM_INVALID;
 
-    /** 成交口径（TSP Literal["close_t","open_t+1","signal_next_minute"]；末者仅限 exit_fill）。 */
+    /** 成交口径（TSP Literal["close_t","open_t","open_t+1","signal_next_minute"]；
+     * open_t 仅限入场侧，signal_next_minute 仅限 exit_fill）。 */
     public record FillPolicy(String value) {
         public boolean isOpenTPlus1() {
             return "open_t+1".equals(value);
@@ -85,9 +86,11 @@ public final class BacktestRequests {
             return entryFill != null ? entryFill : matching;
         }
 
-        /** 生效出场口径：显式 exitFill 优先，否则回退 matching。 */
+        /** 生效出场口径：显式 exitFill 优先，否则回退 matching；open_t 归一为
+         * close_t（上游 2f27d5394：清仓口径不接受 open_t——当日开盘卖出无意义）。 */
         public String effectiveExitFill() {
-            return exitFill != null ? exitFill : matching;
+            String resolved = exitFill != null ? exitFill : matching;
+            return "open_t".equals(resolved) ? "close_t" : resolved;
         }
 
         /** overrides 结构化视图（stream 侧原始 JSON 串的解析产物；坏 JSON 已在解析期拒绝）。 */
@@ -344,17 +347,18 @@ public final class BacktestRequests {
         for (String[] pair : new String[][] {
                 {matching, "matching"}, {entryFill, "entry_fill"}, {exitFill, "exit_fill"}}) {
             String value = pair[0];
-            if (value == null || "close_t".equals(value) || "open_t+1".equals(value)) {
+            boolean exitSlot = "exit_fill".equals(pair[1]);
+            // open_t 仅限入场侧（matching/entry_fill）；exit 档 Literal 不变
+            if (value == null || "close_t".equals(value) || "open_t+1".equals(value)
+                    || ("open_t".equals(value) && !exitSlot)) {
                 continue;
             }
-            if ("signal_next_minute".equals(value)) {
-                if ("exit_fill".equals(pair[1])) {
-                    continue;
-                }
-                throw new BizException(ERR_PARAM,
-                        pair[1] + " must be close_t or open_t+1: " + value);
+            if ("signal_next_minute".equals(value) && exitSlot) {
+                continue;
             }
-            throw new BizException(ERR_PARAM, pair[1] + " must be close_t or open_t+1: " + value);
+            throw new BizException(ERR_PARAM, exitSlot
+                    ? pair[1] + " must be close_t, open_t+1 or signal_next_minute: " + value
+                    : pair[1] + " must be close_t, open_t or open_t+1: " + value);
         }
         // 分钟触发出场须先开分钟精确成交（TSP strategy.py 同校验：
         // 「触发后下一分钟成交需要先开启分钟成交」）

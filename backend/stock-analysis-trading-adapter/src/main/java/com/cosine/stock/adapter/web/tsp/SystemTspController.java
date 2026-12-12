@@ -361,6 +361,11 @@ public class SystemTspController {
         return maintenanceDisabled();
     }
 
+    @PostMapping("/api/kline/reload_minute_day")
+    public Map<String, Object> klineReloadMinuteDay() {
+        return maintenanceDisabled();
+    }
+
     @PostMapping("/api/kline/rebuild_enriched")
     public Map<String, Object> klineRebuildEnriched() {
         return maintenanceDisabled();

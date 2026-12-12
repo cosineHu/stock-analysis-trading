@@ -62,6 +62,15 @@ public class ScreenerMarketQryExe {
         this.extContext = extContext;
     }
 
+    /**
+     * GET /trading-dates（M154 对齐上游 /api/screener/trading-dates）：策略可选
+     * 交易日升序——enriched 分区日期（数据实际到达的交易日，休市日无分区天然
+     * 排除）≤ 今天，语义与实现见 {@link ScreenerMarketView#tradingDates}。
+     */
+    public List<LocalDate> tradingDates(String assetType) {
+        return marketView.tradingDates(assetType);
+    }
+
     /** GET /market-snapshot：{as_of, rows}（rows 按 symbol 升序）。 */
     public Map<String, Object> snapshot(LocalDate asOf) {
         LocalDate day = asOf != null ? asOf : enrichedRepository.latestPartitionDate();

@@ -7,19 +7,21 @@ sidecars:                        # 运行时容器（本地构建/镜像）
     repo: https://github.com/HKUDS/Vibe-Trading
     pinned_commit: 5c2766f9eca2  # 本地集成基线（M5/M6 消费）
     integration: [mcp://vibe-trading-mcp, rest+sse://127.0.0.1:8899]
-    note: 2026-11-15 巡检：上游 main 前进 +1721 commits（钉 2026-09-05）。**MCP 消费面漂移摸底**（checkpoint 补记·十二）：本仓 VibeMcpGateway 经 agentscope `registerMcpClient` **动态注册全量工具**（Java 不钉工具名）——上游工具面增删不破坏接线。pin→tip 工具面变化：-4（qveris 族 search/inspect/execute、iwencai_search 整族移除）、refresh_strategy_evidence 改签名（+scope）、新增 ~24（paper_trade_step/reconcile、read_run_artifact、list_backtest_runs、adapt_strategy、get_southbound_flow、get_fund_nav、get_cn_macro_series/announcements 等）+ list/call 中间件钩子。升级仍需真实 sidecar 环境重验证 M5/M6 消费面——外部条件门控，暂钉不动
+    note: |-
+      2026-11-15 巡检：上游 main 前进 +1721 commits（钉 2026-09-05）。**MCP 消费面漂移摸底**（checkpoint 补记·十二）：本仓 VibeMcpGateway 经 agentscope `registerMcpClient` **动态注册全量工具**（Java 不钉工具名）——上游工具面增删不破坏接线。pin→tip 工具面变化：-4（qveris 族 search/inspect/execute、iwencai_search 整族移除）、refresh_strategy_evidence 改签名（+scope）、新增 ~24（paper_trade_step/reconcile、read_run_artifact、list_backtest_runs、adapt_strategy、get_southbound_flow、get_fund_nav、get_cn_macro_series/announcements 等）+ list/call 中间件钩子。升级仍需真实 sidecar 环境重验证 M5/M6 消费面——外部条件门控，暂钉不动。
+      2026-12-12 巡检（M154）：main 再前进 +524（ae0391f9c→c7cd7c46a）——动态注册消费面不碎（同上），升级条件不变，仍钉不动
   daily_stock_analysis:
     repo: https://github.com/ZhuLinsen/daily_stock_analysis
     pinned_commit: 303f4e1c18b7
     integration: [rest://127.0.0.1:8081]
     status: retired                # ADR-0008（2026-09-10）：评估完成，结论「退役/不引入」
     note: |-
-      **已退役不引入**（ADR-0008：DSA 价值在 prompt 资产与模板，运行时为负资产；M5 四专家为 Java 移植替代）。代码零运行时依赖（仅 AnalysisReport 等 prompt 移植注释引其名）；remote 仅为 prompt 资产升级跟踪保留。上游 main +94 commits（2026-11-15 巡检）**无需跟进**——2026-11-15 早前注记「升级需真环境验证」系框架错误，撤
+      **已退役不引入**（ADR-0008：DSA 价值在 prompt 资产与模板，运行时为负资产；M5 四专家为 Java 移植替代）。代码零运行时依赖（仅 AnalysisReport 等 prompt 移植注释引其名）；remote 仅为 prompt 资产升级跟踪保留。上游 main +94 commits（2026-11-15 巡检）**无需跟进**——2026-11-15 早前注记「升级需真环境验证」系框架错误，撤。2026-12-12 巡检（M154）：再 +254（新 tag v3.36.0），退役口径不变
 
 frameworks:                      # 构建期依赖
   tick-stock-panel:              # Tier B subtree vendor：external/tick-stock-panel
     repo: https://github.com/shy3130/tick-stock-panel
-    pinned_commit: 49a35c0cf  # v0.4.1（2026-11-23 M100 升级；原钉 f9cb383c5/v0.3.37）。上游 11 commits：README/sponsor 4 个按纪律不跟；实质引入三套新子系统——engine-jobs 研究引擎（22 端点 + custom/tivelo 5 页 5075 行）、chart-indicators 指标库（6 端点 + IndicatorManager 599 行）、engine-licenses 授权（7 端点），另 custom/market-regime 独立页 1333 行。三族均依赖独立引擎进程/表达式引擎，本仓无执行面 → 全部「如实拒绝」占位（PANEL-001 语义 400，拒绝优于 404）。subtree 三处冲突：index.html 保留 /m/ 移动分流、api.ts Preferences 双增量合并、StockPreviewDialogContent 以上游版重建仅移植本仓自选 Picker。验证：vendor tsc+build 绿、EngineSurfaceRejectionFlowTest 4/4（33 端点）、未移植 0/0、增量缺失 0、零覆盖 3/523
+    pinned_commit: ef7a9c9c6  # v0.4.4（2026-12-12 M154 升级；原钉 49a35c0cf/v0.4.1）。上游 78 commits 零冲突 squash（M100 后 external 树零本地改动），53 文件本仓定制族全保留。实质面：回测 open_t 建仓口径 + 信号时序门（minute_fill 只细化 open_t+1 侧）+ MC/独立回撤峰值锚 1.0、估值因子改 raw_close（vwap_bias/log_float_mv）、ext-data full_pull_after 全量兜底、分钟批量回源降级 truncated、screener/trading-dates 端点、ExtCollector/Page Pack 扩展引擎族（如实拒绝 PANEL-001：collectors 空列表 + /api/extensions 泛型拒面 + reload_minute_day 软拒）。vendor tsc+build 绿、未移植 0/0、增量缺失 0、契约对账齐平。逐提交裁决见 checkpoint 补记二百三十四；M155 候选（竞价策略窗/跨站写防护/M148 限价兜底翻面/paper 台账检查点等）已登记
     verify:
       - vendor 前端 tsc（CI 路径过滤探测——push/PR 触及 external/tick-stock-panel 即跑）
       - python scripts/dev/check-pull-endpoint-delta.py（增量端点对表：pull 新增的前端 /api/* 调用中后端缺失项须为 0——mid-round 两次踩到「vendor 前端已调、后端无端点 → 功能回退」，本脚本把该面机械化为可复现检查）

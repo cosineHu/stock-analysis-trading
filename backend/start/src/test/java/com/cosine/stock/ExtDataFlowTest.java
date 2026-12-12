@@ -136,6 +136,12 @@ class ExtDataFlowTest {
         var list = Api.call(port, client, "GET", "/api/ext-data").get("body");
         assertThat(list.get("items").size()).isEqualTo(1);
         assertThat(list.get("items").get(0).get("latest_sync_date").isNull()).isFalse();
+
+        // M154 collectors：扩展注册表本部署不接入 → 上游 registry-missing 分支
+        // 同语义恒空列表（非 404/非错误，建配置弹窗呈空选择集）
+        var collectors = Api.call(port, client, "GET", "/api/ext-data/collectors").get("body");
+        assertThat(collectors.get("items").isArray()).isTrue();
+        assertThat(collectors.get("items").size()).isZero();
     }
 
     @Test

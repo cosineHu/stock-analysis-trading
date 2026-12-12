@@ -9,6 +9,7 @@ import com.cosine.stock.domain.market.InstrumentTable;
 import com.cosine.stock.domain.market.MinuteKlineRow;
 import com.cosine.stock.domain.market.Thscode;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowClient;
+import com.cosine.stock.infrastructure.provider.tickflow.TickFlowException;
 import com.cosine.stock.infrastructure.provider.tickflow.TickFlowMinuteNormalizer;
 import com.cosine.stock.infrastructure.storage.market.ParquetMinuteKlineRepository;
 
@@ -107,6 +108,7 @@ public class MinuteKlineQryExe {
         }
         LocalDate targetDate = date != null ? date : LocalDate.now(ZoneId.of("Asia/Shanghai"));
         Map<String, List<MinuteKlineRow>> data = new LinkedHashMap<>();
+        List<String> truncated = new ArrayList<>();
         boolean allLocal = true;
         for (String symbol : InstrumentTable.of(symbols).thscodes()) {
             List<MinuteKlineRow> rows = preferLocal
@@ -114,14 +116,24 @@ public class MinuteKlineQryExe {
                     : List.of();
             if (rows.isEmpty()) {
                 allLocal = false;
-                rows = fetchAndPersist(symbol, targetDate);
+                try {
+                    rows = fetchAndPersist(symbol, targetDate);
+                } catch (TickFlowException e) {
+                    // 回源失败降级（上游 bf7766918：捕 ProviderRequestError 保留本地
+                    // 快照 + truncated 标记）——单只限速/网络失败不再 500 废掉整批，
+                    // 其余标的照常返回，失败标的如实空行入 truncated
+                    log.warn("minute-batch 回源失败({}), 降级空行并标记 truncated: {}",
+                            symbol, e.getMessage());
+                    rows = List.of();
+                    truncated.add(symbol);
+                }
             }
             // 读侧复权投影（§三十七）：事实层原始价 → 输出前复权（volume 不动）
             rows = com.cosine.stock.domain.market.adjustment.ForwardAdjustmentCalculator
                     .adjustMinuteRows(rows, factorsFor(symbol));
             data.put(symbol, filterSince(rows, since));
         }
-        return new Result(data, allLocal && preferLocal, since != null);
+        return new Result(data, allLocal && preferLocal, since != null, List.copyOf(truncated));
     }
 
     /**
@@ -199,8 +211,11 @@ public class MinuteKlineQryExe {
     /**
      * @param fullMinuteLocal 本次响应全部命中本地（prefer_local 生效且未回源）
      * @param incremental     since 增量模式
+     * @param truncated       回源失败降级空行的标的（上游 bf7766918 同名键：限速/
+     *                        网络失败不 500，缺谁如实列出）
      */
-    public record Result(Map<String, List<MinuteKlineRow>> data, boolean fullMinuteLocal, boolean incremental) {
+    public record Result(Map<String, List<MinuteKlineRow>> data, boolean fullMinuteLocal,
+                         boolean incremental, List<String> truncated) {
     }
 
     /** 单日分时会话（GET /api/kline/minute-range 的 sessions 项）；prevClose M1 未推导恒 null。 */

@@ -196,6 +196,67 @@ class MinuteFillEngineTest {
         assertThat(fills.get(10.6)).isCloseTo(10.0, within(1e-6));
     }
 
+    // ── 信号时序门（b832a9dac：minute_fill 只细化 open_t+1 侧） ────── */
+
+    @Test
+    void closeTEntryKeepsDailyCloseEvenWithMinuteData() {
+        // close_t 信号 15:00 才确认——同日分钟价对它是前视（修复前 refill 会把
+        // 入场细化成同日 VWAP ≈9.175）；出场侧同理保持日K收盘
+        MarketMatrix matrix = triggerMatrix();   // D0 入场信号（close_t）+ D2 出场
+        Map<String, List<MinuteKlineRow>> minute = Map.of(
+                "A.SZ|" + D0, List.of(
+                        bar("A.SZ", D0, 9, 31, 9.0, 10.6, 8.9, 9.2, 100),
+                        bar("A.SZ", D0, 14, 57, 9.1, 9.3, 9.0, 9.15, 100)),
+                "A.SZ|" + D2, List.of(
+                        bar("A.SZ", D2, 9, 31, 10.9, 11.0, 10.8, 10.9, 100),
+                        bar("A.SZ", D2, 14, 57, 11.1, 11.2, 11.0, 11.15, 100)));
+        SimResult result = engine.simulateMarketMatrix(matrix,
+                MatcherConfig.builder()
+                        .minuteFill(true)
+                        .feesPct(0.0).slippageBps(0.0)
+                        .maxPositions(1).maxExposurePct(1.0)
+                        .initialCapital(1_000_000.0)
+                        .build(),
+                SimulationOptions.DEFAULT, null, null, loaderOf(minute));
+        assertThat(result.trades()).hasSize(1);
+        TradeRecord trade = result.trades().get(0);
+        assertThat(trade.entryPrice()).isCloseTo(10.0, within(1e-9));   // 日K收盘
+        assertThat(trade.exitPrice()).isCloseTo(10.0, within(1e-9));    // 日K收盘
+    }
+
+    @Test
+    void closeTEntryDayHighExcludedFromTrailingPeakEvenWithMinuteFill() {
+        // b832a9dac：minute_fill 细化不再算盘中成交（上游 _intraday_entry 只认
+        // entry_price 逐格覆盖，本仓未移植该覆盖面）→ close_t 建仓当日 high 不进
+        // 移动止损峰值（修复前 intradayEntry=true → 峰值 12.0 → 止损线 10.8 →
+        // D1 close 10.5 被提前打掉；正确口径峰值=入场价 10.0，10.5 > 9.0 不触发）
+        BacktestPanel.Builder builder = BacktestPanel.builder();
+        builder.addRow("A.SZ", D0, 10.0, 12.0, 9.9, 10.0, 1000.0, 1.0, "甲",
+                false, false, true, false);
+        builder.addRow("A.SZ", D1, 10.5, 10.6, 10.4, 10.5, 1000.0, 1.0, "甲",
+                false, false, false, false);
+        builder.addRow("A.SZ", D2, 10.4, 10.5, 10.3, 10.4, 1000.0, 1.0, "甲",
+                false, false, false, true);
+        builder.addRow("A.SZ", D3, 10.3, 10.4, 10.2, 10.3, 1000.0, 1.0, "甲",
+                false, false, false, false);
+        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 0, 0);
+        SimResult result = engine.simulateMarketMatrix(matrix,
+                MatcherConfig.builder()
+                        .minuteFill(true)
+                        .trailingStopPct(0.10)
+                        .feesPct(0.0).slippageBps(0.0)
+                        .maxPositions(1).maxExposurePct(1.0)
+                        .initialCapital(1_000_000.0)
+                        .build(),
+                SimulationOptions.DEFAULT, null, null,
+                loaderOf(Map.of("A.SZ|" + D0, sampleMinuteBars("A.SZ", D0))));
+        assertThat(result.trades()).hasSize(1);
+        TradeRecord trade = result.trades().get(0);
+        assertThat(trade.entryPrice()).isCloseTo(10.0, within(1e-9));
+        assertThat(trade.exitDate()).isEqualTo(D2);           // 信号出场，非 trailing
+        assertThat(trade.exitReason()).isEqualTo("signal");
+    }
+
     // ── 端到端：signal_next_minute 触发与次日开盘续卖 ───────────────── */
 
     /** 出场信号日 D2 的分钟触发面板（ma5 参考线在 D2 反解为 10.0）。 */
@@ -279,7 +340,8 @@ class MinuteFillEngineTest {
 
     @Test
     void independentMinuteFillRefinesEntryToVwap() {
-        // 无参考线（无 ma 列）→ VWAP 细化入场价
+        // 无参考线（无 ma 列）→ VWAP 细化入场价。b832a9dac 时序门后细化只发生在
+        // open_t+1 次日执行侧：entryDelay=1 → fill 日 = D1，细化读 D1 分钟K
         BacktestPanel.Builder builder = BacktestPanel.builder();
         builder.addRow("A.SZ", D0, 10.0, 10.0, 10.0, 10.0, 1000.0, 1.0, "甲",
                 false, false, true, false);
@@ -287,19 +349,20 @@ class MinuteFillEngineTest {
                 false, false, false, false);
         builder.addRow("A.SZ", D2, 11.0, 11.0, 11.0, 11.0, 1000.0, 1.0, "甲",
                 false, false, false, false);
-        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 0, 0);
+        MarketMatrix matrix = MarketMatrixBuilder.build(builder.build(), 1, 0);
         List<MinuteKlineRow> minute = List.of(
-                bar("A.SZ", D0, 9, 31, 10.0, 10.2, 9.9, 10.0, 100),
-                bar("A.SZ", D0, 10, 0, 10.6, 10.8, 10.5, 10.7, 100),
-                bar("A.SZ", D0, 14, 0, 11.0, 11.1, 10.9, 11.0, 100));
+                bar("A.SZ", D1, 9, 31, 10.0, 10.2, 9.9, 10.0, 100),
+                bar("A.SZ", D1, 10, 0, 10.6, 10.8, 10.5, 10.7, 100),
+                bar("A.SZ", D1, 14, 0, 11.0, 11.1, 10.9, 11.0, 100));
         SimResult result = engine.simulateIndependentMarketMatrix(matrix, 1,
                 MatcherConfig.builder()
+                        .entryFill(MatcherConfig.FillPolicy.OPEN_T_PLUS_1)
                         .minuteFill(true)
                         .feesPct(0.0).slippageBps(0.0)
                         .maxHoldDays(1)
                         .build(),
                 SimulationOptions.DEFAULT, null, null,
-                loaderOf(Map.of("A.SZ|" + D0, minute)));
+                loaderOf(Map.of("A.SZ|" + D1, minute)));
         assertThat(result.trades()).hasSize(1);
         TradeRecord trade = result.trades().get(0);
         double expectedVwap = minute.stream().mapToDouble(b -> b.close() * b.volume() * 100).sum()
@@ -307,7 +370,7 @@ class MinuteFillEngineTest {
         // TradeRecord 落账 pyRound(·, 4)（TSP round(entry_price, 4) 同口径）
         assertThat(trade.entryPrice()).isCloseTo(NumericCompat.pyRound(expectedVwap, 4),
                 within(1e-9));
-        assertThat(trade.exitPrice()).isCloseTo(11.0, within(1e-9));   // D1 日K收盘
+        assertThat(trade.exitPrice()).isCloseTo(11.0, within(1e-9));   // D2 日K收盘
     }
 
     // ── 矩阵构建：触发线覆写 stripped-MA ────────────────────────────── */

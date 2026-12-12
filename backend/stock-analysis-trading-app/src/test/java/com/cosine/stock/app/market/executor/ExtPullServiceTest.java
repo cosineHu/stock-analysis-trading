@@ -173,7 +173,7 @@ class ExtPullServiceTest {
                 baseUrl() + "/data", "GET", Map.of(), null,
                 "data.rows", Map.of(), 1440, null, false,
                 null, null, null, false, null, null,
-                null, "iso", null, null, Map.of(), 30,
+                null, "iso", null, null, null, Map.of(), 30,
                 null, null, 0, 1, 20, false, null);
         assertThatThrownBy(() -> svc.testPull(config(), withPath))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -246,8 +246,8 @@ class ExtPullServiceTest {
                 base.scheduleSeconds(), base.enabled(), base.scheduleTime(),
                 base.schedulePeriod(), base.scheduleDay(), base.scheduleTradingOnly(),
                 base.timeWindowStart(), base.timeWindowEnd(), base.dateParam(),
-                base.dateFormat(), base.timeField(), base.sinceParam(), base.auth(),
-                base.timeoutSeconds(), "page", "size", 2, 1, 20, base.fanout(),
+                base.dateFormat(), base.timeField(), base.sinceParam(), base.fullPullAfter(),
+                base.auth(), base.timeoutSeconds(), "page", "size", 2, 1, 20, base.fanout(),
                 base.lastRun());
     }
 
@@ -324,7 +324,7 @@ class ExtPullServiceTest {
                 base.scheduleSeconds(), base.enabled(), base.scheduleTime(),
                 base.schedulePeriod(), base.scheduleDay(), base.scheduleTradingOnly(),
                 base.timeWindowStart(), base.timeWindowEnd(), "date",
-                "iso", null, null, base.auth(), base.timeoutSeconds(),
+                "iso", null, null, null, base.auth(), base.timeoutSeconds(),
                 base.pageParam(), base.pageSizeParam(), base.pageSize(),
                 base.pageStart(), base.maxPages(), base.fanout(), base.lastRun());
     }
@@ -340,7 +340,7 @@ class ExtPullServiceTest {
                 base.scheduleSeconds(), base.enabled(), base.scheduleTime(),
                 base.schedulePeriod(), base.scheduleDay(), base.scheduleTradingOnly(),
                 base.timeWindowStart(), base.timeWindowEnd(), base.dateParam(),
-                base.dateFormat(), base.timeField(), base.sinceParam(),
+                base.dateFormat(), base.timeField(), base.sinceParam(), base.fullPullAfter(),
                 new HashMap<>(Map.of("type", type)), base.timeoutSeconds(),
                 base.pageParam(), base.pageSizeParam(), base.pageSize(),
                 base.pageStart(), base.maxPages(), base.fanout(), base.lastRun());
@@ -444,7 +444,7 @@ class ExtPullServiceTest {
     void schedulerDayAndWindowRulesMatchUpstream() {
         ExtPullService.PullConfig base = new ExtPullService.PullConfig(
                 "http://x", "GET", Map.of(), null, "", Map.of(), 1440, null, true,
-                "09:30", null, null, false, null, null, null, "iso", null, null,
+                "09:30", null, null, false, null, null, null, "iso", null, null, null,
                 Map.of(), 30, null, null, 0, 1, 20, false, null);
         ZonedDateTime monday = ZonedDateTime.of(2026, 11, 9, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai"));
         ZonedDateTime saturday = ZonedDateTime.of(2026, 11, 14, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai"));
@@ -455,8 +455,8 @@ class ExtPullServiceTest {
                 base.fieldMap(), base.scheduleMinutes(), base.scheduleSeconds(), base.enabled(),
                 base.scheduleTime(), base.schedulePeriod(), base.scheduleDay(), true,
                 base.timeWindowStart(), base.timeWindowEnd(), base.dateParam(),
-                base.dateFormat(), base.timeField(), base.sinceParam(), base.auth(),
-                base.timeoutSeconds(), base.pageParam(), base.pageSizeParam(),
+                base.dateFormat(), base.timeField(), base.sinceParam(), base.fullPullAfter(),
+                base.auth(), base.timeoutSeconds(), base.pageParam(), base.pageSizeParam(),
                 base.pageSize(), base.pageStart(), base.maxPages(), base.fanout(),
                 base.lastRun());
         assertThat(ExtPullScheduler.isScheduledDay(saturday, tradingOnly)).isFalse();
@@ -464,20 +464,20 @@ class ExtPullServiceTest {
                 base.url(), base.method(), base.headers(), base.body(), base.responsePath(),
                 base.fieldMap(), base.scheduleMinutes(), base.scheduleSeconds(), base.enabled(),
                 base.scheduleTime(), "weekly", 1, false, null, null, null, "iso", null,
-                null, Map.of(), 30, null, null, 0, 1, 20, false, null);
+                null, null, Map.of(), 30, null, null, 0, 1, 20, false, null);
         assertThat(ExtPullScheduler.isScheduledDay(monday, weekly)).isTrue();
         ExtPullService.PullConfig monthly = new ExtPullService.PullConfig(
                 base.url(), base.method(), base.headers(), base.body(), base.responsePath(),
                 base.fieldMap(), base.scheduleMinutes(), base.scheduleSeconds(), base.enabled(),
                 base.scheduleTime(), "monthly", 9, false, null, null, null, "iso", null,
-                null, Map.of(), 30, null, null, 0, 1, 20, false, null);
+                null, null, Map.of(), 30, null, null, 0, 1, 20, false, null);
         assertThat(ExtPullScheduler.isScheduledDay(monday, monthly)).isTrue();
         // 时间窗口：跨午夜（22:00-02:00）与普通窗口
         ExtPullService.PullConfig windowed = new ExtPullService.PullConfig(
                 base.url(), base.method(), base.headers(), base.body(), base.responsePath(),
                 base.fieldMap(), base.scheduleMinutes(), base.scheduleSeconds(), base.enabled(),
                 base.scheduleTime(), base.schedulePeriod(), base.scheduleDay(), false,
-                "22:00", "02:00", null, "iso", null, null, Map.of(), 30,
+                "22:00", "02:00", null, "iso", null, null, null, Map.of(), 30,
                 null, null, 0, 1, 20, false, null);
         ZonedDateTime midnight = ZonedDateTime.of(2026, 11, 9, 23, 30, 0, 0,
                 ZoneId.of("Asia/Shanghai"));
@@ -487,5 +487,53 @@ class ExtPullServiceTest {
         assertThat(ExtPullScheduler.inTimeWindow(windowed, noon)).isFalse();
         // 间隔下限 10s
         assertThat(base.intervalSeconds()).isEqualTo(86400);
+    }
+
+    @Test
+    void fullPullFallbackDueAndPendingRules() {
+        // bf7766918 全量兜底：full_pull_after 时刻已到 → 本轮不带 since 整日重拉；
+        // 窗口外欠兜底放行一次；今天兜过/时刻未到 → 不欠（恢复窗口闸）
+        ExtPullService.PullConfig incremental = new ExtPullService.PullConfig(
+                "http://x", "GET", Map.of(), null, "", Map.of(), 1440, null, true,
+                null, null, null, false, "09:00", "16:00", null, "iso", "ts",
+                "since", "15:30", Map.of(), 30, null, null, 0, 1, 20, false,
+                "2026-11-09T06:00:00+08:00");
+        ZonedDateTime noon = ZonedDateTime.of(2026, 11, 9, 12, 0, 0, 0, ZoneId.of("Asia/Shanghai"));
+        ZonedDateTime evening = ZonedDateTime.of(2026, 11, 9, 16, 30, 0, 0,
+                ZoneId.of("Asia/Shanghai"));
+        assertThat(incremental.fullPullDue(noon)).isFalse();      // 时刻未到
+        assertThat(incremental.fullPullDue(evening)).isTrue();    // 已过 15:30
+        // last_run 06:00 < 今日兜底时刻 → 欠；窗口外放行依据
+        assertThat(ExtPullScheduler.fullPullPending(incremental, evening)).isTrue();
+        assertThat(ExtPullScheduler.fullPullPending(incremental, noon)).isFalse();
+        // 今天已在兜底时刻后跑过（北京 16:00）→ 不再欠
+        ExtPullService.PullConfig done = new ExtPullService.PullConfig(
+                incremental.url(), incremental.method(), incremental.headers(),
+                incremental.body(), incremental.responsePath(), incremental.fieldMap(),
+                incremental.scheduleMinutes(), incremental.scheduleSeconds(),
+                incremental.enabled(), incremental.scheduleTime(), incremental.schedulePeriod(),
+                incremental.scheduleDay(), incremental.scheduleTradingOnly(),
+                incremental.timeWindowStart(), incremental.timeWindowEnd(),
+                incremental.dateParam(), incremental.dateFormat(), incremental.timeField(),
+                incremental.sinceParam(), incremental.fullPullAfter(), incremental.auth(),
+                incremental.timeoutSeconds(), incremental.pageParam(),
+                incremental.pageSizeParam(), incremental.pageSize(), incremental.pageStart(),
+                incremental.maxPages(), incremental.fanout(),
+                "2026-11-09T16:00:00+08:00");
+        assertThat(ExtPullScheduler.fullPullPending(done, evening)).isFalse();
+        // 未配置 since / full_pull_after → 永不欠（窗口闸照旧）
+        ExtPullService.PullConfig noCursor = new ExtPullService.PullConfig(
+                incremental.url(), incremental.method(), incremental.headers(),
+                incremental.body(), incremental.responsePath(), incremental.fieldMap(),
+                incremental.scheduleMinutes(), incremental.scheduleSeconds(),
+                incremental.enabled(), incremental.scheduleTime(), incremental.schedulePeriod(),
+                incremental.scheduleDay(), incremental.scheduleTradingOnly(),
+                incremental.timeWindowStart(), incremental.timeWindowEnd(),
+                incremental.dateParam(), incremental.dateFormat(), incremental.timeField(),
+                null, null, incremental.auth(), incremental.timeoutSeconds(),
+                incremental.pageParam(), incremental.pageSizeParam(), incremental.pageSize(),
+                incremental.pageStart(), incremental.maxPages(), incremental.fanout(),
+                incremental.lastRun());
+        assertThat(ExtPullScheduler.fullPullPending(noCursor, evening)).isFalse();
     }
 }

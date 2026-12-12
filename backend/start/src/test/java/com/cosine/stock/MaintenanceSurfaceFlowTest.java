@@ -90,7 +90,8 @@ class MaintenanceSurfaceFlowTest {
                 "POST:/api/kline/extend_history",
                 "POST:/api/kline/rebuild_enriched",
                 "POST:/api/kline/sync_minute",
-                "POST:/api/kline/sync_minute_single")) {
+                "POST:/api/kline/sync_minute_single",
+                "POST:/api/kline/reload_minute_day")) {
             String[] parts = c.split(":", 2);
             var resp = Api.call(port, client, parts[0], parts[1], "{}");
             assertThat(resp.get("status").asInt()).as("%s 状态码", c).isEqualTo(200);

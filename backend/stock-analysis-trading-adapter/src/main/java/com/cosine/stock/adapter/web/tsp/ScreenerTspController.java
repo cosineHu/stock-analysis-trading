@@ -122,6 +122,28 @@ public class ScreenerTspController {
     }
 
     /**
+     * 策略可选交易日（M154 对齐上游 /api/screener/trading-dates；vendor Screener
+     * 页「按交易日回看」的日期选择源）：{available_dates, holiday_dates}——
+     * available = enriched 分区日期升序（≤ 今天，仅工作日；实现见
+     * {@link com.cosine.stock.app.screener.ScreenerMarketQryExe#tradingDates}）；
+     * holiday 目录上游来自 tivelo_market_cn 沪市市场规则包（闭源），本部署未接入
+     * → 如实空列表（分区日期由数据到达天然排除休市日，选择面自足）。
+     */
+    @GetMapping("/trading-dates")
+    public Map<String, Object> tradingDates(
+            @RequestParam(required = false) String asset_type) {
+        String assetType = ScreenerStage1Exe.normalizeAssetType(asset_type);
+        List<String> dates = marketQryExe.tradingDates(assetType).stream()
+                .filter(d -> d.getDayOfWeek().getValue() <= 5)
+                .map(LocalDate::toString)
+                .toList();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("available_dates", dates);
+        body.put("holiday_dates", List.of());
+        return body;
+    }
+
+    /**
      * 策略目录条目（票07 共享构造：{@link StrategyTspController} 的
      * §2.6 StrategyDetail 形状在本条目之上增量补键，故包内可见）。
      */

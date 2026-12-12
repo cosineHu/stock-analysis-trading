@@ -146,7 +146,9 @@ public class KlineTspController {
     /**
      * POST /api/kline/minute-batch（api-contract §2.3 [M1]）。
      * 体：{symbols: string[]; date?: string; prefer_local?: true; since?: string}
-     * 响应：{data: Record<string, MinuteKlineRow[]>, full_minute_local?, incremental?}。
+     * 响应：{data: Record<string, MinuteKlineRow[]>, full_minute_local?, incremental?,
+     * truncated?}——truncated = 回源失败降级空行的标的（M154 对齐上游 bf7766918：
+     * 单只限速/网络失败不再 500 废整批，缺谁如实列出）。
      */
     @PostMapping("/minute-batch")
     public Map<String, Object> minuteBatch(@RequestBody MinuteBatchCmd cmd) {
@@ -164,6 +166,7 @@ public class KlineTspController {
         body.put("data", data);
         body.put("full_minute_local", result.fullMinuteLocal());
         body.put("incremental", result.incremental());
+        body.put("truncated", result.truncated());
         return body;
     }
 

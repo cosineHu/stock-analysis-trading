@@ -163,11 +163,12 @@ public final class BacktestEngine {
             pos.entryScore = score;
             pos.holdDays = 0;
             // close_t 收盘成交：当日 high 发生在建仓之前，不得进入移动止损峰值
-            // （峰值虚高会把风控线整体上移、退出提前——时间口径错误）；open 成交
-            // 与 minute_fill 盘中细化成交（_intraday_entry：建仓后冲高合法）仍计入
+            // （峰值虚高会把风控线整体上移、退出提前——时间口径错误）；open_t/
+            // open_t+1 开盘成交与显式分钟覆盖价（_intraday_entry）仍计入。b832a9dac
+            // 收紧后 minute_fill 细化不再代表盘中成交（只有 entry_price 逐格覆盖算，
+            // 本仓未移植该覆盖面）→ close_t 建仓当日 high 一律不计入
             //（Python max(entry_price, high)：high 为 NaN 时比较为假、取 entry_price）。
             pos.maxHigh = config.entryFill() == MatcherConfig.FillPolicy.CLOSE_T
-                    && !intradayEntry(config, minuteCache)
                     ? entryPrice
                     : (Double.isFinite(highAtEntry) && highAtEntry > entryPrice
                             ? highAtEntry : entryPrice);
@@ -346,6 +347,7 @@ public final class BacktestEngine {
         List<Double> equityValues = new ArrayList<>();
         double equity = 1.0;
         double peak = 1.0;
+        double minDd = 0.0;
         double[] dailyAvg = new double[dailyReturns.size()];
         int dayIdx = 0;
         for (Map.Entry<String, List<Double>> entry : dailyReturns.entrySet()) {
@@ -355,6 +357,9 @@ public final class BacktestEngine {
             equity *= (1 + avgRet);
             peak = Math.max(peak, equity);
             double dd = peak > 0 ? (equity - peak) / peak : 0.0;
+            if (dd < minDd) {
+                minDd = dd;
+            }
             double equityValue = NumericCompat.pyRound(equity, 4);
             equityValues.add(equityValue);
             // 曲线无条件收集（M16-P1 细分诊断需要日期化净值）——对外暴露仍由
@@ -365,14 +370,11 @@ public final class BacktestEngine {
                     NumericCompat.pyRound(dd, 4)));
         }
 
-        double[] values = toArray(equityValues);
-        double totalReturn = values.length > 0 ? values[values.length - 1] - 1.0 : 0.0;
-        double runningPeak = values.length > 0 ? values[0] : 0.0;
-        double maxDrawdown = 0.0;
-        for (double v : values) {
-            runningPeak = Math.max(runningPeak, v);
-            maxDrawdown = Math.min(maxDrawdown, v / runningPeak - 1);
-        }
+        // totalReturn/maxDrawdown 由逐日增量直接推进（上游 478ce89c2 同款）：
+        // 不再由已 round 的 equity_values 反推——峰值锚 1.0 起，首笔即亏的
+        // 路径回撤不再被「峰值=首日净值」吞掉（equity 为循环末未取整净值）
+        double totalReturn = !equityValues.isEmpty() ? equity - 1.0 : 0.0;
+        double maxDrawdown = minDd;
         // 样本标准差（ddof=1）：与主流回测库惯例一致（TSP L3460 同口径）；
         // 单样本 std=nan → 守卫为 0
         double std = NumericCompat.stdSample(dailyAvg);
@@ -525,11 +527,12 @@ public final class BacktestEngine {
 
             // 峰值价推进（含当日新建仓）+ 最新收盘缓存：close_t 且收盘价成交的当日
             // 建仓不进峰值（当日 high 在建仓之前——峰值虚高会把风控线整体上移）；
-            // minute_fill 盘中细化成交与 open 成交仍计入（TSP 同款条件）
+            // open_t/open_t+1 开盘成交仍计入（TSP 同款条件；b832a9dac 后 minute_fill
+            // 细化不算盘中——上游 _intraday_entry 只认 entry_price 逐格覆盖，本仓
+            // 未移植该覆盖面）
             for (Map.Entry<Integer, Position> entry : run.positions.entrySet()) {
                 double highPrice = matrix.high(timeId, entry.getKey());
                 boolean closeTEntryToday = config.entryFill() == MatcherConfig.FillPolicy.CLOSE_T
-                        && !run.intradayEntry(timeId, entry.getKey())
                         && entry.getValue().entryDate.equals(dateText);
                 if (Double.isFinite(highPrice) && !closeTEntryToday
                         && highPrice > entry.getValue().maxHigh) {
@@ -627,14 +630,9 @@ public final class BacktestEngine {
             return BacktestEngine.minuteTriggerPrice(matrix, config, minuteCache, timeId, assetId);
         }
 
-        /** _intraday_entry：minute_fill 且有分钟数据 → 建仓视为盘中成交。 */
-        private boolean intradayEntry(int timeId, int assetId) {
-            return config.minuteFill() && !minuteCache.isEmpty();
-        }
-
         /** 策略化仓位单日结果：候选权重（已归一化）+ 预算缩放。 */
-    private record PolicyOutcome(double[] weights, double scale) {
-    }
+        private record PolicyOutcome(double[] weights, double scale) {
+        }
 
     /**
      * _apply_position_policy（M152，上游同名函数同式——矩阵/legacy 两路径共用的
@@ -1074,12 +1072,13 @@ public final class BacktestEngine {
         double[] maxdds = new double[effSims];
         for (int s = 0; s < effSims; s++) {
             double equity = 1.0;
-            double peak = 0.0;
+            double peak = 1.0;
             double minDd = 0.0;
             for (int j = 0; j < n; j++) {
                 equity *= 1.0 + pnls[(int) indices[s * n + j]];
-                // np.maximum.accumulate 峰值自首样本起（不含 1.0 锚点）
-                if (j == 0 || equity > peak) {
+                // 峰值锚初始净值 1.0（上游 478ce89c2：np.maximum(peak, 1.0, out=peak)
+                // ——首笔即亏的抽样路径回撤不再被「峰值=首日净值」吞掉）
+                if (equity > peak) {
                     peak = equity;
                 }
                 double dd = (equity - peak) / peak;
@@ -1290,11 +1289,13 @@ public final class BacktestEngine {
         return cache;
     }
 
-    /** _refill：minute_fill 细化成交价（穿越参考线/VWAP），缓存缺席诚实退日K价。 */
+    /** _refill：minute_fill 细化成交价（穿越参考线/VWAP），缓存缺席诚实退日K价。
+     * 细化须经信号时序门 {@link MatcherConfig#refinesDailyFill}（b832a9dac：只有
+     * 次日执行侧可被细化，close_t/open_t 同日分钟价是前视）。 */
     private static double refill(MarketMatrix matrix, MatcherConfig config,
                                  Map<String, Map<LocalDate, List<MinuteKlineRow>>> minuteCache,
                                  int timeId, int assetId, String side, double dailyPrice) {
-        if (!config.minuteFill() || minuteCache.isEmpty()) {
+        if (!config.refinesDailyFill(side) || minuteCache.isEmpty()) {
             return dailyPrice;
         }
         Map<LocalDate, List<MinuteKlineRow>> byDate =
@@ -1339,13 +1340,6 @@ public final class BacktestEngine {
         double reference = matrix.referencePrice(timeId, assetId) / scale;
         Double trigger = resolveMinuteExitTrigger(rows, validPrice(reference) ? reference : null);
         return trigger != null ? trigger * scale : null;
-    }
-
-    /** 该格建仓是否盘中成交（_intraday_entry；entry_price 逐格覆盖不移植）：
-     * minute_fill 且分钟缓存非空 → 盘中——方向保守（多计入峰值 → 早退出）。 */
-    private static boolean intradayEntry(MatcherConfig config,
-                                         Map<String, Map<LocalDate, List<MinuteKlineRow>>> minuteCache) {
-        return config.minuteFill() && !minuteCache.isEmpty();
     }
 
     /**
@@ -1442,9 +1436,15 @@ public final class BacktestEngine {
         return sourceTime < 0 ? 0.0 : matrix.score(sourceTime, assetId);
     }
 
+    /** 入场价：open_t/open_t+1 取开盘价（open_t 信号当日、open_t+1 由
+     * StrategyBacktestService 的 delay 右移一格），close_t 取当日收盘。 */
     private static double entryPrice(MarketMatrix matrix, MatcherConfig config, int timeId, int assetId) {
-        return config.entryFill() == MatcherConfig.FillPolicy.OPEN_T_PLUS_1
-                ? matrix.open(timeId, assetId) : matrix.close(timeId, assetId);
+        MatcherConfig.FillPolicy entryFill = config.entryFill();
+        if (entryFill == MatcherConfig.FillPolicy.OPEN_T_PLUS_1) {
+            return matrix.open(timeId, assetId);
+        }
+        return entryFill == MatcherConfig.FillPolicy.OPEN_T ? matrix.open(timeId, assetId)
+                : matrix.close(timeId, assetId);
     }
 
     private static double exitPrice(MarketMatrix matrix, MatcherConfig config, int timeId, int assetId) {

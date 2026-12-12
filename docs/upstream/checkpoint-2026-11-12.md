@@ -9449,3 +9449,142 @@ oxlint **31 warnings = 基线**（0 error）。
 **验证面说明**：SSE Query 三入口共用 `BacktestRequests.parse`（fromQuery 同链），
 移动端发出的 `price_basis`/`position_sizing=policy`/`position_policy(_params)` 走
 M150–M152 已验证的后端路径——本批不加后端代码。
+
+## 补记二百三十四（2026-12-12）：M154——tsp v0.4.1→v0.4.4 全量吸收（上游 78 commits）
+
+**批次主旨**：M100（v0.4.1）以来上游首次全量吸收——`tsp/main` 前进 78 commits
+（v0.4.2/v0.4.3/v0.4.4 三版，352 文件 +21.7k/−6.5k）。`git subtree pull --squash`
+零冲突（M100 后 external 树零本地改动；本仓 53 文件定制族全保留），vendor
+`tsc -b` + `vite build` 双绿（api.ts/Auth/Watchlist 等双改文件自动合并无语义破
+坏）。四路并行分诊逐条裁决，真移植六项 + 端点处置四项，其余免疫/churn/登记。
+
+**端点处置（unported LIVE 3→0，delta 缺失 4→0）**：
+- `GET /api/screener/trading-dates` **真做**（上游 369d78b3d）：available_dates
+  = enriched 分区日期升序（≤今天，工作日过滤；`ScreenerMarketView.tradingDates`
+  + `ScreenerMarketQryExe` 透传 + controller 装配）；holiday_dates 上游取自
+  tivelo_market_cn 沪市规则包（闭源，与 dynamic 同族口径）→ 如实空列表——分区
+  日期由数据到达天然排除休市日，选择面自足。上游「今日盘中快照已到、分区未落
+  盘也接纳」的 live-add 本仓无对应缓存面，如实偏差（今日分区落盘即自动入选）。
+- `GET /api/ext-data/collectors` → 上游注册表缺失分支 `{items: []}` 同语义移植
+  （ExtCollector/Page Pack 扩展引擎族，M100 研究引擎同口径：机制未建 ≠ 伪造
+  空目录——上游自己在 registry 缺失时就返回 []，本部署恒此分支）。
+- `POST /api/kline/reload_minute_day`（上游 41206cc29）→ 并入
+  `maintenanceDisabled()` 具名拒面（与 sync_minute 族同组：分钟同步任务面整体
+  未移植，随面排程）。
+- `/api/extensions/{id}/**` 五动词泛型拒面（ExtensionsTspController 新建，
+  PANEL-001 语义 400）：vendor extensionRequest 泛型路由打到后端扩展运行时
+  （MarketAccess facade + 参数化 ExtCollector + Page Pack 槽位），本仓无执行面；
+  五动词显式映射使端点对表工具可见（方法级 @RequestMapping 泛型注解不进
+  api_surface 清单——实测踩点）。
+
+**真移植六项**：
+1. **b832a9dac 信号时序门（P1 正确性）**：`MatcherConfig.refinesDailyFill(side)`
+   = minuteFill && 该侧口径==OPEN_T_PLUS_1——全日分钟行情只能细化前一交易日已
+   知的信号；close_t 收盘确认信号保留日K价（同日分钟价对它是前视：15:00 才知道
+   信号，9:31 的价填不进去），open_t 竞价口径同理不细化。`BacktestEngine.refill`
+   守卫换门（buy/sell 两侧全覆盖）；`_intraday_entry` 收紧——上游修复后只有
+   entry_price 逐格覆盖算盘中（本仓未移植该覆盖面）→ close_t 建仓当日 high
+   一律不进移动止损峰值（旧 `intradayEntry` 方法删除）。影响面：所有
+   minute_fill=true 回测的 close_t 成交价与 trailing 峰值。
+2. **478ce89c2 回测统计（P1 正确性）**：MC 抽样峰值锚初始净值 1.0（上游
+   `np.maximum(peak, 1.0)`——首笔即亏的抽样路径回撤不再被「峰值=首日净值」吞
+   掉）；independent `max_drawdown`/`total_return` 改逐日增量直接推进（锚 1.0，
+   未取整净值），不再由已 round 的 equity_values 反推。portfolio 路径上游本
+   提交未动 → 不改。
+3. **2f27d5394 open_t 建仓口径（P2 特性）**：FillPolicy 增 OPEN_T（信号当日
+   开盘成交，竞价/开盘前信号专用——9:25 定型、开盘前下单，当日开盘价才是真实
+   可成交价；不延后信号、一字板由既有 onePriceLimit 拦截）。请求面
+   matching/entry_fill 放行、exit_fill Literal 不变（当日开盘卖出无意义）；
+   matching=open_t 的出场档 `effectiveExitFill` 归一 close_t（同时进 job key——
+   同语义请求同键）；引擎 `entryPrice` open 分支 + exitPrice 隐式退化（上游
+   同款：仅 open_t+1 匹配开价，open_t 落 close）。
+4. **beeb06245 估值因子改交易所收盘（P1 语义）**：`vwap_bias`/`log_float_mv`
+   依赖与表达式 close→raw_close（前复权 close 在除权日扭曲估值比——raw_close
+   与成交额/成交量同处交易所口径，比率才是真实估值）；pb_latest 上游同族改但
+   本仓财务因子未接线物化（恒缺列，随财务面排程）。上游 RAW_CLOSE_FACTORS
+   投影链在 Java 为依赖声明驱动，自动生效。
+5. **bf7766918 ext-data 全量兜底（P1 可靠性）**：PullConfig 增
+   `full_pull_after`（HH:MM）——过了兜底时刻的拉取不带 since 整日重拉一次
+   （`sinceCursor` 短路 + `ExtPullScheduler.fullPullPending` 窗口外例外：今天
+   尚未在兜底时刻后跑过则放行，跑过恢复窗口闸；上游 `_full_pull_due` 同式）。
+   修复增量游标漂移（源改历史/漏行）。API 键表同步。
+6. **99b4ad9a6 分钟批量回源降级（P1 可靠性）**：`MinuteKlineQryExe.batch` 捕
+   `TickFlowException`——单只限速/网络失败保留空行入 `truncated` 列表（响应新
+   键），不再 500 废掉整批（上游捕 ProviderRequestError 保留本地快照同语义）。
+   单股面 `local_partial` 源语义不移植：本仓单股端点无盘中 live 合并层，「本地
+   部分 + 回源失败」不可区分，空行+`none` 已是如实面。
+
+**免疫/已覆盖（结构性，无需动作）**：6feca4127 历史窗口排序（FactorMatrix
+构造期 fail-fast 行序校验，乱序面板进不来）；0fd53b577 enriched 前加载
+instruments（M149 显式编排 + instruments mtime 自愈缓存，懒加载岔路不存在）；
+8d101d136 空库日K 502（读路径纯本地 Parquet，无重活耦合）；55fbc05a7 路径
+兼容（Java NIO 无 glob/dotenv 面）；822d085ca 后端部分（分区裁剪/latestPartition
+等价覆盖）+ 前端 perf churn；49d8df40b 主消费面（ScreenerLadderAssembler/
+MonitorEngineExe 盘中限价已用 quote 会话参考价，无合成回退——**裁决跟进项**
+见下）；727448508 regime 逐日回看（纯前端，后端 /api/regime 面 M100 已齐，
+不在如实拒绝三族内）；cb721589f 凭据绑定（本仓按源 id+用户绑定，草稿携凭据
+端点不存在）；536963178 静态约束（MobileSpaFallbackFilter normalize+startsWith
+同语义）；255c2e5d4 XFF/管理面（多用户会话制无此风险面，ADMIN role 已覆盖）；
+3b1c6ec93 全部（VALID_ID 等价闸 / osascript·OpenAPI·MCP·preferences 锁均无
+对应面）；9b204ee70（Python bundle 预检，M152 口径）；d3322e58d（上游
+test-only；shares 面缺席已声明）。
+
+**churn 跳过**：14 个 PR merge、3 个 release chore、桌面升级/打包 6 个
+（844b108b3/03f71fbbe/1782bd7e2/504bedd52/2e3fce089/51f09291b/c7f7fb82c）、
+docs 4 个、纯前端 UI 族（ee1097310/59b3db18a/ef5d6382f/446f57e61/c37cded4c/
+ccca15211/d4985f850/9e6f50957/cca2aa21c/91abf65a3/da65fac71、1944d3314 纯
+label 改名 API 键不变）、eb2edf06a 纯重构（符号搬家无语义）、72c30c0f6 后端
+SSE 广播已有（SseEmitterRegistry quotes_updated），移动端选股页无实时面。
+
+**登记（后续批候选，M155+）**：
+- **839152899 竞价策略评估窗（P1）**：竞价轮只收 price/ladder，strategy 类主
+  轮走 enriched T-1 分区——「9:26 拿到 9:25 定型盘出结果」语义不存在；上游
+  默认窗 09:25:30–09:30 可配偏好。需竞价轮扩展或专项轮 + PreferenceWriteExe
+  注册 slug。
+- **255c2e5d4 跨站写防护（P2）**：csrf disabled + 会话制下仅靠浏览器默认
+  SameSite=Lax——Origin/Sec-Fetch-Site 校验 filter（或 SameSite 显式化）值得
+  单独批做。
+- **49d8df40b 裁决翻面（P2）**：上游把 instruments as_of 声明限价变成盘中
+  兜底真实消费者（session reference 缺失时的唯一回退），与 M148「声明走计算
+  口径」相反；需补兜底（asOf==当日消费 InstrumentRow.limitUp/limitDown）或补
+  记偏差证据；顺带复核 OverviewQryExe:291 炸板计数的合成参考价（×ratio）。
+- **paper 族（P2/P3）**：478ce89c2 台账检查点（projected_fill_bytes + 中断自
+  愈 + 半行容错追加）、0fda44d21+d76504eaf 成交推送通道（前置：PaperOrderExe
+  「成交告警不做」显式偏差翻案——vendor 设置页新开关会 PUT paper-webhook 落
+  PREF-501 如实拒绝，可接受暂态）、99b4ad9a6 latest_close_prices 批量定版 +
+  缺标的回退合并。
+- **369d78b3d 余下（中低）**：cached 族端点 as_of 参数（历史回看，移动端消费
+  方出现时做）；ext 历史投影去回落（ScreenerMarketQryExe 时序分区缺失回落最新
+  分区 vs 上游历史日返空）。
+- **93107a20d 残余（P3）**：首用户 ADMIN 仅本地来源授予（或部署纪律
+  registration-strategy=CLOSED）。
+- **随面排程**：sync_minute/reload_minute_day 分钟同步任务面；turnover/股本
+  数据面（届时必须带 coalesce(现算,已落盘) 与 announce_date 严格规则——
+  d0fe573db/#922 登记）；财务 PIT 7 列接线（pb_latest raw_close 族随之点亮）；
+  T2 表达式（c7b6ca246 E215 temporal_error 为前置件）；b1420e618
+  score_descending（引入 order_by/descending meta 时）。
+
+**vt/dsa 巡检（不升级）**：vt main 前进 +524（ae0391f9c→c7cd7c46a）——MCP
+动态注册消费面不碎（Java 不钉工具名），升级仍需真实 sidecar 环境重验证
+M5/M6，外部条件门控暂钉不动；dsa +254 已退役不跟进（ADR-0008）。
+
+**测试**：domain **699/699**（回测包 654 含新用例：`BacktestEngineTest` 20
+（open_t 当日开盘成交 + close_t 对照互异、一字板买不进 `buy_limit_up`、首笔
+亏损计入回撤 -0.271 双断言 + MC p50==p95 同值）；`MinuteFillEngineTest` 18
+（close_t 入场/出场保持日K收盘——同日分钟价不再细化；close_t 建仓当日 high
+不进 trailing 峰值——修复前会提前出局；`HfqMinuteFillScaleTest` 3 条迁
+open_t+1 次日执行侧——fill 日 D1，scale 双向换算断言原样）；因子
+`FactorRegistry` 两 virtual 表达式无 golden 钉值）；app **897 中 0 失败**
+（6 errors = ValuationRefreshExeTest Docker Testcontainers 环境阻塞，WSL NAT
+预存登记；新增 `BacktestOpenTRequestTest` 4（open_t 放行/出场归一/显式 exit
+不动/exit_fill=open_t 400）、`ScreenerMarketViewTradingDatesTest` 2（升序/
+今日过滤/面隔离/冷启动空）、`MinuteKlineQryExeRoutingTest` +1（单只限速降级
+truncated、其余标的照常）、`ExtPullServiceTest` +1（兜底 due/pending 四分支））
+；start 四个 FlowTest 扩面（trading-dates 36 日种子形状 + etf 空面 + 非法
+asset_type 400、collectors 空列表、reload_minute_day 软拒、extensions 三路由
+拒 + guest 401）——Testcontainers 门控，CI 权威。
+
+**守卫**：`check-pull-endpoint-delta` 缺失 0（基线 346→当前 436，新增 90 全对
+上）；`unported-endpoints-report` LIVE 0 / DORMANT 0；`contract-doc-audit`
+doc-rot 0 / doc-gap 0（附录重生成 537 端点）；契约 camel 双面基线无外新增；
+守护闸门全覆盖。vendor `tsc -b` + `vite build` 绿。

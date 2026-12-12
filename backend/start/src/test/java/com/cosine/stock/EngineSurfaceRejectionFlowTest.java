@@ -155,6 +155,22 @@ class EngineSurfaceRejectionFlowTest {
     }
 
     /**
+     * 扩展运行时泛型路由（M154：上游 ExtCollector/Page Pack 扩展引擎族）——
+     * 同口径如实拒绝。vendor {@code extensionRequest} 把
+     * {@code /api/extensions/<id>/<path>} 打到后端扩展注册表；本仓无扩展引擎
+     * 执行面 → 泛型 400 + PANEL-001，不落 404（防扩展/页面反复试探）。
+     */
+    @Test
+    void extensionsRuntimeSurfaceIsHonestlyRejected() throws Exception {
+        for (String c : List.of(
+                "GET:/api/extensions/auction-scan/collectors",
+                "POST:/api/extensions/auction-scan/scan",
+                "GET:/api/extensions/some-pack")) {
+            assertHonestRejection(c);
+        }
+    }
+
+    /**
      * 三族都是认证面（不在公共 GET 白名单）——游客打须 401。
      * 这条防的是「为了省事把新面加进 permitAll」。
      */
@@ -163,7 +179,8 @@ class EngineSurfaceRejectionFlowTest {
         for (String c : List.of(
                 "GET:/api/engine-jobs",
                 "GET:/api/chart-indicators/library",
-                "GET:/api/engine-licenses")) {
+                "GET:/api/engine-licenses",
+                "GET:/api/extensions/auction-scan/scan")) {
             String[] parts = c.split(":", 2);
             var resp = Api.call(port, Api.newClient(), parts[0], parts[1]);
             assertThat(resp.get("status").asInt()).as("guest %s 应 401", c).isEqualTo(401);

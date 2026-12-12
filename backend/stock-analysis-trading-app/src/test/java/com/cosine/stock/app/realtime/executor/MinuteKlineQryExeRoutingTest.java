@@ -214,4 +214,61 @@ class MinuteKlineQryExeRoutingTest {
                 rig.exe().batch(List.of(ETF_SYMBOL), DAY, false, null);
         assertThat(result.data().get(ETF_SYMBOL).get(0).close()).isEqualTo(4.01);
     }
+
+    // --------------------------------- 回源失败降级（M154 bf7766918）
+
+    @Test
+    void providerFailureDegradesSymbolIntoTruncated() {
+        // 单只回源失败（限速）→ 该标的空行入 truncated、不 500；其余标的照常返回
+        DataProperties props = new DataProperties();
+        props.setDir(dir.toAbsolutePath().toString());
+        ParquetMinuteKlineRepository stockRepo = new ParquetMinuteKlineRepository(props.getDir());
+        ParquetMinuteKlineRepository etfRepo =
+                new ParquetMinuteKlineRepository(props.getDir(), "kline_etf_minute");
+        ParquetInstrumentsRepository etfInstruments =
+                new ParquetInstrumentsRepository(props.getDir(), "instruments_etf");
+        ParquetInstrumentsRepository indexInstruments =
+                new ParquetInstrumentsRepository(props.getDir(), "instruments_index");
+        ParquetAdjFactorRepository stockAdj = new ParquetAdjFactorRepository(props.getDir());
+        ParquetAdjFactorRepository etfAdj =
+                new ParquetAdjFactorRepository(props.getDir(), "adj_factor_etf");
+        RateLimitTierTable tiers = RateLimitTierTable.of(Map.of(
+                "test", Map.of(TickFlowClient.CAP_KLINE_MINUTE_BATCH,
+                        new RateLimitRule(30, 100))));
+        TickFlowClient partiallyFailing = new TickFlowClient(null, tiers, "test", Clock.system(CN)) {
+            @Override
+            public com.fasterxml.jackson.databind.JsonNode minuteBatch(String apiKey,
+                                                                       List<String> symbols,
+                                                                       int count,
+                                                                       Long startMs, Long endMs) {
+                if (symbols.contains("600001.SH")) {
+                    throw com.cosine.stock.infrastructure.provider.tickflow.TickFlowException
+                            .rateLimited(Clock.system(CN).instant(), "test",
+                                    TickFlowClient.CAP_KLINE_MINUTE_BATCH);
+                }
+                return new StubClient().minuteBatch(apiKey, symbols, count, startMs, endMs);
+            }
+
+            @Override
+            public boolean hasCapability(String capability) {
+                return TickFlowClient.CAP_KLINE_MINUTE_BATCH.equals(capability);
+            }
+        };
+        MinuteKlineQryExe exe = new MinuteKlineQryExe(partiallyFailing, stockRepo, etfRepo,
+                new AssetTypeResolver(etfInstruments, indexInstruments),
+                stockAdj, etfAdj,
+                (userId, providerKey) -> Optional.empty(),
+                new UserContextResolver(null) {
+                    @Override
+                    public long currentUserId() {
+                        return 0L;
+                    }
+                });
+
+        MinuteKlineQryExe.Result result =
+                exe.batch(List.of("600001.SH", "000002.SZ"), DAY, false, null);
+        assertThat(result.truncated()).containsExactly("600001.SH");
+        assertThat(result.data().get("600001.SH")).isEmpty();          // 失败标的空行
+        assertThat(result.data().get("000002.SZ")).hasSize(3);         // 其余照常
+    }
 }
