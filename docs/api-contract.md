@@ -2296,7 +2296,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 |---|---|
 | `GET /api/sector-rotation` | SectorRotationTspController |
 
-### /api/settings（74）
+### /api/settings（75）
 
 | 条目 | 控制器 |
 |---|---|
@@ -2349,6 +2349,7 @@ interface RegimeRow { /* 见源 api.ts L481-515: date, state, score, limit_up, l
 | `DELETE /api/settings/plugins/{}/install` | SettingsTabsTspController |
 | `POST /api/settings/plugins/{}/install` | SettingsTabsTspController |
 | `GET /api/settings/preferences` | SystemTspController |
+| `GET /api/settings/preferences/auction-strategy-window` | SystemTspController |
 | `GET /api/settings/preferences/limit-ladder-monitor/run` | SystemTspController |
 | `POST /api/settings/preferences/limit-ladder-monitor/run` | SystemTspController |
 | `GET /api/settings/preferences/quote-interval` | SystemTspController |

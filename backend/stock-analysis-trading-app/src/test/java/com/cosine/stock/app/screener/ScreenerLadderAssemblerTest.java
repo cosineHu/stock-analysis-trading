@@ -7,6 +7,7 @@ import com.cosine.stock.domain.market.KlineRow;
 import com.cosine.stock.domain.market.LimitBreakPoolEntry;
 import com.cosine.stock.domain.market.LimitUpPoolEntry;
 import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
@@ -15,6 +16,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 /**
  * 票 M3-02 纯组装单元：官方池/炸板/断板/竞价 pending 行语义、tiers 分组排序、
@@ -111,13 +113,50 @@ class ScreenerLadderAssemblerTest {
                 new AuctionQuote("600006.SH", "c", 14.64, 10.0, null, null, null, 13.31,
                         null, null, null));                           // 触板但前日无连板
         List<Map<String, Object>> rows = ScreenerLadderAssembler.auctionPendingRows(
-                quotes, Map.of("600001.SH", 3L), DAY);
+                quotes, Map.of("600001.SH", 3L), DAY, Map.of());
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0).get("symbol")).isEqualTo("600001.SH");
         assertThat(rows.get(0).get("status")).isEqualTo("limit_up");
         assertThat(rows.get(0).get("sealed_status")).isEqualTo("pending");   // 未落定，不冒充 real
         assertThat(rows.get(0).get("sealed_vol")).isNull();           // 竞价无封单口径
         assertThat(rows.get(0).get("_boards")).isEqualTo(4);
+    }
+
+    @Test
+    void declaredInstrumentLimitTakesPrecedenceOverComputed() {
+        // M148 翻面（上游 49d8df40b）：as_of==当日的维表声明价是第一优先源——
+        // 除权日参考价现算会失真，声明价即交易所权威值；preClose 现算涨停 14.64
+        // 触不到，声明 12.45 触及（12.46 ≥ 12.445 容差内）→ 行按声明价口径出
+        //（同夹具无声明价时无行——现算口径判不到，即判定的驱动力是声明价）
+        Map<String, ParquetInstrumentsRepository.InstrumentRow> instruments = Map.of(
+                "600001.SH", new ParquetInstrumentsRepository.InstrumentRow(
+                        "600001.SH", "a", "600001", "SH", "stock", null,
+                        null, null, null, null, 12.45, 11.0, DAY.toString()));
+        List<AuctionQuote> quotes = List.of(new AuctionQuote("600001.SH", "a", 12.46, 9.0,
+                null, null, null, 13.31, null, null, null));
+        List<Map<String, Object>> rows = ScreenerLadderAssembler.auctionPendingRows(
+                quotes, Map.of("600001.SH", 3L), DAY, instruments);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("status")).isEqualTo("limit_up");
+    }
+
+    @Test
+    void effectiveLimitUpFailsClosedWithoutBothSources() {
+        // ① 声明价 as_of 过期 + preClose 缺失 → null 不判定（不落合成回退）
+        ParquetInstrumentsRepository.InstrumentRow stale =
+                new ParquetInstrumentsRepository.InstrumentRow(
+                        "600001.SH", "a", "600001", "SH", "stock", null,
+                        null, null, null, null, 12.5, null, DAY.minusDays(1).toString());
+        assertThat(ScreenerLadderAssembler.effectiveLimitUp("600001.SH", DAY, "a",
+                null, stale)).isNull();
+        // ② as_of 匹配但 ≥10000 哨兵（新股无涨跌幅窗口占位）→ null 不判定
+        assertThat(ScreenerLadderAssembler.effectiveLimitUp("600001.SH", DAY, "a",
+                13.31, new ParquetInstrumentsRepository.InstrumentRow(
+                        "600001.SH", "a", "600001", "SH", "stock", null,
+                        null, null, null, null, 20000.0, null, DAY.toString()))).isNull();
+        // ③ 无声明价 → 会话参考价现算兜底（整数分半进位）
+        assertThat(ScreenerLadderAssembler.effectiveLimitUp("600001.SH", DAY, "a",
+                13.31, null)).isCloseTo(14.64, within(1e-9));
     }
 
     // ---------------- tiers 分组与排序 ----------------

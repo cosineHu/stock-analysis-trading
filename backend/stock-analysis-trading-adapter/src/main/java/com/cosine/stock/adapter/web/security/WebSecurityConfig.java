@@ -6,8 +6,10 @@ import com.cosine.stock.infrastructure.storage.user.UserRepository;
 
 import java.time.Clock;
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -33,6 +35,19 @@ public class WebSecurityConfig {
     @Bean
     public SecurityContextRepository securityContextRepository() {
         return new HttpSessionSecurityContextRepository();
+    }
+
+    /**
+     * 跨站写拒面（M155 防护②，上游 255c2e5d4 同风险面对应）：非 bean + 注册
+     * 限序——先于安全链（-100），不双跑。防护① = 会话 cookie SameSite 显式
+     * Lax（组合根 {@code SessionCookieConfig}——spring-session 依赖只在 start）。
+     */
+    @Bean
+    public FilterRegistrationBean<CrossSiteWriteGuardFilter> crossSiteWriteGuard() {
+        FilterRegistrationBean<CrossSiteWriteGuardFilter> reg =
+                new FilterRegistrationBean<>(new CrossSiteWriteGuardFilter());
+        reg.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
+        return reg;
     }
 
     @Bean

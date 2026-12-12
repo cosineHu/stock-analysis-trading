@@ -45,9 +45,11 @@ public class ParquetInstrumentsRepository {
      * @param totalShares 总股本（market_cap_min 判定用）
      * @param floatShares 流通股本（上游有值；本仓暂无消费者，仍须保真 round-trip）
      * @param tickSize    最小变动价位（0.01）
-     * @param limitUp     维表快照的涨停价（**非**当日判定价——判定价由
-     *                    {@link com.cosine.stock.domain.market.PriceLimits} 现算）
-     * @param limitDown   维表快照的跌停价（同上）
+     * @param limitUp     维表快照的涨停价（M148 翻面，上游 49d8df40b：as_of 与
+     *                    交易日一致时是<b>盘中生效判定价的第一优先源</b>——交易所
+     *                    权威值，见 {@code ScreenerLadderAssembler.effectiveLimitUp}；
+     *                    as_of 过期或不匹配时回退会话参考价现算）
+     * @param limitDown   维表快照的跌停价（本仓盘中无 down 侧消费面，round-trip 保真）
      * @param asOf        维表快照日期（{@code date32}；本地以 ISO 字符串承载）
      */
     public record InstrumentRow(

@@ -244,6 +244,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private final AlertEventPublisher publisher;
     private final ParquetEnrichedRepository enrichedRepository;
     private final ParquetMarketIndicatorsRepository marketIndicatorRepository;
+    /** M148 翻面：instruments 维表（声明限价 as_of 匹配日优先于参考价现算）。 */
+    private final com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments;
     private final com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary;
     /** M138：规则属主覆盖档（overlay_filter 前置解析；monitor 首个用户覆盖消费面）。 */
     private final com.cosine.stock.app.strategy.StrategyConfigExe configExe;
@@ -296,6 +298,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                             AlertEventPublisher publisher,
                             ParquetEnrichedRepository enrichedRepository,
                             ParquetMarketIndicatorsRepository marketIndicatorRepository,
+                            com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository instruments,
                             com.cosine.stock.app.strategy.CustomSignalLibrary signalLibrary,
                             com.cosine.stock.app.strategy.StrategyConfigExe configExe,
                             com.cosine.stock.app.market.executor.ExtEvaluationContext extContext,
@@ -317,6 +320,7 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
         this.publisher = publisher;
         this.enrichedRepository = enrichedRepository;
         this.marketIndicatorRepository = marketIndicatorRepository;
+        this.instruments = instruments;
         this.signalLibrary = signalLibrary;
         this.configExe = configExe;
         this.extContext = extContext;
@@ -1453,6 +1457,9 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                 auction.put(quote.thscode(), quote);
             }
         }
+        // M148 翻面：声明限价面一轮装配一次（instruments mtime 自愈缓存）
+        Map<String, com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository.InstrumentRow>
+                instrumentCatalog = instruments.all();
         for (Map.Entry<Long, List<Map<String, Object>>> entry : byUser.entrySet()) {
             EventBudget budget = budgets.get(entry.getKey());
             if (budget == null) {
@@ -1467,7 +1474,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
                     if ("price".equals(type)) {
                         evaluateThresholdRule(budget, rule, bars, snapshots, auction, asOf, true);
                     } else if (ladderPlane != null) {
-                        evaluateAuctionLadderRule(budget, rule, auction, bars, today, snapshots);
+                        evaluateAuctionLadderRule(budget, rule, auction, bars, today, snapshots,
+                                instrumentCatalog);
                     }
                 } catch (RuntimeException e) {
                     log.warn("auction round rule evaluation failed (round continues): id={} err={}",
@@ -1565,7 +1573,8 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
     private void evaluateAuctionLadderRule(EventBudget budget, Map<String, Object> rule,
                                            Map<String, AuctionQuote> auction,
                                            Map<String, StrategyBarLike> bars, LocalDate today,
-                                           Map<String, SnapshotQuote> snapshots) {
+                                           Map<String, SnapshotQuote> snapshots,
+                                           Map<String, com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository.InstrumentRow> instrumentCatalog) {
         if (!"up".equals(text(rule.get("direction"), "up"))) {
             return;
         }
@@ -1583,14 +1592,17 @@ public class MonitorEngineExe implements QuoteTickListener, PipelineCompletionLi
             }
             StrategyBarLike bar = bars.get(symbol);
             long prevStreak = bar == null ? 0 : bar.bar().consecutiveLimitUps();
-            if (prevStreak <= 0 || quote.preClosePrice() == null
-                    || quote.auctionPrice() == null || quote.auctionPrice() <= 0) {
-                continue;   // 不在前日梯队视野 / 竞价价或昨收缺失：竞价封单口径不成立
+            if (prevStreak <= 0 || quote.auctionPrice() == null || quote.auctionPrice() <= 0) {
+                continue;   // 不在前日梯队视野 / 竞价价缺失：竞价封单口径不成立
             }
-            String name = quote.name() == null ? "" : quote.name();
-            double pct = PriceLimits.priceLimitPct(symbol, today,
-                    PriceLimits.isRiskWarningName(name));
-            double limitUp = PriceLimits.limitPrice(quote.preClosePrice(), pct, true);
+            // M148 翻面：声明限价（as_of==当日）优先、会话参考价现算兜底，皆缺 →
+            // 不判定（不落合成回退——历史复权因子无法证明当日除权参考价）
+            Double limitUpBoxed = ScreenerLadderAssembler.effectiveLimitUp(symbol, today,
+                    quote.name(), quote.preClosePrice(), instrumentCatalog.get(symbol));
+            if (limitUpBoxed == null) {
+                continue;   // 生效涨停价不可得：不臆造参考价
+            }
+            double limitUp = limitUpBoxed;
             if (quote.auctionPrice() < limitUp
                     - ScreenerLadderAssembler.TOUCH_TOLERANCE) {
                 continue;   // 未触板：未匹配量无「封单」语义

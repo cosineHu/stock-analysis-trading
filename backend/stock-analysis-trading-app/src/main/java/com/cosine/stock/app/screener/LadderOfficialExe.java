@@ -65,6 +65,8 @@ public class LadderOfficialExe {
     private final int maxPages;
     private final LocalTime auctionStart;
     private final LocalTime auctionEnd;
+    /** M155：竞价评估窗系统级偏好（SYSTEM 层可配，改即生效；部署缺省兜底）。 */
+    private final com.cosine.stock.app.setting.executor.AuctionWindowPrefExe auctionWindowPref;
     /** 竞价批量上限 100/批（超出 code=1003）× 批数保险。 */
     private final int auctionBatches;
 
@@ -83,7 +85,8 @@ public class LadderOfficialExe {
                              @Value("${app.screener.ladder.official-cache-ttl-sec:20}") long cacheTtlSec,
                              @Value("${app.screener.ladder.official-max-pages:25}") int maxPages,
                              @Value("${app.screener.ladder.auction-window-start:09:15}") String auctionStart,
-                             @Value("${app.screener.ladder.auction-window-end:09:30}") String auctionEnd) {
+                             @Value("${app.screener.ladder.auction-window-end:09:30}") String auctionEnd,
+                             com.cosine.stock.app.setting.executor.AuctionWindowPrefExe auctionWindowPref) {
         this.fuyao = fuyao;
         this.systemKeys = systemKeys;
         this.clock = clock;
@@ -92,6 +95,7 @@ public class LadderOfficialExe {
         this.auctionStart = LocalTime.parse(auctionStart, DateTimeFormatter.ofPattern("HH:mm"));
         this.auctionEnd = LocalTime.parse(auctionEnd, DateTimeFormatter.ofPattern("HH:mm"));
         this.auctionBatches = 5;
+        this.auctionWindowPref = auctionWindowPref;
     }
 
     /** 官方口径一次取数的结果（三族 + 数据就绪时间戳）；ladder 可为 null（容错缺失）。 */
@@ -161,14 +165,24 @@ public class LadderOfficialExe {
         return null;
     }
 
-    /** 竞价窗口判定：asOf = 上海时区今日 且 本地时刻 ∈ [start, end)。 */
+    /**
+     * 竞价窗口判定：asOf = 上海时区今日 且 本地时刻 ∈ [start, end)。
+     * M155 起窗口启停/起止系统级可配（{@code auction-strategy-window} 偏好，
+     * SYSTEM 层改即生效；读取失败/非法值 fail-safe 回退部署缺省
+     * {@code auctionStart}/{@code auctionEnd}）——配置关闭 = 竞价轮不评估。
+     */
     public boolean auctionWindowActive(LocalDate asOf) {
         LocalDate today = LocalDate.now(clock.withZone(SHANGHAI));
         if (!today.equals(asOf)) {
             return false;
         }
+        com.cosine.stock.app.setting.executor.AuctionWindowPrefExe.Window window =
+                auctionWindowPref.effective();
+        if (!window.enabled()) {
+            return false;
+        }
         LocalTime now = LocalTime.now(clock.withZone(SHANGHAI));
-        return !now.isBefore(auctionStart) && now.isBefore(auctionEnd);
+        return !now.isBefore(window.start()) && now.isBefore(window.end());
     }
 
     // ------------------------------------------------------------------

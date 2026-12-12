@@ -152,7 +152,9 @@ public class ScreenerMarketQryExe {
             Collections.sort(candidates);
             auctionQuotes = ladderOfficial.auction(day, candidates).orElse(List.of());
             if (!auctionQuotes.isEmpty()) {
-                pendingRows = ScreenerLadderAssembler.auctionPendingRows(auctionQuotes, prevConsec, day);
+                // M148 翻面：声明限价（as_of==当日）优先、会话参考价现算兜底
+                pendingRows = ScreenerLadderAssembler.auctionPendingRows(auctionQuotes,
+                        prevConsec, day, instruments.all());
             }
         }
 

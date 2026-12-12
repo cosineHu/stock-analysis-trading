@@ -19,6 +19,7 @@ class MonitorEngineDisabledTest {
     void disabledEngineSkipsBothDrivePointsAndReportsState() {
         MonitorEngineExe engine = new MonitorEngineExe(
                 null, null, null, null, null, null, null, null, null, null, null, null,
+                null,         // M148：+ ParquetInstrumentsRepository（门禁关闭零触达）
                 null, null,   // M138：+ StrategyConfigExe（门禁关闭时零依赖触达）
                 null,         // M140：+ ExtEvaluationContext（同上——门禁关闭零触达）
                 Clock.systemUTC(),

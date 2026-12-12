@@ -174,10 +174,14 @@ public class PreferenceWriteExe {
 
     private final UserConfigValueRepository values;
     private final UserContextResolver userContext;
+    /** M155：竞价评估窗偏好（SYSTEM 层三键，委托读写）。 */
+    private final AuctionWindowPrefExe auctionWindowPref;
 
-    public PreferenceWriteExe(UserConfigValueRepository values, UserContextResolver userContext) {
+    public PreferenceWriteExe(UserConfigValueRepository values, UserContextResolver userContext,
+                              AuctionWindowPrefExe auctionWindowPref) {
         this.values = values;
         this.userContext = userContext;
+        this.auctionWindowPref = auctionWindowPref;
     }
 
     /**
@@ -202,6 +206,10 @@ public class PreferenceWriteExe {
         }
         if ("regime-batch-params".equals(slug)) {
             return writeRegimeBatch(body);
+        }
+        if ("auction-strategy-window".equals(slug)) {
+            // M155：SYSTEM 层三键（非用户偏好），委托 AuctionWindowPrefExe
+            return auctionWindowPref.update(body);
         }
         String reason = UNSUPPORTED_REASON.get(slug);
         if (reason != null) {

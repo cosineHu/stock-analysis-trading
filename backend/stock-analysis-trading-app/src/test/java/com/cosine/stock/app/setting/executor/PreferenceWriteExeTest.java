@@ -61,7 +61,7 @@ final class PreferenceWriteExeTest {
                 return 42L;
             }
         };
-        exe = new PreferenceWriteExe(values, stub);
+        exe = new PreferenceWriteExe(values, stub, new AuctionWindowPrefExe(null, "09:15", "09:30"));
     }
 
     // ── 落库类 ──────────────────────────────────────────────────────────

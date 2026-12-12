@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -117,7 +118,16 @@ class LadderOfficialExeTest {
         FuyaoClient client = new FuyaoClient(
                 WebClient.builder().baseUrl(upstream.baseUrl()).build(), sleeps::add);
         SystemDataSourceKeys pool = provider -> Optional.ofNullable(key);
-        return new LadderOfficialExe(client, pool, clock, ttlSec, 25, "09:15", "09:30") {
+        // M155：竞价窗偏好桩（enabled + 09:15–09:30，与既有时钟夹具 09:20 同窗）
+        com.cosine.stock.app.setting.executor.AuctionWindowPrefExe pref =
+                new com.cosine.stock.app.setting.executor.AuctionWindowPrefExe(null, "09:15", "09:30") {
+                    @Override
+                    public Window effective() {
+                        return new Window(true, LocalTime.parse("09:15"),
+                                LocalTime.parse("09:30"), "09:15:00", "09:30:00");
+                    }
+                };
+        return new LadderOfficialExe(client, pool, clock, ttlSec, 25, "09:15", "09:30", pref) {
             @Override
             String fuyaoKey() {
                 return key;

@@ -47,6 +47,7 @@ public class SystemTspController {
     private final IndexQuoteQryExe indexQuotes;
     private final AiProbeExe aiProbeExe;
     private final PreferenceWriteExe preferenceWriteExe;
+    private final com.cosine.stock.app.setting.executor.AuctionWindowPrefExe auctionWindowPref;
     private final UserContextResolver userContext;
     private final NotificationChannelRepository channelRepository;
     private final NotifyChannelCmdExe notifyChannelCmdExe;
@@ -55,6 +56,7 @@ public class SystemTspController {
                                IndexQuoteQryExe indexQuotes,
                                AiProbeExe aiProbeExe,
                                PreferenceWriteExe preferenceWriteExe,
+                               com.cosine.stock.app.setting.executor.AuctionWindowPrefExe auctionWindowPref,
                                UserContextResolver userContext,
                                NotificationChannelRepository channelRepository,
                                NotifyChannelCmdExe notifyChannelCmdExe) {
@@ -64,6 +66,7 @@ public class SystemTspController {
         this.indexQuotes = indexQuotes;
         this.aiProbeExe = aiProbeExe;
         this.preferenceWriteExe = preferenceWriteExe;
+        this.auctionWindowPref = auctionWindowPref;
         this.userContext = userContext;
         this.channelRepository = channelRepository;
         this.notifyChannelCmdExe = notifyChannelCmdExe;
@@ -496,6 +499,17 @@ public class SystemTspController {
         body.put("assistant_auto_approve_actions", false);
         body.put("backtest_worker_rss_limit_gib", 0);
         return body;
+    }
+
+    /**
+     * GET /api/settings/preferences/auction-strategy-window（M155，上游同名偏好
+     * 契约镜像）：竞价评估窗 {enabled, start, end, default_start, default_end}。
+     * PUT 走泛型 {@code PUT /api/settings/preferences/{slug}} →
+     * PreferenceWriteExe 委托 {@code AuctionWindowPrefExe}（SYSTEM 层三键）。
+     */
+    @GetMapping("/api/settings/preferences/auction-strategy-window")
+    public Map<String, Object> auctionStrategyWindow() {
+        return auctionWindowPref.current();
     }
 
     /** GET /api/settings/preferences/quote-interval（§2.10）：interval 反映 app.poll.interval-sec。 */

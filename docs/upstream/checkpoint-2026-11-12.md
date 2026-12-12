@@ -9588,3 +9588,68 @@ asset_type 400、collectors 空列表、reload_minute_day 软拒、extensions �
 上）；`unported-endpoints-report` LIVE 0 / DORMANT 0；`contract-doc-audit`
 doc-rot 0 / doc-gap 0（附录重生成 537 端点）；契约 camel 双面基线无外新增；
 守护闸门全覆盖。vendor `tsc -b` + `vite build` 绿。
+
+## 补记二百三十五（2026-12-12）：M155——登记批首刀：跨站写防护 + M148 限价兜底翻面 + 竞价评估窗偏好
+
+**批次主旨**：M154 登记的 M155 候选中三件落地（跨站写防护 P2、M148 裁决翻面
+P2、竞价策略窗偏好 P1），paper 台账检查点/批量定版留 M156。
+
+**一、跨站写防护（上游 255c2e5d4 的跨站拦截半边）**：本部署 CSRF 关闭 +
+会话 cookie 认证，写防护双层——① 会话 cookie SameSite 显式 Lax
+（`SessionCookieConfig` 新建于组合根 start：spring-session 依赖只在 start，
+adapter 放不了 CookieSerializer bean——实测编译撞点；与浏览器默认值一致，
+显式化防默认漂移）；② `CrossSiteWriteGuardFilter`（adapter/security 新建）：
+写方法（POST/PUT/DELETE/PATCH）× `Sec-Fetch-Site: cross-site` → 403 SEC-403
+JSON（filter 直写不走 handler；先于安全链注册 `HIGHEST_PRECEDENCE+10`）。
+**无该头不干预**（curl / vite dev proxy 转发——dev 侧浏览器视角同源，
+Sec-Fetch-Site=same-origin 原样透传）——故意不做 Origin-vs-Host 比对（会把
+vite dev 的跨端口代理写请求全部误杀）；读方法不拦（公共 GET 白名单本就匿名）。
+
+**二、M148 磨面翻面（上游 49d8df40b）**：`ScreenerLadderAssembler
+.effectiveLimitUp`（新单点，竞价触板两处共用）——① instruments 声明价优先
+（as_of==交易日 且 0<价<10000；≥10000 = 新股无涨跌幅占位 → null 不判定）；
+② 回退会话参考价现算（quote preClose）；③ 皆缺 → null，**不落合成回退**
+（上游同理由删除 close_right/raw_close 型合成参考）。消费面接线：
+`ScreenerMarketQryExe`（limit-ladder 竞价 pending 行）+ `MonitorEngineExe`
+（竞价封单求值，新增 instruments 依赖，catalog 一轮装配一次）。javadoc 翻面
+（维表声明价「读侧零消费者」→「盘中第一优先源」）。**裁决收尾**：上游同一
+修复删除的 `_prev_close_raw` 无条件保存语义，本仓 quote 会话参考价
+（preClosePrice）即等价物——M148「声明走计算口径」改记「声明优先 + 计算兜底」。
+**OverviewQryExe:291 复核结论（登记辩护）**：炸板计数的合成参考价
+（前分区前复权收 × raw/adj 比）属 EOD 历史镜像路径——2026-11-20 全市场
+5545 只对拍落盘（涨停 30/30 零差异、炸板 14 家），上游历史口径同用前日原始
+收盘，不是本修复的盘中判定面，不改。
+
+**三、竞价评估窗偏好（上游 839152899 同名契约）**：三键注册 config_definitions
+（V42 迁移，SYSTEM 层单份，改即生效）——`auction.window_enabled/_start/_end`
+（缺省 true / 09:15:00 / 09:30:00）。`AuctionWindowPrefExe`（app/setting）：
+读 fail-safe（非法存储值回退部署缺省，上游 `_norm_clock` 读面同语义）、写
+HH:MM/HH:MM:SS 归一（非法 400 PREF-002 fail-closed，上游写面 422 同义）、
+局部合并（只更新传入键）；GET/PUT 契约与 vendor `api.ts
+.auctionStrategyWindow` 逐键对齐（GET 走 SystemTspController 专字面映射——
+与泛型 `{slug}` GET 共存先例同 quote-interval；PUT 走泛型 slug →
+PreferenceWriteExe 特例委托，避免 Ambiguous mapping）。消费面：
+`LadderOfficialExe.auctionWindowActive` 改读生效窗（启停 + 起止）。
+**语义映射与两处偏差（登记）**：① 上游窗口驱动「竞价策略评估」（窗口内只评
+strategy 规则——上游原缺陷是 9:15–9:30 整段监控 return，策略从未盘前出结果；
+本仓主轮无此门，strategy 规则盘前已在跑），本仓窗口驱动**竞价落定轮**
+（price/ladder × 竞价数据）启停与起止——strategy 规则吃 9:25 定型盘需当日
+合成 enriched 面（compute_enriched_today 对应物），结构性未建，**登记为前置
+件**（做成可配置而非写死的上游价值保留：数据源定型时刻变化时调整窗口）；
+② 缺省窗沿用本仓 09:15:00–09:30:00 部署缺省，未采上游 09:25:30——静默收窄
+既有竞价轮属行为回归。
+
+**测试**：app **903 中 0 失败**（6 errors = ValuationRefreshExeTest Docker
+预存；新增 `AuctionWindowPrefExeTest` 4（缺省镜像/PATCH 合并 + HH:MM 归一/
+非法 400 fail-closed 不留半截/坏值读面回退缺省）、`ScreenerLadderAssemblerTest`
++2（声明价优先出触板行——同夹具无声明价无行即判定驱动力是声明价；fail-closed
+三支：as_of 过期+无参考价 null / 哨兵 ≥10000 null / 现算兜底 14.64）、
+`PreferenceWriteExeTest` 构造适配）；start `CrossSiteWriteGuardFilterTest` 4
+（cross-site POST 403 + SEC-403、三写动词全拦、same-origin/same-site/none/
+无头放行、GET 不拦）+ `CrossSiteGuardAndAuctionWindowFlowTest` 2（游客
+cross-site → 403 而非 401 证明先于安全链；无头 → 401 正常认证语义；跨站 GET
+公共面 200；竞价窗 GET 五键 + PUT 归一合并 + 非法 400 + 存储不被冲）——
+FlowTest 为 Testcontainers 门控，CI 权威。
+
+**守卫**：契约附录重生成 538 端点（+1：auction-strategy-window GET）；doc-rot
+0 / doc-gap 0；camel 双面基线无外新增；守护闸门全覆盖。

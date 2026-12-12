@@ -5,6 +5,7 @@ import com.cosine.stock.domain.market.LimitBreakPoolEntry;
 import com.cosine.stock.domain.market.LimitUpPoolEntry;
 import com.cosine.stock.domain.market.PriceLimits;
 import com.cosine.stock.domain.strategy.StrategyBar;
+import com.cosine.stock.infrastructure.storage.market.ParquetInstrumentsRepository;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -139,24 +140,57 @@ public final class ScreenerLadderAssembler {
     }
 
     /**
-     * 竞价触板 pending 行（竞价窗口口径源）：竞价价触及理论涨停价（PriceLimits
-     * 整数分半进位 ± {@value #TOUCH_TOLERANCE} 元容差）→ status=limit_up +
-     * sealed_status=pending（未落定，不冒充 real）；boards = 前日连板 + 1。
-     * 前日无本地连板（不在梯队视野）或竞价价/昨收缺失 → 不出行（不臆造）。
+     * 盘中生效涨停价（M148 翻面，上游 49d8df40b 同口径）：① 维表声明价优先——
+     * instruments {@code as_of} 与交易日一致且 0 &lt; 价 &lt; 10000 哨兵（交易所
+     * 权威值；≥10000 = 新股无涨跌幅限制占位 → null 不判定）；② 回退会话参考价
+     * 现算（quote preClose，PriceLimits 整数分半进位）；③ 参考价缺失/非法 →
+     * null——<b>不落合成回退</b>（历史复权因子无法证明当日除权参考价，上游同
+     * 理由删除 close_right/raw_close 型合成参考）。跌停侧无盘中消费面（auction
+     * 触板/封单只判 up），不设对偶。
+     */
+    public static Double effectiveLimitUp(String symbol, LocalDate day, String name,
+                                          Double sessionPreClose,
+                                          ParquetInstrumentsRepository.InstrumentRow inst) {
+        if (inst != null && inst.asOf() != null && inst.asOf().equals(day.toString())
+                && inst.limitUp() != null) {
+            double declared = inst.limitUp();
+            if (declared >= 10000.0) {
+                return null;   // 无涨跌幅限制占位（新股窗口）
+            }
+            if (declared > 0) {
+                return declared;
+            }
+        }
+        if (sessionPreClose == null || !Double.isFinite(sessionPreClose) || sessionPreClose <= 0) {
+            return null;
+        }
+        double pct = PriceLimits.priceLimitPct(symbol, day,
+                PriceLimits.isRiskWarningName(name == null ? "" : name));
+        return PriceLimits.limitPrice(sessionPreClose, pct, true);
+    }
+
+    /**
+     * 竞价触板 pending 行（竞价窗口口径源）：竞价价触及生效涨停价
+     * （{@link #effectiveLimitUp} ± {@value #TOUCH_TOLERANCE} 元容差）→
+     * status=limit_up + sealed_status=pending（未落定，不冒充 real）；
+     * boards = 前日连板 + 1。前日无本地连板（不在梯队视野）、竞价价缺失或
+     * 生效涨停价不可得（无声明价且无会话参考价）→ 不出行（不臆造）。
      */
     public static List<Map<String, Object>> auctionPendingRows(List<AuctionQuote> quotes,
                                                                Map<String, Long> prevConsecUp,
-                                                               LocalDate asOf) {
+                                                               LocalDate asOf,
+                                                               Map<String, ParquetInstrumentsRepository.InstrumentRow> instruments) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (AuctionQuote q : quotes) {
             long prev = prevConsecUp.getOrDefault(q.thscode(), 0L);
-            if (prev <= 0 || q.preClosePrice() == null || q.auctionPrice() == null
-                    || q.auctionPrice() <= 0) {
+            if (prev <= 0 || q.auctionPrice() == null || q.auctionPrice() <= 0) {
                 continue;
             }
-            double pct = PriceLimits.priceLimitPct(q.thscode(), asOf,
-                    PriceLimits.isRiskWarningName(q.name() == null ? "" : q.name()));
-            double limitUp = PriceLimits.limitPrice(q.preClosePrice(), pct, true);
+            Double limitUp = effectiveLimitUp(q.thscode(), asOf, q.name(), q.preClosePrice(),
+                    instruments.get(q.thscode()));
+            if (limitUp == null) {
+                continue;
+            }
             if (q.auctionPrice() >= limitUp - TOUCH_TOLERANCE) {
                 rows.add(stockRow(q.thscode(), q.name(), null, q.auctionPct(),
                         0, 0, "limit_up", "pending", null, null,
