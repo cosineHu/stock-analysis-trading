@@ -113,19 +113,24 @@ public class MinuteGapRepairExe {
             throw new BizException("KLINE-409", "已有数据任务正在运行, 请等待完成后再批量补拉");
         }
         String apiKey = resolveApiKey();   // 请求线程先固化（任务线程无用户上下文）
-        jobStore.claim(JOB_NAME, today, true);
+        if (!jobStore.claim(JOB_NAME, today, true)) {
+            throw new BizException("KLINE-409", "已有数据任务正在运行, 请等待完成后再批量补拉");
+        }
         Thread.ofVirtual().name("minute-gap-repair-" + today).start(() -> {
-            long started = System.currentTimeMillis();
-            try {
-                int added = repair(apiKey, targets);
-                int remaining = countRemaining(targets);
-                jobStore.succeed(JOB_NAME, today, System.currentTimeMillis() - started);
-                log.info("minute gap repair done: {} dates, {} symbols, +{} rows, {} gaps remaining",
-                        targets.size(), targets.values().stream().mapToInt(List::size).sum(),
-                        added, remaining);
-            } catch (Exception e) {
-                jobStore.fail(JOB_NAME, today, System.currentTimeMillis() - started,
-                        SafeEcho.sanitize(e.toString()));
+            try (PipelineJobStore.LeaseHeartbeat ignored = jobStore.startHeartbeat(
+                    JOB_NAME, today, PipelineJobStore.DEFAULT_HEARTBEAT_INTERVAL)) {
+                long started = System.currentTimeMillis();
+                try {
+                    int added = repair(apiKey, targets);
+                    int remaining = countRemaining(targets);
+                    jobStore.succeed(JOB_NAME, today, System.currentTimeMillis() - started);
+                    log.info("minute gap repair done: {} dates, {} symbols, +{} rows, {} gaps remaining",
+                            targets.size(), targets.values().stream().mapToInt(List::size).sum(),
+                            added, remaining);
+                } catch (Exception e) {
+                    jobStore.fail(JOB_NAME, today, System.currentTimeMillis() - started,
+                            SafeEcho.sanitize(e.toString()));
+                }
             }
         });
         String jobId = jobStore.find(JOB_NAME, today)

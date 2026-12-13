@@ -22,7 +22,7 @@ function harness() {
     useMemo(fn: () => any) { cursor++; return fn() },
   }
   const presets = [1, 2].map(n => ({
-    id: `preset-${n}`, name: `策略${n}`, description: '', tags: [], asset_types: ['stock'],
+    id: `preset-${n}`, name: `策略${n}`, description: '', tags: [], asset_types: ['stock', 'etf'],
   }))
   const requests: { kind: string; args: any[]; resolve: (body: any) => void; reject: (error: Error) => void }[] = []
   const request = (kind: string, args: any[]) => new Promise((resolve, reject) => {
@@ -203,6 +203,25 @@ test('预设失败在原操作卡片内显示错误，重试清除旧反馈，�
   tree = page.render()
   button(tree, '收起').props.onClick()
   assert.equal(all(page.render(), n => text(n) === '查看结果' && n.type === 'button').length, 0)
+})
+
+test('多资产预设跟随所选类别；全部类别采用股票默认值', async () => {
+  const page = harness()
+  let tree = page.render()
+  const filter = all(tree, n => n.type === 'button' && text(n) === 'ETF')[0]
+  assert.ok(filter)
+  filter.props.onClick()
+  tree = page.render()
+  assert.equal(presetCards(tree).length, 2)
+  void button(presetCards(tree)[0], '运行').props.onClick()
+  assert.equal(page.requests[0].args[1], 'etf')
+  page.requests[0].resolve(result(0))
+  await new Promise(resolve => setImmediate(resolve))
+
+  tree = page.render()
+  all(tree, n => n.type === 'button' && text(n) === '全部')[0].props.onClick()
+  void button(presetCards(page.render())[0], '运行').props.onClick()
+  assert.equal(page.requests[1].args[1], 'stock')
 })
 
 test('自定义请求同样就地反馈，运行中按钮禁用且不能重复发起', async () => {

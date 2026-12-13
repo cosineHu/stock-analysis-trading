@@ -652,10 +652,10 @@ export default function ResearchPage() {
     const pending = confirmCalls
     const sid = sessionIdRef.current
     if (!pending || !sid) return
-    setConfirmCalls(null)
     const genBefore = streamGenRef.current
     const started = await aiApi.confirmAction(sid, pending.replyId, approve)
     if (genBefore !== streamGenRef.current) return // 等待期间切换会话：放弃本地渲染
+    setConfirmCalls(null)
     lastEventIdRef.current = 0
     liveRef.current = emptyLive()
     setLive(emptyLive())

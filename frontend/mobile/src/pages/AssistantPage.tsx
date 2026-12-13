@@ -102,7 +102,19 @@ export default function AssistantPage() {
   const [sendErr, setSendErr] = useState<string | null>(null)
   const [snapshot, setSnapshot] = useState<SnapshotPrefill | null>(null)
   const streamAbort = useRef<AbortController | null>(null)
+  const streamGeneration = useRef(0)
+  const mountedRef = useRef(false)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      streamGeneration.current++
+      streamAbort.current?.abort()
+      streamAbort.current = null
+    }
+  }, [])
 
   useEffect(() => {
     void authApi.me().then(me => setOwner(me.username)).catch(() => setOwner(null))
@@ -173,9 +185,11 @@ export default function AssistantPage() {
       .slice(-HISTORY_TAIL)
       .map(m => ({ role: m.role, content: m.content }))
     const ctrl = new AbortController()
+    const generation = ++streamGeneration.current
     streamAbort.current = ctrl
     try {
       for await (const ev of assistantChatStream({ messages: history }, ctrl.signal)) {
+        if (!mountedRef.current || generation !== streamGeneration.current) break
         if (ev.type === 'delta' && ev.content) {
           setSession(prev => ({
             ...prev,
@@ -208,11 +222,15 @@ export default function AssistantPage() {
         }
       }
     } catch (e) {
-      setSendErr(e instanceof Error ? e.message : '对话失败')
+      if (mountedRef.current && generation === streamGeneration.current) {
+        setSendErr(e instanceof Error ? e.message : '对话失败')
+      }
     } finally {
-      setSession(prev => ({ ...prev, messages: prev.messages.map(m => (m.id === asstId ? { ...m, streaming: false } : m)) }))
-      setSending(false)
-      streamAbort.current = null
+      if (streamAbort.current === ctrl) streamAbort.current = null
+      if (mountedRef.current && generation === streamGeneration.current) {
+        setSession(prev => ({ ...prev, messages: prev.messages.map(m => (m.id === asstId ? { ...m, streaming: false } : m)) }))
+        setSending(false)
+      }
     }
   }, [sending, status, session.messages])
 
@@ -227,6 +245,7 @@ export default function AssistantPage() {
   }
 
   const resetSession = () => {
+    streamGeneration.current++
     streamAbort.current?.abort()
     setSending(false)
     setConfirms([])

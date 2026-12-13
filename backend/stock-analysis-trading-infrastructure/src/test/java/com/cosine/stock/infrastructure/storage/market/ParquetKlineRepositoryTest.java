@@ -8,6 +8,11 @@ import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Stream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -81,6 +86,39 @@ class ParquetKlineRepositoryTest {
         assertThat(repo.readLatestCloseBySymbol(java.util.Set.of("600519.SH", "000001.SZ")))
                 .containsEntry("600519.SH", 1_500.0)
                 .containsEntry("000001.SZ", 10.0);
+    }
+
+    @Test
+    void concurrentUpsertsFromSeparateRepositoryInstancesKeepAllSymbols() throws Exception {
+        LocalDate date = LocalDate.of(2026, 1, 5);
+        int writers = 8;
+        CountDownLatch ready = new CountDownLatch(writers);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(writers);
+        List<Future<Integer>> futures = new java.util.ArrayList<>();
+        List<String> symbols = java.util.stream.IntStream.range(0, writers)
+                .mapToObj(i -> String.format("%06d.SZ", i + 1)).toList();
+        try {
+            for (String symbol : symbols) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("start timeout");
+                    return new ParquetKlineRepository(dataDir.toString())
+                            .upsert(List.of(row(symbol, date, 10.0, 1.0)));
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<Integer> future : futures) {
+                future.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(new ParquetKlineRepository(dataDir.toString()).readPartitionAll(date))
+                .extracting(KlineRow::symbol)
+                .containsExactlyInAnyOrderElementsOf(symbols);
     }
 
     @Test

@@ -21,6 +21,7 @@ function harness() {
   let timerId = 0
   let invalidations = 0
   let turn = 2
+  let confirmationError: Error | null = null
   const react = {
     useState(initial: any) {
       const i = cursor++
@@ -61,7 +62,11 @@ function harness() {
         aiApi: {
           createSession: async () => ({ id: 's1', turn, role_id: 'neutral', key_source: 'user' }),
           continueSession: async () => ({ id: 's1', turn: ++turn, role_id: 'neutral', key_source: 'user' }),
-          confirmAction: async (...args: any[]) => { confirmations.push(args); return { id: 's1', turn: ++turn } },
+          confirmAction: async (...args: any[]) => {
+            confirmations.push(args)
+            if (confirmationError) throw confirmationError
+            return { id: 's1', turn: ++turn }
+          },
         },
       }
       if (name === '../api/sseStream') return {
@@ -110,6 +115,7 @@ function harness() {
       : n == null ? '' : String(n)
   return {
     streams, timers, confirmations,
+    setConfirmationError(error: Error | null) { confirmationError = error },
     render() { cursor = 0; tree = expand(exports.default()); effects.splice(0).forEach(fn => fn()); return this },
     nodes() { return walk(tree) },
     text() { return text(tree) },
@@ -318,6 +324,29 @@ test('Research backend error including turn zero is terminal, not a reconnect in
     assert.equal(stream.cancelled, 1)
     assert.equal(page.timers.size, 0)
   }
+})
+
+test('Research HITL confirmation remains visible and retryable when decision request fails', async () => {
+  const page = harness()
+  await page.send()
+  page.streams[0].emit('confirm_required', { reply_id: 'reply1', tool_calls: [{ id: 't1', name: 'trade' }] })
+  await flush()
+  page.setConfirmationError(new Error('网络暂不可用'))
+  page.render().nodes().find(n => n.type === 'button' && n.props.children === '确认执行').props.onClick()
+  await flush()
+  page.render()
+
+  assert.ok(page.confirm())
+  assert.match(page.text(), /网络暂不可用/)
+  assert.equal(page.confirmations.length, 1)
+
+  page.setConfirmationError(null)
+  page.render().nodes().find(n => n.type === 'button' && n.props.children === '确认执行').props.onClick()
+  await flush()
+  page.render()
+  assert.equal(page.confirmations.length, 2)
+  assert.equal(page.confirm(), undefined)
+  assert.equal(page.streams.length, 2)
 })
 
 test('Research HITL decision opens a new turn without mixing replayed previous-turn content', async () => {

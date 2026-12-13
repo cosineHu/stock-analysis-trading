@@ -166,15 +166,21 @@ public class PipelineTspController {
             return Map.of("job_id", String.valueOf(existing.get().id()), "reused", true);
         }
         List<String> symbols = universe();
-        jobStore.claim(ADJ_FACTOR_JOB, today, true);
+        if (!jobStore.claim(ADJ_FACTOR_JOB, today, true)) {
+            return Map.of("job_id", jobStore.find(ADJ_FACTOR_JOB, today)
+                    .map(j -> String.valueOf(j.id())).orElse(ADJ_FACTOR_JOB), "reused", true);
+        }
         Thread.ofVirtual().name("adj-factor-manual-" + today).start(() -> {
-            long started = System.currentTimeMillis();
-            try {
-                adjustmentSync.syncForPipeline(symbols);
-                jobStore.succeed(ADJ_FACTOR_JOB, today, System.currentTimeMillis() - started);
-            } catch (RuntimeException e) {
-                jobStore.fail(ADJ_FACTOR_JOB, today, System.currentTimeMillis() - started,
-                        SafeEcho.sanitize(e.toString()));
+            try (PipelineJobStore.LeaseHeartbeat ignored = jobStore.startHeartbeat(
+                    ADJ_FACTOR_JOB, today, PipelineJobStore.DEFAULT_HEARTBEAT_INTERVAL)) {
+                long started = System.currentTimeMillis();
+                try {
+                    adjustmentSync.syncForPipeline(symbols);
+                    jobStore.succeed(ADJ_FACTOR_JOB, today, System.currentTimeMillis() - started);
+                } catch (RuntimeException e) {
+                    jobStore.fail(ADJ_FACTOR_JOB, today, System.currentTimeMillis() - started,
+                            SafeEcho.sanitize(e.toString()));
+                }
             }
         });
         String jobId = null;

@@ -40,6 +40,7 @@ function harness() {
     useLayoutEffect: (fn: () => any, deps: unknown[]) => effect(layouts, fn, deps),
   }
   const requests: { params: any; resolve: (body: any) => void; reject: (e: Error) => void }[] = []
+  const ruleRequests: { resolve: (body: any) => void; reject: (e: Error) => void }[] = []
   const listeners = new Map<string, () => void>()
   const document = {
     visibilityState: 'visible',
@@ -133,7 +134,11 @@ function harness() {
       if (name === '../api/sseStream') return parser
       if (name === '../api/monitor') return {
         ALERT_STREAM_PATH: '/api/intraday/stream', ALERT_SSE_EVENT: 'strategy_alert',
-        monitorApi: { listAlerts: (params: any) => new Promise((resolve, reject) => requests.push({ params, resolve, reject })) },
+        monitorApi: {
+          listAlerts: (params: any) => new Promise((resolve, reject) => requests.push({ params, resolve, reject })),
+          listRules: () => new Promise((resolve, reject) => ruleRequests.push({ resolve, reject })),
+          saveRule: async () => ({}), deleteRule: async () => ({}),
+        },
       }
       return {}
     },
@@ -152,7 +157,7 @@ function harness() {
     }
   }
   return {
-    requests, streams, timers, push, listeners,
+    requests, ruleRequests, streams, timers, push, listeners,
     unmount() { slots.forEach(slot => slot?.cleanup?.()) },
     foreground() {
       document.visibilityState = 'hidden'
@@ -170,10 +175,44 @@ function harness() {
       effects.forEach(fn => fn())
       return view
     },
+    renderRules() {
+      cursor = 0
+      effects = []
+      layouts = []
+      const tree = exports.RulesTab()
+      const walk = (node: any): any[] => Array.isArray(node) ? node.flatMap(walk)
+        : node && typeof node === 'object' ? [node, ...walk(node.props?.children)] : []
+      const root = { type: 'root', props: { children: tree } }
+      layouts.forEach(fn => fn())
+      effects.forEach(fn => fn())
+      return { tree, nodes: walk(root) }
+    },
   }
 }
 const alert = (ts: number) => ({ ts, source: 'monitor', type: 'price', message: `alert-${ts}` })
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await new Promise(resolve => setImmediate(resolve)) }
+
+test('older rule-list response cannot overwrite a newer refresh result', async () => {
+  const page = harness()
+  let view = page.renderRules()
+  assert.equal(page.ruleRequests.length, 1)
+  const pull = view.nodes.find(node => typeof node.props?.onRefresh === 'function')
+  assert.ok(pull)
+  void pull.props.onRefresh()
+  assert.equal(page.ruleRequests.length, 2)
+
+  page.ruleRequests[1].resolve({ rules: [{ id: 2, name: 'new-rule', type: 'price', enabled: true, scope: 'all', severity: 'info' }] })
+  await flush()
+  view = page.renderRules()
+  page.ruleRequests[0].resolve({ rules: [{ id: 1, name: 'old-rule', type: 'price', enabled: true, scope: 'all', severity: 'info' }] })
+  await flush()
+  view = page.renderRules()
+  const viewText = (node: any): string => Array.isArray(node) ? node.map(viewText).join('')
+    : node && typeof node === 'object' ? viewText(node.props?.children)
+      : node == null || typeof node === 'boolean' ? '' : String(node)
+  assert.match(viewText(view.tree), /new-rule/)
+  assert.doesNotMatch(viewText(view.tree), /old-rule/)
+})
 
 test('pending history cannot erase live rows; duplicate and delayed SSE stay unique and sorted', async () => {
   const page = harness()
