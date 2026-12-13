@@ -55,6 +55,7 @@ function harness() {
           await new Promise<never>((_resolve, reject) => {
             abortSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
           })
+          yield { type: 'done' }
         },
       }
       if (name === '../lib/analyzeStream') return {}

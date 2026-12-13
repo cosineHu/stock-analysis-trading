@@ -7,7 +7,7 @@ import * as history from '../src/lib/alertHistory.ts'
 
 // Exercise the actual page/hook with controlled fetch-backed readable streams,
 // timers and promises. No browser, network, or extra test dependency is needed.
-function harness(t: test.TestContext) {
+function harness() {
   let cursor = 0
   const slots: any[] = []
   let effects: (() => void)[] = []
