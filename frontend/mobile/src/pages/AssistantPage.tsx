@@ -19,6 +19,7 @@ import type { ConfirmCard } from '../lib/assistantConfirm'
 import { authApi } from '../api/auth'
 import type { AssistantChartPayload } from '../api/assistant'
 import { AssistantChartCard } from '../components/AssistantChartCard'
+import { findActiveSession } from '../lib/assistantSessions'
 
 // AI 助手移动面（mobile-assistant 票）：桌面悬浮球抽屉的移动对话形态。
 // 协议全复用（NDJSON 事件流 + 确认闸门三态 + 会话服务端同步），UI 按
@@ -117,7 +118,9 @@ export default function AssistantPage() {
     void assistantSessions()
       .then(resp => {
         if (local.messages.length === 0 && resp.sessions.length > 0) {
-          const remote = resp.sessions[0]
+          // 请求期间若用户已开始新会话，不让迟到的远端恢复覆盖本地输入。
+          if (loadLocal(owner).messages.length > 0) return
+          const remote = findActiveSession(resp.sessions, resp.activeId)!
           const restored: UiSession = {
             id: remote.id, title: remote.title, createdAt: remote.createdAt,
             messages: remote.messages.map(m => ({ id: uid(), role: m.role, content: m.content })),

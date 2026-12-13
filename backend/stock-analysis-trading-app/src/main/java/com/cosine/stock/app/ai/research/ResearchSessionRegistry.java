@@ -42,14 +42,23 @@ public class ResearchSessionRegistry {
     public static final class SessionEvents {
         private final List<SessionEvent> events = new ArrayList<>();
         private boolean terminal;
+        private SessionEvent terminalEvent;
+
+        /** Start a new logical turn while preserving the session-wide event cursor/history. */
+        public synchronized void beginTurn() {
+            terminal = false;
+            terminalEvent = null;
+        }
 
         public synchronized long append(String name, Map<String, Object> payload) {
-            events.add(new SessionEvent(events.size() + 1, name,
-                    payload == null ? Map.of() : payload));
+            SessionEvent event = new SessionEvent(events.size() + 1, name,
+                    payload == null ? Map.of() : payload);
+            events.add(event);
             if (isTerminalName(name)) {
                 terminal = true;
+                terminalEvent = event;
             }
-            return events.size();
+            return event.id();
         }
 
         /** 游标之后的事件（新连接传 0 从头回放）。 */
@@ -66,6 +75,10 @@ public class ResearchSessionRegistry {
 
         public synchronized int size() {
             return events.size();
+        }
+
+        public synchronized SessionEvent terminalEvent() {
+            return terminalEvent;
         }
 
         static boolean isTerminalName(String name) {

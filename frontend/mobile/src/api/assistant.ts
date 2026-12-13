@@ -1,8 +1,9 @@
 // AI 助手移动面 API（mobile-assistant 票）：AssistantTspController 6 端点协议
 // 镜像（与桌面 custom/assistant/client.ts 同构——移动为独立代码库，不跨库引用，
 // 协议契约为准：NDJSON 逐行事件、sessions camelCase 载荷、未知事件静默忽略）。
-import { apiGet, apiPost, apiPut } from './client'
-import { mergeForSync, pickActiveId } from '../lib/assistantSessions'
+import { apiGet, apiPost, apiPut, rawStreamingFetch, readNdjsonStream, streamingResponseFailure } from './client.ts'
+import { createSerializedSync, mergeForSync, pickActiveId } from '../lib/assistantSessions.ts'
+import { getApiBase, getSessionGeneration, isNative } from './native.ts'
 
 export interface AssistantStatus {
   configured: boolean
@@ -93,25 +94,39 @@ export async function putAssistantSessions(sessions: AssistantSession[], activeI
  * 设备写的会话全删掉**。桌面 vendor 用 `sessionsMerge.ts` 处理同一件事，
  * 移动端在 `lib/assistantSessions.ts` 里有等价实现。
  *
- * <p>读失败（离线/未登录）时降级为只写本地这一条——总比完全不写强，且下次
- * 成功读取时会合并回来。
+ * <p>读失败（离线/未登录）必须 fail-closed：远端未知时不能整体覆盖。
+ * 本地持久化由页面负责，下次更新或重新进入页面时再尝试同步。
  */
-export async function syncAssistantSessions(
+async function syncAssistantSessionsOnce(
   localSessions: AssistantSession[],
   localActiveId: string,
+  isCurrent: () => boolean,
 ): Promise<void> {
+  if (!isCurrent()) return
   let remoteSessions: AssistantSession[] = []
   let remoteActiveId = ''
   try {
     const remote = await assistantSessions()
     remoteSessions = remote.sessions
     remoteActiveId = remote.activeId
-  } catch { /* 读不到远端 → 按空处理，只写本地 */ }
+  } catch { return /* 远端未知：禁止整体 PUT，保留本地等待下次同步 */ }
+  if (!Array.isArray(remoteSessions)) return
 
   const merged = mergeForSync(remoteSessions, localSessions)
   const activeId = pickActiveId(merged, localActiveId, remoteActiveId)
+  // 不能只依赖 request 内检查：GET 与 PUT 是两个独立请求，且可能在队列里跨登录。
+  if (!isCurrent()) return
   await putAssistantSessions(merged, activeId)
 }
+
+/** 入队捕获 scope，执行及 PUT 前复核；同会话 refresh 不改变 generation。 */
+function assistantSyncScope(): string {
+  const native = isNative()
+  return JSON.stringify([getSessionGeneration(), native, native ? getApiBase() : ''])
+}
+
+/** 同一 JS 上下文内共用队列：页面重挂载也不会让旧 PUT 晚于新 PUT。 */
+export const syncAssistantSessions = createSerializedSync(syncAssistantSessionsOnce, assistantSyncScope)
 
 export async function decideAssistantAction(callId: string, approve: boolean): Promise<void> {
   await apiPost(`/api/custom/assistant/actions/${encodeURIComponent(callId)}/decision`, { approve })
@@ -125,37 +140,14 @@ export async function* assistantChatStream(
   body: { messages: AssistantHistoryMessage[] },
   signal?: AbortSignal,
 ): AsyncGenerator<AssistantEvent> {
-  const res = await fetch('/api/custom/assistant/chat', {
+  const res = await rawStreamingFetch('/api/custom/assistant/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal,
   })
-  if (!res.ok) {
-    let detail = ''
-    try {
-      const parsed = JSON.parse(await res.text()) as { detail?: string; message?: string }
-      detail = parsed.detail ?? parsed.message ?? ''
-    } catch { /* 忽略解析失败走状态码文案 */ }
-    throw new Error(detail || `AI 助手请求失败: ${res.status}`)
-  }
-  if (!res.body) throw new Error('响应无 body')
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buf = ''
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buf += decoder.decode(value, { stream: true })
-    const lines = buf.split('\n')
-    buf = lines.pop() ?? ''
-    for (const line of lines) {
-      const ev = parseEventLine(line)
-      if (ev) yield ev
-    }
-  }
-  const tail = parseEventLine(buf)
-  if (tail) yield tail
+  if (!res.ok) throw await streamingResponseFailure(res, `AI 助手请求失败: ${res.status}`)
+  yield* readNdjsonStream(res, parseEventLine)
 }
 
 function parseEventLine(line: string): AssistantEvent | null {

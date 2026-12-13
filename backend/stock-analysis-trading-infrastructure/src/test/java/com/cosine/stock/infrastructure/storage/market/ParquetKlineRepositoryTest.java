@@ -55,6 +55,35 @@ class ParquetKlineRepositoryTest {
     }
 
     @Test
+    void batchLatestCloseScansNewestPartitionAndIgnoresUnrequestedSymbols() {
+        ParquetKlineRepository repo = new ParquetKlineRepository(dataDir.toString());
+        repo.upsert(List.of(
+                row("600519.SH", LocalDate.of(2026, 1, 5), 1_500.0, 1.0),
+                row("000001.SZ", LocalDate.of(2026, 1, 5), 10.0, 1.0)));
+        repo.upsert(List.of(row("600519.SH", LocalDate.of(2026, 1, 6), 1_510.0, 1.0)));
+
+        assertThat(repo.readLatestCloseBySymbol(java.util.Set.of("600519.SH", "000001.SZ", "300750.SZ")))
+                .containsEntry("600519.SH", 1_510.0)
+                .containsEntry("000001.SZ", 10.0)
+                .doesNotContainKey("300750.SZ");
+    }
+
+    @Test
+    void batchLatestCloseSkipsInvalidNewestClosesAndFallsBackToOlderValidClose() {
+        ParquetKlineRepository repo = new ParquetKlineRepository(dataDir.toString());
+        repo.upsert(List.of(
+                row("600519.SH", LocalDate.of(2026, 1, 5), 1_500.0, 1.0),
+                row("000001.SZ", LocalDate.of(2026, 1, 5), 10.0, 1.0)));
+        repo.upsert(List.of(
+                row("600519.SH", LocalDate.of(2026, 1, 6), 0.0, 1.0),
+                row("000001.SZ", LocalDate.of(2026, 1, 6), Double.NaN, 1.0)));
+
+        assertThat(repo.readLatestCloseBySymbol(java.util.Set.of("600519.SH", "000001.SZ")))
+                .containsEntry("600519.SH", 1_500.0)
+                .containsEntry("000001.SZ", 10.0);
+    }
+
+    @Test
     void upsertDedupesBySymbolAndDate() {
         ParquetKlineRepository repo = new ParquetKlineRepository(dataDir.toString());
         repo.upsert(List.of(row("600519.SH", LocalDate.of(2026, 1, 5), 1501.2, 1.0)));

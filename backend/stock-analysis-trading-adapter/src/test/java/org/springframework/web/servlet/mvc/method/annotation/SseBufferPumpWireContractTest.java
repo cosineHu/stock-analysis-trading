@@ -111,7 +111,7 @@ class SseBufferPumpWireContractTest {
         @Override
         public SseBufferPump.Frame terminalReplay() {
             replays++;
-            return new SseBufferPump.Frame(0, "done", Map.of("replayed", true));
+            return new SseBufferPump.Frame(1, "done", Map.of("replayed", true));
         }
 
         @Override
@@ -160,13 +160,62 @@ class SseBufferPumpWireContractTest {
         FakeBuffer buffer = new FakeBuffer(List.of(), n -> n.equals("done"));
         buffer.terminal = true;
 
-        SseBufferPump.pump(emitter, "test-pump-", 99, 10, 15_000, buffer);
+        SseBufferPump.pump(emitter, "test-pump-", 0, 10, 15_000, buffer);
         await(() -> emitter.completed);
 
         assertThat(emitter.wire.toString())
                 .contains("event:done\n").contains("data:{\"replayed\":true}\n\n");
         assertThat(buffer.replays).isEqualTo(1);
         assertThat(emitter.completed).isTrue();
+    }
+
+    @Test
+    void optInWireIdsAreEmittedWithoutChangingDefaultContract() throws Exception {
+        CapturingEmitter emitter = new CapturingEmitter();
+        FakeBuffer buffer = new FakeBuffer(List.of(
+                new SseBufferPump.Frame(7, "delta", Map.of("text", "x")),
+                new SseBufferPump.Frame(8, "error", Map.of("message", "failed"))),
+                n -> n.equals("done") || n.equals("error"));
+        buffer.terminal = true;
+
+        SseBufferPump.pump(emitter, "test-pump-", 0, 10, 15_000, buffer, true);
+        await(() -> emitter.completed);
+
+        assertThat(emitter.wire.toString()).contains("event:delta\nid:7\n")
+                .contains("event:error\nid:8\n");
+        assertThat(emitter.wire.toString()).doesNotContain("event:done\n")
+                .doesNotContain("replayed");
+        assertThat(buffer.replays).isZero();
+    }
+
+    @Test
+    void terminalReplayUsesValidIdAndDoesNotReplayWhenCursorAlreadyAtTerminal() throws Exception {
+        CapturingEmitter emitter = new CapturingEmitter();
+        FakeBuffer buffer = new FakeBuffer(List.of(), n -> n.equals("error")) {
+            @Override
+            public SseBufferPump.Frame terminalReplay() {
+                replays++;
+                return new SseBufferPump.Frame(12, "error", Map.of("message", "failed"));
+            }
+        };
+        buffer.terminal = true;
+
+        SseBufferPump.pump(emitter, "test-pump-", 11, 10, 15_000, buffer, true);
+        await(() -> emitter.completed);
+        assertThat(emitter.wire.toString()).contains("event:error\nid:12\n")
+                .doesNotContain("event:done\n");
+        assertThat(buffer.replays).isEqualTo(1);
+
+        CapturingEmitter alreadyAtTerminal = new CapturingEmitter();
+        SseBufferPump.pump(alreadyAtTerminal, "test-pump-", 12, 10, 15_000, buffer, true);
+        await(() -> alreadyAtTerminal.completed);
+        assertThat(alreadyAtTerminal.wire.toString()).doesNotContain("event:error\n");
+
+        CapturingEmitter beyondTerminal = new CapturingEmitter();
+        SseBufferPump.pump(beyondTerminal, "test-pump-", 13, 10, 15_000, buffer, true);
+        await(() -> beyondTerminal.completed);
+        assertThat(beyondTerminal.wire.toString()).doesNotContain("event:error\n");
+        assertThat(buffer.replays).isEqualTo(3);
     }
 
     @Test

@@ -9,7 +9,9 @@ import com.cosine.stock.infrastructure.storage.market.ParquetKlineRepository;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,6 +109,16 @@ public class PaperMarketData {
             }
         }
         return null;
+    }
+
+    /** 指定资产类型的持仓集合批量读取最近 raw close；缺失行情不补值。 */
+    public Map<String, Double> latestCloses(Set<String> symbols, String assetType) {
+        try {
+            return repo(assetType).readLatestCloseBySymbol(symbols);
+        } catch (Exception e) {
+            log.warn("paper latest closes read failed: {}", SafeEcho.sanitize(e.toString()));
+            return Map.of();
+        }
     }
 
     /** 沪深300 当日 raw close；指数分区缺失/无该日 → null（不造数）。 */

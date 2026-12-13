@@ -159,17 +159,21 @@ public class ResearchTspController {
     public SseEmitter events(@PathVariable String id,
                              @RequestHeader(value = "Last-Event-ID", required = false)
                              String lastEventId) {
+        // 先校验续传头，坏游标必须在用户解析/会话检查及其配额副作用前明确 400。
+        long cursor = parseCursor(lastEventId);
         long userId = users.currentUserId();
         sessions.assertOwned(userId, id);
         ResearchSessionRegistry.SessionEvents buffer = sessions.events(id);
-        long cursor = parseCursor(lastEventId);
-        SseEmitter emitter = new SseEmitter(0L);
         if (buffer == null) {
+            SseEmitter emitter = new SseEmitter(0L);
             SseBufferPump.sendOnceAndComplete(emitter, "research-sse-once-", "error", Map.of(
                     "message", SafeEcho.sanitize("会话运行时不可用（服务重启或已过期），历史请回看会话详情"),
                     "turn", 0));
             return emitter;
         }
+        // 拒绝未来游标，避免发出空 EOF 后浏览器用同一个 Last-Event-ID 无限重连。
+        validateCursor(cursor, buffer.size());
+        SseEmitter emitter = new SseEmitter(0L);
         SseBufferPump.pump(emitter, "research-sse-pump-", cursor,
                 SSE_POLL_MILLIS, SSE_HEARTBEAT_MILLIS, new SseBufferPump.Buffer() {
                     @Override
@@ -186,15 +190,18 @@ public class ResearchTspController {
 
                     @Override
                     public SseBufferPump.Frame terminalReplay() {
-                        // 游标越过终端事件的补发（终态收流必达客户端）
-                        return new SseBufferPump.Frame(0, "done", Map.of("replayed", true));
+                        // 取回真实终态：不能把 error 伪装成 done，且保留其有效序号，
+                        // 使重连端能推进 Last-Event-ID 并避免重复补发。
+                        ResearchSessionRegistry.SessionEvent event = buffer.terminalEvent();
+                        return event == null ? null : new SseBufferPump.Frame(
+                                event.id(), event.name(), event.payload());
                     }
 
                     @Override
                     public boolean isTerminalName(String name) {
                         return "done".equals(name) || "error".equals(name);
                     }
-                });
+                }, true);
         return emitter;
     }
 
@@ -215,12 +222,24 @@ public class ResearchTspController {
         return raw == null ? null : String.valueOf(raw);
     }
 
+    static void validateCursor(long cursor, long bufferSize) {
+        if (cursor < 0 || cursor > bufferSize) {
+            throw new BizException(AgentErrors.PARAM_INVALID,
+                    "Last-Event-ID 超出当前研究事件缓冲范围");
+        }
+    }
+
     private static long parseCursor(String lastEventId) {
-        if (lastEventId == null || lastEventId.isBlank()) {
+        if (lastEventId == null || lastEventId.isEmpty()) {
             return 0;
         }
+        // HTTP SSE cursor uses canonical decimal digits only: reject whitespace, signs,
+        // negatives, non-integers and overflow rather than silently clamping/coercing.
+        if (!lastEventId.matches("[0-9]+")) {
+            throw new BizException(AgentErrors.PARAM_INVALID, "Last-Event-ID 须为非负整数");
+        }
         try {
-            return Math.max(0, Long.parseLong(lastEventId.trim()));
+            return Long.parseLong(lastEventId);
         } catch (NumberFormatException e) {
             throw new BizException(AgentErrors.PARAM_INVALID, "Last-Event-ID 须为非负整数");
         }

@@ -9,8 +9,11 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -136,14 +139,221 @@ public class PaperLedger {
         return replay.positions();
     }
 
-    /** 修复兜底：强制由台账重建物化持仓并重置账户现金（rebuild_positions :626-641）。 */
+    /**
+     * 崩溃恢复：严格重读完整 fills，先修订单/现金/持仓，再最后推进字节检查点。
+     * 完整坏行、已损坏订单或落盘失败均不推进检查点，下次仍可重试。
+     */
+    public boolean recover(long userId, String accountId) {
+        var lock = store.lockFor(userId, accountId);
+        lock.lock();
+        try {
+            var accountOpt = store.findAccount(userId, accountId);
+            if (accountOpt.isEmpty()) {
+                return false;
+            }
+            Map<String, Object> account = accountOpt.get();
+            Object rawCheckpoint = account.get("projected_fill_bytes");
+            long checkpoint;
+            if (rawCheckpoint == null) {
+                checkpoint = 0L;   // legacy account; strict snapshot validates and reconciles it
+            } else if (rawCheckpoint instanceof Number n
+                    && Double.isFinite(n.doubleValue()) && n.longValue() >= 0
+                    && n.doubleValue() == n.longValue()) {
+                checkpoint = n.longValue();
+            } else {
+                throw new IllegalStateException("模拟盘成交检查点无效，拒绝恢复");
+            }
+            PaperAccountStore.FillSnapshot snapshot = store.loadFillsForRecovery(userId, accountId);
+            validateRecoveryFills(snapshot.fills());
+            boolean recoveryEvidence = store.hasRecoveryEvidence(userId, accountId, account);
+            if (snapshot.fills().isEmpty() && recoveryEvidence) {
+                throw new IllegalStateException("账户存在历史持仓证据但成交账本为空，拒绝恢复");
+            }
+            if (snapshot.fills().isEmpty() && checkpoint == 0L) {
+                return false;
+            }
+            // 先校验全部本地订单与成交，避免后面的冲突使前序订单已被部分修复。
+            for (Map<String, Object> fill : snapshot.fills()) {
+                if (!"fill".equals(String.valueOf(fill.getOrDefault("kind", "fill")))) {
+                    continue;
+                }
+                String orderId = String.valueOf(fill.getOrDefault("order_id", ""));
+                if (orderId.isBlank() || !store.orderFileExists(userId, accountId, orderId)) {
+                    continue;
+                }
+                Map<String, Object> order = store.findOrder(userId, accountId, orderId)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "成交对应订单文件损坏，拒绝推进检查点: " + orderId));
+                validateOrderMatchesFill(order, fill, orderId);
+            }
+            boolean changed = checkpoint != snapshot.completeBytes()
+                    || store.loadPositions(userId, accountId).isEmpty();
+            for (Map<String, Object> fill : snapshot.fills()) {
+                if (!"fill".equals(String.valueOf(fill.getOrDefault("kind", "fill")))) {
+                    continue;
+                }
+                String orderId = String.valueOf(fill.getOrDefault("order_id", ""));
+                if (orderId.isBlank() || !store.orderFileExists(userId, accountId, orderId)) {
+                    continue;   // legacy/imported fill without a local order document
+                }
+                Map<String, Object> order = store.findOrder(userId, accountId, orderId)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "成交对应订单文件损坏，拒绝推进检查点: " + orderId));
+                if (!"filled".equals(order.get("status"))
+                        || !sameNumber(order.get("fill_price"), fill.get("price"))
+                        || !sameNumber(order.get("fees"), fill.get("fee"))
+                        || !String.valueOf(order.get("filled_at")).equals(String.valueOf(fill.get("ts")))) {
+                    changed = true;
+                    order.put("status", "filled");
+                    order.put("filled_at", fill.get("ts"));
+                    order.put("fill_price", fill.get("price"));
+                    order.put("fees", fill.get("fee"));
+                    store.saveOrder(userId, accountId, order);
+                }
+            }
+            Replay replay = replay(userId, accountId, snapshot.fills());
+            if (!Double.isFinite(replay.cash()) || replay.cash() < -1e-6
+                    || replay.positions().values().stream().anyMatch(position ->
+                    !Double.isFinite(num(position.get("qty"))) || num(position.get("qty")) < -1e-9)) {
+                throw new IllegalStateException("模拟盘重放违反现金/持仓约束，拒绝恢复");
+            }
+            if (!sameNumber(account.get("cash"), replay.cash())
+                    || !samePositionProjection(store.loadPositions(userId, accountId), replay.positions())) {
+                changed = true;
+            }
+            if (!changed) {
+                return false;
+            }
+            account.put("cash", replay.cash());
+            store.saveAccount(userId, accountId, account);
+            materialize(userId, accountId);
+            account.put("projected_fill_bytes", snapshot.completeBytes());
+            store.saveAccount(userId, accountId, account);
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** 修复兜底：账户锁覆盖恢复、重放和物化全过程。 */
     public Map<String, Map<String, Object>> rebuild(long userId, String accountId) {
-        Replay replay = replay(userId, accountId, null);
-        store.findAccount(userId, accountId).ifPresent(acc -> {
-            acc.put("cash", replay.cash());
-            store.saveAccount(userId, accountId, acc);
-        });
-        return materialize(userId, accountId);
+        var lock = store.lockFor(userId, accountId);
+        lock.lock();
+        try {
+            recover(userId, accountId);
+            Replay replay = replay(userId, accountId, null);
+            store.findAccount(userId, accountId).ifPresent(acc -> {
+                acc.put("cash", replay.cash());
+                store.saveAccount(userId, accountId, acc);
+            });
+            return materialize(userId, accountId);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static boolean sameLots(Object left, Object right) {
+        if (!(left instanceof List<?> actual) || !(right instanceof List<?> expected)
+                || actual.size() != expected.size()) {
+            return false;
+        }
+        for (int i = 0; i < actual.size(); i++) {
+            if (!(actual.get(i) instanceof Map<?, ?> actualLot)
+                    || !(expected.get(i) instanceof Map<?, ?> expectedLot)
+                    || !String.valueOf(actualLot.get("date")).equals(String.valueOf(expectedLot.get("date")))
+                    || !sameNumber(actualLot.get("qty"), expectedLot.get("qty"))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameNumber(Object left, Object right) {
+        return left instanceof Number a && right instanceof Number b
+                && Double.isFinite(a.doubleValue()) && Double.isFinite(b.doubleValue())
+                && Math.abs(a.doubleValue() - b.doubleValue()) < 1e-9;
+    }
+
+    private static boolean samePositionProjection(
+            java.util.Optional<Map<String, Object>> document,
+            Map<String, Map<String, Object>> expected) {
+        if (document.isEmpty() || !(document.get().get("positions") instanceof Map<?, ?> actual)
+                || actual.size() != expected.size()) {
+            return false;
+        }
+        for (var entry : expected.entrySet()) {
+            if (!(actual.get(entry.getKey()) instanceof Map<?, ?> pos)
+                    || !sameNumber(pos.get("qty"), entry.getValue().get("qty"))
+                    || !sameNumber(pos.get("avg_cost"), entry.getValue().get("avg_cost"))
+                    || !String.valueOf(pos.get("asset_type")).equals(
+                    String.valueOf(entry.getValue().get("asset_type")))
+                    || !sameLots(pos.get("lots"), entry.getValue().get("lots"))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void validateOrderMatchesFill(Map<String, Object> order, Map<String, Object> fill,
+                                                 String orderId) {
+        boolean matches = Objects.equals(String.valueOf(order.get("symbol")), String.valueOf(fill.get("symbol")))
+                && Objects.equals(String.valueOf(order.get("side")), String.valueOf(fill.get("side")))
+                && order.get("asset_type") != null && fill.get("asset_type") != null
+                && Objects.equals(String.valueOf(order.get("asset_type")),
+                String.valueOf(fill.get("asset_type")))
+                && sameNumber(order.get("qty"), fill.get("qty"));
+        if (!matches) {
+            throw new IllegalStateException("模拟盘成交与订单信息不一致，拒绝推进检查点: " + orderId);
+        }
+    }
+
+    private static void validateRecoveryFills(List<Map<String, Object>> fills) {
+        Set<String> filledOrders = new LinkedHashSet<>();
+        Map<String, Double> quantities = new LinkedHashMap<>();
+        for (Map<String, Object> fill : fills) {
+            String kind = String.valueOf(fill.getOrDefault("kind", "fill"));
+            String symbol = String.valueOf(fill.get("symbol"));
+            if (symbol.isBlank() || !(fill.get("seq") instanceof Number)) {
+                throw new IllegalStateException("模拟盘成交账本字段无效，拒绝恢复");
+            }
+            if ("corp_action".equals(kind)) {
+                double factor = num(fill.get("factor"));
+                try {
+                    LocalDate.parse(String.valueOf(fill.get("date")));
+                } catch (DateTimeParseException e) {
+                    throw new IllegalStateException("模拟盘除权日期无效，拒绝恢复", e);
+                }
+                if (!Double.isFinite(factor) || factor <= 0 || !quantities.containsKey(symbol)
+                        || !Double.isFinite(quantities.get(symbol) * factor)) {
+                    throw new IllegalStateException("模拟盘除权记录无效，拒绝恢复");
+                }
+                quantities.computeIfPresent(symbol, (ignored, qty) -> qty * factor);
+                continue;
+            }
+            String side = String.valueOf(fill.get("side"));
+            String orderId = String.valueOf(fill.get("order_id"));
+            String date = String.valueOf(fill.get("date"));
+            int qty = fill.get("qty") instanceof Number n ? n.intValue() : 0;
+            double rawQty = num(fill.get("qty"));
+            double price = num(fill.get("price"));
+            double fee = num(fill.get("fee"));
+            if (!"fill".equals(kind) || !("buy".equals(side) || "sell".equals(side))
+                    || orderId.isBlank() || !filledOrders.add(orderId) || qty <= 0
+                    || rawQty != qty || qty % PaperRules.LOT_SIZE != 0
+                    || !Double.isFinite(price) || price <= 0 || !Double.isFinite(fee) || fee < 0) {
+                throw new IllegalStateException("模拟盘成交记录无效或重复，拒绝恢复");
+            }
+            try {
+                LocalDate.parse(date);
+            } catch (DateTimeParseException e) {
+                throw new IllegalStateException("模拟盘成交日期无效，拒绝恢复", e);
+            }
+            double held = quantities.getOrDefault(symbol, 0.0);
+            if ("sell".equals(side) && qty > held + 1e-9) {
+                throw new IllegalStateException("模拟盘卖出成交超过台账持仓，拒绝恢复");
+            }
+            quantities.put(symbol, held + ("buy".equals(side) ? qty : -qty));
+        }
     }
 
     // ── 回合统计（FIFO 配对，:1139-1174） ──
@@ -258,6 +468,31 @@ public class PaperLedger {
         return out;
     }
 
+    /** 展示估值专用：按资产类型批量使用最近 raw close，缺价仍由 overview 按成本兜底。 */
+    public Map<String, Double> latestDisplayPrices(long userId, String accountId) {
+        return latestDisplayPrices(userId, List.of(accountId));
+    }
+
+    /** 多账户展示估值共用一次按资产类型的批量行情读取。 */
+    public Map<String, Double> latestDisplayPrices(long userId, List<String> accountIds) {
+        if (market == null) {
+            return Map.of();
+        }
+        Map<String, Set<String>> symbolsByType = new LinkedHashMap<>();
+        for (String accountId : accountIds) {
+            for (var entry : positionsOrEmpty(userId, accountId).entrySet()) {
+                if (num(entry.getValue().get("qty")) <= 0) {
+                    continue;
+                }
+                String type = String.valueOf(entry.getValue().getOrDefault("asset_type", "stock"));
+                symbolsByType.computeIfAbsent(type, ignored -> new LinkedHashSet<>()).add(entry.getKey());
+            }
+        }
+        Map<String, Double> out = new TreeMap<>();
+        symbolsByType.forEach((type, symbols) -> out.putAll(market.latestCloses(symbols, type)));
+        return out;
+    }
+
     /**
      * 某日净值 {date, cash, mv, nav}（:1044-1065）；缺行情按成本计（保守 +
      * 告警）。priceMap 显式给定时 estimating 面（跳过日线读取）。
@@ -300,6 +535,12 @@ public class PaperLedger {
      * symbol 排序；estimating = priceMap 非空（盘中实时估算面）。
      */
     public Map<String, Object> overview(long userId, String accountId, Map<String, Double> priceMap) {
+        return overview(userId, accountId, priceMap, priceMap != null);
+    }
+
+    /** 展示总览；displayPrices 是日线基线与有效快照合并价，estimating 仅表示盘中快照。 */
+    public Map<String, Object> overview(long userId, String accountId, Map<String, Double> priceMap,
+                                        boolean estimating) {
         var accOpt = store.findAccount(userId, accountId);
         if (accOpt.isEmpty()) {
             return new LinkedHashMap<>(Map.of("initialized", false));
@@ -345,7 +586,7 @@ public class PaperLedger {
         out.put("total", PaperRules.round(cash + mv, 2));
         out.put("total_pnl", PaperRules.round(cash + mv - initial, 2));
         out.put("initial_cash", initial);
-        out.put("estimating", priceMap != null);
+        out.put("estimating", estimating);
         out.put("holdings", holdings);
         return out;
     }

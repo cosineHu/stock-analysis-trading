@@ -4,8 +4,10 @@ import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronRight, Flag, Folder, Plus, Search, X } from 'lucide-react'
 import { ActionSheet, Button, Dialog, Popup, SpinLoading, TextArea, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
-import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/watch'
+import { klineApi, quotePct, watchApi, watchQK } from '../api/watch'
 import type { WatchlistEntry, WatchlistGroup } from '../api/watch'
+import { useWatchOnline, useWatchSnapshot } from '../hooks/useWatchSnapshot'
+import { cachedAtLabel, isEntriesPayload, isGroupsPayload, isQuotesPayload, offlineQuotes } from '../lib/watchOfflineSnapshot'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 import { extProjectionsForKeys, specKeys } from '../lib/extProjection'
 import { freshnessBadge } from '../lib/quoteFreshness'
@@ -54,18 +56,22 @@ const POSITION_KEY = '__position'
 
 export default function WatchlistPage() {
   const queryClient = useQueryClient()
-  const entriesQ = useQuery({ queryKey: watchQK.entries, queryFn: watchApi.list })
-  const groupsQ = useQuery({ queryKey: watchQK.groups, queryFn: watchApi.groups })
-  const quotesQ = useQuery({
-    queryKey: watchQK.quotes,
-    queryFn: watchApi.quotes,
-    refetchInterval: QUOTE_REFRESH_MS,
-  })
+  const entriesQ = useWatchSnapshot('entries', watchApi.list, isEntriesPayload)
+  const groupsQ = useWatchSnapshot('groups', watchApi.groups, isGroupsPayload)
+  const quotesQ = useWatchSnapshot('quotes', watchApi.quotes, isQuotesPayload)
+  const online = useWatchOnline()
+  const snapshotOnly = !online || !!entriesQ.data?.offline || !!groupsQ.data?.offline || !!quotesQ.data?.offline
+  const readonly = !online || !entriesQ.data || !groupsQ.data || !!entriesQ.data?.offline || !!groupsQ.data?.offline || !!quotesQ.data?.offline
+  const canWrite = () => !readonly && navigator.onLine && entriesQ.isCurrentOwner()
+  const snapshotTimes = [
+    ['自选', entriesQ.data], ['行情', quotesQ.data], ['分组', groupsQ.data],
+  ] as const
 
-  const entries = useMemo(() => entriesQ.data?.symbols ?? [], [entriesQ.data])
+  const entries = useMemo(() => entriesQ.data?.value.symbols ?? [], [entriesQ.data])
+  const quotePayload = (quotesQ.data?.offline || !online) && quotesQ.data ? offlineQuotes(quotesQ.data.value) : quotesQ.data?.value
   const quoteBy = useMemo(
-    () => new Map((quotesQ.data?.quotes ?? []).map(q => [q.symbol, q])),
-    [quotesQ.data],
+    () => new Map((quotePayload?.quotes ?? []).map(q => [q.symbol, q])),
+    [quotePayload],
   )
   const inList = useMemo(() => new Set(entries.map(e => e.symbol)), [entries])
 
@@ -75,9 +81,9 @@ export default function WatchlistPage() {
   const [extColumns, setExtColumns] = useState('')
   const extKeys = useMemo(() => specKeys(extColumns), [extColumns])
   const enrichedQ = useQuery({
-    queryKey: watchQK.enriched(extColumns),
+    queryKey: [...watchQK.enriched(extColumns), entriesQ.server, entriesQ.owner],
     queryFn: () => watchApi.enriched(extColumns),
-    enabled: extKeys.length > 0,
+    enabled: !readonly && extKeys.length > 0,
   })
   const extBySymbol = useMemo(() => {
     const map = new Map<string, ExtProjection[]>()
@@ -91,7 +97,7 @@ export default function WatchlistPage() {
   // 分组分区：标记持仓固定分区居首（布尔条目标记非真分组，桌面「持仓」页签同语义）；
   // 组序 = 分组栏序；未分组恒居末
   const sections = useMemo<Section[]>(() => {
-    const groups = groupsQ.data?.groups ?? []
+    const groups = groupsQ.data?.value.groups ?? []
     const members = new Map<string, WatchlistEntry[]>()
     const ungrouped: WatchlistEntry[] = []
     const position: WatchlistEntry[] = []
@@ -133,11 +139,12 @@ export default function WatchlistPage() {
 
   const [removing, setRemoving] = useState(false)
   const onRemove = async (symbol: string) => {
-    if (removing) return
+    if (readonly || removing) return
     const ok = await Dialog.confirm({ content: `将 ${symbol} 移出自选？` })
     if (!ok) return
     setRemoving(true)
     try {
+      if (!canWrite()) return
       await watchApi.remove(symbol)
       await queryClient.invalidateQueries({ queryKey: watchQK.all })
       Toast.show({ content: '已移除' })
@@ -148,16 +155,17 @@ export default function WatchlistPage() {
     }
   }
 
-  // 分组指派（mobile-groups 票）：单分组 PUT（group_id=null 移出）——ActionSheet 列
-  // 全部分组 + 「移出到未分组」；多分组归属（M:N）暂走桌面，移动只做最常用单指派。
+  // 选中分组时走增量加入，保留该标的已有的其他分组归属；「移出到未分组」仍是清空全部归属。
   const [groupSheet, setGroupSheet] = useState<{ entry: WatchlistEntry } | null>(null)
   const [groupPending, setGroupPending] = useState(false)
   const openGroupSheet = (e: WatchlistEntry) => setGroupSheet({ entry: e })
   const onAssignGroup = async (group: WatchlistGroup | null) => {
-    if (!groupSheet || groupPending) return
+    if (readonly || !groupSheet || groupPending) return
     setGroupPending(true)
     try {
-      await watchApi.setSymbolGroup(groupSheet.entry.symbol, group ? group.id : null)
+      if (!canWrite()) return
+      if (group) await watchApi.addSymbolToGroup(groupSheet.entry.symbol, group.id)
+      else await watchApi.setSymbolGroup(groupSheet.entry.symbol, null)
       await queryClient.invalidateQueries({ queryKey: watchQK.all })
       Toast.show({ content: group ? `已加入「${group.name}」` : '已移出到未分组' })
       setGroupSheet(null)
@@ -177,9 +185,10 @@ export default function WatchlistPage() {
   const [importText, setImportText] = useState('')
   const [importPending, setImportPending] = useState(false)
   const submitImport = async () => {
-    if (!importText.trim() || importPending) return
+    if (readonly || !importText.trim() || importPending) return
     setImportPending(true)
     try {
+      if (!canWrite()) return
       const r = await watchApi.importCodes(importText)
       // 两段式（桌面同构）：import-codes 仅解析报告——matched 代码批量入库
       // （POST /batch），unmatched 计数如实报告（不静默丢弃）
@@ -187,6 +196,7 @@ export default function WatchlistPage() {
         .filter(c => c.matched && !c.already_in_watchlist)
         .map(c => c.code)
       if (matched.length > 0) {
+        if (!canWrite()) return
         await watchApi.batchAdd(matched)
       }
       Toast.show({
@@ -215,9 +225,10 @@ export default function WatchlistPage() {
   const [newColor, setNewColor] = useState<string>('sky')
   const [createPending, setCreatePending] = useState(false)
   const submitCreate = async () => {
-    if (!newName.trim() || createPending) return
+    if (readonly || !newName.trim() || createPending) return
     setCreatePending(true)
     try {
+      if (!canWrite()) return
       await watchApi.createGroup(newName.trim(), newColor)
       await queryClient.invalidateQueries({ queryKey: watchQK.groups })
       Toast.show({ content: `分组「${newName.trim()}」已创建` })
@@ -233,9 +244,11 @@ export default function WatchlistPage() {
     }
   }
   const onDeleteGroup = async (g: WatchlistGroup) => {
+    if (readonly) return
     const ok = await Dialog.confirm({ content: `删除分组「${g.name}」？成员条目将保留并归入未分组。` })
     if (!ok) return
     try {
+      if (!canWrite()) return
       await watchApi.deleteGroup(g.id)
       await queryClient.invalidateQueries({ queryKey: watchQK.all })
       Toast.show({ content: '分组已删除' })
@@ -250,9 +263,10 @@ export default function WatchlistPage() {
   // 标记持仓 toggle（布尔条目标记；「持仓」分区随之增减）
   const [flagPending, setFlagPending] = useState(false)
   const onTogglePosition = async (e: WatchlistEntry) => {
-    if (flagPending) return
+    if (readonly || flagPending) return
     setFlagPending(true)
     try {
+      if (!canWrite()) return
       await watchApi.setPosition(e.symbol, !e.position_flag)
       await queryClient.invalidateQueries({ queryKey: watchQK.all })
     } catch (err) {
@@ -273,15 +287,16 @@ export default function WatchlistPage() {
     return () => clearTimeout(t)
   }, [q])
   const searchQ = useQuery({
-    queryKey: ['instruments', 'search', debounced],
+    queryKey: ['instruments', 'search', entriesQ.server, debounced],
     queryFn: () => klineApi.searchInstruments(debounced, 10),
-    enabled: debounced.length > 0,
+    enabled: !readonly && debounced.length > 0,
   })
   const [adding, setAdding] = useState<string | null>(null)
   const onAdd = async (symbol: string) => {
-    if (adding != null) return
+    if (readonly || adding != null) return
     setAdding(symbol)
     try {
+      if (!canWrite()) return
       await watchApi.add(symbol)
       await queryClient.invalidateQueries({ queryKey: watchQK.all })
       Toast.show({ content: `已加入自选：${symbol}` })
@@ -297,12 +312,18 @@ export default function WatchlistPage() {
 
   return (
     <div className="flex flex-col gap-3">
+      {!loading && snapshotOnly && (
+        <div className="rounded-lg border border-amber-700/40 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-300">
+          离线只读快照 · {snapshotTimes.map(([label, value]) => `${label}：${cachedAtLabel(value?.savedAt) ?? '无缓存'}`).join(' · ')} · 行情非实时，写操作已禁用
+        </div>
+      )}
       {/* 搜索添加 */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
         <div className="flex items-center gap-2 rounded-lg bg-slate-800/60 px-2.5">
           <Search size={15} className="shrink-0 text-slate-500" />
           <input
             value={q}
+            disabled={readonly}
             onChange={e => setQ(e.target.value)}
             placeholder="代码 / 名称搜索后添加"
             className="w-full bg-transparent py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600"
@@ -315,6 +336,7 @@ export default function WatchlistPage() {
         </div>
         <button
           type="button"
+          disabled={readonly}
           onClick={() => setImportOpen(true)}
           className="mt-2 w-full rounded-lg border border-dashed border-slate-700 py-2 text-xs text-slate-400 active:bg-slate-800/60"
         >
@@ -322,6 +344,7 @@ export default function WatchlistPage() {
         </button>
         <button
           type="button"
+          disabled={readonly}
           onClick={() => setCreateOpen(true)}
           className="mt-2 w-full rounded-lg border border-dashed border-slate-700 py-2 text-xs text-slate-400 active:bg-slate-800/60"
         >
@@ -359,7 +382,7 @@ export default function WatchlistPage() {
                     <button
                       type="button"
                       aria-label={`添加 ${r.symbol}`}
-                      disabled={adding != null}
+                      disabled={readonly || adding != null}
                       onClick={() => void onAdd(r.symbol)}
                       className="shrink-0 rounded-lg border border-slate-700 p-1.5 text-sky-300 active:bg-slate-800 disabled:opacity-50"
                     >
@@ -394,7 +417,7 @@ export default function WatchlistPage() {
         </div>
       ) : listErr ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-red-400">
-          {(entriesQ.error ?? groupsQ.error)?.message ?? '自选加载失败'}
+          {(entriesQ.error ?? groupsQ.error ?? quotesQ.error)?.message ?? '自选加载失败'}
         </div>
       ) : entries.length === 0 ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-500">
@@ -419,7 +442,7 @@ export default function WatchlistPage() {
                 <span className="font-mono text-xs text-slate-500">{sec.entries.length}</span>
                 {/* 分组均涨幅（参考「行情小助手」groups avgChange；日线口径） */}
                 {(() => {
-                  const g = (groupsQ.data?.groups ?? []).find(
+                  const g = (groupsQ.data?.value.groups ?? []).find(
                     x => String(x.id) === sec.key,
                   )
                   if (g?.avg_change_pct == null) return null
@@ -441,12 +464,13 @@ export default function WatchlistPage() {
                   {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                 </span>
               </button>
-              {open && sec.key !== UNGROUPED_KEY && sec.key !== '__position__' && (
+              {open && sec.key !== UNGROUPED_KEY && sec.key !== POSITION_KEY && (
                 <div className="border-t border-slate-800/80 px-3 py-2">
                   <button
                     type="button"
+                    disabled={readonly}
                     onClick={() => {
-                      const g = (groupsQ.data?.groups ?? []).find(x => String(x.id) === sec.key)
+                      const g = (groupsQ.data?.value.groups ?? []).find(x => String(x.id) === sec.key)
                       if (g) void onDeleteGroup(g)
                     }}
                     className="text-[11px] text-rose-400/80 active:text-rose-400"
@@ -501,7 +525,7 @@ export default function WatchlistPage() {
                             <button
                               type="button"
                               aria-label={e.position_flag ? `取消持仓 ${e.symbol}` : `标记持仓 ${e.symbol}`}
-                              disabled={flagPending}
+                              disabled={readonly || flagPending}
                               onClick={() => void onTogglePosition(e)}
                               className={`shrink-0 rounded-lg p-1.5 active:bg-slate-800 disabled:opacity-50 ${
                                 e.position_flag ? 'text-amber-400' : 'text-slate-500'
@@ -512,6 +536,7 @@ export default function WatchlistPage() {
                             <button
                               type="button"
                               aria-label={`分组 ${e.symbol}`}
+                              disabled={readonly}
                               onClick={() => openGroupSheet(e)}
                               className="shrink-0 rounded-lg p-1.5 text-slate-500 active:bg-slate-800"
                             >
@@ -526,14 +551,14 @@ export default function WatchlistPage() {
                             <button
                               type="button"
                               aria-label={`移除 ${e.symbol}`}
-                              disabled={removing}
+                              disabled={readonly || removing}
                               onClick={() => void onRemove(e.symbol)}
                               className="shrink-0 rounded-lg p-1.5 text-slate-500 active:bg-slate-800 disabled:opacity-50"
                             >
                               <X size={15} />
                             </button>
                           </div>
-                          {extKeys.length > 0 && <ExtChips items={extBySymbol.get(e.symbol) ?? []} />}
+                          {!readonly && extKeys.length > 0 && <ExtChips items={extBySymbol.get(e.symbol) ?? []} />}
                         </div>
                       )
                     })
@@ -545,9 +570,9 @@ export default function WatchlistPage() {
         })
       )}
       <ActionSheet
-        visible={groupSheet != null}
+        visible={!readonly && groupSheet != null}
         actions={[
-          ...(groupsQ.data?.groups ?? []).map(g => ({
+          ...(groupsQ.data?.value.groups ?? []).map(g => ({
             key: g.id,
             text: `${g.name}（${(groupSheet?.entry.group_ids ?? []).includes(g.id) ? '已归属' : '加入'}）`,
             onClick: () => void onAssignGroup(g),
@@ -565,7 +590,7 @@ export default function WatchlistPage() {
 
       {/* 批量导入（粘贴代码） */}
       <Popup
-        visible={importOpen}
+        visible={!readonly && importOpen}
         onMaskClick={() => !importPending && setImportOpen(false)}
         bodyStyle={{ background: '#0f172a', borderTopLeftRadius: 12, borderTopRightRadius: 12, padding: 16 }}
       >
@@ -580,7 +605,7 @@ export default function WatchlistPage() {
             className="rounded-lg border border-slate-800 bg-slate-900/70 text-[13px] text-slate-100"
           />
           <div className="flex gap-2">
-            <Button block color="primary" loading={importPending} onClick={() => void submitImport()}>
+            <Button block color="primary" loading={importPending} disabled={readonly} onClick={() => void submitImport()}>
               导入
             </Button>
             <Button block fill="outline" color="default" disabled={importPending} onClick={() => setImportOpen(false)}>
@@ -592,7 +617,7 @@ export default function WatchlistPage() {
 
       {/* 新建分组 */}
       <Popup
-        visible={createOpen}
+        visible={!readonly && createOpen}
         onMaskClick={() => !createPending && setCreateOpen(false)}
         bodyStyle={{
           background: '#0f172a',
@@ -627,7 +652,7 @@ export default function WatchlistPage() {
             ))}
           </div>
           <div className="flex gap-2">
-            <Button block color="primary" loading={createPending} onClick={() => void submitCreate()}>
+            <Button block color="primary" loading={createPending} disabled={readonly} onClick={() => void submitCreate()}>
               创建
             </Button>
             <Button block fill="outline" color="default" disabled={createPending} onClick={() => setCreateOpen(false)}>

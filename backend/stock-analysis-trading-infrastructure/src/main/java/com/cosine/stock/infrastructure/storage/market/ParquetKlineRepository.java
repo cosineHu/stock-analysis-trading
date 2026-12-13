@@ -127,6 +127,28 @@ public class ParquetKlineRepository {
     }
 
     /**
+     * 批量读取指定标的的最近 raw close；按新到旧扫描分区，全部标的命中后停止。
+     */
+    public Map<String, Double> readLatestCloseBySymbol(Set<String> symbols) {
+        if (symbols == null || symbols.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Double> out = new HashMap<>();
+        for (Path partition : listPartitionsDesc()) {
+            for (KlineRow row : readPartition(partition, null)) {
+                if (symbols.contains(row.symbol()) && !out.containsKey(row.symbol())
+                        && Double.isFinite(row.close()) && row.close() > 0) {
+                    out.put(row.symbol(), row.close());
+                }
+            }
+            if (out.keySet().containsAll(symbols)) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /**
      * 批量读路径（enriched 全市场重算，issue enriched-scan-perf/01）：全部分区
      * 一次性读入按 symbol 分组，仅保留 thsCodes 内的标的（null = 不过滤）。
      * 替代逐标的 readDaily 的 O(标的×分区) 次文件打开（5558 只 × 246 分区），

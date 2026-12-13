@@ -61,6 +61,56 @@ class PaperAccountStoreTest {
     }
 
     @Test
+    void createAccountRefusesToOverwriteCorruptAccountOrOrphanedLedger() throws Exception {
+        PaperAccountStore store = store();
+        store.createAccount(7, "broken", null, 1.0, 0, 0, 0, false);
+        Path dirPath = dir.resolve("user_data/paper/7/accounts/broken");
+        Files.writeString(dirPath.resolve("account.json"), "{broken");
+
+        assertThatThrownBy(() -> store.createAccount(7, "broken", null, 2.0, 0, 0, 0, false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("拒绝覆盖");
+        assertThat(Files.readString(dirPath.resolve("account.json"))).isEqualTo("{broken");
+
+        Path orphan = dir.resolve("user_data/paper/7/accounts/orphan");
+        Files.createDirectories(orphan);
+        Files.writeString(orphan.resolve("fills.jsonl"), "legacy-ledger");
+        assertThatThrownBy(() -> store.createAccount(7, "orphan", null, 2.0, 0, 0, 0, false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("拒绝覆盖");
+        assertThat(Files.readString(orphan.resolve("fills.jsonl"))).isEqualTo("legacy-ledger");
+
+        Path navOnly = dir.resolve("user_data/paper/7/accounts/nav_only/nav");
+        Files.createDirectories(navOnly);
+        Files.writeString(navOnly.resolve("daily.jsonl"), "legacy-nav");
+        assertThatThrownBy(() -> store.createAccount(7, "nav_only", null, 2.0, 0, 0, 0, false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("拒绝覆盖");
+
+        Path rulesOnly = dir.resolve("user_data/paper/7/accounts/rules_only/auto_rules");
+        Files.createDirectories(rulesOnly);
+        Files.writeString(rulesOnly.resolve("arule_old.json"), "legacy-rule");
+        assertThatThrownBy(() -> store.createAccount(7, "rules_only", null, 2.0, 0, 0, 0, false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("拒绝覆盖");
+    }
+
+    @Test
+    void accountWithMissingRequiredFieldsIsRejectedAndCannotBeRecreated() throws Exception {
+        PaperAccountStore store = store();
+        Path accountDir = dir.resolve("user_data/paper/7/accounts/default");
+        Files.createDirectories(accountDir);
+        Path accountFile = accountDir.resolve("account.json");
+        Files.writeString(accountFile, "{\"status\":\"active\"}");
+
+        assertThat(store.findAccount(7, "default")).isEmpty();
+        assertThatThrownBy(() -> store.createAccount(7, "default", null, 5_000.0, 0, 0, 0, false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("拒绝覆盖");
+        assertThat(Files.readString(accountFile)).isEqualTo("{\"status\":\"active\"}");
+    }
+
+    @Test
     void accountIdValidationAndEscape() {
         PaperAccountStore store = store();
         assertThatThrownBy(() -> store.findAccount(7, "../x"))
@@ -93,6 +143,35 @@ class PaperAccountStoreTest {
         assertThat(nav.get(0).get("date")).isEqualTo("2026-03-01");
         assertThat(nav.get(1).get("date")).isEqualTo("2026-03-02");
         assertThat(nav.get(1).get("cash")).isEqualTo(998.0);
+    }
+
+    @Test
+    void incompleteTailIsIsolatedBeforeNextAppend() throws Exception {
+        PaperAccountStore store = store();
+        store.createAccount(7, "default", null, 1_000_000.0, 0, 0, 0, false);
+        store.appendFill(7, "default", fill(1, "2026-03-02", "buy", 100, 10.0));
+        Path fills = dir.resolve("user_data/paper/7/accounts/default/fills.jsonl");
+        Files.writeString(fills, "{truncated", java.nio.file.StandardOpenOption.APPEND);
+
+        store.appendFill(7, "default", fill(2, "2026-03-03", "buy", 100, 11.0));
+
+        assertThat(store.loadFills(7, "default")).hasSize(2);
+        assertThat(Files.readString(fills)).endsWith("\n").doesNotContain("truncated");
+    }
+
+    @Test
+    void recoveryReaderRejectsCompleteCorruptionAndPreservesCheckpoint() throws Exception {
+        PaperAccountStore store = store();
+        store.createAccount(7, "default", null, 1_000_000.0, 0, 0, 0, false);
+        Path fills = dir.resolve("user_data/paper/7/accounts/default/fills.jsonl");
+        Files.createDirectories(fills.getParent());
+        Files.writeString(fills, "{broken}\n");
+
+        assertThatThrownBy(() -> store.loadFillsForRecovery(7, "default"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("完整损坏行");
+        assertThat(((Number) store.findAccount(7, "default").orElseThrow()
+                .get("projected_fill_bytes")).longValue()).isZero();
     }
 
     @Test

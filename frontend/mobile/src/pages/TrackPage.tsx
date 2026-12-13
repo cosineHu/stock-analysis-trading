@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { DotLoading, Popup, PullToRefresh } from 'antd-mobile'
 import { trackApi } from '../api/monitor'
@@ -92,7 +92,7 @@ function SignalRow({ signal }: { signal: TrackSignal }) {
   )
 }
 
-function DetailPopup({ reg, onClose }: { reg: TrackRegistration | null; onClose: () => void }) {
+export function DetailPopup({ reg, onClose }: { reg: TrackRegistration | null; onClose: () => void }) {
   const [detail, setDetail] = useState<{
     asOf: string | null
     positionsCount: number
@@ -103,10 +103,13 @@ function DetailPopup({ reg, onClose }: { reg: TrackRegistration | null; onClose:
   } | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const requestEpoch = useRef(0)
 
   const load = useCallback(async (id: number) => {
+    const request = ++requestEpoch.current
     setLoading(true)
     setError(null)
+    setDetail(null)
     try {
       // 三个观测端点并行（任一失败整体报错；无记账端点回空态而非报错）
       const [equity, positions, signals] = await Promise.all([
@@ -114,6 +117,7 @@ function DetailPopup({ reg, onClose }: { reg: TrackRegistration | null; onClose:
         trackApi.positions(id),
         trackApi.signals(id, 20),
       ])
+      if (request !== requestEpoch.current) return
       const pts = equity.points
       const first = pts[0]?.value
       const last = pts[pts.length - 1]?.value
@@ -128,18 +132,17 @@ function DetailPopup({ reg, onClose }: { reg: TrackRegistration | null; onClose:
         signals: signals.signals,
       })
     } catch (e) {
-      setError(errText(e))
+      if (request === requestEpoch.current) setError(errText(e))
     } finally {
-      setLoading(false)
+      if (request === requestEpoch.current) setLoading(false)
     }
   }, [])
 
+  const registrationId = reg?.id
   useEffect(() => {
-    if (reg !== null) {
-      setDetail(null)
-      void load(reg.id)
-    }
-  }, [reg, load])
+    if (registrationId === undefined) return
+    void load(registrationId)
+  }, [registrationId, load])
 
   return (
     <Popup

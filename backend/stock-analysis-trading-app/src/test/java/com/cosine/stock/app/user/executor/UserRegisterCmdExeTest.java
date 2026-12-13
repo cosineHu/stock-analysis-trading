@@ -28,6 +28,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class UserRegisterCmdExeTest {
 
     private static UserRepository users(Optional<UserEntity> found, AtomicInteger saves) {
+        return users(found, saves, true);
+    }
+
+    private static UserRepository users(Optional<UserEntity> found, AtomicInteger saves,
+                                        boolean sentinelPresent) {
         return (UserRepository) Proxy.newProxyInstance(
                 UserRepository.class.getClassLoader(), new Class<?>[]{UserRepository.class},
                 (proxy, method, args) -> {
@@ -37,6 +42,7 @@ class UserRegisterCmdExeTest {
                     }
                     return switch (method.getName()) {
                     case "findByUsername" -> found;
+                    case "lockSystemUserForRegistration" -> sentinelPresent ? Optional.of(0L) : Optional.empty();
                     // V39 SYSTEM 哨兵（id=0）后：首用户判定走 countByIdGreaterThan(0)
                     case "countByIdGreaterThan" -> found.isPresent() ? 1L : 0L;
                     case "save" -> {
@@ -82,6 +88,41 @@ class UserRegisterCmdExeTest {
                         e -> assertThat(errCode(e)).isEqualTo(AuthErrors.INVITE_CODE_INVALID));
         UserVO vo = exe.execute(new RegisterCmd("someone", "password123", "", "SECRETCODE"));
         assertThat(vo.role()).isEqualTo("ADMIN");   // 空库首用户
+    }
+
+    @Test
+    void firstUserSetupRegistersAdminAndRejectsConfiguredDatabase() {
+        var open = new AuthProperties(AuthProperties.RegistrationStrategy.OPEN, "", 5, 15);
+        var first = exe(open, users(Optional.empty(), new AtomicInteger()), audit(new AtomicInteger()));
+        assertThat(first.executeFirstUserSetup(new RegisterCmd("bootstrap", "password123", "", "")).role())
+                .isEqualTo("ADMIN");
+
+        var configured = exe(open,
+                users(Optional.of(new UserEntity("existing", "hash", "", "ADMIN")), new AtomicInteger()),
+                audit(new AtomicInteger()));
+        assertThatThrownBy(() -> configured.executeFirstUserSetup(
+                new RegisterCmd("bootstrap", "password123", "", "")))
+                .isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(errCode(e)).isEqualTo("AUTH-TSP-002"));
+    }
+
+    @Test
+    void missingSystemSentinelFailsClosedForRegisterAndFirstUserSetup() {
+        var saves = new AtomicInteger();
+        var audits = new AtomicInteger();
+        var repo = users(Optional.empty(), saves, false);
+        var exe = exe(new AuthProperties(AuthProperties.RegistrationStrategy.OPEN, "", 5, 15),
+                repo, audit(audits));
+        var command = new RegisterCmd("someone", "password123", "", "");
+
+        assertThatThrownBy(() -> exe.execute(command))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("SYSTEM user sentinel");
+        assertThatThrownBy(() -> exe.executeFirstUserSetup(command))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("SYSTEM user sentinel");
+        assertThat(saves).hasValue(0);
+        assertThat(audits).hasValue(0);
     }
 
     @Test

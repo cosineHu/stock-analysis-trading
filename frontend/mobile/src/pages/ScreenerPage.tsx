@@ -11,6 +11,7 @@ import { fmtPrice, pctTone } from '../lib/format'
 // M68 今日缓存投影：summary 条目归一 + 交叉命中（纯函数在 lib/screenerCache.ts，
 // node:test 锁）；设计参考投资科学「执行记录」形态——当日结果秒开不再重跑。
 import { crossStrategies, everSymbols, summaryEntries } from '../lib/screenerCache'
+import { validateScreenerConditions } from '../lib/screenerConditions'
 
 // 选股页（mobile-screener 票）：桌面选股页核心能力的移动形态。
 //  - GET /api/screener/strategies → 25 个预设策略列表（内置/自定义、标签、
@@ -46,13 +47,39 @@ const OPS = [
 
 interface ConditionDraft { field: string; op: string; value: string }
 
-/** 把 UI 草稿转成 DSL 三元式；ratio 类输入 ÷100。无效值返回 null（不造条件）。 */
-function toDsl(draft: ConditionDraft): string | null {
-  const num = Number(draft.value)
-  if (!Number.isFinite(num)) return null
-  const meta = CONDITION_FIELDS.find(f => f.field === draft.field)
-  const value = meta?.ratio ? num / 100 : num
-  return `${draft.field} ${draft.op} ${value}`
+interface RunFeedback {
+  key: string
+  status: 'running' | 'success' | 'error'
+  message: string
+}
+
+function RunFeedbackNotice({ feedback, onViewResult }: {
+  feedback: RunFeedback | null
+  onViewResult: () => void
+}) {
+  if (!feedback) return null
+  return (
+    <div
+      role={feedback.status === 'error' ? 'alert' : 'status'}
+      aria-live={feedback.status === 'error' ? 'assertive' : 'polite'}
+      className={`mt-2 rounded-lg border px-2 py-2 text-[11px] ${
+        feedback.status === 'error'
+          ? 'border-rose-500/30 bg-rose-500/10 text-rose-400'
+          : 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+      }`}
+    >
+      <p>{feedback.message}</p>
+      {feedback.status === 'success' && (
+        <button
+          type="button"
+          onClick={onViewResult}
+          className="mt-1 rounded border border-sky-500/40 px-2 py-1 text-sky-300"
+        >
+          查看结果
+        </button>
+      )}
+    </div>
+  )
 }
 
 // ── M16-P3 命中统计卡 ──────────────────────────────────────────────
@@ -297,7 +324,11 @@ export default function ScreenerPage() {
   const [asset, setAsset] = useState<string>('all')
   const [running, setRunning] = useState<string | null>(null)
   const [result, setResult] = useState<ScreenerResult | null>(null)
-  const [err, setErr] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<RunFeedback | null>(null)
+  const runningRef = useRef(false)
+  const resultRef = useRef<HTMLElement | null>(null)
+  const conditionRefs = useRef<(HTMLInputElement | null)[]>([])
+  const [validationAttempted, setValidationAttempted] = useState(false)
   // M46 自定义条件面板
   const [customOpen, setCustomOpen] = useState(false)
   // M141 扩展列选项（时序表声明字段，合成列名直入 DSL）：面板首次展开时惰性
@@ -331,53 +362,58 @@ export default function ScreenerPage() {
     })
   }, [presets, q, asset])
 
-  const run = async (p: ScreenerPreset) => {
-    if (running) return
-    setRunning(p.id)
-    setErr(null)
+  const validation = validateScreenerConditions(drafts, [
+    ...CONDITION_FIELDS,
+    ...extFields.map(field => ({ ...field, ratio: false })),
+  ])
+  const emptyConditions = validation.firstFilledIndex < 0
+  const viewResult = () => {
+    resultRef.current?.focus({ preventScroll: true })
+    resultRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+
+  const execute = async (key: string, request: () => Promise<ScreenerResult>) => {
+    if (runningRef.current) return
+    runningRef.current = true
+    setRunning(key)
+    setFeedback({ key, status: 'running', message: '运行中，请稍候…' })
     setResult(null)
     try {
-      const at = p.asset_types.includes('stock') ? 'stock' : p.asset_types[0]
-      const r = await screenerApi.runPreset(p.id, at)
+      const r = await request()
       setResult(r)
-      if (r.rows.length === 0) Toast.show({ content: '本次无标的命中' })
-      // M68：成功运行落快照 → 缓存卡刷新（prefix 失配 summary 与展开的 result）
+      setFeedback({
+        key, status: 'success',
+        message: r.total === 0 ? '运行完成，本次无标的命中' : `运行完成，命中 ${r.total} 只`,
+      })
+      // M68：预设/自定义成功运行均落快照 → 缓存卡刷新。
       void queryClient.invalidateQueries({ queryKey: ['screener-cached'] })
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : '运行失败，请稍后重试'
-      setErr(msg)
-      Toast.show({ content: msg, position: 'top' })
+      const message = e instanceof ApiError || e instanceof Error ? e.message : '运行失败，请稍后重试'
+      setFeedback({ key, status: 'error', message })
     } finally {
+      runningRef.current = false
       setRunning(null)
     }
   }
 
-  const runCustom = async () => {
-    if (running) return
-    const valid = drafts.map(toDsl).filter((v): v is string => v != null)
-    if (valid.length === 0) {
-      Toast.show({ content: '至少填写一条有效数值条件', position: 'top' })
+  const run = (p: ScreenerPreset) => {
+    const at = p.asset_types.includes('stock') ? 'stock' : p.asset_types[0]
+    return execute(p.id, () => screenerApi.runPreset(p.id, at))
+  }
+
+  const runCustom = () => {
+    if (runningRef.current) return
+    setValidationAttempted(true)
+    if (emptyConditions || validation.issues.length > 0) {
+      const index = validation.issues[0]?.index ?? 0
+      conditionRefs.current[index]?.focus()
+      Toast.show({ content: emptyConditions ? '至少填写一条数值条件' : `请修正第 ${index + 1} 项条件`, position: 'top' })
       return
     }
-    setRunning('__custom__')
-    setErr(null)
-    setResult(null)
-    try {
-      const r = await screenerApi.runConditions(valid, {
-        orderBy: '-change_pct', limit: 50,
-        ...(asset !== 'all' ? { assetType: asset } : {}),
-      })
-      setResult(r)
-      if (r.rows.length === 0) Toast.show({ content: '本次无标的命中' })
-      // M68：自定义条件运行同样落快照（ScreenerRunExe persist CUSTOM_KEY）
-      void queryClient.invalidateQueries({ queryKey: ['screener-cached'] })
-    } catch (e) {
-      const msg = e instanceof ApiError ? e.message : '运行失败，请稍后重试'
-      setErr(msg)
-      Toast.show({ content: msg, position: 'top' })
-    } finally {
-      setRunning(null)
-    }
+    return execute('__custom__', () => screenerApi.runConditions(validation.conditions, {
+      orderBy: '-change_pct', limit: 50,
+      ...(asset !== 'all' ? { assetType: asset } : {}),
+    }))
   }
 
   const patchDraft = (i: number, patch: Partial<ConditionDraft>) =>
@@ -412,6 +448,9 @@ export default function ScreenerPage() {
           <div className="space-y-2 border-t border-slate-800 px-3 py-2.5">
             {drafts.map((d, i) => {
               const meta = CONDITION_FIELDS.find(f => f.field === d.field)
+              const issue = validationAttempted ? validation.issues.find(issue => issue.index === i) : undefined
+              const missing = validationAttempted && emptyConditions && i === 0
+              const errorId = `screener-condition-error-${i}`
               return (
                 <div key={i} className="rounded-lg bg-slate-900 px-2 py-2">
                   <div className="flex gap-1.5">
@@ -439,6 +478,11 @@ export default function ScreenerPage() {
                       {OPS.map(o => <option key={o.op} value={o.op}>{o.label}</option>)}
                     </select>
                     <input
+                      id={`screener-condition-value-${i}`}
+                      ref={element => { conditionRefs.current[i] = element }}
+                      aria-label={`第 ${i + 1} 项阈值`}
+                      aria-invalid={Boolean(issue || missing)}
+                      aria-describedby={issue || missing ? errorId : undefined}
                       value={d.value}
                       onChange={e => patchDraft(i, { value: e.target.value })}
                       placeholder={meta?.hint ?? '数值'}
@@ -453,6 +497,13 @@ export default function ScreenerPage() {
                       >×</button>
                     )}
                   </div>
+                  {(issue || missing) && (
+                    <p id={errorId} role="alert" className="mt-1 text-[11px] text-rose-400">
+                      {missing ? '至少填写一条数值条件（0 也可用）' :
+                        `第 ${i + 1} 项（${issue?.label}）：${issue?.reason === 'invalid-number'
+                          ? '请输入有限数值' : issue?.reason === 'invalid-field' ? '请重新选择字段' : '请重新选择比较符'}`}
+                    </p>
+                  )}
                 </div>
               )
             })}
@@ -466,11 +517,13 @@ export default function ScreenerPage() {
                 size="mini"
                 color="primary"
                 loading={running === '__custom__'}
+                disabled={running != null}
                 onClick={() => void runCustom()}
               >运行</Button>
             </div>
+            <RunFeedbackNotice feedback={feedback?.key === '__custom__' ? feedback : null} onViewResult={viewResult} />
             <p className="text-[10px] leading-relaxed text-slate-600">
-              多条件 AND 合并；涨跌幅填百分数（5 = +5%，自动换算为 DSL 比率）；空值条件忽略。只呈现事实，不构成投资建议。
+              多条件 AND 合并；涨跌幅填百分数（5 = +5%，自动换算为 DSL 比率）；空值条件忽略，已填非法值须修正，0 可用。只呈现事实，不构成投资建议。
             </p>
           </div>
         )}
@@ -494,7 +547,7 @@ export default function ScreenerPage() {
       </div>
 
       {result && (
-        <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <section ref={resultRef} tabIndex={-1} aria-label="选股结果" className="mb-4 scroll-mt-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
           <div className="flex items-center justify-between">
             <div>
               <p className="flex items-center gap-1 text-sm font-medium text-emerald-400">
@@ -506,12 +559,15 @@ export default function ScreenerPage() {
             </div>
             <button
               type="button"
-              onClick={() => setResult(null)}
+              onClick={() => { setResult(null); setFeedback(null) }}
               className="rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-500"
             >
               收起
             </button>
           </div>
+          {result.total === 0 && (
+            <p className="mt-3 text-xs text-slate-400">本次无标的命中，可调整条件或尝试其他策略。</p>
+          )}
           {result.rows.length > 0 && (
             <ul className="mt-3 space-y-1.5">
               {result.rows.slice(0, 50).map(r => <ResultRow key={r.symbol} row={r} />)}
@@ -537,7 +593,6 @@ export default function ScreenerPage() {
           无匹配策略 · 换个关键词或资产类型
         </p>
       )}
-      {err && <p className="mb-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-400">{err}</p>}
 
       <ul className="space-y-2">
         {visible.map(p => (
@@ -569,12 +624,13 @@ export default function ScreenerPage() {
                 {running === p.id ? '运行中' : '运行'}
               </button>
             </div>
+            <RunFeedbackNotice feedback={feedback?.key === p.id ? feedback : null} onViewResult={viewResult} />
           </li>
         ))}
       </ul>
 
       <p className="mt-3 px-1 text-[10px] leading-relaxed text-slate-600">
-        按预设默认参数选股（全市场）。自定义条件与参数调节请用桌面端。结果 name 缺失时如实显示代码。
+        按预设默认参数选股（全市场）；移动端支持基础条件选股，复杂 DSL 与策略参数调节请用桌面端。结果 name 缺失时如实显示代码。
       </p>
     </PullToRefresh>
   )

@@ -811,6 +811,14 @@ interface AssistantSession { id: string; title: string; createdAt: number; messa
 > `createdAt`）——因为前端 `client.ts`（手写 NDJSON 解析）与 `store.ts`（localStorage 同形）
 > 来源不同。混用会静默失效：`activeId` 按 snake 读 → 活跃会话丢失（不报错）。
 
+#### AI 研究会话 SSE 事件流（M158）
+
+- `GET /api/ai/research/sessions/{id}/events` — 登录用户只能读取本人会话；SSE 注释心跳不产生业务事件。
+- 请求头 `Last-Event-ID` 缺省/空值按 `0`（首连全量回放）；只接受非负十进制整数，负数、带符号/空白/非整数、溢出或超过该会话已产生事件数均在开流前返回 400。
+- 每个缓冲事件输出真实 `id: <sequence>`、`event: <name>` 与 JSON `data:`；sequence 从 1 单调递增。重连仅回放 `id > Last-Event-ID` 的事件。终态 `done/error` 的原始事件及 ID 保留；游标等于终态 ID 时不重复事件并立即收流。运行时缺席（服务重启/过期）输出 `error` 终态，历史从会话详情 GET 回看。
+- 事件名：`text_start`、`text_delta`、`thinking_delta`、`tool_call`、`tool_result_delta`、`tool_result`、`confirm_required`、`done`、`error`；每帧 data shape 以对应事件字段为准。该端点启用 wire IDs；Mining/Guardian 等共用 SSE 泵端点仍按各自契约处理，不因本端点接入而全局改变 wire。
+- ID 在**会话内跨所有轮次**单调递增。HITL 确认续轮保持同一事件缓冲与序号；旧轮 `done` 仅为历史事件，不会终止新轮连接。当前轮终态按最新一条 `done/error` 标记，重连的 `Last-Event-ID` 只决定回放位置。
+
 ---
 
 ### 2.7 监控 / 告警 / 推送 [M3]
@@ -978,6 +986,11 @@ interface Lot { id: string; symbol: string; qty: number; cost_price: number; buy
     pnl 比率保持复权记账口径）。`snapshot` 一律 400。
   - **`filter_data_version`（M147）**：仅并入 job key（上游 `_make_job_key` 同字段位），
     不参与求值；cancel 侧按同一摘要重算，两端同形。params 回显含该键（未携带 null）。
+  - 仅 strategy stream 支持 `Last-Event-ID`（缺省为 0；严格非负十进制整数，非法/溢出 400）。
+    每个 `progress` 的 wire `id:` 是该任务历史中的稳定 1-based 序号；`done`/`error` 的 id 为
+    progress 数 + 1。重连只回放 id 大于游标的 progress；游标等于终态 ID 表示终态已消费，
+    服务端空关闭流；游标大于任务已产生的最大 ID 则连接前返回 400。相同参数任务共享
+    历史序号与终态；optimize-robust/walkforward 没有历史注册表，不支持该续传契约。
   SSE 事件:
   - `progress` → data `BacktestProgress { day: number; total: number; date: string; equity: number }`
   - `done` → data `StrategyBacktestResult`

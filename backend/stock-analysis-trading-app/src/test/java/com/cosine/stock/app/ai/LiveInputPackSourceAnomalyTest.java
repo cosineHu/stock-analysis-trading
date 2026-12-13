@@ -90,6 +90,11 @@ class LiveInputPackSourceAnomalyTest {
             }
 
             @Override
+            public Optional<Long> lockSystemUserForRegistration() {
+                return Optional.of(0L);
+            }
+
+            @Override
             public Optional<UserEntity> findByUsername(String username) {
                 return Optional.empty();
             }

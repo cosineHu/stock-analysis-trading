@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, Dialog, DotLoading, Popup, PullToRefresh, Tabs, Toast } from 'antd-mobile'
 import { ALERT_SSE_EVENT, ALERT_STREAM_PATH, monitorApi } from '../api/monitor'
+import { readSseStream } from '../api/sseStream'
 import { extProjections } from '../lib/alertExt'
+import {
+  createAlertRecoveryState,
+  createRequestEpoch,
+  isCurrentAlertRequest,
+  mergeAlertBatch,
+  mergeAlertHistory,
+} from '../lib/alertHistory'
 import { ExtChips, ExtColumnsPicker } from '../components/ExtColumnsPicker'
 import type {
   AlertEvent,
@@ -118,9 +126,9 @@ function ErrorCard({ message }: { message: string }) {
 type StreamStatus = 'connecting' | 'connected' | 'reconnecting'
 
 /**
- * 订阅 /api/intraday/stream 的 strategy_alert 事件（桌面 useQuoteStream 同款手动
- * 重连式：onerror 主动 close + 指数退避，规避移动端 EventSource 自动重连不可控）。
- * 息屏/切后台后 WebView 可能杀流：visibilitychange 回前台时若已 CLOSED 立即重连。
+ * 通过共享 fetch SSE module 订阅 /api/intraday/stream 的 strategy_alert 事件。
+ * 传输错误/EOF 主动 abort + 指数退避；cookie/native Bearer 交给底层 transport。
+ * 息屏/切后台后 WebView 可能静默杀流：visibilitychange 回前台时替换旧 reader。
  * 断线期间的推送无事件 id 回放（registry 不发 id）→ 重连成功回调 onRecovered，
  * 由页面补拉 /api/alerts 兜增量。
  */
@@ -136,62 +144,77 @@ function useAlertStream(
 
   useEffect(() => {
     let disposed = false
-    let es: EventSource | null = null
+    let controller: AbortController | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
     let fails = 0
+    const recovery = createAlertRecoveryState()
 
-    const connect = () => {
+    const connect = async () => {
       if (disposed) return
+      timer = undefined
+      const current = new AbortController()
+      controller = current
+      const isCurrent = () => !disposed && controller === current
       setStatus(fails === 0 ? 'connecting' : 'reconnecting')
-      es = new EventSource(ALERT_STREAM_PATH)
-      es.onopen = () => {
-        const recovered = fails > 0
-        fails = 0
-        setStatus('connected')
-        if (recovered) recoveredRef.current() // 断线重连成功 → 补拉断线期增量
-      }
-      es.addEventListener(ALERT_SSE_EVENT, (e: Event) => {
-        fails = 0
-        setStatus('connected')
-        try {
-          const payload = JSON.parse((e as MessageEvent).data) as { alerts?: AlertEvent[] }
-          const batch = Array.isArray(payload.alerts) ? payload.alerts : []
-          if (batch.length > 0) batchRef.current(batch)
-        } catch {
-          /* 载荷非 JSON：容错跳过（桌面端同策略） */
+      try {
+        for await (const frame of readSseStream(ALERT_STREAM_PATH, { signal: current.signal }, {
+          onOpen: () => {
+            if (!isCurrent()) return
+            const recovered = recovery.connected()
+            fails = 0
+            setStatus('connected')
+            // HTTP 握手即补拉：空闲流只有注释心跳，也不能等待首个业务帧。
+            if (recovered) recoveredRef.current()
+          },
+        })) {
+          if (!isCurrent()) break
+          if (frame.event !== ALERT_SSE_EVENT) continue
+          try {
+            const payload = JSON.parse(frame.data) as { alerts?: AlertEvent[] }
+            const batch = Array.isArray(payload.alerts) ? payload.alerts : []
+            if (batch.length > 0) batchRef.current(batch)
+          } catch {
+            /* 载荷非 JSON：容错跳过（桌面端同策略） */
+          }
         }
-      })
-      es.onerror = () => {
-        // 传输层断开：主动关闭，走本地指数退避（2s 起、60s 封顶）
-        es?.close()
-        es = null
-        fails += 1
-        setStatus('reconnecting')
-        const delay = Math.min(RECONNECT_BASE_MS * 2 ** (fails - 1), RECONNECT_CAP_MS)
-        timer = setTimeout(connect, delay)
+      } catch {
+        // HTTP/reader 错误与正常 EOF 同走本地退避；主动取消交给下方身份闸忽略。
+      } finally {
+        current.abort() // 主动关闭传输，parser 负责取消 reader / 释放锁。
+        if (isCurrent()) {
+          controller = null
+          recovery.disconnected()
+          fails += 1
+          setStatus('reconnecting')
+          const delay = Math.min(RECONNECT_BASE_MS * 2 ** (fails - 1), RECONNECT_CAP_MS)
+          timer = setTimeout(() => { void connect() }, delay)
+        }
       }
     }
-    connect()
+    void connect()
 
-    // 息屏被杀流 → 回前台即时重连（不等待退避计时器）
+    // fetch reader 没有 CLOSED 标识：回前台替换旧流，也覆盖静默挂起的 reader。
     const onVisible = () => {
       if (disposed || document.visibilityState !== 'visible') return
-      if (!es || es.readyState === EventSource.CLOSED) {
-        if (timer) {
-          clearTimeout(timer)
-          timer = undefined
-        }
-        fails = 0
-        connect()
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
       }
+      const previous = controller
+      controller = null // 先作废旧任务，避免其异步 finally 再创建计时器。
+      previous?.abort()
+      fails = 0
+      recovery.foregroundReconnect()
+      void connect()
     }
     document.addEventListener('visibilitychange', onVisible)
 
     return () => {
       disposed = true
       document.removeEventListener('visibilitychange', onVisible)
-      if (timer) clearTimeout(timer)
-      es?.close()
+      if (timer !== undefined) clearTimeout(timer)
+      controller?.abort()
+      controller = null
     }
   }, [])
 
@@ -1035,45 +1058,63 @@ export default function AlertsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [liveCount, setLiveCount] = useState(0)
-  const seenRef = useRef<Set<number>>(new Set())
+  const alertsRef = useRef<AlertEvent[]>([])
+  const historyRequests = useRef(createRequestEpoch())
   // 扩展列投影 spec（M144）：空 = 不请求（后端零开销，卡片不渲染投影行）
   const [extColumns, setExtColumns] = useState('')
+  const extColumnsRef = useRef(extColumns)
+  useLayoutEffect(() => {
+    extColumnsRef.current = extColumns
+  }, [extColumns])
 
   const reload = useCallback(async () => {
+    const requestEpoch = historyRequests.current.next()
+    const requestExtColumns = extColumns
     setLoading(true)
     setError(null)
     try {
       const body = await monitorApi.listAlerts({
         days: FETCH_DAYS,
         limit: FETCH_LIMIT,
-        extColumns: extColumns.trim() || undefined,
+        extColumns: requestExtColumns.trim() || undefined,
       })
-      seenRef.current = new Set(body.alerts.map(a => a.ts))
-      setAlerts(body.alerts)
+      if (!isCurrentAlertRequest(historyRequests.current, requestEpoch, requestExtColumns, extColumnsRef.current)) return
+      const merged = mergeAlertHistory(body.alerts, alertsRef.current)
+      alertsRef.current = merged
+      setAlerts(merged)
       setTotal(body.total)
       setVisible(PAGE_SIZE)
     } catch (e) {
-      setError(errText(e))
+      if (isCurrentAlertRequest(historyRequests.current, requestEpoch, requestExtColumns, extColumnsRef.current)) {
+        setError(errText(e))
+      }
     } finally {
-      setLoading(false)
+      if (isCurrentAlertRequest(historyRequests.current, requestEpoch, requestExtColumns, extColumnsRef.current)) {
+        setLoading(false)
+      }
     }
   }, [extColumns])
 
   useEffect(() => {
+    const requests = historyRequests.current
     void reload()
+    return () => { requests.next() }
   }, [reload])
 
-  // 实时批合并：按 ts 去重后插队首行（批内显式按 ts 降序稳序）
+  // ts 是当前 HTTP/SSE 契约的记录身份；批内/跨批去重后全局按 ts 倒序。
   const handleBatch = useCallback((batch: AlertEvent[]) => {
-    const fresh = batch
-      .filter(a => a && typeof a.ts === 'number' && !seenRef.current.has(a.ts))
-      .sort((x, y) => y.ts - x.ts)
-    if (fresh.length === 0) return
-    for (const a of fresh) seenRef.current.add(a.ts)
-    setAlerts(prev => [...fresh, ...prev])
-    setVisible(v => v + fresh.length)
-    setLiveCount(n => n + fresh.length)
-    const top = fresh[0]
+    const knownTs = new Set(alertsRef.current.map(alert => alert.ts))
+    const fresh = batch.filter(alert =>
+      alert && Number.isFinite(alert.ts) && !knownTs.has(alert.ts),
+    )
+    const freshByTs = new Map(fresh.map(alert => [alert.ts, alert]))
+    const uniqueFresh = [...freshByTs.values()].sort((a, b) => b.ts - a.ts)
+    if (uniqueFresh.length === 0) return
+    alertsRef.current = mergeAlertBatch(uniqueFresh, alertsRef.current)
+    setAlerts(alertsRef.current)
+    setVisible(v => v + uniqueFresh.length)
+    setLiveCount(n => n + uniqueFresh.length)
+    const top = uniqueFresh[0]
     Toast.clear()
     Toast.show({
       content: `新告警 · ${top.symbol ?? top.rule_name ?? ''} ${top.message}`.trim(),

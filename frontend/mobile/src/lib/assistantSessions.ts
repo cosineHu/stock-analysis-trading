@@ -58,3 +58,49 @@ export function pickActiveId<T extends { id: string }>(
   if (merged.some(s => s.id === remoteActiveId)) return remoteActiveId
   return merged[0]?.id ?? ''
 }
+
+/** 恢复 UI 时尊重服务端活跃 id；无效时才回退到列表首项。 */
+export function findActiveSession<T extends { id: string }>(
+  sessions: readonly T[],
+  activeId: string,
+): T | undefined {
+  return sessions.find(session => session.id === activeId) ?? sessions[0]
+}
+
+/** 串行同步并合并执行期间的连续更新，最终一定处理最新快照。 */
+export function createSerializedSync<T extends SyncableSession>(
+  sync: (sessions: T[], activeId: string, isCurrent: () => boolean) => Promise<void>,
+  currentScope: () => string = () => '',
+): (sessions: T[], activeId: string) => Promise<void> {
+  let running = false
+  let pending: { sessions: T[]; activeId: string; scope: string } | null = null
+  let waiters: (() => void)[] = []
+
+  const drain = async (): Promise<void> => {
+    if (running) return
+    running = true
+    try {
+      while (pending) {
+        const next = pending
+        pending = null
+        const isCurrent = () => currentScope() === next.scope
+        if (!isCurrent()) continue
+        try {
+          await sync(next.sessions, next.activeId, isCurrent)
+        } catch { /* best-effort sync must not wedge later updates */ }
+      }
+    } finally {
+      running = false
+      const done = waiters
+      waiters = []
+      done.forEach(resolve => resolve())
+    }
+  }
+
+  return (sessions, activeId) => {
+    pending = { sessions: [...sessions], activeId, scope: currentScope() }
+    const done = new Promise<void>(resolve => waiters.push(resolve))
+    void drain()
+    return done
+  }
+}

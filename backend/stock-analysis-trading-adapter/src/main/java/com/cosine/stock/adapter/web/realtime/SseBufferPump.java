@@ -18,10 +18,10 @@ import java.util.function.Predicate;
  * 逐行同构手写，跨端 wire 契约靠注释维持；本类是契约的单一文档面，前端（mobile
  * ResearchPage 等）的重连防御语义全部依此。
  *
- * <p><b>wire 契约</b>（{@code SseBufferPumpTest} 逐字节锁定，改动须双向同步）：
+ * <p><b>wire 契约</b>（{@code SseBufferPumpWireContractTest} 逐字节锁定，改动须双向同步）：
  * <ol>
- *   <li><b>不发 wire {@code id:} 行</b>——游标只存在于服务端内存；Last-Event-ID
- *       仅作服务端回放入口，前端重连必然全量回放，须按事件语义自行去重/重置；</li>
+ *   <li>默认<b>不发 wire {@code id:} 行</b>——Mining/Guardian 保持全量回放语义；仅明确
+ *       启用 wire id 的调用方（Research）将游标写入帧 id；</li>
  *   <li>首帧 {@code :connected} 注释 + {@code retry:3000}；</li>
  *   <li>事件帧 {@code event:<name>} + {@code data:<JSON 对象>}（LinkedHashMap
  *       插入序）；</li>
@@ -37,7 +37,7 @@ public final class SseBufferPump {
     private SseBufferPump() {
     }
 
-    /** wire 帧：id 仅供服务端游标推进，绝不上 wire（契约 ①）。 */
+    /** wire 帧：id 供服务端游标推进；仅 opt-in 调用方会将其写入 SSE wire。 */
     public record Frame(long id, String name, Map<String, Object> data) {
     }
 
@@ -63,6 +63,16 @@ public final class SseBufferPump {
      */
     public static void pump(SseEmitter emitter, String threadNamePrefix, long cursor,
                             long pollMillis, long heartbeatMillis, Buffer buffer) {
+        pump(emitter, threadNamePrefix, cursor, pollMillis, heartbeatMillis, buffer, false);
+    }
+
+    /**
+     * 启动泵，并可窄范围启用 SSE wire {@code id:}。默认重载保持关闭，避免改变
+     * Mining/Guardian 既有 wire 契约；Research 续传显式开启。
+     */
+    public static void pump(SseEmitter emitter, String threadNamePrefix, long cursor,
+                            long pollMillis, long heartbeatMillis, Buffer buffer,
+                            boolean emitWireId) {
         Thread.ofVirtual().name(threadNamePrefix, 0).start(() -> {
             long local = cursor;
             long lastSend = System.currentTimeMillis();
@@ -77,13 +87,17 @@ public final class SseBufferPump {
                         if (buffer.isTerminalName(frame.name())) {
                             terminalSent = true;
                         }
-                        send(emitter, frame);
+                        send(emitter, frame, emitWireId);
                         lastSend = System.currentTimeMillis();
                     }
                     if (buffer.terminal()) {
                         if (!terminalSent) {
-                            // 游标已越过终态事件的补发（终态收流必达客户端）
-                            send(emitter, buffer.terminalReplay());
+                            // 仅当终态帧确实位于客户端游标之后才补发；cursor 已覆盖终态时
+                            // 不重复。回放使用 Buffer 提供的真实终态（含 error 与有效 id）。
+                            Frame replay = buffer.terminalReplay();
+                            if (replay != null && replay.id() > local) {
+                                send(emitter, replay, emitWireId);
+                            }
                         }
                         synchronized (emitter) {
                             emitter.complete();
@@ -128,10 +142,14 @@ public final class SseBufferPump {
         });
     }
 
-    private static void send(SseEmitter emitter, Frame frame) throws IOException {
+    private static void send(SseEmitter emitter, Frame frame, boolean emitWireId) throws IOException {
+        SseEmitter.SseEventBuilder event = SseEmitter.event().name(frame.name());
+        if (emitWireId) {
+            event.id(Long.toString(frame.id()));
+        }
+        event.data(writeJson(frame.data()), MediaType.APPLICATION_JSON);
         synchronized (emitter) {
-            emitter.send(SseEmitter.event().name(frame.name())
-                    .data(writeJson(frame.data()), MediaType.APPLICATION_JSON));
+            emitter.send(event);
         }
     }
 

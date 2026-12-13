@@ -15,6 +15,18 @@ export const TOKEN_ACCESS_KEY = 'app.token.access'
 export const TOKEN_REFRESH_KEY = 'app.token.refresh'
 export const DEVICE_ID_KEY = 'app.device_id'
 
+// 会话身份变更代数：阻止异步旧请求在 logout、切服或重新登录后写回旧凭据。
+let sessionGeneration = 0
+
+export function getSessionGeneration(): number {
+  return sessionGeneration
+}
+
+/** Cookie 认证也会改变会话身份；与 token 登录/清除共用同一代数。 */
+export function markSessionChanged(): void {
+  sessionGeneration++
+}
+
 /** token 登录/刷新响应（冻结契约，票 01）：{access_token, refresh_token, token_type, expires_in, device_id} */
 export interface TokenPair {
   access_token: string
@@ -147,11 +159,13 @@ export function setApiBase(raw: string): string {
     throw new Error('API 地址须为 http:// 或 https:// 开头的完整地址')
   }
   lsSet(API_BASE_KEY, v)
+  sessionGeneration++
   return v
 }
 
 export function clearApiBase(): void {
   lsRemove(API_BASE_KEY)
+  sessionGeneration++
 }
 
 // ------------------------------------------------------------ token 存取（原生环境专用）
@@ -166,12 +180,20 @@ export function getTokens(): StoredTokens | null {
 export function setTokens(accessToken: string, refreshToken: string): void {
   lsSet(TOKEN_ACCESS_KEY, accessToken)
   lsSet(TOKEN_REFRESH_KEY, refreshToken)
+  sessionGeneration++
+}
+
+/** 轮换凭据但保持会话 generation，令同一会话的并发旧请求可加入新凭据链。 */
+export function setRefreshedTokens(accessToken: string, refreshToken: string): void {
+  lsSet(TOKEN_ACCESS_KEY, accessToken)
+  lsSet(TOKEN_REFRESH_KEY, refreshToken)
 }
 
 /** 清会话（access/refresh）；device_id 持久保留——同一设备重新登录不换身份 */
 export function clearTokens(): void {
   lsRemove(TOKEN_ACCESS_KEY)
   lsRemove(TOKEN_REFRESH_KEY)
+  sessionGeneration++
 }
 
 /** 读持久设备 id，无则生成并落库（登录报文 device_id 取此值） */

@@ -24,7 +24,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import reactor.core.publisher.Mono;
 
+import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -226,6 +229,18 @@ class ResearchSessionFlowTest {
                 "/api/ai/research/sessions/aaaaaaaaaaaaaaaaaaaaaaaa/confirm",
                 "{\"reply_id\":\"r1\",\"approve\":false}");
         assertThat(otherUser.get("status").asInt()).isEqualTo(404);
+    }
+
+    @Test
+    @Order(9)
+    void malformedLastEventIdRejectedBeforeSessionLookup() throws Exception {
+        for (String cursor : List.of("-1", "abc", " 1", "9223372036854775808")) {
+            HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                            + "/api/ai/research/sessions/nonexistent24/events"))
+                    .header("Last-Event-ID", cursor).GET().build();
+            HttpResponse<String> response = alice.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).as("cursor=%s", cursor).isEqualTo(400);
+        }
     }
 
     /** McpClientWrapper 抽象桩（app 模块注册表测试共用形状的独立实现）。 */

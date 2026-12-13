@@ -9653,3 +9653,45 @@ FlowTest 为 Testcontainers 门控，CI 权威。
 
 **守卫**：契约附录重生成 538 端点（+1：auction-strategy-window GET）；doc-rot
 0 / doc-gap 0；camel 双面基线无外新增；守护闸门全覆盖。
+
+## 补记二百三十六（2026-12-12）：M156——纸盘展示估值、崩溃恢复与首位 ADMIN 并发保护
+
+**一、纸盘最近收盘展示估值**：`ParquetKlineRepository.readLatestCloseBySymbol` 按交易日分区倒序批读，只读请求标的，全部命中即停；`PaperMarketData` 按 stock/ETF 分流，`PaperLedger.latestDisplayPrices` 对 overview/positions 使用持仓最近 raw close，compare 对全部账户持仓并集只批一次。有效当日快照只覆盖实际持仓标的，价格必须有限且为正；无行情仍按 avg_cost 兜底。冻结账户不吃实时价。**严格保持 `dailyNav(day)` 指定日结算价语义不变**，展示价没有反灌历史 NAV。
+
+**二、fills crash recovery**：新账户记录 `projected_fill_bytes`；追加前隔离半行，恢复只裁剪检查点之后的不完整尾行，检查点须为非负整数且落在完整行边界；已确认字节缺失/完整语法坏行/语义非法成交/重复 order_id/超额卖出均 fail-closed。恢复在账户锁内对账订单 filled 状态，重放现金与持仓，校验 qty/avg_cost/lots/asset_type 缓存，最后才推进字节检查点；下单、撤单、结算和纸盘各相关路由读写前恢复，结算循环每单重读最新现金；损坏账户文件或孤儿账本不能被相同账户 ID 的开户请求覆盖。`rebuild` 全程账户锁保护。恢复失败不继续按旧缓存执行。历史 `dailyNav`、交易费率和外部契约均未变。
+
+**三、首位 ADMIN 并发初始化**：普通注册与 TSP `/setup` 在同一 `UserRegisterCmdExe` 事务内先锁 V39 `users.id=0` SYSTEM 哨兵，再检查真实用户数、分配角色、插入和写审计；setup 首用户判定纳入同一临界区，事务提交后才登录建会话。多实例互斥由 PostgreSQL 行锁承担，不依赖进程内锁、IP/Origin/XFF 或新授权头；注册策略和现有请求/响应契约不变。新增真实 PostgreSQL 注册/注册×setup/setup×setup 并发 FlowTest。
+
+**定向测试**：`-pl start -am` 对账本/估值/Parquet/注册与认证单测 **72 项 0 failures**（后追加账户格式/残留目录用例后，PaperAccountStoreTest 10/10 单独复跑通过）；新增 FlowTest controller 纯单测 26/26。`-DskipTests compile` 全 reactor 通过。PostgreSQL 并发 FlowTest 已编译并尝试运行，但 Testcontainers 因本环境无 Docker 报 1 error，需 CI/有 Docker 环境实跑；未把它记为通过。独立只读审查提出的账户损坏覆盖、T+1 lots 缓存校验、无关快照误标三项已修并加回归用例；认证/路由审查未发现 P1/P2。
+
+**守卫**：camel 双面基线通过，guardian-admin-gate 7/7 全覆盖，unported LIVE 0，pull endpoint delta 缺失 0，contract-doc-audit doc-rot 0 / doc-gap 0，`git diff --check` 通过。本批无新增端点，不改 API 契约附录。
+
+## 补记二百三十七（2026-12-13）：M157——移动端会话/离线安全与页面闭环
+
+**一、原生认证与离线行情**：统一 API client 将 DELETE 纳入 Bearer/401-refresh 传输；刷新采用当前服务器、会话 generation 与凭据身份守卫，同一会话并发 401 合并、迟到 401复用轮换 token；普通/重放 200 在 HTTP 与 JSON 等待后校验 generation，旧会话结果以 SESSION-CHANGED 拒绝。Cookie login/register/logout 开始与收尾推进同一代数。只读自选快照按服务器+已验证用户+资源隔离，24h TTL/大小/结构验证，仅网络 TypeError 回退，鉴权/HTTP/业务失败关闭；服务代数、会话代数与过期检查防切服回旧地址、账号退出或陈旧 query 数据复活。Watch/Watchlist 显示缓存时间与非实时提示、禁用写操作，不以离线快照显示旧连板事实。
+
+**二、跨设备同步与告警恢复**：助手历史先 GET 合并，GET 失败 fail-closed；共享串行队列合并流式连续更新，scope 在入队、执行、GET 后及 PUT 前复核，scope 包含 generation/platform/base，避免 Web cookie 或原生 token 换账号、切服务后的旧快照跨会话覆盖；恢复尊重服务端 activeId 并阻止迟到内容覆盖本地新对话。告警断流/前台重连使用独立恢复 latch 补拉历史，历史与 SSE 归并去重排序并保留实时行；扩展列切换及旧筛选请求通过 epoch 隔离，避免旧投影/错误/loading 污染。
+
+**三、通知、选股、模拟盘与日报交互**：通知路由编辑草稿支持显式清空 quiet hours、成对 HH:mm 校验、服务端未知态不显示空配置或开放覆盖保存，查询可重试且保存失败保留草稿。选股条件解析将空值与 0 区分、非法项定位/聚焦，预设运行结果/错误/空命中在原卡片反馈并可聚焦到结果；模拟盘明确集合 loading/error/stale/empty、保留旧数据并标记刷新失败，下单只允许非空代码与安全正整数，失败保留草稿并就地展示错误；日报用查询参数持久化页码/报告 ID，支持浏览器历史、直接链接、返回列表及焦点/滚动恢复，报告标题与环境为同级原生链接并改善触控目标与焦点样式。
+
+**移动端验证**：全量 `npm test` **269/269**；`npm run build`（tsc -b + Vite production build）通过；`npm run lint` 0 errors / 31 warnings；`git diff --check`、camel 双面契约守卫、guardian-admin-gate 守卫均通过。新增页面/纯逻辑定向用例覆盖 refresh 与成功响应会话竞态、离线快照所有权/过期/回退、助手串行合并与认证 scope 切换、告警恢复/乱序/投影、设置 quiet-hours、选股输入/结果、纸盘集合状态/下单校验与同帧重入/失败保留、日报 URL 状态。页面测试在 Node VM 主 realm 等待 Promise 会低估异步 React handler 的完成队列，改用 event-loop tick flush，断言继续检查真实渲染错误文案、pending 恢复和成功清稿。lint warnings 为 React hook/ref 等既有模式提示，需后续逐页治理，非阻断错误。codebase-design 最后一轮已应用：通知路由表单统一为单一草稿状态，避免校验失败载荷污染渠道 UI；删除无生产调用者的纸盘 canSubmit helper/test，保留实际 ref 同步互斥闸；保留已有有深度的 auth/sync/offline/alert/paper/daily/screener Module，不新建通用框架。
+
+**后端环境边界**：M156 后端全量报告本轮 domain 658、infrastructure 156（14 errors）、app 36、start 27（1 error）；14 个 infrastructure errors 与新增 AuthRegistrationConcurrencyFlowTest 的 1 error 均由 Testcontainers 找不到可用 Docker 环境引发，后者未进入 PostgreSQL 并发断言；报告中旧的 Backtest/ValuationRefresh errors 不计入本轮。`docker` CLI 不存在；需在 Docker 可用的 CI/环境重跑 AuditLogRepositoryTest、AuthRegistrationConcurrencyFlowTest 和 infrastructure 模块测试。本轮不宣称容器依赖测试通过。
+
+## 补记二百三十八（2026-12-13）：M158——Capacitor 原生流式功能认证与读取生命周期
+
+**一、认证传输 seam**：`rawStreamingFetch(path, init)` 复用 native apiBase、Bearer、同源 cookie、refresh 合流/一次重放；返回不预读 Response，并以 WeakMap 绑定请求会话 generation 与 AbortSignal。NDJSON / SSE reader 每次读取和交付事件前检查当前会话，登出/换号/切服务后的旧流不继续污染新页面；Abort、提前 return、reader 异常统一 cancel/release lock。流错误统一复用 client COLA/status 转换，保持 `errCode`、`errMessage` 与 HTTP status。
+
+**二、NDJSON**：`assistantChatStream` 与 `aiAnalyzeStream` 共用 raw transport 和增量 reader；保留 UTF-8 分片、同 chunk 多事件、CRLF/末行处理及业务 parseLine；流式请求原生携带远程地址/Bearer，Web cookie 路径不变。覆盖 refresh/replay、取消、旧会话响应和响应体事件解析。
+
+**三、SSE**：新增 `readSseStream` Module，支持 LF/CRLF/CR、UTF-8 分片、多行 data、event/id/retry、注释心跳、Abort、onOpen 与页面 caller 管重连。Alerts 使用 onOpen 即连接并补拉历史，前台恢复会替换静默挂起 reader；Research 保留单轮有界重连、回放累积器/Last-Event-ID 状态及 HITL 语义；Backtest 区分 HTTP 错误、业务 done/error 与网络/EOF，保留有限重试且终态/卸载取消本地读取。凭据不放 query string。M159 在服务端补齐 Research 与 Backtest strategy 的 wire cursor；实时告警无 buffer/id，optimize-robust/walkforward 无历史 job registry，仍不提供 Last-Event-ID resume。
+
+**最终移动端验证**：全量 `npm test` **332/332**；`npm run build`（TypeScript + Vite production + PWA）通过；`npm run lint` 0 errors / 32 warnings；`git diff --check`、camel 双面契约守卫、guardian-admin-gate 守卫通过。SSE 页面真实 VM/parser 定向测试：Alerts 16/16、Research+Backtest 21/21；SSE parser 15/15；NDJSON/client 流定向 85/85。未安装依赖、未执行真机/真实后端E2E，未 commit/push。原始 backend PostgreSQL/Redis/Testcontainers 测试边界沿用 M157 说明，当前机器无 Docker。
+
+## 补记二百三十九（2026-12-13）：M159——Research/Strategy Backtest SSE wire cursor 续传
+
+- `SseBufferPump` 增加显式 wire-id opt-in overload；默认继续不输出 `id:`，因此 Mining/Guardian 既有 wire 行为不被无关改写；Research 调用方显式启用。
+- Research `SessionEvents` 维持会话级单调 ID，Last-Event-ID 缺省/空=0；游标必须在 `[0, buffer.size]`，负值、符号、空白、非整数、long溢出或超过当前最大序号在 SSE 开流前 400。帧输出实际 `id:`；重放只取 `id > cursor`。终态补发读取真实当前轮 `done/error` 及其原始 ID，已消费终态不重复。
+- Research 事件缓冲区跨同一会话多个 HITL/普通轮次，因此终态状态必须是**当前轮**而非历史累计状态：`startTurn` 成功抢到轮次互斥位时调用 `beginTurn()` 清除当前终态，不清事件历史、不重置全局 ID。旧轮 `done/error` 在新轮开始后作为普通回放历史，不使新 SSE 泵提前关闭；新轮终态再更新 terminalEvent。
+- Backtest 仅 `/api/backtest/strategy/stream` 支持 Last-Event-ID：progress 稳定用 1-based 历史位置，terminal ID=`progressCount+1`；只发 `id>cursor` 的增量。cursor 等于 terminal ID 表示已消费、空关流；cursor 超出已知历史或未知 job 的非零 cursor 在创建 emitter/启动任务前 400。`optimize-robust/walkforward` 无持久 job/event history，明确不宣称续传。
+- 测试/验证：adapter SSE pump + Research/Backtest cursor tests **13/13 通过**；ResearchSessionRegistry 跨轮终态隔离 **6/6 通过**；BacktestApiFlowTest 已扩展非法 cursor/ID/terminal 覆盖，但由于本机无 Docker，Testcontainers 在 HTTP FlowTest 阶段前阻断；整个 `start -am -DskipTests test-compile` reactor 编译通过。最终移动端回归 `npm test` **332/332**，`npm run build` 通过；契约/guardian守卫与 `git diff --check` 通过。未 commit/push。

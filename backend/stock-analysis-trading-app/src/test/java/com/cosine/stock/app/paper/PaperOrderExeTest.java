@@ -5,6 +5,7 @@ import com.cosine.stock.infrastructure.config.DataProperties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -146,7 +147,21 @@ class PaperOrderExeTest {
                 body("600519.SH", "buy", 100, null, "close", 10.0)))
                 .isInstanceOf(BizException.class).hasMessageContaining("尚未创建模拟账户");
         rig.store().createAccount(7, "default", null, 1_000_000.0, 0.00025, 0.001, 5.0, false);
-        // qty 非 100 倍数
+        // qty 必须是整数；不能由 intValue 静默截断小数或溢出
+        assertThatThrownBy(() -> rig.exe().createOrder(7, "default",
+                body("600519.SH", "buy", 100.5, null, "close", 10.0)))
+                .hasMessageContaining("数量必须是正整数");
+        assertThatThrownBy(() -> rig.exe().createOrder(7, "default",
+                body("600519.SH", "buy", new BigDecimal("100.0000000000000001"), null, "close", 10.0)))
+                .hasMessageContaining("数量必须是正整数");
+        assertThatThrownBy(() -> rig.exe().createOrder(7, "default",
+                body("600519.SH", "buy", Double.NaN, null, "close", 10.0)))
+                .hasMessageContaining("数量必须是正整数");
+        assertThatThrownBy(() -> rig.exe().createOrder(7, "default",
+                body("600519.SH", "buy", Long.MAX_VALUE, null, "close", 10.0)))
+                .hasMessageContaining("数量必须是正整数");
+        assertThat(rig.store().listOrders(7, "default")).isEmpty();
+        // 整数但非 100 倍数
         assertThatThrownBy(() -> rig.exe().createOrder(7, "default",
                 body("600519.SH", "buy", 150, null, "close", 10.0)))
                 .hasMessageContaining("数量必须是 100 的整数倍");
@@ -221,6 +236,30 @@ class PaperOrderExeTest {
         var again = rig.exe().settleDay(7, D, "default");
         assertThat(again.get("filled")).isEqualTo(0);
         assertThat(again.get("nav")).isNotNull();
+    }
+
+    @Test
+    void settlementRefreshesCashBetweenMultipleBuys() {
+        Rig rig = rig();
+        rig.store().createAccount(7, "default", null, 10_000.0, 0, 0, 0, false);
+        rig.market().bar("600519.SH", D, 10.0, 10.0);
+        rig.market().bar("000001.SZ", D, 10.0, 10.0);
+        var first = rig.exe().createOrder(7, "default",
+                body("600519.SH", "buy", 600, null, "close", 10.0));
+        var second = rig.exe().createOrder(7, "default",
+                body("000001.SZ", "buy", 600, null, "close", 10.0));
+        stampCreatedAt(rig.store(), 7, "default", first, D + "T14:00:00+08:00");
+        stampCreatedAt(rig.store(), 7, "default", second, D + "T14:00:01+08:00");
+
+        rig.exe().settleDay(7, D, "default");
+
+        var firstAfter = rig.store().findOrder(7, "default", String.valueOf(first.get("id"))).orElseThrow();
+        var secondAfter = rig.store().findOrder(7, "default", String.valueOf(second.get("id"))).orElseThrow();
+        assertThat(List.of(firstAfter.get("status"), secondAfter.get("status")))
+                .contains("filled", "expired");
+        assertThat(((Number) rig.store().findAccount(7, "default").orElseThrow()
+                .get("cash")).doubleValue()).isGreaterThanOrEqualTo(0.0);
+        assertThat(String.valueOf(secondAfter.get("reason"))).contains("资金不足");
     }
 
     @Test

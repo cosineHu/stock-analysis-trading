@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 账本核心锚（票03）：回放一致 / FIFO / 除权幂等 / 回合配对 / 统计 null 面 /
@@ -113,6 +114,113 @@ class PaperLedgerTest {
     }
 
     @Test
+    void recoveryReconcilesFillOrderCashAndPositionsBeforeAdvancingCheckpoint() throws Exception {
+        PaperAccountStore store = store();
+        PaperLedger ledger = new PaperLedger(store, null);
+        store.createAccount(7, "default", null, 10_000.0, 0, 0, 0, false);
+        Map<String, Object> order = new LinkedHashMap<>();
+        order.put("id", "order_1");
+        order.put("symbol", "600519.SH");
+        order.put("asset_type", "stock");
+        order.put("side", "buy");
+        order.put("qty", 100);
+        order.put("status", "pending");
+        store.saveOrder(7, "default", order);
+        store.appendFill(7, "default", fill(1, "2026-03-02", "600519.SH", "buy", 100, 10.0, 5.0));
+
+        assertThat(ledger.recover(7, "default")).isTrue();
+
+        assertThat(store.findOrder(7, "default", "order_1").orElseThrow())
+                .containsEntry("status", "filled")
+                .containsEntry("fill_price", 10.0)
+                .containsEntry("fees", 5.0);
+        var account = store.findAccount(7, "default").orElseThrow();
+        assertThat(((Number) account.get("cash")).doubleValue()).isEqualTo(8_995.0);
+        long checkpoint = ((Number) account.get("projected_fill_bytes")).longValue();
+        assertThat(checkpoint).isEqualTo(java.nio.file.Files.size(
+                dir.resolve("user_data/paper/7/accounts/default/fills.jsonl")));
+        var positions = store.loadPositions(7, "default").orElseThrow();
+        assertThat(((Number) ((Map<?, ?>) ((Map<?, ?>) positions.get("positions"))
+                .get("600519.SH")).get("qty")).doubleValue()).isEqualTo(100.0);
+        assertThat(ledger.recover(7, "default")).isFalse();
+    }
+
+    @Test
+    void fillConflictingWithExistingOrderPreventsRecoveryCheckpointAdvance() throws Exception {
+        PaperAccountStore store = store();
+        PaperLedger ledger = new PaperLedger(store, null);
+        store.createAccount(7, "default", null, 10_000.0, 0, 0, 0, false);
+        store.saveOrder(7, "default", Map.of("id", "order_1", "symbol", "600519.SH",
+                "asset_type", "stock", "side", "buy", "qty", 100, "status", "pending"));
+        store.saveOrder(7, "default", Map.of("id", "order_2", "symbol", "000001.SZ",
+                "asset_type", "stock", "side", "buy", "qty", 100, "status", "pending"));
+        Map<String, Object> firstFill = fill(1, "2026-03-02", "600519.SH", "buy", 100, 10.0, 5.0);
+        firstFill.put("order_id", "order_1");
+        store.appendFill(7, "default", firstFill);
+        Map<String, Object> conflictingFill = fill(2, "2026-03-03", "600519.SH", "buy", 100, 11.0, 5.0);
+        conflictingFill.put("order_id", "order_2");
+        store.appendFill(7, "default", conflictingFill);
+
+        assertThatThrownBy(() -> ledger.recover(7, "default"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("成交与订单信息不一致");
+        assertThat(((Number) store.findAccount(7, "default").orElseThrow()
+                .get("projected_fill_bytes")).longValue()).isZero();
+        assertThat(store.findOrder(7, "default", "order_1").orElseThrow())
+                .containsEntry("status", "pending");
+    }
+
+    @Test
+    void damagedOrderPreventsRecoveryCheckpointAdvance() throws Exception {
+        PaperAccountStore store = store();
+        PaperLedger ledger = new PaperLedger(store, null);
+        store.createAccount(7, "default", null, 10_000.0, 0, 0, 0, false);
+        Path orderFile = dir.resolve("user_data/paper/7/accounts/default/orders/order_1.json");
+        java.nio.file.Files.createDirectories(orderFile.getParent());
+        java.nio.file.Files.writeString(orderFile, "{broken");
+        store.appendFill(7, "default", fill(1, "2026-03-02", "600519.SH", "buy", 100, 10.0, 5.0));
+
+        assertThatThrownBy(() -> ledger.recover(7, "default"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("订单文件损坏");
+        assertThat(((Number) store.findAccount(7, "default").orElseThrow()
+                .get("projected_fill_bytes")).longValue()).isZero();
+    }
+
+    @Test
+    void recoveryRepairsCorruptLotsEvenWhenQuantityAndAverageCostMatch() throws Exception {
+        PaperAccountStore store = store();
+        PaperLedger ledger = new PaperLedger(store, null);
+        store.createAccount(7, "default", null, 10_000.0, 0, 0, 0, false);
+        store.appendFill(7, "default", fill(1, "2026-03-02", "600519.SH", "buy", 100, 10.0, 0.0));
+        var correct = ledger.replay(7, "default", null).positions();
+        Map<String, Object> damaged = new LinkedHashMap<>(correct.get("600519.SH"));
+        damaged.put("lots", List.of(Map.of("date", "2020-01-01", "qty", 100)));
+        store.savePositions(7, "default", Map.of("positions", Map.of("600519.SH", damaged)));
+        var acc = store.findAccount(7, "default").orElseThrow();
+        acc.put("projected_fill_bytes", java.nio.file.Files.size(
+                dir.resolve("user_data/paper/7/accounts/default/fills.jsonl")));
+        store.saveAccount(7, "default", acc);
+
+        assertThat(ledger.recover(7, "default")).isTrue();
+        Map<?, ?> positions = (Map<?, ?>) store.loadPositions(7, "default").orElseThrow().get("positions");
+        Map<?, ?> pos = (Map<?, ?>) positions.get("600519.SH");
+        assertThat(((Map<?, ?>) ((List<?>) pos.get("lots")).get(0)).get("date")).isEqualTo("2026-03-02");
+    }
+
+    @Test
+    void missingLedgerWithFilledOrderEvidenceFailsClosed() {
+        PaperAccountStore store = store();
+        PaperLedger ledger = new PaperLedger(store, null);
+        store.createAccount(7, "default", null, 10_000.0, 0, 0, 0, false);
+        store.saveOrder(7, "default", Map.of("id", "order_1", "status", "filled"));
+
+        assertThatThrownBy(() -> ledger.recover(7, "default"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("账本为空");
+    }
+
+    @Test
     void statsNullFaceWithoutRoundsOrNav() {
         PaperAccountStore store = store();
         PaperLedger ledger = new PaperLedger(store, null);
@@ -146,6 +254,37 @@ class PaperLedgerTest {
         assertThat(nav.get("cash")).isEqualTo(1_000_000.0);   // 账户 cash 未被 fillOrder 刷新（回放不回写账户）
         assertThat(nav.get("mv")).isEqualTo(1000.0);   // 缺行情按 avg_cost=10 计
         assertThat(nav.get("nav")).isEqualTo(1_001_000.0);
+    }
+
+    @Test
+    void displayOverviewUsesRecentCloseButDailyNavKeepsRequestedDate() {
+        PaperAccountStore store = store();
+        PaperMarketData market = new PaperMarketData(null, null, null, null) {
+            @Override
+            public Map<String, Double> latestCloses(java.util.Set<String> symbols, String assetType) {
+                assertThat(symbols).containsExactly("600519.SH");
+                assertThat(assetType).isEqualTo("stock");
+                return Map.of("600519.SH", 12.5);
+            }
+
+            @Override
+            public java.util.Optional<double[]> dailyBar(String symbol, String assetType, java.time.LocalDate day) {
+                return java.util.Optional.of(new double[]{9.0, 9.5});
+            }
+        };
+        PaperLedger ledger = new PaperLedger(store, market);
+        store.createAccount(7, "default", null, 1_000_000.0, 0, 0, 0, false);
+        store.appendFill(7, "default", fill(1, "2026-03-02", "600519.SH", "buy", 100, 10.0, 0.0));
+        ledger.materialize(7, "default");
+
+        var overview = ledger.overview(7, "default", ledger.latestDisplayPrices(7, "default"), false);
+        var holding = (Map<?, ?>) ((List<?>) overview.get("holdings")).get(0);
+        assertThat(holding.get("last_price")).isEqualTo(12.5);
+        assertThat(holding.get("market_value")).isEqualTo(1_250.0);
+        assertThat(overview.get("estimating")).isEqualTo(false);
+
+        var nav = ledger.dailyNav(7, "default", "2026-03-02", null);
+        assertThat(nav.get("mv")).isEqualTo(950.0);
     }
 
     @Test

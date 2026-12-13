@@ -100,10 +100,10 @@ public class AuthTspController {
         if (password.isBlank()) {
             throw new BizException("AUTH-TSP-001", "password is required");
         }
-        if (userRepository.countByIdGreaterThan(0L) > 0) {
-            throw new BizException("AUTH-TSP-002", "访问密码已设置，请直接登录");
-        }
-        registerCmdExe.execute(new RegisterCmd(bridgeUsername, password, "TSP Viewer", ""));
+        // 空库检查、角色分配、插入在 UserRegisterCmdExe 的同一 PostgreSQL
+        // 事务中完成；该调用返回即已提交，下面才允许登录并创建 session。
+        registerCmdExe.executeFirstUserSetup(
+                new RegisterCmd(bridgeUsername, password, "TSP Viewer", ""));
         UserVO user = loginQryExe.execute(new LoginCmd(bridgeUsername, password), clientIp(request));
         sessionAuthenticator.establish(user, request, response);
         return Map.of("ok", true);

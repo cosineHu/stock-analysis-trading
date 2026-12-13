@@ -360,6 +360,8 @@ public class ResearchSessionExe {
         if (!ts.runtime().turnRunning.compareAndSet(false, true)) {
             throw new BizException(AgentErrors.SESSION_STATE_INVALID, "会话有进行中的轮次，请稍后再发起");
         }
+        // Session cursor/history stays monotonic across turns; only the terminal state is per-turn.
+        ts.runtime().events().beginTurn();
         turnExecutor.execute(() -> doTurn(ts));
     }
 

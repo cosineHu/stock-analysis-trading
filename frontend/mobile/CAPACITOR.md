@@ -90,6 +90,7 @@ cd android && ./gradlew assembleDebug   # Windows: gradlew.bat assembleDebug
   （cookie session 原路径不变）。
 - 逻辑收敛为纯函数（apiBase 校验/拼接、token 对解析、UA 摘要、401 重放判定等，见
   `src/api/native.ts`）；mobile 无测试框架，以纯函数形态留可测面，门禁 = `tsc -b` + build 绿。
+- NDJSON/SSE 流式请求同样走 `src/api/client.ts` 的 `rawStreamingFetch`：Web 保留同源 cookie，原生用 API base + Bearer + 同一 refresh/replay；SSE 由 `src/api/sseStream.ts` 解析，页面分别持有重连策略并通过 AbortSignal 释放 reader。凭据不放 URL。Research session SSE 与 Backtest strategy stream 已输出 wire event id 并支持 `Last-Event-ID`；实时告警流仍无 wire ID（用历史 catch-up），Backtest optimize-robust/walkforward 没有回放历史，不支持 cursor resume。断线续传依各端点契约，不能把客户端自动重连误认为 Last-Event-ID 恢复。
 
 ## 真机冒烟清单（同局域网）
 
