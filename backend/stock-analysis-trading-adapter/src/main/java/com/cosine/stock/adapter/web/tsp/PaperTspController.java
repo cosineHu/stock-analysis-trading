@@ -81,7 +81,7 @@ public class PaperTspController {
     public Map<String, Object> accounts() {
         long userId = users.currentUserId();
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> acc : store.listAccounts(userId)) {
+        for (Map<String, Object> acc : recoveredAccounts(userId)) {
             String id = str(acc.get("id"));
             List<Map<String, Object>> nav = store.loadNav(userId, id);
             Map<String, Object> row = new LinkedHashMap<>();
@@ -99,7 +99,8 @@ public class PaperTspController {
 
     @GetMapping("/account")
     public Map<String, Object> getAccount(@RequestParam(defaultValue = "default") String account) {
-        String accId = validateAccountId(account);
+        long userId = users.currentUserId();
+        String accId = recoverAccount(userId, account);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("account", store.findAccount(users.currentUserId(), accId).orElse(null));   // Map.of 拒 null
         return out;
@@ -109,7 +110,7 @@ public class PaperTspController {
     public Map<String, Object> createAccount(@RequestBody Map<String, Object> body,
                                              @RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         double initialCash = PaperLedger.num(body.get("initial_cash"));
         if (!(body.get("initial_cash") instanceof Number) || initialCash <= 0) {
             throw reject("初始资金必须是正数");
@@ -127,7 +128,7 @@ public class PaperTspController {
     public Map<String, Object> deleteAccount(@RequestParam(defaultValue = "false") boolean force,
                                              @RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         var accOpt = store.findAccount(userId, accId);
         if (accOpt.isEmpty()) {
             throw new BizException(PaperErrors.ACCOUNT_NOT_FOUND, "账户不存在");
@@ -166,17 +167,19 @@ public class PaperTspController {
     @GetMapping("/overview")
     public Map<String, Object> overview(@RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         var accOpt = store.findAccount(userId, accId);
         if (accOpt.isEmpty()) {
             return new LinkedHashMap<>(Map.of("initialized", false, "account_id", accId));
         }
-        Map<String, Double> live = liveSnapshot();
         Map<String, Object> acc = accOpt.get();
-        Map<String, Double> priceMap = live != null && "active".equals(acc.get("status"))
-                && !((List<?>) ledger.overview(userId, accId, null).getOrDefault("holdings", List.of())).isEmpty()
-                ? live : null;
-        Map<String, Object> ov = ledger.overview(userId, accId, priceMap);
+        Map<String, Double> prices = new TreeMap<>(ledger.latestDisplayPrices(userId, accId));
+        Map<String, Object> ov = ledger.overview(userId, accId, prices, false);
+        Map<String, Double> live = "active".equals(acc.get("status")) ? liveSnapshot() : null;
+        if (live != null && hasLivePriceForHolding(ov, live)) {
+            prices.putAll(live);
+            ov = ledger.overview(userId, accId, prices, true);
+        }
         ov.put("fees", feesOf(acc));
         return ov;
     }
@@ -187,7 +190,7 @@ public class PaperTspController {
     public Map<String, Object> createOrder(@RequestBody Map<String, Object> body,
                                            @RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         // ref_price 缺省 = 最新分区 raw close（上游 api/paper.py:72-90 _last_close 同语义）
         if (body.get("ref_price") == null && body.get("symbol") != null) {
             String symbol = str(body.get("symbol")).trim();
@@ -206,7 +209,7 @@ public class PaperTspController {
     public Map<String, Object> listOrders(@RequestParam(required = false) String status,
                                           @RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         var rows = store.listOrders(userId, accId).stream()
                 .filter(o -> status == null || status.equals(String.valueOf(o.get("status"))))
                 .toList();
@@ -216,13 +219,14 @@ public class PaperTspController {
     @DeleteMapping("/orders/{orderId}")
     public Map<String, Object> cancelOrder(@PathVariable String orderId,
                                            @RequestParam(defaultValue = "default") String account) {
-        return Map.of("order", orders.cancelOrder(users.currentUserId(), validateAccountId(account), orderId));
+        long userId = users.currentUserId();
+        return Map.of("order", orders.cancelOrder(userId, recoverAccount(userId, account), orderId));
     }
 
     @GetMapping("/trades")
     public Map<String, Object> trades(@RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         List<Map<String, Object>> fills = new ArrayList<>(store.loadFills(userId, accId));
         fills.sort((a, b) -> Long.compare(
                 b.get("seq") instanceof Number n2 ? n2.longValue() : 0,
@@ -233,8 +237,8 @@ public class PaperTspController {
     @GetMapping("/positions")
     public Map<String, Object> positions(@RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
-        var ov = ledger.overview(userId, accId, null);
+        String accId = recoverAccount(userId, account);
+        var ov = ledger.overview(userId, accId, ledger.latestDisplayPrices(userId, accId), false);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("holdings", ov.getOrDefault("holdings", List.of()));
         out.put("initialized", Boolean.TRUE.equals(ov.get("initialized")));
@@ -245,19 +249,21 @@ public class PaperTspController {
 
     @GetMapping("/nav")
     public Map<String, Object> nav(@RequestParam(defaultValue = "default") String account) {
-        return Map.of("nav", store.loadNav(users.currentUserId(), validateAccountId(account)));
+        long userId = users.currentUserId();
+        return Map.of("nav", store.loadNav(userId, recoverAccount(userId, account)));
     }
 
     /** 裸对象（上游 api/paper.py:221-223 不包 stats 键）。 */
     @GetMapping("/stats")
     public Map<String, Object> stats(@RequestParam(defaultValue = "default") String account) {
-        return ledger.stats(users.currentUserId(), validateAccountId(account));
+        long userId = users.currentUserId();
+        return ledger.stats(userId, recoverAccount(userId, account));
     }
 
     @GetMapping("/rounds")
     public Map<String, Object> rounds(@RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         return Map.of("rounds", PaperLedger.roundTrips(store.loadFills(userId, accId)));
     }
 
@@ -265,11 +271,14 @@ public class PaperTspController {
     @GetMapping("/compare")
     public Map<String, Object> compare() {
         long userId = users.currentUserId();
+        List<Map<String, Object>> accounts = recoveredAccounts(userId);
+        List<String> accountIds = accounts.stream().map(a -> str(a.get("id"))).toList();
+        Map<String, Double> displayPrices = ledger.latestDisplayPrices(userId, accountIds);
         Map<String, Double> liveSnapshot = liveSnapshot();
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> acc : store.listAccounts(userId)) {
+        for (Map<String, Object> acc : accounts) {
             String accId = str(acc.get("id"));
-            var ov = ledger.overview(userId, accId, null);
+            var ov = ledger.overview(userId, accId, displayPrices, false);
             if (!Boolean.TRUE.equals(ov.get("initialized"))) {
                 continue;   // 空壳目录不进对比
             }
@@ -287,8 +296,11 @@ public class PaperTspController {
             var rules = autoRules.listRules(userId, accId, false);
             Double liveTotal = null;
             Double livePnlPct = null;
-            if (liveSnapshot != null && "active".equals(acc.get("status"))) {
-                var liveOv = ledger.overview(userId, accId, liveSnapshot);
+            if (liveSnapshot != null && "active".equals(acc.get("status"))
+                    && hasLivePriceForHolding(ov, liveSnapshot)) {
+                Map<String, Double> prices = new TreeMap<>(displayPrices);
+                prices.putAll(liveSnapshot);
+                var liveOv = ledger.overview(userId, accId, prices, true);
                 if (Boolean.TRUE.equals(liveOv.get("initialized"))) {
                     liveTotal = PaperLedger.num(liveOv.get("total"));
                     if (initial > 0) {
@@ -354,7 +366,7 @@ public class PaperTspController {
     @PostMapping("/rebuild")
     public Map<String, Object> rebuild(@RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         if (store.findAccount(userId, accId).isEmpty()) {
             throw reject("尚未创建模拟账户");
         }
@@ -368,7 +380,7 @@ public class PaperTspController {
     public Map<String, Object> freeze(@RequestParam(defaultValue = "true") boolean frozen,
                                       @RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         var accOpt = store.findAccount(userId, accId);
         if (accOpt.isEmpty()) {
             throw reject("尚未创建模拟账户");
@@ -383,7 +395,7 @@ public class PaperTspController {
     public Map<String, Object> updateSettings(@RequestBody Map<String, Object> body,
                                               @RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         var accOpt = store.findAccount(userId, accId);
         if (accOpt.isEmpty()) {
             throw reject("尚未创建模拟账户");
@@ -414,14 +426,15 @@ public class PaperTspController {
 
     @GetMapping("/auto_rules")
     public Map<String, Object> autoRules(@RequestParam(defaultValue = "default") String account) {
-        return Map.of("rules", autoRules.listRules(users.currentUserId(), validateAccountId(account), false));
+        long userId = users.currentUserId();
+        return Map.of("rules", autoRules.listRules(userId, recoverAccount(userId, account), false));
     }
 
     @PostMapping("/auto_rules")
     public Map<String, Object> createAutoRule(@RequestBody Map<String, Object> body,
                                               @RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         if (store.findAccount(userId, accId).isEmpty()) {
             throw reject("尚未创建模拟账户");
         }
@@ -433,7 +446,7 @@ public class PaperTspController {
                                                   @RequestParam boolean enabled,
                                                   @RequestParam(defaultValue = "default") String account) {
         long userId = users.currentUserId();
-        String accId = validateAccountId(account);
+        String accId = recoverAccount(userId, account);
         var rule = autoRules.setEnabled(userId, accId, ruleId, enabled);
         if (rule == null) {
             throw new BizException(PaperErrors.RULE_NOT_FOUND, "规则不存在: " + ruleId);
@@ -444,7 +457,8 @@ public class PaperTspController {
     @DeleteMapping("/auto_rules/{ruleId}")
     public Map<String, Object> deleteAutoRule(@PathVariable String ruleId,
                                               @RequestParam(defaultValue = "default") String account) {
-        if (!autoRules.deleteRule(users.currentUserId(), validateAccountId(account), ruleId)) {
+        long userId = users.currentUserId();
+        if (!autoRules.deleteRule(userId, recoverAccount(userId, account), ruleId)) {
             throw new BizException(PaperErrors.RULE_NOT_FOUND, "规则不存在: " + ruleId);
         }
         return Map.of("ok", true);
@@ -470,7 +484,8 @@ public class PaperTspController {
             String today = LocalDate.now(PaperRules.BEIJING).toString();
             Map<String, Double> out = null;
             for (SnapshotQuote q : snapshotCache.values()) {
-                if (q.lastPrice() == null || q.epochMillis() == null) {
+                if (q.lastPrice() == null || !Double.isFinite(q.lastPrice()) || q.lastPrice() <= 0
+                        || q.epochMillis() == null) {
                     continue;
                 }
                 String day = Instant.ofEpochMilli(q.epochMillis())
@@ -489,9 +504,31 @@ public class PaperTspController {
         }
     }
 
-    private Double ledgerFallbackClose(long userId, String symbol) {
-        String assetType = PaperRules.assetTypeOf(symbol);
-        return market.lastClose(symbol, assetType);
+    private static boolean hasLivePriceForHolding(Map<String, Object> overview,
+                                                  Map<String, Double> livePrices) {
+        Object rawHoldings = overview.get("holdings");
+        if (!(rawHoldings instanceof List<?> holdings)) {
+            return false;
+        }
+        return holdings.stream().filter(Map.class::isInstance).map(Map.class::cast)
+                .map(row -> str(row.get("symbol")))
+                .anyMatch(symbol -> livePrices.containsKey(symbol));
+    }
+
+    private List<Map<String, Object>> recoveredAccounts(long userId) {
+        List<Map<String, Object>> accounts = store.listAccounts(userId);
+        List<Map<String, Object>> recovered = new ArrayList<>();
+        for (Map<String, Object> account : accounts) {
+            String accId = recoverAccount(userId, str(account.get("id")));
+            store.findAccount(userId, accId).ifPresent(recovered::add);
+        }
+        return recovered;
+    }
+
+    private String recoverAccount(long userId, String account) {
+        String accId = validateAccountId(account);
+        ledger.recover(userId, accId);
+        return accId;
     }
 
     private static Map<String, Object> feesOf(Map<String, Object> acc) {

@@ -1,7 +1,7 @@
 // Agent 对话页（票 04）—— /m/research（有壳非 tab）。桌面先例：external/.../ai-research/AiResearchPage.tsx
 // （逐功能对照移动化）：会话切换 + 消息流 + 底部输入（Enter/按钮发送，IME 组合态不误发）。
-// 发起轮次（创建/续轮 POST 返回即已异步发起）后以原生 EventSource 消费
-// GET /api/ai/research/sessions/{id}/events（cookie 同源自动携带）：
+// 发起轮次（创建/续轮 POST 返回即已异步发起）后以 authenticated fetch SSE 消费
+// GET /api/ai/research/sessions/{id}/events（共享 transport 处理 cookie/Bearer/刷新）：
 //   text_delta            → 当前助手消息增量追加；
 //   thinking_delta        → 「思考过程」折叠块（默认收起，可展开）；
 //   tool_call / tool_result_delta / tool_result → 工具卡片（工具名 + 结果折叠；
@@ -13,15 +13,11 @@
 //                           SSE。原「点击仅置本地态」的空载实现 2026-11-18 收口；
 //   done / error          → 终态：done 记 tokens 页脚并落助手消息；error 红字落流。
 //
-// **SSE 断线语义（对齐桌面 / 后端泵 SseBufferPump——research/mining 共用单一 wire 契约面，实测对齐）**：泵按内部
-//   游标回放，SSE 帧不带 wire id（实测 0 条 id: 行）→ EventSource 自动重连时无
-//   Last-Event-ID，后端 parseCursor(null)=0 从头回放。客户端两手防重复：
-//   ① 重连 onopen 时重置 live 累积器——回放帧从头重建本轮内容，不叠加；
-//   ② lastEventId 去重保留（若未来泵发 wire id 即生效）+ 回放跨越旧轮次以旧轮
-//   done/error（turn ≠ 本轮）为边界重置累积器；无 turn 字段的合成 done
-//   {replayed:true} 仅表示「已追平缓冲」，忽略（泵随后 complete，EventSource 自动
-//   重连再回放，直至有界放弃）。error 名与传输层错误共用通道：有 data 才是后端
-//   error 事件，无 data 走有界重连（超 MAX_RECONNECT 本地红字终态）。
+// **SSE 断线语义**：数字 wire id 作为 Last-Event-ID 游标，严格单调推进并丢弃重复/过期帧；
+//   有游标续传时保留已展示累积器，仅处理游标之后事件。旧兼容端点无 wire id 时，
+//   重连从头回放并重置累积器。旧轮 done/error（turn ≠ 本轮）仍为轮次边界；终态回放
+//   （done {replayed:true}）也必须收流。EOF/网络异常有界重连，HTTP 错误不重试；
+//   卸载/终态 abort 本地读取。
 //
 // 移动简化（票面指定）：桌面左侧会话列表 → 顶部下拉选会话 + 新建按钮；投研角色下拉
 // （六项）随 create body.role_id 发送（缺省 neutral；仅新会话生效——角色随会话固定，
@@ -33,6 +29,8 @@ import Markdown from '../components/Markdown'
 import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
 import type { SnapshotPrefill } from '../components/SaveSnapshotDialog'
 import { aiApi, aiQK, type ResearchSessionItem } from '../api/ai'
+import { ApiError } from '../api/client'
+import { readSseStream } from '../api/sseStream'
 
 const SESSION_LIMIT = 20
 /** SSE 传输层断开后最多自动重连次数，超过则本地终态（桌面同值） */
@@ -382,11 +380,10 @@ export default function ResearchPage() {
   // 流式期可变态走 ref（SSE 回调内同步读写，避免闭包旧值）；live 镜像到 state 驱动渲染。
   // streamGenRef = 流世代号：closeStream/新开连接各 +1，过期回调（世代不匹配）一律丢弃。
   const sessionIdRef = useRef<string | null>(null)
-  const esRef = useRef<EventSource | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
   const streamGenRef = useRef(0)
-  const lastEventIdRef = useRef(0)
   const turnRef = useRef(0)
-  const reconnectRef = useRef(0)
+  const lastEventIdRef = useRef(0)
   const liveRef = useRef<AssistantView | null>(null)
   const itemSeqRef = useRef(0)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -398,8 +395,9 @@ export default function ResearchPage() {
 
   // 卸载断流（会话在服务端继续跑完并落库，回来可回看）
   useEffect(() => () => {
-    esRef.current?.close()
-    esRef.current = null
+    streamGenRef.current++
+    abortRef.current?.abort()
+    abortRef.current = null
   }, [])
 
   // 消息流增长时贴底
@@ -423,8 +421,8 @@ export default function ResearchPage() {
     // confirmCalls 不清：confirm_required 之后服务端以 done 收尾本轮，此时待确认
     // 横幅恰恰必须留在屏幕上等人工裁决（清掉＝用户永远看不到可点的卡）。
     // 真实清理点在决策提交后（decide）与切会话（closeStream/send 起头）。
-    esRef.current?.close()
-    esRef.current = null
+    abortRef.current?.abort()
+    abortRef.current = null
   }
 
   const resetLive = () => {
@@ -480,9 +478,15 @@ export default function ResearchPage() {
         break
       }
       case 'done': {
-        // 合成 done {replayed:true}（无 turn）：仅表示已追平缓冲，忽略等待自动重连
+        // 服务端终态补发帧不携 turn，但 replayed=true 明确表示缓冲已终态，必须收流。
         const doneTurn = typeof payload.turn === 'number' ? payload.turn : null
-        if (doneTurn == null) break
+        if (doneTurn == null) {
+          if (payload.replayed === true) {
+            finishTurn({ ...(liveRef.current ?? emptyLive()), totalTokens: null, error: null })
+            void queryClient.invalidateQueries({ queryKey: aiQK.root })
+          }
+          break
+        }
         if (doneTurn !== turn) {
           // 从头回放跨过的旧轮次边界：旧轮增量不属于本轮，重置累积器
           resetLive()
@@ -508,68 +512,90 @@ export default function ResearchPage() {
     }
   }
 
-  /** 建立当前轮次的 SSE 连接（原生 EventSource；断线自动重连带 Last-Event-ID，按 id 去重） */
+  /** 认证 fetch SSE；数字 wire id 续传，本轮累计最多重试五次。 */
   const openEvents = (sid: string, turn: number) => {
-    esRef.current?.close()
+    abortRef.current?.abort()
     const gen = ++streamGenRef.current
-    lastEventIdRef.current = 0
-    reconnectRef.current = 0
-    const es = new EventSource(`/api/ai/research/sessions/${sid}/events`)
-    esRef.current = es
-    const alive = () => streamGenRef.current === gen && esRef.current === es
-    es.onopen = () => {
-      if (!alive()) return
-      // 重连后的回放从游标 0 重建（泵不发 wire id → 无 Last-Event-ID 续传）：
-      // 先清空 live 累积器，回放帧会完整重放本轮内容，避免增量叠加重复
-      if (reconnectRef.current > 0) resetLive()
-      reconnectRef.current = 0
-      setReconnecting(false)
-    }
-    for (const name of SSE_EVENT_NAMES) {
-      es.addEventListener(name, (e: Event) => {
+    const controller = new AbortController()
+    abortRef.current = controller
+    const alive = () => streamGenRef.current === gen && abortRef.current === controller && !controller.signal.aborted
+    const path = `/api/ai/research/sessions/${sid}/events`
+    void (async () => {
+      let retries = 0
+      while (alive()) {
+        // 无 wire id 的兼容端点会从头回放；仅在确认此连接走兼容面后重建累积器。
+        let firstEvent = true
+        const headers = lastEventIdRef.current > 0
+          ? { 'Last-Event-ID': String(lastEventIdRef.current) }
+          : undefined
+        try {
+          for await (const frame of readSseStream(path, {
+            signal: controller.signal,
+            ...(headers ? { headers } : {}),
+          }, {
+            onOpen: () => { if (alive()) setReconnecting(false) },
+          })) {
+            if (!alive()) return
+            let payload: Record<string, unknown> = {}
+            try {
+              const parsed: unknown = JSON.parse(frame.data)
+              if (parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                payload = parsed as Record<string, unknown>
+              }
+            } catch { /* 非 JSON 载荷按空对象处理 */ }
+            const terminalEvent = frame.event === 'done' || frame.event === 'error'
+            const terminalReplay = frame.event === 'done' && payload.replayed === true
+            const id = frame.id && /^[1-9][0-9]*$/.test(frame.id) ? Number(frame.id) : NaN
+            if (Number.isSafeInteger(id) && id > 0) {
+              if (id <= lastEventIdRef.current && !terminalEvent) continue
+              if (id > lastEventIdRef.current) lastEventIdRef.current = id
+            } else if (retries > 0 && firstEvent && !terminalEvent && !terminalReplay) {
+              // 无 wire id 的旧端点按从头回放处理；不保留半截累积器或伪造游标。
+              resetLive()
+              lastEventIdRef.current = 0
+            }
+            firstEvent = false
+            if (!(SSE_EVENT_NAMES as readonly string[]).includes(frame.event)) continue
+            // error 是业务帧；网络失败只通过 generator 抛错，不再共用事件通道。
+            if (frame.event === 'error' && !frame.data) continue
+            applySseEvent(frame.event as SseEventName, payload, turn)
+            if (!alive()) return // done/error 已 abort；不要再读下一帧。
+          }
+        } catch (error){
+          if (!alive()) return
+          // 认证/HTTP 错误已经由 transport 做过刷新与最终判定，不能当 EOF 重放。
+          if (error instanceof ApiError && error.status != null) {
+            finishTurn({ ...(liveRef.current ?? emptyLive()), totalTokens: null, error: errText(error) })
+            return
+          }
+        }
         if (!alive()) return
-        const msg = e as MessageEvent
-        // 名为 error 的事件与传输层错误共用通道：无 data = 传输层断开，交给 onerror
-        if (name === 'error' && !msg.data) return
-        reconnectRef.current = 0
-        setReconnecting(false)
-        // 事件 id 单调递增：断线重连（Last-Event-ID 自动回放）按 id 去重
-        const eid = Number(msg.lastEventId)
-        if (Number.isFinite(eid) && eid > 0) {
-          if (eid <= lastEventIdRef.current) return
-          lastEventIdRef.current = eid
+        if (retries >= MAX_RECONNECT_ATTEMPTS) {
+          finishTurn({ ...(liveRef.current ?? emptyLive()), totalTokens: null, error: '连接中断（多次重连失败），本轮终止' })
+          return
         }
-        let payload: Record<string, unknown> = {}
-        if (msg.data) {
-          try {
-            payload = JSON.parse(msg.data as string) as Record<string, unknown>
-          } catch { /* 载荷非 JSON：按空对象容错 */ }
-        }
-        applySseEvent(name, payload, turn)
-      })
-    }
-    es.onerror = () => {
-      if (!alive()) return
-      if (es.readyState === EventSource.CLOSED) {
-        // 连接被判定失败（服务不可达/会话失效），浏览器不再重试 → 本地红字终态
-        finishTurn({ ...(liveRef.current ?? emptyLive()), totalTokens: null, error: 'SSE 连接失败（服务不可达或会话已失效），本轮终止' })
-        return
+        retries++ // onOpen/业务帧都不清零，避免连上即断流的无限回放。
+        setReconnecting(true)
+        await new Promise<void>(resolve => {
+          const done = () => {
+            clearTimeout(timer)
+            controller.signal.removeEventListener('abort', done)
+            resolve()
+          }
+          const timer = setTimeout(done, Math.min(250 * retries, 1000))
+          controller.signal.addEventListener('abort', done, { once: true })
+        })
       }
-      // 自动重连中（CONNECTING）：有界放弃，避免 loading 永挂
-      reconnectRef.current += 1
-      setReconnecting(true)
-      if (reconnectRef.current > MAX_RECONNECT_ATTEMPTS) {
-        finishTurn({ ...(liveRef.current ?? emptyLive()), totalTokens: null, error: '连接中断（多次重连失败），本轮终止' })
-      }
-    }
+    })()
   }
 
   /** 关闭本地流视图（切换会话/新建时；服务端轮次继续跑完并落库） */
   const closeStream = () => {
     streamGenRef.current += 1 // 使在途回调/在途 POST 全部失效
-    esRef.current?.close()
-    esRef.current = null
+    abortRef.current?.abort()
+    abortRef.current = null
     liveRef.current = null
+    lastEventIdRef.current = 0
     setLive(null)
     setStreaming(false)
     setReconnecting(false)
@@ -585,6 +611,7 @@ export default function ResearchPage() {
     setStreaming(true)
     setFooterTokens(null)
     setConfirmCalls(null)
+    lastEventIdRef.current = 0
     liveRef.current = emptyLive()
     setLive(emptyLive())
     const baseSid = sessionIdRef.current
@@ -629,6 +656,7 @@ export default function ResearchPage() {
     const genBefore = streamGenRef.current
     const started = await aiApi.confirmAction(sid, pending.replyId, approve)
     if (genBefore !== streamGenRef.current) return // 等待期间切换会话：放弃本地渲染
+    lastEventIdRef.current = 0
     liveRef.current = emptyLive()
     setLive(emptyLive())
     setStreaming(true)

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { SpinLoading } from 'antd-mobile'
 import { ArrowLeft, History, Play } from 'lucide-react'
 import { ApiError } from '../api/client'
+import { readSseStream } from '../api/sseStream'
 import {
   backtestApi,
   backtestQK,
@@ -18,9 +19,10 @@ import {
   type PriceBasis,
 } from '../lib/backtestLaunch'
 
-// 回测页（M14-P3 票）：策略回测的移动面——发起（SSE 直连 /strategy/stream，
-// 服务端 launchStrategy：同参任务只跑一次，断线重连自动回放 progress；关闭
-// 页面不取消任务）→ 结果卡 → 历史 runs（V40 留痕表，重启不丢）→ 详情。
+// 回测页（M14-P3 票）：策略回测的移动面——发起（authenticated fetch SSE
+// /strategy/stream；服务端 launchStrategy 同参任务只跑一次）。断线后携带数字
+// Last-Event-ID 续传，忽略重复/过期帧；关闭页面
+// 仅 abort 本地读取、不取消任务 → 结果卡 → 历史 runs（V40 留痕，重启不丢）→ 详情。
 //
 // 红线：回测结果是历史模拟事实，不评分不排行不荐股；页脚免责行固定。
 // 窄面声明：equity/drawdown 曲线数据有但移动端不渲染（桌面面可看全图），
@@ -210,7 +212,8 @@ type Phase =
 
 /** 发起卡 + SSE 运行 + 结果卡（三个 phase 一块状态机） */
 function LaunchCard() {
-  const esRef = useRef<EventSource | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const generationRef = useRef(0)
   const [strategyId, setStrategyId] = useState('')
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
@@ -231,55 +234,103 @@ function LaunchCard() {
     staleTime: 30_000,
   })
 
-  // 卸载断流（服务端任务继续——断开连接不取消是既有语义，页面明示）
-  useEffect(() => () => esRef.current?.close(), [])
+  // 卸载只取消本地读取；服务端任务继续运行并留史。
+  useEffect(() => () => {
+    generationRef.current++
+    abortRef.current?.abort()
+    abortRef.current = null
+  }, [])
 
   const launch = () => {
     if (!strategyId) return
-    esRef.current?.close()
-    const options: LaunchOptions = {
-      priceBasis,
-      positionSizing,
-      positionPolicy,
-      policyInputs,
-    }
-    const es = new EventSource(strategyStreamUrl(strategyId, start || undefined, end || undefined, options))
-    esRef.current = es
+    abortRef.current?.abort()
+    const generation = ++generationRef.current
+    const options: LaunchOptions = { priceBasis, positionSizing, positionPolicy, policyInputs }
+    const path = strategyStreamUrl(strategyId, start || undefined, end || undefined, options)
     setPhase({ kind: 'running', progress: null })
-    es.addEventListener('progress', e => {
-      if (!(e instanceof MessageEvent) || typeof e.data !== 'string') return
-      try {
-        setPhase({ kind: 'running', progress: JSON.parse(e.data) })
-      } catch { /* 坏帧忽略（下一次 progress 纠正） */ }
-    })
-    es.addEventListener('done', e => {
-      if (!(e instanceof MessageEvent) || typeof e.data !== 'string') return
-      es.close()
-      try {
-        setPhase({ kind: 'done', payload: JSON.parse(e.data) })
-        void runsQ.refetch()   // 终态落史已完成——刷新留痕列表
-      } catch {
-        setPhase({ kind: 'failed', message: '结果载荷解析失败' })
+
+    void (async () => {
+      let retries = 0
+      let lastEventId = 0
+      while (generationRef.current === generation) {
+        const controller = new AbortController()
+        abortRef.current = controller
+        let opened = false
+        let terminal = false
+        try {
+          const headers = lastEventId > 0 ? { 'Last-Event-ID': String(lastEventId) } : undefined
+          for await (const frame of readSseStream(path, {
+            signal: controller.signal,
+            ...(headers ? { headers } : {}),
+          }, {
+            onOpen: () => { opened = true },
+          })) {
+            if (generationRef.current !== generation || controller.signal.aborted) return
+            const terminalEvent = frame.event === 'done' || frame.event === 'error'
+            const id = frame.id && /^[1-9][0-9]*$/.test(frame.id) ? Number(frame.id) : NaN
+            if (Number.isSafeInteger(id) && id > 0) {
+              if (id <= lastEventId && !terminalEvent) continue
+              if (id > lastEventId) lastEventId = id
+            }
+            if (frame.event === 'progress') {
+              try {
+                setPhase({ kind: 'running', progress: JSON.parse(frame.data) })
+              } catch { /* 坏帧忽略，等待下一次 progress */ }
+              continue
+            }
+            if (frame.event === 'done') {
+              terminal = true
+              try {
+                setPhase({ kind: 'done', payload: JSON.parse(frame.data) })
+                void runsQ.refetch()
+              } catch {
+                setPhase({ kind: 'failed', message: '结果载荷解析失败' })
+              }
+              controller.abort()
+              break
+            }
+            if (frame.event === 'error') {
+              terminal = true
+              let message = '回测失败'
+              try { message = JSON.parse(frame.data).message ?? message } catch { /* fallback */ }
+              setPhase({ kind: 'failed', message })
+              controller.abort()
+              break
+            }
+          }
+          if (controller.signal.aborted || generationRef.current !== generation) return
+          if (!terminal) throw new Error(opened ? 'SSE stream ended' : 'SSE connection ended')
+        } catch (error) {
+          if (controller.signal.aborted || generationRef.current !== generation) return
+          if (terminal) return
+          if (error instanceof ApiError && error.status != null) {
+            setPhase({ kind: 'failed', message: errText(error) })
+            break
+          }
+          retries++
+          if (retries > 5) {
+            setPhase({ kind: 'failed', message: opened
+              ? '连接断开（任务可能仍在服务端运行，稍后看历史列表）'
+              : '连接失败（任务可能仍在服务端运行，稍后看历史列表）' })
+            break
+          }
+          await new Promise<void>(resolve => {
+            const done = () => {
+              clearTimeout(timer)
+              controller.signal.removeEventListener('abort', done)
+              resolve()
+            }
+            const timer = setTimeout(done, Math.min(250 * retries, 1000))
+            controller.signal.addEventListener('abort', done, { once: true })
+          })
+          continue
+        } finally {
+          controller.abort()
+          if (abortRef.current === controller) abortRef.current = null
+        }
+        if (terminal) break
       }
-    })
-    // 服务端 error 事件（MessageEvent）与原生连接错误（ErrorEvent）同名——
-    // instanceof 区分：服务端错误展示 message，原生错误交 onerror
-    es.addEventListener('error', e => {
-      if (!(e instanceof MessageEvent) || typeof e.data !== 'string') return
-      es.close()
-      let message = '回测失败'
-      try {
-        message = JSON.parse(e.data).message ?? message
-      } catch { /* 保底文案 */ }
-      setPhase({ kind: 'failed', message })
-    })
-    es.onerror = () => {
-      // EventSource 自动重连中不干预；CLOSED = 服务端不可达/流被掐——如实报错
-      if (es.readyState === EventSource.CLOSED && esRef.current === es) {
-        esRef.current = null
-        setPhase({ kind: 'failed', message: '连接断开（任务可能仍在服务端运行，稍后看历史列表）' })
-      }
-    }
+    })()
   }
 
   return (

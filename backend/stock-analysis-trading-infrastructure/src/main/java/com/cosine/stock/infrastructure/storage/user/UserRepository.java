@@ -1,5 +1,6 @@
 package com.cosine.stock.infrastructure.storage.user;
 
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 import java.util.List;
@@ -8,6 +9,13 @@ import java.util.Optional;
 public interface UserRepository extends CrudRepository<UserEntity, Long> {
 
     Optional<UserEntity> findByUsername(String username);
+
+    /**
+     * 注册共用互斥点：须在覆盖计数、角色分配、插入的同一个事务内调用。
+     * V39 保证 SYSTEM 行存在；空结果必须失败，不能退化为无锁注册。
+     */
+    @Query("SELECT id FROM users WHERE id = 0 FOR UPDATE")
+    Optional<Long> lockSystemUserForRegistration();
 
     /** 引导语义（configured）只数真实用户——SYSTEM 哨兵（id=0，V39 物化）不计。 */
     long countByIdGreaterThan(Long id);

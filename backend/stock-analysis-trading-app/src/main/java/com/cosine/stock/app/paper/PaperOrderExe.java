@@ -3,6 +3,7 @@ package com.cosine.stock.app.paper;
 import com.alibaba.cola.exception.BizException;
 import com.cosine.stock.client.exception.PaperErrors;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -74,6 +75,7 @@ public class PaperOrderExe {
         ReentrantLock lock = store.lockFor(userId, accountId);
         lock.lock();
         try {
+            ledger.recover(userId, accountId);
             Optional<Map<String, Object>> accOpt = store.findAccount(userId, accountId);
             Map<String, Object> acc = accOpt
                     .orElseThrow(() -> reject("尚未创建模拟账户"));
@@ -113,7 +115,11 @@ public class PaperOrderExe {
                     throw reject("金额不足以买一手 (参考价 " + fmt(refPrice) + ")");
                 }
             } else {
-                qty = qtyRaw.intValue();
+                try {
+                    qty = new BigDecimal(qtyRaw.toString()).intValueExact();
+                } catch (NumberFormatException | ArithmeticException e) {
+                    throw reject("数量必须是正整数");
+                }
             }
             if (qty <= 0 || qty % PaperRules.LOT_SIZE != 0) {
                 throw reject("数量必须是 " + PaperRules.LOT_SIZE + " 的整数倍");
@@ -186,6 +192,7 @@ public class PaperOrderExe {
         ReentrantLock lock = store.lockFor(userId, accountId);
         lock.lock();
         try {
+            ledger.recover(userId, accountId);
             Map<String, Object> order = store.findOrder(userId, accountId, orderId)
                     .orElseThrow(() -> reject("订单不存在: " + orderId));
             if (!"pending".equals(String.valueOf(order.get("status")))) {
@@ -211,6 +218,35 @@ public class PaperOrderExe {
     public Map<String, Object> fillOrder(long userId, String accountId,
                                          Map<String, Object> acc, Map<String, Object> order,
                                          double rawPrice, String day) {
+        ReentrantLock lock = store.lockFor(userId, accountId);
+        lock.lock();
+        try {
+            ledger.recover(userId, accountId);
+            Map<String, Object> currentAccount = store.findAccount(userId, accountId)
+                    .orElseThrow(() -> reject("尚未创建模拟账户"));
+            String orderId = str(order.get("id"));
+            Map<String, Object> currentOrder = store.findOrder(userId, accountId, orderId)
+                    .orElseThrow(() -> reject("订单不存在: " + orderId));
+            if (!"pending".equals(currentOrder.get("status"))) {
+                order.putAll(currentOrder);
+                return null;
+            }
+            if (!Double.isFinite(rawPrice) || rawPrice <= 0) {
+                throw reject("成交价格必须为有限正数");
+            }
+            Map<String, Object> fill = fillPendingOrder(userId, accountId, currentAccount, currentOrder,
+                    rawPrice, day);
+            order.putAll(currentOrder);
+            acc.putAll(store.findAccount(userId, accountId).orElseThrow());
+            return fill;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Map<String, Object> fillPendingOrder(long userId, String accountId,
+                                                Map<String, Object> acc, Map<String, Object> order,
+                                                double rawPrice, String day) {
         String symbol = str(order.get("symbol"));
         String side = str(order.get("side"));
         int qty = order.get("qty") instanceof Number n ? n.intValue() : 0;
@@ -311,11 +347,8 @@ public class PaperOrderExe {
         order.put("fees", fee);
         store.saveOrder(userId, accountId, order);
 
-        // 现金按台账重放结果定版（重放是权威，:725-729）
-        double replayedCash = ledger.replay(userId, accountId, null).cash();
-        acc.put("cash", replayedCash);
-        store.saveAccount(userId, accountId, acc);
-        ledger.materialize(userId, accountId);
+        // 账本重放并最后推进 projected_fill_bytes；崩溃后 settleDay 会再次恢复。
+        ledger.recover(userId, accountId);
         log.info("paper filled: {} {} x {} fee {} (account {})", side, symbol, qty, price, accountId);
         return fill;
     }
@@ -367,12 +400,14 @@ public class PaperOrderExe {
             if (accOpt.isEmpty()) {
                 return summary;
             }
-            Map<String, Object> acc = accOpt.get();
+            ledger.recover(userId, accountId);
+            Map<String, Object> acc = store.findAccount(userId, accountId).orElseThrow();
             List<Map<String, Object>> pending = new ArrayList<>(store.listOrders(userId, accountId).stream()
                     .filter(o -> "pending".equals(o.get("status"))).toList());
             pending.sort(Comparator.comparing(PaperOrderExe::orderSortKey));
             LocalDate date = LocalDate.parse(day);
             for (Map<String, Object> order : pending) {
+                acc = store.findAccount(userId, accountId).orElseThrow();
                 String assetType = String.valueOf(order.getOrDefault("asset_type", "stock"));
                 var bar = market.dailyBar(str(order.get("symbol")), assetType, date);
                 if (bar.isEmpty()) {
@@ -437,7 +472,7 @@ public class PaperOrderExe {
                 bump(summary, "corp_actions");
             }
             if (corpApplied) {
-                ledger.materialize(userId, accountId);
+                ledger.recover(userId, accountId);
             }
 
             // 定版净值（幂等重写当日行；benchmark 仅真实读到才填，:1020-1027）

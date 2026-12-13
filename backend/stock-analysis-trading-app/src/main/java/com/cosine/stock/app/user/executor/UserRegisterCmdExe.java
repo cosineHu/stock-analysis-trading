@@ -11,6 +11,7 @@ import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.regex.Pattern;
 
@@ -36,16 +37,39 @@ public class UserRegisterCmdExe {
         this.auditLogRepository = auditLogRepository;
     }
 
+    @Transactional
     public UserVO execute(RegisterCmd cmd) {
         checkStrategy(cmd);
         validate(cmd);
 
+        // 所有首用户竞争者锁同一条 V39 SYSTEM 哨兵行；锁在当前事务提交前持续持有。
+        // 先锁再查用户名/计数，避免并行注册同时观察空库并各自分配 ADMIN。
+        userRepository.lockSystemUserForRegistration()
+                .orElseThrow(() -> new IllegalStateException("SYSTEM user sentinel (id=0) is missing"));
+
+        return registerLocked(cmd);
+    }
+
+    /** TSP 首次 setup 专用入口：空库判定和首用户注册共享同一把数据库行锁。 */
+    @Transactional
+    public UserVO executeFirstUserSetup(RegisterCmd cmd) {
+        userRepository.lockSystemUserForRegistration()
+                .orElseThrow(() -> new IllegalStateException("SYSTEM user sentinel (id=0) is missing"));
+        if (userRepository.countByIdGreaterThan(0L) > 0) {
+            throw new BizException("AUTH-TSP-002", "访问密码已设置，请直接登录");
+        }
+        checkStrategy(cmd);
+        validate(cmd);
+        return registerLocked(cmd);
+    }
+
+    /** Caller must hold the SYSTEM sentinel lock in the transaction. */
+    private UserVO registerLocked(RegisterCmd cmd) {
         if (userRepository.findByUsername(cmd.username()).isPresent()) {
             throw AuthErrors.usernameTaken(cmd.username());
         }
 
-        // 首个注册用户自动 ADMIN（§9.2）
-        // 首用户判定排除 SYSTEM 哨兵（id=0，V39 物化）——否则首个真实注册永远拿不到 ADMIN
+        // 首个注册用户自动 ADMIN（§9.2）；SYSTEM 哨兵 id=0 不属于真实用户。
         String role = userRepository.countByIdGreaterThan(0L) == 0 ? "ADMIN" : "USER";
         UserEntity saved = userRepository.save(new UserEntity(
                 cmd.username(), passwordEncoder.encode(cmd.password()), cmd.nickname(), role));

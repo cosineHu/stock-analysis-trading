@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.channels.FileChannel;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
@@ -95,11 +96,16 @@ public class PaperAccountStore {
             if (existing.isPresent()) {
                 return existing.get();
             }
+            Path accountDir = accountDir(userId, accountId);
+            if (Files.exists(accountDir.resolve("account.json")) || containsAccountData(accountDir)) {
+                throw new IllegalStateException("模拟盘账户文件损坏或残留账本，拒绝覆盖: " + accountId);
+            }
             Map<String, Object> account = new LinkedHashMap<>();
             account.put("id", accountId);
             account.put("name", name);
             account.put("initial_cash", initialCash);
             account.put("cash", initialCash);
+            account.put("projected_fill_bytes", 0L);
             account.put("commission_pct", commissionPct);
             account.put("stamp_tax_pct", stampTaxPct);
             account.put("slippage_bps", slippageBps);
@@ -267,6 +273,7 @@ public class PaperAccountStore {
         try {
             Path path = accountDir(userId, accountId).resolve("fills.jsonl");
             Files.createDirectories(path.getParent());
+            repairTrailingFillTail(userId, accountId, path);
             Files.writeString(path, JSON.writeValueAsString(fill) + "\n",
                     StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {
@@ -301,6 +308,87 @@ public class PaperAccountStore {
         }
         out.sort(Comparator.comparing(m -> ((Number) m.getOrDefault("seq", 0)).longValue()));
         return out;
+    }
+
+    public record FillSnapshot(List<Map<String, Object>> fills, long completeBytes) { }
+
+    /** 严格恢复读取：只修剪未被检查点覆盖的半行；完整坏行或已确认字节缺失均失败关闭。 */
+    public FillSnapshot loadFillsForRecovery(long userId, String accountId) {
+        ReentrantLock lock = lockOf(userId, accountId);
+        lock.lock();
+        try {
+            Path path = accountDir(userId, accountId).resolve("fills.jsonl");
+            long checkpoint = readAccount(userId, accountId).map(PaperAccountStore::checkpointOf).orElse(0L);
+            if (!Files.isRegularFile(path)) {
+                if (checkpoint > 0) {
+                    throw new IllegalStateException("模拟盘成交检查点指向缺失台账，拒绝恢复");
+                }
+                return new FillSnapshot(List.of(), 0);
+            }
+            byte[] bytes = Files.readAllBytes(path);
+            int completeEnd = bytes.length;
+            while (completeEnd > 0 && bytes[completeEnd - 1] != '\n') {
+                completeEnd--;
+            }
+            if (checkpoint > completeEnd || checkpoint > 0 && bytes[(int) checkpoint - 1] != '\n') {
+                throw new IllegalStateException("模拟盘成交检查点超出完整台账边界或未落在行边界，拒绝恢复");
+            }
+            if (completeEnd < bytes.length) {
+                try (FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE)) {
+                    channel.truncate(completeEnd);
+                    channel.force(true);
+                }
+                log.warn("paper fills truncated incomplete tail: account={} bytes={}", accountId,
+                        bytes.length - completeEnd);
+            }
+            List<Map<String, Object>> fills = new ArrayList<>();
+            int start = 0;
+            for (int i = 0; i < completeEnd; i++) {
+                if (bytes[i] != '\n') {
+                    continue;
+                }
+                String line = new String(bytes, start, i - start, StandardCharsets.UTF_8);
+                start = i + 1;
+                if (line.isBlank()) {
+                    continue;
+                }
+                try {
+                    fills.add(JSON.readValue(line, MAP));
+                } catch (Exception e) {
+                    throw new IllegalStateException("模拟盘成交账本含完整损坏行，拒绝推进检查点", e);
+                }
+            }
+            fills.sort(Comparator.comparing(m -> ((Number) m.getOrDefault("seq", 0)).longValue()));
+            return new FillSnapshot(fills, completeEnd);
+        } catch (IOException e) {
+            throw new IllegalStateException("模拟盘成交账本恢复读取失败", e);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** 账户已有已成交历史证据时，禁止把缺失账本当作新空账户。 */
+    public boolean hasRecoveryEvidence(long userId, String accountId, Map<String, Object> account) {
+        if (account.get("cash") instanceof Number n
+                && Math.abs(n.doubleValue() - PaperLedger.num(account.get("initial_cash"))) > 1e-9) {
+            return true;
+        }
+        if (listOrders(userId, accountId).stream()
+                .anyMatch(order -> "filled".equals(String.valueOf(order.get("status"))))) {
+            return true;
+        }
+        return loadPositions(userId, accountId)
+                .map(doc -> doc.get("positions") instanceof Map<?, ?> positions
+                        && positions.values().stream().anyMatch(position -> position instanceof Map<?, ?> p
+                        && PaperLedger.num(p.get("qty")) > 0))
+                .orElse(false);
+    }
+
+    /** 恢复时判断订单文件是否存在，以区分未导入的旧账记录与损坏订单文件。 */
+    public boolean orderFileExists(long userId, String accountId, String orderId) {
+        requireComponentId(orderId, "订单 id");
+        return Files.isRegularFile(accountDir(userId, accountId)
+                .resolve("orders").resolve(orderId + ".json"));
     }
 
     // ── 持仓物化缓存 ──
@@ -447,10 +535,19 @@ public class PaperAccountStore {
         try {
             Map<String, Object> value = JSON.readValue(Files.readString(path, StandardCharsets.UTF_8), MAP);
             String status = String.valueOf(value.get("status"));
-            if (!"active".equals(status) && !"frozen".equals(status)) {
-                log.warn("paper account has invalid status, ignored: {} {}", accountId, status);
+            if (!"active".equals(status) && !"frozen".equals(status)
+                    || !accountId.equals(value.get("id"))
+                    || !finiteNumber(value.get("initial_cash"), 0)
+                    || !finiteNumber(value.get("cash"), 0)
+                    || !finiteNumber(value.get("commission_pct"), 0)
+                    || !finiteNumber(value.get("stamp_tax_pct"), 0)
+                    || !finiteNumber(value.get("slippage_bps"), 0)
+                    || !(value.get("queue_limit_orders") instanceof Boolean)
+                    || !(value.get("created_at") instanceof String createdAt) || createdAt.isBlank()) {
+                log.warn("paper account has invalid fields, ignored: {}", accountId);
                 return Optional.empty();
             }
+            checkpointOf(value);   // absent checkpoint is legacy; malformed checkpoint is not
             return Optional.of(value);
         } catch (Exception e) {
             log.warn("paper account unreadable: {} {}",
@@ -536,6 +633,56 @@ public class PaperAccountStore {
         } finally {
             lock.unlock();
         }
+    }
+
+    private void repairTrailingFillTail(long userId, String accountId, Path path) throws IOException {
+        if (!Files.isRegularFile(path)) {
+            return;
+        }
+        byte[] bytes = Files.readAllBytes(path);
+        if (bytes.length == 0 || bytes[bytes.length - 1] == '\n') {
+            return;
+        }
+        int boundary = bytes.length - 1;
+        while (boundary >= 0 && bytes[boundary] != '\n') {
+            boundary--;
+        }
+        long completeBytes = boundary + 1L;
+        long checkpoint = readAccount(userId, accountId).map(PaperAccountStore::checkpointOf).orElse(0L);
+        if (checkpoint > completeBytes) {
+            throw new IllegalStateException("模拟盘成交检查点覆盖半行台账，拒绝追加");
+        }
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE)) {
+            channel.truncate(completeBytes);
+            channel.force(true);
+        }
+        log.warn("paper fills incomplete tail isolated before append: account={} bytes={}",
+                accountId, bytes.length - completeBytes);
+    }
+
+    private static boolean finiteNumber(Object value, double minimum) {
+        return value instanceof Number n && Double.isFinite(n.doubleValue())
+                && n.doubleValue() >= minimum;
+    }
+
+    private static boolean containsAccountData(Path accountDir) {
+        return Files.exists(accountDir.resolve("fills.jsonl"))
+                || Files.exists(accountDir.resolve("positions.json"))
+                || Files.exists(accountDir.resolve("orders"))
+                || Files.exists(accountDir.resolve("nav"))
+                || Files.exists(accountDir.resolve("auto_rules"));
+    }
+
+    private static long checkpointOf(Map<String, Object> account) {
+        Object value = account.get("projected_fill_bytes");
+        if (value == null) {
+            return 0L;
+        }
+        if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue())
+                || n.longValue() < 0 || n.doubleValue() != n.longValue()) {
+            throw new IllegalStateException("模拟盘成交检查点无效，拒绝文件操作");
+        }
+        return n.longValue();
     }
 
     private void atomicWrite(Path path, Map<String, Object> value) throws IOException {

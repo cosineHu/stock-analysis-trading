@@ -14,8 +14,7 @@
 //  - WatchlistGroup（WatchlistExe#groupShape）：{ id, name, color }，id 为字符串数字。
 //  - K 线：后端仅原生 日线（/api/kline/daily）与 1 分钟（/api/kline/minute-range），
 //    无 15m/60m 聚合端点 → 前端由 minute-range 客户端重采样（见 WatchPage）。
-import { ApiError, apiGet, apiPost, apiPut, loginPath } from './client'
-import { getApiBase, isNative, joinApiBase } from './native'
+import { apiDelete, apiGet, apiPost, apiPut } from './client.ts'
 
 /** 行情快照轮询间隔（票面：15s，useQuery refetchInterval） */
 export const QUOTE_REFRESH_MS = 15_000
@@ -205,44 +204,6 @@ export const watchQK = {
   enriched: (extColumns: string) => ['watchlist', 'enriched', extColumns] as const,
 }
 
-// ------------------------------------------------------------ DELETE 补位
-
-/**
- * client.ts（共享文件，本票只读）仅暴露强制 GET/POST 的 apiGet/apiPost；
- * watchlist 族的 DELETE 端点在此按同款约定补齐：401 跳登录、COLA 信封兼容解包。
- */
-async function apiDelete<T>(path: string): Promise<T> {
-  const p = path.startsWith('/api') ? path : `/api${path.startsWith('/') ? path : `/${path}`}`
-  // 原生壳走绝对地址（与 client.ts 同款 getApiBase 前缀）；Web 保持同源相对路径
-  const url = isNative() ? joinApiBase(getApiBase(), p) : p
-  const res = await fetch(url, {
-    method: 'DELETE',
-    credentials: 'same-origin',
-    headers: { Accept: 'application/json' },
-  })
-  if (res.status === 401) {
-    if (typeof window !== 'undefined' && !window.location.pathname.endsWith('/login')) {
-      window.location.replace(loginPath())
-    }
-    throw new ApiError('未登录或会话已过期', 'UNAUTHORIZED')
-  }
-  let body: Record<string, unknown> | null = null
-  try {
-    body = (await res.json()) as Record<string, unknown>
-  } catch {
-    /* 非 JSON 响应体：走 HTTP 状态分支 */
-  }
-  if (body && body.success === false) {
-    const candidates: unknown[] = [body.errMessage, body.message, body.detail]
-    const msg =
-      candidates.find((v): v is string => typeof v === 'string' && v.length > 0) ?? '业务处理失败'
-    throw new ApiError(msg, typeof body.errCode === 'string' ? body.errCode : '')
-  }
-  if (!res.ok) throw new ApiError(`${res.status} ${res.statusText}`)
-  if (body && body.success === true && 'data' in body) return body.data as T
-  return body as T
-}
-
 // ------------------------------------------------------------ API
 
 export const watchApi = {
@@ -262,11 +223,16 @@ export const watchApi = {
     ),
   /** GET /api/watchlist/groups → { groups: WatchlistGroup[] }（分组栏序） */
   groups: () => apiGet<{ groups: WatchlistGroup[] }>('/watchlist/groups'),
-  /** PUT /api/watchlist/{symbol}/group：单分组指派（group_id=null 移出到未分组；mobile-groups 票） */
+  /** PUT /api/watchlist/{symbol}/group：互斥指派（group_id=null 移出全部分组） */
   setSymbolGroup: (symbol: string, groupId: string | null) =>
     apiPut<{ symbols: WatchlistEntry[] }>(
       `/watchlist/${encodeURIComponent(symbol)}/group`,
       { group_id: groupId },
+    ),
+  /** POST /api/watchlist/groups/{groupId}/members/{symbol}：加入单组并保留其他归属 */
+  addSymbolToGroup: (symbol: string, groupId: string) =>
+    apiPost<{ symbols: WatchlistEntry[] }>(
+      `/watchlist/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(symbol)}`,
     ),
   /** POST /api/watchlist/import-codes：粘贴代码批量导入解析报告（mobile-import 票）——
    *  多分隔符（空白/逗号/分号/顿号/半全角竖线）后端解析 + instruments 目录匹配；

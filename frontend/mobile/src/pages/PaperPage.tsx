@@ -1,13 +1,15 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Button, Dialog, Popup, Segmented, SpinLoading, Toast } from 'antd-mobile'
+import { Button, Dialog, Popup, Segmented, Toast } from 'antd-mobile'
 import { ApiError } from '../api/client'
 import { paperApi } from '../api/paper'
 import type { PaperOrder, PaperRound } from '../api/paper'
 import { fmtPrice, pctTone } from '../lib/format'
 import { fmtDrawdown, fmtRatio, hasRoundStats, newestFirst } from '../lib/paperRounds'
 import { navPaths, toNavPoints } from '../lib/paperNav'
+import { paperCollectionState, paperErrorMessage, validatePaperOrderDraft } from '../lib/paperState'
 
 // 模拟盘页（mobile-paper 票）：桌面 custom/paper 单账户核心能力的移动形态。
 // 建户初始化卡（M37，原死胡同「请先在桌面端创建账户」收编移动端）+
@@ -35,6 +37,52 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
 
 const QK = ['paper'] as const
 
+// 仅用于本页：请求状态和数据内容独立，后台刷新失败不得吞掉已有数据。
+function PaperData(props: {
+  label: string
+  data?: readonly unknown[]
+  query: {
+    isPending: boolean
+    isError: boolean
+    isFetching: boolean
+    error: unknown
+    refetch: () => unknown
+  }
+  empty?: string
+  children: ReactNode
+}) {
+  const { query, label } = props
+  const state = paperCollectionState({ ...query, data: props.data })
+  return (
+    <div aria-busy={query.isFetching}>
+      {state.phase === 'loading' && (
+        <p role="status" className="py-3 text-center text-xs text-slate-500">{label}加载中…</p>
+      )}
+      {query.isError && (
+        <div role="alert" className="mb-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+          <p>
+            {label}{state.hasData ? '刷新失败，保留上次数据（可能已过期）' : '加载失败'}
+            ：{paperErrorMessage(query.error)}
+          </p>
+          {state.hasData && props.data?.length === 0 && <p>上次加载结果为空，当前状态未确认。</p>}
+          <button type="button" disabled={query.isFetching}
+            aria-label={`重试${label}`} onClick={() => void query.refetch()}
+            className="mt-2 rounded border border-rose-500/40 px-3 py-1 disabled:opacity-50">
+            {query.isFetching ? '重试中…' : '重试'}
+          </button>
+        </div>
+      )}
+      {state.refreshing && (
+        <p role="status" className="mb-2 text-xs text-slate-500">{label}刷新中，当前显示上次数据…</p>
+      )}
+      {state.phase === 'empty' && props.empty && !state.refreshing && (
+        <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-xs text-slate-500">{props.empty}</p>
+      )}
+      {state.hasData && (props.data?.length ?? 0) > 0 && props.children}
+    </div>
+  )
+}
+
 function fmtMoney(v: number | null | undefined): string {
   if (v == null || Number.isNaN(v)) return '—'
   return v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -48,10 +96,8 @@ const NAV_H = 116
 
 function NavSection(props: {
   navRows: { date: string; nav: number; benchmark_close?: number | null }[]
-  pending: boolean
-  error: string | null
 }) {
-  const { navRows, pending, error } = props
+  const { navRows } = props
   const points = toNavPoints(navRows)
   const paths = navPaths(points, NAV_W, NAV_H)
   const last = points[points.length - 1]
@@ -62,11 +108,7 @@ function NavSection(props: {
         {paths.main ? ' · 基点=100' : ''}
       </h2>
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-        {pending ? (
-          <div className="grid place-items-center py-6"><SpinLoading color="primary" /></div>
-        ) : error ? (
-          <p className="text-xs text-rose-400">{error}</p>
-        ) : !paths.main ? (
+        {!paths.main ? (
           <p className="py-1 text-[11px] text-slate-500">
             {last
               ? `最新净值 ${fmtMoney(navRows[navRows.length - 1]?.nav)}（${last.date}）· 净值点不足，暂不成线`
@@ -120,10 +162,8 @@ function CompareSection(props: {
     estimating: boolean
   }[]
   current: string
-  pending: boolean
 }) {
-  const { rows, current, pending } = props
-  if (pending && rows.length === 0) return null
+  const { rows, current } = props
   if (rows.length === 0) return null
   return (
     <section className="mb-4">
@@ -250,6 +290,9 @@ export default function PaperPage() {
   const [qty, setQty] = useState('')
   const [orderType, setOrderType] = useState('market')
   const [pending, setPending] = useState(false)
+  const submitting = useRef(false)
+  const [draftError, setDraftError] = useState<string | null>(null)
+  const [orderError, setOrderError] = useState<string | null>(null)
 
   const ovQ = useQuery({ queryKey: [...QK, 'overview'], queryFn: paperApi.overview })
   const ordersQ = useQuery({ queryKey: [...QK, 'orders'], queryFn: paperApi.orders })
@@ -295,12 +338,14 @@ export default function PaperPage() {
   }
 
   const submit = async () => {
-    if (pending) return
+    // ref 同步加锁，覆盖 React 下一次 render 前发生的第二次点击。
+    if (submitting.current) return
+    const error = validatePaperOrderDraft({ symbol, qty })
+    setDraftError(error)
+    setOrderError(null)
+    if (error) return
     const n = Number(qty)
-    if (!symbol.trim() || !(n > 0)) {
-      Toast.show({ content: '代码与数量为必填（数量须正整数）', position: 'top' })
-      return
-    }
+    submitting.current = true
     setPending(true)
     try {
       await paperApi.placeOrder({
@@ -315,11 +360,10 @@ export default function PaperPage() {
       setQty('')
       invalidate()
     } catch (err) {
-      Toast.show({
-        content: err instanceof ApiError ? err.message : '下单失败，请稍后重试',
-        position: 'top',
-      })
+      // 拒绝时弹窗及所有草稿字段原样保留，错误就地呈现而非一闪而过。
+      setOrderError(paperErrorMessage(err, '下单失败，请稍后重试'))
     } finally {
+      submitting.current = false
       setPending(false)
     }
   }
@@ -344,12 +388,9 @@ export default function PaperPage() {
 
   return (
     <div className="min-h-[70vh]">
-      {ovQ.isPending && <div className="grid place-items-center py-16"><SpinLoading color="primary" /></div>}
-      {ovQ.isError && (
-        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
-          {ovQ.error?.message ?? '加载失败'}
-        </p>
-      )}
+      <PaperData label="账户总览" query={ovQ} data={ov ? [ov] : undefined}>
+        {null}
+      </PaperData>
 
       {ov && !ov.initialized && (
         <InitCard onCreate={create} creating={creating} />
@@ -393,18 +434,15 @@ export default function PaperPage() {
           </section>
 
           {/* [M112] 净值走势（双线重定基基点=100；基准仅真实读到 000300.SH 的日子入图） */}
-          <NavSection
-            navRows={navQ.data?.nav ?? []}
-            pending={navQ.isPending}
-            error={navQ.isError ? navQ.error?.message ?? '加载失败' : null}
-          />
+          <PaperData label="净值走势" query={navQ} data={navQ.data?.nav}
+            empty="暂无净值记录（首个交易日收盘后生成）">
+            <NavSection navRows={navQ.data?.nav ?? []} />
+          </PaperData>
 
           {/* [M112] 账户对比（/paper/compare 只读；空壳目录后端已剔除） */}
-          <CompareSection
-            rows={compareQ.data?.accounts ?? []}
-            current={ov?.account_id ?? 'default'}
-            pending={compareQ.isPending}
-          />
+          <PaperData label="账户对比" query={compareQ} data={compareQ.data?.accounts} empty="暂无可对比账户">
+            <CompareSection rows={compareQ.data?.accounts ?? []} current={ov.account_id ?? 'default'} />
+          </PaperData>
 
           {/* 持仓 */}
           <section className="mb-4">
@@ -445,9 +483,7 @@ export default function PaperPage() {
           {/* 委托 */}
           <section className="mb-4">
             <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">委托 {orders.length > 0 ? `· ${orders.length} 条` : ''}</h2>
-            {orders.length === 0 ? (
-              <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-xs text-slate-500">暂无委托</p>
-            ) : (
+            <PaperData label="委托" query={ordersQ} data={ordersQ.data?.orders} empty="暂无委托">
               <ul className="space-y-1.5">
                 {orders.slice(0, 20).map(o => {
                   const meta = STATUS_META[o.status]
@@ -486,15 +522,13 @@ export default function PaperPage() {
                   )
                 })}
               </ul>
-            )}
+            </PaperData>
           </section>
 
           {/* 成交台账 */}
           <section className="mb-4">
             <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">成交台账 {fills.length > 0 ? `· ${fills.length} 笔` : ''}</h2>
-            {fills.length === 0 ? (
-              <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-xs text-slate-500">暂无成交</p>
-            ) : (
+            <PaperData label="成交台账" query={tradesQ} data={tradesQ.data?.fills} empty="暂无成交">
               <ul className="space-y-1.5">
                 {fills.slice(0, 20).map(f => (
                   <li key={f.seq} className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-[12px]">
@@ -511,15 +545,21 @@ export default function PaperPage() {
                   </li>
                 ))}
               </ul>
-            )}
+            </PaperData>
           </section>
 
           {/* M110 回合（FIFO 配对）：统计条 + 明细。0 回合整体不渲染——一排 0
               会被读成「已实现 0 元」，而这其实是「还没有完整买卖回合」。 */}
+          <PaperData label="回合统计" query={statsQ} data={stats ? [stats] : undefined}>
+            {null}
+          </PaperData>
+          <PaperData label="回合明细" query={roundsQ} data={roundsQ.data?.rounds}>
+            {null}
+          </PaperData>
           {hasRoundStats(stats) && stats && (
             <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
               <div className="flex items-baseline gap-2">
-                <h2 className="text-xs font-medium tracking-wider text-slate-500">回合（FIFO 配对）</h2>
+                <h2 className="text-xs font-medium tracking-wider text-slate-500">回合统计（FIFO 配对）</h2>
                 <span className="ml-auto font-mono text-[10px] text-slate-600">{stats.rounds} 回合</span>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-slate-500">
@@ -532,36 +572,34 @@ export default function PaperPage() {
                   <span className={`font-mono ${pctTone(stats.realized_pnl)}`}>{fmtMoney(stats.realized_pnl)}</span>
                 </span>
               </div>
-              {rounds.length > 0 && (
-                <>
-                  <h3 className="mt-3 border-t border-slate-800 pt-2 text-[10px] tracking-wider text-slate-600">
-                    回合明细 · 最新在前
-                  </h3>
-                  <ul className="mt-1.5 space-y-1">
-                    {rounds.slice(0, 20).map((r: PaperRound) => (
-                      <li
-                        key={`${r.symbol}-${r.open_date}-${r.close_date}-${r.qty}`}
-                        className="flex items-center justify-between rounded-lg bg-slate-800/30 px-2 py-1 text-[11px]"
-                      >
-                        <span className="min-w-0 truncate text-slate-300">
-                          {r.symbol}
-                          <span className="ml-1 text-[10px] text-slate-600">
-                            {r.open_date} → {r.close_date} · {r.qty}股 · {r.holding_days}天
-                          </span>
-                        </span>
-                        <span className={`shrink-0 font-mono ${pctTone(r.pnl)}`}>
-                          {fmtMoney(r.pnl)}
-                          <span className="ml-1">
-                            {r.pnl_pct > 0 ? '+' : ''}{r.pnl_pct.toFixed(2)}%
-                          </span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                  {rounds.length > 20 && (
-                    <p className="mt-1 text-[10px] text-slate-600">仅显示最近 20 回合，完整明细见桌面端。</p>
-                  )}
-                </>
+            </section>
+          )}
+          {rounds.length > 0 && (
+            <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <h2 className="text-xs font-medium tracking-wider text-slate-500">回合明细 · 最新在前</h2>
+              <ul className="mt-2 space-y-1">
+                {rounds.slice(0, 20).map((r: PaperRound) => (
+                  <li
+                    key={`${r.symbol}-${r.open_date}-${r.close_date}-${r.qty}`}
+                    className="flex items-center justify-between rounded-lg bg-slate-800/30 px-2 py-1 text-[11px]"
+                  >
+                    <span className="min-w-0 truncate text-slate-300">
+                      {r.symbol}
+                      <span className="ml-1 text-[10px] text-slate-600">
+                        {r.open_date} → {r.close_date} · {r.qty}股 · {r.holding_days}天
+                      </span>
+                    </span>
+                    <span className={`shrink-0 font-mono ${pctTone(r.pnl)}`}>
+                      {fmtMoney(r.pnl)}
+                      <span className="ml-1">
+                        {r.pnl_pct > 0 ? '+' : ''}{r.pnl_pct.toFixed(2)}%
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {rounds.length > 20 && (
+                <p className="mt-1 text-[10px] text-slate-600">仅显示最近 20 回合，完整明细见桌面端。</p>
               )}
             </section>
           )}
@@ -589,27 +627,42 @@ export default function PaperPage() {
           <h2 className="text-sm font-semibold text-slate-100">模拟盘下单</h2>
           <Segmented
             value={side}
+            disabled={pending}
             onChange={v => setSide(v as 'buy' | 'sell')}
             options={[
               { value: 'buy', label: '买入' },
               { value: 'sell', label: '卖出' },
             ]}
           />
+          <label htmlFor="paper-symbol" className="block">股票代码（必填）</label>
           <input
+            id="paper-symbol"
             value={symbol}
-            onChange={e => setSymbol(e.target.value)}
-            placeholder="股票代码（如 600519.SH）"
+            disabled={pending}
+            aria-invalid={!!draftError && !symbol.trim()}
+            aria-describedby={draftError ? 'paper-draft-error' : undefined}
+            onChange={e => { setSymbol(e.target.value); setDraftError(null); setOrderError(null) }}
+            placeholder="如 600519.SH"
             className={inputCls}
           />
+          <label htmlFor="paper-qty" className="block">数量（股，必填正整数）</label>
           <input
+            id="paper-qty"
             value={qty}
-            onChange={e => setQty(e.target.value)}
-            placeholder="数量（股）*"
+            disabled={pending}
+            aria-invalid={!!draftError && (!Number.isSafeInteger(Number(qty)) || Number(qty) <= 0)}
+            aria-describedby="paper-qty-hint paper-draft-error"
+            onChange={e => { setQty(e.target.value); setDraftError(null); setOrderError(null) }}
+            placeholder="如 100"
             inputMode="numeric"
             className={inputCls}
           />
+          <p id="paper-qty-hint" className="text-[11px] text-slate-500">数量须为大于 0 的安全整数。</p>
+          <p id="paper-draft-error" role={draftError ? 'alert' : undefined} className="text-xs text-rose-400">{draftError}</p>
+          {orderError && <p role="alert" className="text-xs text-rose-400">{orderError}（草稿已保留）</p>}
           <Segmented
             value={orderType}
+            disabled={pending}
             onChange={v => setOrderType(v as string)}
             options={[
               { value: 'market', label: '市价' },
@@ -621,7 +674,7 @@ export default function PaperPage() {
             费用 = 佣金 {(ov?.fees?.commission_pct ?? 0) * 100}% + 印花税 {(ov?.fees?.stamp_tax_pct ?? 0) * 100}%（卖出）+ 滑点 {ov?.fees?.slippage_bps ?? 0}bps。
           </p>
           <div className="flex gap-2">
-            <Button block color="primary" loading={pending} onClick={() => void submit()}>
+            <Button block color="primary" loading={pending} disabled={pending} onClick={() => void submit()}>
               提交委托
             </Button>
             <Button block fill="outline" color="default" disabled={pending} onClick={() => setOrderOpen(false)}>

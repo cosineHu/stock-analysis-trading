@@ -64,6 +64,29 @@ class ResearchSessionRegistryTest {
     }
 
     @Test
+    void aNewTurnKeepsGlobalCursorButDoesNotTreatPreviousTurnTerminalAsCurrent() {
+        ResearchSessionRegistry.SessionEvents events = new ResearchSessionRegistry.SessionEvents();
+        events.append("text_delta", Map.of("delta", "first"));
+        long firstTerminal = events.append("done", Map.of("turn", 1));
+        assertThat(events.terminal()).isTrue();
+        assertThat(events.terminalEvent().id()).isEqualTo(firstTerminal);
+
+        events.beginTurn();
+        assertThat(events.terminal()).isFalse();
+        assertThat(events.terminalEvent()).isNull();
+        long secondDelta = events.append("text_delta", Map.of("delta", "second"));
+        assertThat(secondDelta).isGreaterThan(firstTerminal);
+        assertThat(events.from(firstTerminal)).extracting(
+                ResearchSessionRegistry.SessionEvent::name).containsExactly("text_delta");
+        assertThat(events.terminal()).isFalse();
+
+        long secondTerminal = events.append("error", Map.of("turn", 2));
+        assertThat(events.terminal()).isTrue();
+        assertThat(events.terminalEvent().id()).isEqualTo(secondTerminal);
+        assertThat(events.terminalEvent().name()).isEqualTo("error");
+    }
+
+    @Test
     void putIfAbsentReturnsExistingOnRebuildRace() {
         ResearchSessionRegistry registry = new ResearchSessionRegistry();
         ResearchSessionRegistry.SessionRuntime first =

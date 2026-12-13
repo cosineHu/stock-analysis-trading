@@ -6,7 +6,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeForSync, pickActiveId, MAX_SESSIONS } from '../src/lib/assistantSessions.ts'
+import { createSerializedSync, findActiveSession, mergeForSync, pickActiveId, MAX_SESSIONS } from '../src/lib/assistantSessions.ts'
 
 const s = (id: string, createdAt: number, n = 1) => ({
   id,
@@ -80,4 +80,35 @@ test('pickActiveId：都失效退第一条', () => {
 
 test('pickActiveId：全空返回空串（不造 id）', () => {
   assert.equal(pickActiveId([], 'x', 'y'), '')
+})
+
+test('findActiveSession：按远端 activeId 恢复，失效才退回首项', () => {
+  const sessions = [s('newest', 300), s('active', 200)]
+  assert.equal(findActiveSession(sessions, 'active')?.id, 'active')
+  assert.equal(findActiveSession(sessions, 'removed')?.id, 'newest')
+})
+
+test('createSerializedSync：进行中的更新合并为最新快照并在前次完成后落盘', async () => {
+  let releaseFirst!: () => void
+  const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
+  const started: string[] = []
+  let concurrent = 0
+  let maxConcurrent = 0
+  const sync = createSerializedSync(async (sessions: { id: string; createdAt: number; messages: unknown[] }[], _activeId) => {
+    concurrent++
+    maxConcurrent = Math.max(maxConcurrent, concurrent)
+    started.push(sessions[0].messages[0] as string)
+    if (started.length === 1) await firstGate
+    concurrent--
+  })
+  const snapshot = (content: string) => [{ id: 'phone', createdAt: 1, messages: [content] }]
+
+  const first = sync(snapshot('first'), 'phone')
+  const second = sync(snapshot('second'), 'phone')
+  const latest = sync(snapshot('latest'), 'phone')
+  assert.deepEqual(started, ['first'])
+  releaseFirst()
+  await Promise.all([first, second, latest])
+  assert.deepEqual(started, ['first', 'latest'])
+  assert.equal(maxConcurrent, 1)
 })

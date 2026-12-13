@@ -26,6 +26,8 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.IntUnaryOperator;
@@ -179,6 +181,7 @@ class BacktestApiFlowTest {
     /** 逐行 SSE 收集器（只增列表：awaitLine 非破坏检索，drain 快照全量行）。 */
     static final class LineCollector {
         final List<String> received = new ArrayList<>();
+        final CountDownLatch closed = new CountDownLatch(1);
         volatile InputStream body;
 
         void startReading(InputStream stream) {
@@ -195,6 +198,8 @@ class BacktestApiFlowTest {
                     }
                 } catch (IOException ignored) {
                     // 服务端断开：读线程退出
+                } finally {
+                    closed.countDown();
                 }
             }, "sse-reader");
             t.setDaemon(true);
@@ -244,10 +249,17 @@ class BacktestApiFlowTest {
     }
 
     SseConnect openStream(HttpClient c, String qs) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(
+        return openStream(c, qs, null);
+    }
+
+    SseConnect openStream(HttpClient c, String qs, String lastEventId) throws Exception {
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder(
                         URI.create(uri("/api/backtest/strategy/stream" + qs)))
-                .header("Accept", "text/event-stream")
-                .GET().build();
+                .header("Accept", "text/event-stream");
+        if (lastEventId != null) {
+            requestBuilder.header("Last-Event-ID", lastEventId);
+        }
+        HttpRequest request = requestBuilder.GET().build();
         HttpResponse<InputStream> response = c.send(request,
                 HttpResponse.BodyHandlers.ofInputStream());
         LineCollector collector = new LineCollector();
@@ -427,6 +439,12 @@ class BacktestApiFlowTest {
                 "/api/backtest/strategy/stream?strategy_id=x&params=%7Bbad", null);
         assertThat(bad.get("status").asInt()).isEqualTo(400);
         assertThat(bad.at("/body/detail").asText()).contains("JSON");
+        SseConnect badCursor = openStream(c, "?strategy_id=x", "-1");
+        assertThat(badCursor.status()).isEqualTo(400);
+        SseConnect nonIntegerCursor = openStream(c, "?strategy_id=x", "1.0");
+        assertThat(nonIntegerCursor.status()).isEqualTo(400);
+        SseConnect overflowCursor = openStream(c, "?strategy_id=x", "9223372036854775808");
+        assertThat(overflowCursor.status()).isEqualTo(400);
         // signal_next_minute 仅限 exit_fill 且须先开 minute_fill（参数级 400 预检）
         JsonNode trigger = call(c, "GET",
                 "/api/backtest/strategy/stream?strategy_id=x&exit_fill=signal_next_minute", null);
@@ -452,6 +470,7 @@ class BacktestApiFlowTest {
         SseConnect unknown = openStream(c, "?strategy_id=not_a_strategy");
         assertThat(unknown.status()).isEqualTo(200);
         unknown.body().awaitLine(l -> l.startsWith("event:error"), Duration.ofSeconds(20));
+        assertThat(unknown.body().snapshotLines()).contains("id:1");
         unknown.body().cancel();
     }
 
@@ -489,6 +508,13 @@ class BacktestApiFlowTest {
             }
         }
         assertThat(progressCount).isGreaterThanOrEqualTo(1);
+        List<Long> wireIds = connect.body().snapshotLines().stream()
+                .filter(line -> line.startsWith("id:"))
+                .map(line -> Long.parseLong(line.substring("id:".length()).trim()))
+                .toList();
+        assertThat(wireIds).containsExactlyElementsOf(
+                java.util.stream.LongStream.rangeClosed(1, progressCount + 1).boxed().toList());
+        MAIN_TERMINAL_ID.set(wireIds.get(wireIds.size() - 1));
 
         // done：StrategyBacktestResult 形状全键 + 内容断言
         SseEvent done = events.stream().filter(e -> "done".equals(e.event()))
@@ -516,6 +542,8 @@ class BacktestApiFlowTest {
 
     static final AtomicReference<String> MAIN_RUN_ID =
             new AtomicReference<>();
+    static final AtomicReference<Long> MAIN_TERMINAL_ID =
+            new AtomicReference<>();
 
     /** 主流程用户会话（跨用例复用：重连/同参复用同一 job）。 */
     HttpClient alice;
@@ -534,6 +562,19 @@ class BacktestApiFlowTest {
         assertThat(JSON.readTree(done.data()).get("run_id").asText())
                 .isEqualTo(MAIN_RUN_ID.get());
         reconnect.body().cancel();
+
+        // 已消费终态的游标应空关闭，避免客户端丢弃重复终态后陷入 EOF 重试。
+        String terminalCursor = MAIN_TERMINAL_ID.get().toString();
+        SseConnect atTerminal = openStream(alice, mainQs(), terminalCursor);
+        assertThat(atTerminal.status()).isEqualTo(200);
+        assertThat(atTerminal.body().closed.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(atTerminal.body().snapshotLines())
+                .noneMatch(line -> line.startsWith("event:"));
+
+        // 超出任务实际终态 ID 的游标是无效请求，连接前返回 400。
+        SseConnect pastTerminal = openStream(alice, mainQs(),
+                Long.toString(MAIN_TERMINAL_ID.get() + 1));
+        assertThat(pastTerminal.status()).isEqualTo(400);
     }
 
     @Test

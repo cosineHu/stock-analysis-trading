@@ -7,6 +7,7 @@ import { lotApi } from '../api/lot'
 import type { Lot } from '../api/lot'
 import { klineApi } from '../api/watch'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
+import { parseLeadDays } from '../lib/lotsDraft'
 
 // 持仓台账页（mobile-lots 票）：桌面「持仓提醒」（custom/lots）的移动形态。
 // 批次登记语义全复用 LotTspController：qty/成本价必须正数、止盈/止损 % 可 0
@@ -126,8 +127,13 @@ export default function LotsPage() {
     if (pending) return
     const qty = Number(draft.qty)
     const cost = Number(draft.cost_price)
+    const leadDays = parseLeadDays(draft.lead_days)
     if (!draft.symbol.trim() || !(qty > 0) || !(cost > 0)) {
       Toast.show({ content: '代码、数量、成本价为必填（数量/成本须正数）', position: 'top' })
+      return
+    }
+    if (leadDays === null) {
+      Toast.show({ content: '提前提醒天数须为 0 或正整数', position: 'top' })
       return
     }
     setPending(true)
@@ -141,7 +147,7 @@ export default function LotsPage() {
         target_pct: Number(draft.target_pct) || 0,
         stop_pct: Number(draft.stop_pct) || 0,
         remind_date: draft.remind_date || null,
-        lead_days: Number(draft.lead_days) || 1,
+        lead_days: leadDays,
       })
       Toast.show({ content: draft.id ? '批次已更新' : '批次已登记' })
       setEditOpen(false)

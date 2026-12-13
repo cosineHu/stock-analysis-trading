@@ -2,7 +2,9 @@ import { useMemo } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { SpinLoading } from 'antd-mobile'
-import { QUOTE_REFRESH_MS, klineApi, quotePct, watchApi, watchQK } from '../api/watch'
+import { klineApi, quotePct, watchApi } from '../api/watch'
+import { useWatchOnline, useWatchSnapshot } from '../hooks/useWatchSnapshot'
+import { cachedAtLabel, isEntriesPayload, isQuotesPayload, offlineQuotes } from '../lib/watchOfflineSnapshot'
 import { ladderApi } from '../api/ladder'
 import { fmtPct, fmtPrice, pctTone } from '../lib/format'
 
@@ -32,31 +34,32 @@ export default function WatchPage() {
 // ------------------------------------------------------------ 快照卡列表
 
 function QuoteCards({ onOpen }: { onOpen: (symbol: string) => void }) {
-  const entriesQ = useQuery({ queryKey: watchQK.entries, queryFn: watchApi.list })
-  const quotesQ = useQuery({
-    queryKey: watchQK.quotes,
-    queryFn: watchApi.quotes,
-    refetchInterval: QUOTE_REFRESH_MS,
-  })
-  const entries = useMemo(() => entriesQ.data?.symbols ?? [], [entriesQ.data])
+  const entriesQ = useWatchSnapshot('entries', watchApi.list, isEntriesPayload)
+  const quotesQ = useWatchSnapshot('quotes', watchApi.quotes, isQuotesPayload)
+  const online = useWatchOnline()
+  const entries = useMemo(() => entriesQ.data?.value.symbols ?? [], [entriesQ.data])
+  const quotePayload = (quotesQ.data?.offline || !online) && quotesQ.data ? offlineQuotes(quotesQ.data.value) : quotesQ.data?.value
   const quoteBy = useMemo(
-    () => new Map((quotesQ.data?.quotes ?? []).map(q => [q.symbol, q])),
-    [quotesQ.data],
+    () => new Map((quotePayload?.quotes ?? []).map(q => [q.symbol, q])),
+    [quotePayload],
   )
+  const offline = !online || !!entriesQ.data?.offline || !!quotesQ.data?.offline
+  const snapshotTimes = [['自选', entriesQ.data], ['行情', quotesQ.data]] as const
   // 名称：Quote.name（快照源）优先，缺位回退 instruments 名称表（POST names 裸数组）
   const symbolKey = entries.map(e => e.symbol).join(',')
   const namesQ = useQuery({
-    queryKey: ['instruments', 'names', symbolKey],
+    queryKey: ['instruments', 'names', entriesQ.server, symbolKey],
     queryFn: () => klineApi.names(entries.map(e => e.symbol)),
-    enabled: entries.length > 0,
+    enabled: online && entries.length > 0 && !entriesQ.data?.offline,
   })
   const nameOf = (symbol: string): string | null =>
     quoteBy.get(symbol)?.name ?? namesQ.data?.names?.[symbol] ?? null
 
   // M17-P5 连板徽标映射：ladder tiers（官方/本地口径）→ symbol→{boards,status}
   const ladderQ = useQuery({
-    queryKey: ['ladder', 'watch'],
+    queryKey: ['ladder', 'watch', entriesQ.server],
     queryFn: () => ladderApi.ladder(),
+    enabled: online && entries.length > 0,
     staleTime: 60_000,
   })
   const ladderBy = useMemo(() => {
@@ -95,6 +98,11 @@ function QuoteCards({ onOpen }: { onOpen: (symbol: string) => void }) {
   }
   return (
     <div className="flex flex-col gap-2.5">
+      {offline && (
+        <div className="rounded-lg border border-amber-700/40 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-300">
+          离线只读快照 · {snapshotTimes.map(([label, value]) => `${label}：${cachedAtLabel(value?.savedAt) ?? '无缓存'}`).join(' · ')} · 行情非实时
+        </div>
+      )}
       {entries.map(e => {
         const q = quoteBy.get(e.symbol)
         const chg = quotePct(q)
@@ -110,7 +118,7 @@ function QuoteCards({ onOpen }: { onOpen: (symbol: string) => void }) {
                 <div className="truncate text-sm font-medium text-slate-100">
                   {nameOf(e.symbol) ?? '—'}
                   {(() => {
-                    const li = ladderBy.get(e.symbol)
+                    const li = !offline ? ladderBy.get(e.symbol) : undefined
                     if (!li) return null
                     return li.broken ? (
                       <span className="ml-1.5 rounded bg-slate-800 px-1 py-px text-[10px] text-amber-400">

@@ -3,8 +3,8 @@ import { Button, Dialog, List, SpinLoading, Toast } from 'antd-mobile'
 import { useState } from 'react'
 import { ApiError } from '../api/client'
 import { notifyApi } from '../api/notify'
-import type { NotifyRoutePut } from '../api/notify'
 import { pushApi, subscribeBrowserPush } from '../api/push'
+import { buildMonitorRoutePut, initMonitorRouteDraft, monitorRouteLoadState, toggleMonitorRouteChannel } from '../lib/notifyRouteDraft'
 
 // /m/settings（票 08 填实 + M15-P3 告警触达区）：Web Push 订阅闭环——VAPID
 // 公钥入口（未配置隐藏订阅面）→ 权限申请 + 浏览器订阅落库 → 设备清单（密钥
@@ -45,56 +45,37 @@ function MonitorRouteCard() {
   const existing = (routesQuery.data ?? []).find(r => r.event_type === MONITOR_EVENT) ?? null
   const channels = channelsQuery.data ?? []
 
-  const [channelIds, setChannelIds] = useState<number[] | null>(null)
-  const [throttle, setThrottle] = useState<string>('')
-  const [quietStart, setQuietStart] = useState('')
-  const [quietEnd, setQuietEnd] = useState('')
-  const [enabled, setEnabled] = useState(true)
+  const [draftState, setDraftState] = useState(() => initMonitorRouteDraft(null))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
 
-  // 表单初值跟随既有行（未开始编辑时只读展示）
-  const draft: NotifyRoutePut = {
-    event_type: MONITOR_EVENT,
-    channel_ids: channelIds ?? existing?.channel_ids ?? [],
-    throttle_sec: throttle !== '' ? Number(throttle) : existing?.throttle_sec ?? 0,
-    quiet_start: quietStart !== '' ? quietStart : existing?.quiet_start ?? null,
-    quiet_end: quietEnd !== '' ? quietEnd : existing?.quiet_end ?? null,
-    enabled,
-  }
+  // 渲染始终使用草稿，不从校验后的请求载荷反推输入状态。
+  const setDraft = (patch: Partial<typeof draftState>) =>
+    setDraftState(current => ({ ...current, ...patch }))
 
   const beginEdit = () => {
-    setChannelIds(existing?.channel_ids ?? [])
-    setThrottle(String(existing?.throttle_sec ?? 0))
-    setQuietStart(existing?.quiet_start ?? '')
-    setQuietEnd(existing?.quiet_end ?? '')
-    setEnabled(existing?.enabled ?? true)
+    setDraftState(initMonitorRouteDraft(existing))
     setEditing(true)
     setErr(null)
   }
 
-  const toggleChannel = (id: number) => {
-    const cur = draft.channel_ids
-    setChannelIds(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])
-  }
+  const toggleChannel = (id: number) => setDraftState(current => toggleMonitorRouteChannel(current, id))
 
   const save = async () => {
-    if (draft.channel_ids.length === 0) {
+    const built = buildMonitorRoutePut(draftState)
+    if (built.error) {
+      setErr(built.error)
+      return
+    }
+    if (!built.body || built.body.channel_ids.length === 0) {
       setErr('至少选择一个投递渠道（无渠道请先在桌面端创建）')
       return
     }
     setBusy(true)
     setErr(null)
     try {
-      await notifyApi.putRoute({
-        event_type: MONITOR_EVENT,
-        channel_ids: draft.channel_ids,
-        throttle_sec: Number.isFinite(draft.throttle_sec) && draft.throttle_sec >= 0 ? draft.throttle_sec : 0,
-        quiet_start: draft.quiet_start || null,
-        quiet_end: draft.quiet_end || null,
-        enabled: draft.enabled,
-      })
+      await notifyApi.putRoute(built.body)
       Toast.show({ icon: 'success', content: '路由已保存' })
       await queryClient.invalidateQueries({ queryKey: ['notify', 'routes'] })
       setEditing(false)
@@ -137,10 +118,31 @@ function MonitorRouteCard() {
     setBusy(false)
   }
 
-  if (routesQuery.isPending || channelsQuery.isPending) {
+  const loadState = monitorRouteLoadState({
+    routesPending: routesQuery.isPending,
+    channelsPending: channelsQuery.isPending,
+    routesError: routesQuery.isError,
+    channelsError: channelsQuery.isError,
+  })
+
+  if (loadState === 'loading') {
     return (
       <div className="flex items-center gap-2 px-1 py-3 text-sm text-slate-400">
         <SpinLoading style={{ '--size': '18px' }} /> 加载路由…
+      </div>
+    )
+  }
+  if (loadState === 'error') {
+    const failures = [routesQuery.isError && '路由', channelsQuery.isError && '通知渠道']
+      .filter(Boolean)
+      .join('、')
+    return (
+      <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+        {failures}加载失败，当前配置未知；为避免覆盖已有配置，暂不可编辑或保存。
+        <div className="mt-2 flex gap-2">
+          {routesQuery.isError && <Button size="small" onClick={() => void routesQuery.refetch()}>重试路由</Button>}
+          {channelsQuery.isError && <Button size="small" onClick={() => void channelsQuery.refetch()}>重试渠道</Button>}
+        </div>
       </div>
     )
   }
@@ -181,7 +183,7 @@ function MonitorRouteCard() {
             <label key={c.id} className="flex items-center gap-2 text-[11px] text-slate-300">
               <input
                 type="checkbox"
-                checked={draft.channel_ids.includes(c.id)}
+                checked={draftState.channelIds.includes(c.id)}
                 onChange={() => toggleChannel(c.id)}
               />
               <span>{c.name}</span>
@@ -197,9 +199,9 @@ function MonitorRouteCard() {
               <input
                 className={inputCls}
                 inputMode="numeric"
-                value={throttle}
+                value={draftState.throttle}
                 placeholder={String(existing?.throttle_sec ?? 0)}
-                onChange={e => setThrottle(e.target.value)}
+                onChange={e => setDraft({ throttle: e.target.value })}
               />
             </label>
             <label className="block">
@@ -207,8 +209,8 @@ function MonitorRouteCard() {
               <input
                 type="time"
                 className={inputCls}
-                value={quietStart}
-                onChange={e => setQuietStart(e.target.value)}
+                value={draftState.quietStart}
+                onChange={e => setDraft({ quietStart: e.target.value })}
               />
             </label>
             <label className="block">
@@ -216,13 +218,13 @@ function MonitorRouteCard() {
               <input
                 type="time"
                 className={inputCls}
-                value={quietEnd}
-                onChange={e => setQuietEnd(e.target.value)}
+                value={draftState.quietEnd}
+                onChange={e => setDraft({ quietEnd: e.target.value })}
               />
             </label>
           </div>
           <label className="flex items-center gap-2 text-[11px] text-slate-300">
-            <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
+            <input type="checkbox" checked={draftState.enabled} onChange={e => setDraft({ enabled: e.target.checked })} />
             启用该路由
           </label>
           {err && (

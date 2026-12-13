@@ -41,6 +41,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -217,12 +218,29 @@ public class BacktestTspController {
 
     /** SSE 流式策略回测（TSP strategy_stream 同构；详见类注）。 */
     @GetMapping("/strategy/stream")
-    public SseEmitter strategyStream(@RequestParam Map<String, String> query) {
+    public SseEmitter strategyStream(@RequestParam Map<String, String> query,
+                                     @RequestHeader(value = "Last-Event-ID", required = false)
+                                     String lastEventId) {
+        long cursor = parseLastEventId(lastEventId);
         String user = users.currentUsername();
         // 连接前 4xx 预检：参数解析/校验失败 → 400 {detail}（先于计数闸——否则每笔
         // 坏参数请求永久漏占一个 SSE 槽位，积攒后把合法请求也挤成 429，CI 实测泄漏路径）；
         // 随后连接数/配额超限 → 429
         BacktestRequests.StrategyParams params = BacktestRequests.fromQuery(query);
+        if (cursor > 0) {
+            String candidateKey = BacktestJobRegistry.jobKey(user,
+                    BacktestRequests.canonicalKeyPayload(params));
+            BacktestJobRegistry.Job existing = registry.find(candidateKey);
+            if (existing == null || (params.force() && existing.done())) {
+                throw new BizException(BacktestErrors.PARAM_INVALID,
+                        "Last-Event-ID 超出该任务已产生的事件范围");
+            }
+            long highestExistingId = existing.progressSnapshot().size() + (existing.done() ? 1L : 0L);
+            if (cursor > highestExistingId) {
+                throw new BizException(BacktestErrors.PARAM_INVALID,
+                        "Last-Event-ID 超出该任务已产生的事件范围");
+            }
+        }
         if (openStreams.compute(user, (k, open) -> open == null ? 1 : open + 1)
                 > MAX_STREAMS_PER_USER) {
             openStreams.compute(user, (k, open) -> open == null ? 0 : open - 1);
@@ -238,12 +256,19 @@ public class BacktestTspController {
             throw e;
         }
         BacktestJobRegistry.Job job = launch.job();
+        long highestKnownId = job.progressSnapshot().size() + (job.done() ? 1L : 0L);
+        if (cursor > highestKnownId) {
+            openStreams.computeIfPresent(user,
+                    (k, open) -> open <= 1 ? null : open - 1);
+            throw new BizException(BacktestErrors.PARAM_INVALID,
+                    "Last-Event-ID 超出该任务已产生的事件范围");
+        }
         log.info("backtest stream: job={}, created={}, user={}", job.key(), launch.created(), user);
 
         SseEmitter emitter = new SseEmitter(0L);
         AtomicBoolean dismissed =
                 new AtomicBoolean(false);
-        Future<?> pump = pumpExecutor.submit(() -> pump(emitter, job));
+        Future<?> pump = pumpExecutor.submit(() -> pump(emitter, job, cursor));
         Runnable dispose = () -> {
             if (dismissed.compareAndSet(false, true)) {
                 openStreams.computeIfPresent(user,
@@ -671,8 +696,24 @@ public class BacktestTspController {
 
     // ── SSE 泵（progress 回放 → 终态 done/error） ───────────────────── */
 
-    private void pump(SseEmitter emitter, BacktestJobRegistry.Job job) {
-        int cursor = 0;
+    /** Last-Event-ID は strategy stream のみ対応。空白や符号、小数、桁あふれは 400。 */
+    static long parseLastEventId(String value) {
+        if (value == null) {
+            return 0L;
+        }
+        if (!value.matches("[0-9]+")) {
+            throw new BizException(BacktestErrors.PARAM_INVALID,
+                    "Last-Event-ID 须为非负整数");
+        }
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            throw new BizException(BacktestErrors.PARAM_INVALID,
+                    "Last-Event-ID 须为非负整数");
+        }
+    }
+
+    private void pump(SseEmitter emitter, BacktestJobRegistry.Job job, long cursor) {
         long lastSend = System.currentTimeMillis();
         try {
             synchronized (emitter) {
@@ -681,21 +722,40 @@ public class BacktestTspController {
             while (true) {
                 List<BacktestJobRegistry.Progress> history = job.progressSnapshot();
                 while (cursor < history.size()) {
-                    BacktestJobRegistry.Progress point = history.get(cursor++);
-                    send(emitter, "progress", JSON.writeValueAsString(Map.of(
+                    BacktestJobRegistry.Progress point = history.get((int) cursor);
+                    long eventId = cursor + 1;
+                    sendWithId(emitter, eventId, "progress", JSON.writeValueAsString(Map.of(
                             "day", point.day(), "total", point.total(),
                             "date", point.date(), "equity", point.equity())));
+                    cursor = eventId;
                     lastSend = System.currentTimeMillis();
                 }
                 if (job.done()) {
+                    // done 可能在本轮 historySnapshot 之后发布；完成态下刷新一次，确保
+                    // 所有并发追加的 progress 都先发且 terminal id 紧跟真实历史长度。
+                    history = job.progressSnapshot();
+                    while (cursor < history.size()) {
+                        BacktestJobRegistry.Progress point = history.get((int) cursor);
+                        long eventId = cursor + 1;
+                        sendWithId(emitter, eventId, "progress", JSON.writeValueAsString(Map.of(
+                                "day", point.day(), "total", point.total(),
+                                "date", point.date(), "equity", point.equity())));
+                        cursor = eventId;
+                    }
+                    long terminalId = history.size() + 1L;
+                    if (cursor == terminalId) {
+                        // 客户端已确认消费终态；空关闭避免 EOF 重试时重复终态被客户端丢弃。
+                        emitter.complete();
+                        return;
+                    }
                     if (job.error() != null) {
-                        send(emitter, "error", JSON.writeValueAsString(
+                        sendWithId(emitter, terminalId, "error", JSON.writeValueAsString(
                                 Map.of("message", job.error())));
                     } else {
                         Map<String, Object> stamped = new LinkedHashMap<>(
                                 (Map<String, Object>) job.result());
                         stamped.put("daily_data_revisions", job.revisions());
-                        send(emitter, "done", JSON.writeValueAsString(stamped));
+                        sendWithId(emitter, terminalId, "done", JSON.writeValueAsString(stamped));
                     }
                     emitter.complete();
                     return;
@@ -732,6 +792,15 @@ public class BacktestTspController {
             throws IOException {
         synchronized (emitter) {
             emitter.send(SseEmitter.event().name(event).data(json, MediaType.APPLICATION_JSON));
+        }
+    }
+
+    /** strategy stream wire id（progress 1-based；terminal = progress count + 1）。 */
+    private static void sendWithId(SseEmitter emitter, long id, String event, String json)
+            throws IOException {
+        synchronized (emitter) {
+            emitter.send(SseEmitter.event().id(Long.toString(id)).name(event)
+                    .data(json, MediaType.APPLICATION_JSON));
         }
     }
 

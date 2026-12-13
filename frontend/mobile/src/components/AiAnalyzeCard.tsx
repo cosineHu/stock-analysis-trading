@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { SpinLoading, TextArea } from 'antd-mobile'
 import Markdown from '../components/Markdown'
@@ -41,6 +41,16 @@ export function AiAnalyzeCard({
   const [content, setContent] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      abortRef.current?.abort()
+      abortRef.current = null
+    }
+  }, [])
 
   const run = async () => {
     const ctrl = new AbortController()
@@ -55,6 +65,7 @@ export function AiAnalyzeCard({
         { ...body, focus: focus.trim() || undefined },
         ctrl.signal,
       )) {
+        if (!mountedRef.current) break
         const e: AiAnalyzeEvent = ev
         if (e.type === 'meta') {
           setMeta(e)
@@ -69,12 +80,12 @@ export function AiAnalyzeCard({
       }
     } catch (e2) {
       // 中断 = 用户主动停止，非错误
-      if (!(e2 instanceof DOMException && e2.name === 'AbortError')) {
+      if (mountedRef.current && !(e2 instanceof DOMException && e2.name === 'AbortError')) {
         setErr(e2 instanceof Error ? e2.message : '生成失败')
       }
     } finally {
-      setStreaming(false)
-      abortRef.current = null
+      if (abortRef.current === ctrl) abortRef.current = null
+      if (mountedRef.current) setStreaming(false)
     }
   }
 

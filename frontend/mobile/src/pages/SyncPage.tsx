@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { PullToRefresh, Toast } from 'antd-mobile'
 import { pipelineApi } from '../api/pipeline'
-import type { PipelineJobDetail, PipelineJobSummary } from '../api/pipeline'
+import type { JobsResponse, PipelineJobDetail, PipelineJobSummary } from '../api/pipeline'
 import { financialSyncApi } from '../api/stockdetail'
 import type { FinancialStatus } from '../api/stockdetail'
 
@@ -71,11 +71,14 @@ export default function SyncPage() {
   const [detail, setDetail] = useState<PipelineJobDetail | null>(null)
   const [finst, setFinst] = useState<FinancialStatus | null>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const pollEpoch = useRef(0)
+  const mountedRef = useRef(false)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<JobsResponse | null> => {
+    let response: JobsResponse | null = null
     try {
-      const resp = await pipelineApi.jobs()
-      setJobs(resp.jobs)
+      response = await pipelineApi.jobs()
+      setJobs(response.jobs)
       setLoadErr(null)
     } catch (e) {
       setLoadErr(errText(e))
@@ -86,27 +89,24 @@ export default function SyncPage() {
     } catch {
       setFinst(null) // 状态读取失败不阻塞管道面（主面在 try 内已各自兜底）
     }
+    return response
   }, [])
 
-  useEffect(() => {
-    void load()
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current)
-    }
-  }, [load])
-
-  const stopPoll = () => {
+  const stopPoll = useCallback(() => {
+    pollEpoch.current++
     if (pollRef.current) {
       clearInterval(pollRef.current)
       pollRef.current = null
     }
-  }
+  }, [])
 
-  const startPoll = (jobId: string) => {
+  const startPoll = useCallback((jobId: string) => {
     stopPoll()
+    const epoch = pollEpoch.current
     pollRef.current = setInterval(async () => {
       try {
         const d = await pipelineApi.jobDetail(jobId)
+        if (!mountedRef.current || epoch !== pollEpoch.current) return
         setDetail(d)
         if (d.status === 'succeeded' || d.status === 'failed') {
           stopPoll()
@@ -119,7 +119,36 @@ export default function SyncPage() {
         // 轮询单次失败静默（下一轮再试），不打断运行态
       }
     }, 3000)
-  }
+  }, [load, stopPoll])
+
+  const resumeActiveJob = useCallback(async () => {
+    const response = await load()
+    if (!mountedRef.current) return
+    const jobId = response?.active_id
+    if (!jobId) {
+      setRunning(false)
+      return
+    }
+    setRunning(true)
+    try {
+      const current = await pipelineApi.jobDetail(jobId)
+      if (!mountedRef.current) return
+      setDetail(current)
+      if (current.status === 'running') startPoll(jobId)
+      else setRunning(false)
+    } catch {
+      if (mountedRef.current) startPoll(jobId)
+    }
+  }, [load, startPoll])
+
+  useEffect(() => {
+    mountedRef.current = true
+    void Promise.resolve().then(() => resumeActiveJob())
+    return () => {
+      mountedRef.current = false
+      stopPoll()
+    }
+  }, [resumeActiveJob, stopPoll])
 
   const triggerRun = async () => {
     if (running) return
@@ -128,8 +157,7 @@ export default function SyncPage() {
       const resp = await pipelineApi.runPostMarket()
       if (resp.reused) {
         Toast.show({ content: '当日任务已在运行/已完成（幂等复用）', duration: 2000 })
-        setRunning(false)
-        void load()
+        await resumeActiveJob()
         return
       }
       Toast.show({ content: '同步已启动', duration: 1500 })

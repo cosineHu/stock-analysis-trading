@@ -9,10 +9,11 @@
 // 移动端原生平滚/字体缩放冲突，且无 DOMPurify 依赖可引（依赖归主线，见票 04 汇报）；
 // 风险兜底：沙箱 SW 壳缓存不落 /api（vite.config navigateFallbackDenylist），正文仅文本/表格类标记。
 //
-// 布局：单列；列表行点击进入阅读视图（组件内两态切换，同桌面）；无桌面表格（移动单列卡片）。
-import { useState } from 'react'
+// 布局：单列；?page=（从 1 起）&report=（报告 id）控制列表/阅读态，支持历史与直开。
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { parseDailyLocation, updateDailyLocation } from '../lib/dailyNavigation'
 import { Toast } from 'antd-mobile'
 import { Archive, ArrowLeft, FileText, LineChart, RefreshCw } from 'lucide-react'
 import SaveSnapshotDialog from '../components/SaveSnapshotDialog'
@@ -116,27 +117,25 @@ function ProvenanceFooter({ provenance }: { provenance: ReportProvenance }) {
   )
 }
 
-/** 报告行（外层 div 化：行内含「当日环境」Link——button 不能嵌交互元素）。
- *  P4 时间锚（M13）：列表条目即可一跳回当天环境，不必先进阅读视图。 */
-function ReportRow({ report, onOpen }: { report: ReportItem; onOpen: (id: string) => void }) {
+/** 报告卡用同级原生链接分别打开报告与市场环境，避免嵌套交互控件。 */
+function ReportRow({ report, reportTo, listKey, onOpen }: {
+  report: ReportItem
+  reportTo: string
+  listKey: string
+  onOpen: () => void
+}) {
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpen(report.id)}
-      onKeyDown={e => { if (e.key === 'Enter') onOpen(report.id) }}
-      className="w-full rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-left transition-colors active:bg-slate-800/60 cursor-pointer"
-    >
-      <div className="flex items-center gap-2">
+    <article className="w-full rounded-xl border border-slate-800 bg-slate-900/60 p-3 transition-colors">
+      <div className="flex flex-wrap items-center gap-2">
         <PeriodBadge period={report.period} label={report.period_label} />
         <span className="font-mono text-[11px] text-slate-400">{report.trade_date}</span>
         <span className="ml-auto flex items-center gap-2 text-[10px]">
           <Link
-            to={`/regime?date=${report.trade_date}`}
-            onClick={e => e.stopPropagation()}
-            className="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-slate-400 active:bg-slate-700"
+            to={`/regime?date=${encodeURIComponent(report.trade_date)}`}
+            aria-label={`${report.trade_date} 市场环境`}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg bg-slate-800 px-2 text-slate-300 transition-colors hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 active:bg-slate-700"
           >
-            <LineChart className="h-3 w-3" /> 环境
+            <LineChart className="h-4 w-4" /> 环境
           </Link>
           <ConfidenceBadge confidence={report.provenance?.confidence ?? null} />
           {report.provenance?.complete ? (
@@ -146,22 +145,36 @@ function ReportRow({ report, onOpen }: { report: ReportItem; onOpen: (id: string
           )}
         </span>
       </div>
-      <div className="mt-1.5 line-clamp-2 text-sm font-medium text-slate-100">
+      <Link
+        to={reportTo}
+        state={{ dailyListKey: listKey }}
+        onClick={event => {
+          if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onOpen()
+        }}
+        data-report-id={report.id}
+        aria-label={`阅读 ${report.trade_date} ${report.period_label || report.period} 报告：${report.title ?? '无标题'}`}
+        className="mt-1.5 block min-h-11 rounded-sm py-1 text-sm font-medium text-slate-100 transition-colors hover:text-sky-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+      >
         {report.title ?? '（无标题）'}
-      </div>
+      </Link>
       <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
         <span className="truncate font-mono">{report.provenance?.model ?? '（缺失）'}</span>
         <span className="ml-auto shrink-0">生成 {fmtIso(report.provenance?.generated_at ?? null)}</span>
       </div>
-    </div>
+    </article>
   )
 }
 
 // ===== 页面 =====
 
 export default function DailyPage() {
-  const [page, setPage] = useState(0)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { page, reportId: selectedId } = parseDailyLocation(location.search)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const listPosition = useRef<{ key: string; page: number; y: number; reportId: string } | null>(null)
+  const previousReport = useRef(selectedId)
+  const restoreList = useRef(false)
   const [snapshot, setSnapshot] = useState<SnapshotPrefill | null>(null)
 
   const listQ = useQuery({
@@ -174,24 +187,55 @@ export default function DailyPage() {
     enabled: selectedId != null,
   })
 
+  useEffect(() => {
+    if (previousReport.current !== selectedId) {
+      setSnapshot(null)
+      restoreList.current = selectedId == null
+      if (selectedId != null) {
+        rootRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
+        window.scrollTo({ top: 0, behavior: 'instant' })
+      }
+      previousReport.current = selectedId
+    }
+    // Wait for the list DOM before restoring; never persist content or change global scroll policy.
+    const saved = listPosition.current
+    if (restoreList.current && selectedId == null && !listQ.isPending) {
+      restoreList.current = false
+      if (saved?.page === page) {
+        const link = Array.from(rootRef.current?.querySelectorAll<HTMLAnchorElement>('a[data-report-id]') ?? [])
+          .find(element => element.dataset.reportId === saved.reportId)
+        link?.focus({ preventScroll: true })
+        window.scrollTo({ top: saved.y, behavior: 'instant' })
+      }
+    }
+  }, [selectedId, page, listQ.isPending])
+
+  const returnToList = () => {
+    // Only go back when this mounted page can prove that it opened the previous list entry.
+    // A refreshed/direct URL has no such proof and replaces itself with its URL-derived list.
+    if (listPosition.current != null && listPosition.current.key === location.state?.dailyListKey) navigate(-1)
+    else navigate({ pathname: location.pathname, search: updateDailyLocation(location.search, { page, reportId: null }) }, { replace: true })
+  }
+
   // ── 阅读视图：返回 + 元信息 + 五元组页脚 + 正文直注 ──────────
   if (selectedId != null) {
     const detail = detailQ.data
     return (
-      <div className="space-y-3">
+      <div ref={rootRef} className="space-y-3">
       <div className="flex items-center gap-2">
         <button
           type="button"
-          onClick={() => setSelectedId(null)}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 text-xs text-slate-300 active:bg-slate-800 cursor-pointer"
+          onClick={returnToList}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-700 px-3 text-xs text-slate-300 transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 active:bg-slate-800"
         >
           <ArrowLeft className="h-3.5 w-3.5" />返回列表
         </button>
         {/* P4 时间锚（M13）：读这份结论时一跳回它当天的市场环境（环境页定位高亮） */}
         {detailQ.data?.trade_date && (
           <Link
-            to={`/regime?date=${detailQ.data.trade_date}`}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-700 px-2.5 text-xs text-slate-400 active:bg-slate-800"
+            to={`/regime?date=${encodeURIComponent(detailQ.data.trade_date)}`}
+            aria-label={`${detailQ.data.trade_date} 市场环境`}
+            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-700 px-2.5 text-xs text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 active:bg-slate-800"
           >
             <LineChart className="h-3.5 w-3.5" />{detailQ.data.trade_date} 环境
           </Link>
@@ -236,7 +280,7 @@ export default function DailyPage() {
                 })(),
               })
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-400 active:bg-slate-800"
+            className="inline-flex min-h-11 items-center gap-1 rounded-md border border-slate-700 px-3 py-2 text-[11px] text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 active:bg-slate-800"
           >
             <Archive className="h-3 w-3" /> 存为研究快照
           </button>
@@ -248,7 +292,8 @@ export default function DailyPage() {
             <button
               type="button"
               onClick={() => void detailQ.refetch()}
-              className="ml-2 inline-flex items-center gap-1 rounded-md border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-300 cursor-pointer"
+              aria-label="重新加载报告"
+              className="ml-2 inline-flex min-h-11 items-center gap-1 rounded-md border border-slate-700 px-3 text-[11px] text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               <RefreshCw className="h-3 w-3" />重试
             </button>
@@ -296,13 +341,14 @@ export default function DailyPage() {
   const total = listQ.data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   return (
-    <div className="space-y-3">
+    <div ref={rootRef} className="space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-[11px] text-slate-500">四专家编排每日报告 · 盘前/午盘/盘后 · 按交易日倒序</p>
         <button
           type="button"
           onClick={() => void listQ.refetch()}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-700 px-2 text-[11px] text-slate-300 active:bg-slate-800 cursor-pointer"
+          aria-label="刷新日报列表"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-slate-700 px-3 text-[11px] text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 active:bg-slate-800"
         >
           <RefreshCw className="h-3 w-3" />刷新
         </button>
@@ -361,7 +407,8 @@ export default function DailyPage() {
           <button
             type="button"
             onClick={() => void listQ.refetch()}
-            className="ml-2 inline-flex items-center gap-1 rounded-md border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-300 cursor-pointer"
+            aria-label="重新加载报告"
+              className="ml-2 inline-flex min-h-11 items-center gap-1 rounded-md border border-slate-700 px-3 text-[11px] text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
           >
             <RefreshCw className="h-3 w-3" />重试
           </button>
@@ -375,7 +422,15 @@ export default function DailyPage() {
       ) : (
         <>
           {items.map(r => (
-            <ReportRow key={r.id} report={r} onOpen={setSelectedId} />
+            <ReportRow
+              key={r.id}
+              report={r}
+              reportTo={updateDailyLocation(location.search, { page, reportId: r.id })}
+              listKey={location.key}
+              onOpen={() => {
+                listPosition.current = { key: location.key, page, y: window.scrollY, reportId: r.id }
+              }}
+            />
           ))}
           {/* 分页（后端护栏 page≥0 / 1..100） */}
           <div className="flex items-center justify-between pt-1">
@@ -384,16 +439,16 @@ export default function DailyPage() {
               <button
                 type="button"
                 disabled={page === 0}
-                onClick={() => setPage(p => Math.max(0, p - 1))}
-                className="inline-flex h-7 items-center rounded-lg border border-slate-700 px-2 text-[11px] text-slate-300 active:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                onClick={() => navigate({ search: updateDailyLocation(location.search, { page: Math.max(0, page - 1), reportId: null }) })}
+                className="inline-flex min-h-11 items-center rounded-lg border border-slate-700 px-3 text-[11px] text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 active:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 上一页
               </button>
               <button
                 type="button"
                 disabled={page + 1 >= totalPages}
-                onClick={() => setPage(p => p + 1)}
-                className="inline-flex h-7 items-center rounded-lg border border-slate-700 px-2 text-[11px] text-slate-300 active:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                onClick={() => navigate({ search: updateDailyLocation(location.search, { page: page + 1, reportId: null }) })}
+                className="inline-flex min-h-11 items-center rounded-lg border border-slate-700 px-3 text-[11px] text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 active:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 下一页
               </button>
