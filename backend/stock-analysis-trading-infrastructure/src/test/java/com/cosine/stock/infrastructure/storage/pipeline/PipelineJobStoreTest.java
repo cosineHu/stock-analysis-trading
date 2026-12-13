@@ -4,6 +4,7 @@ import com.cosine.stock.infrastructure.config.PersistenceConfig;
 import com.cosine.stock.infrastructure.storage.AbstractPersistenceTest;
 
 import java.sql.Date;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -74,6 +75,15 @@ class PipelineJobStoreTest extends AbstractPersistenceTest {
     }
 
     @Test
+    void runningClaimCannotBeStolenByForcedRerun() {
+        PipelineJobStore store = store();
+        assertThat(store.claim("post-market", TODAY, false)).isTrue();
+
+        assertThat(store.claim("post-market", TODAY, true)).isFalse();
+        assertThat(store.find("post-market", TODAY).orElseThrow().status()).isEqualTo("RUNNING");
+    }
+
+    @Test
     void forcedClaimResetsEvenSucceeded() {
         PipelineJobStore store = store();
         store.claim("post-market", TODAY, false);
@@ -133,9 +143,9 @@ class PipelineJobStoreTest extends AbstractPersistenceTest {
         PipelineJobStore store = store();
         // 崩溃残留：一行 RUNNING（不会由本进程收敛）
         jdbc.update("INSERT INTO pipeline_jobs (job_name, trade_date, status, started_at) "
-                + "VALUES ('post-market', ?, 'RUNNING', now())", Date.valueOf(TODAY));
+                + "VALUES ('post-market', ?, 'RUNNING', now() - interval '10 minutes')", Date.valueOf(TODAY));
 
-        int recovered = store.markInterruptedRunningFailed();
+        int recovered = store.markInterruptedRunningFailed(Duration.ofMinutes(5));
         assertThat(recovered).isEqualTo(1);
 
         PipelineJobStore.PipelineJob job = store.find("post-market", TODAY).orElseThrow();
@@ -144,6 +154,30 @@ class PipelineJobStoreTest extends AbstractPersistenceTest {
 
         // 标记后可续跑（重启恢复闭环）
         assertThat(store.claim("post-market", TODAY, false)).isTrue();
+    }
+
+    @Test
+    void heartbeatRenewsAnOldRunningLease() {
+        PipelineJobStore store = store();
+        store.claim("post-market", TODAY, false);
+        jdbc.update("UPDATE pipeline_jobs SET started_at = now() - interval '1 hour', "
+                + "heartbeat_at = now() - interval '1 hour' WHERE job_name = 'post-market' AND trade_date = ?",
+                Date.valueOf(TODAY));
+
+        assertThat(store.heartbeat("post-market", TODAY)).isTrue();
+        assertThat(store.markInterruptedRunningFailed(Duration.ofMinutes(5))).isZero();
+        assertThat(store.find("post-market", TODAY).orElseThrow().status()).isEqualTo("RUNNING");
+    }
+
+    @Test
+    void restartRecoveryLeavesFreshRunningLeaseAlone() {
+        PipelineJobStore store = store();
+        jdbc.update("INSERT INTO pipeline_jobs (job_name, trade_date, status, started_at, heartbeat_at) "
+                + "VALUES ('post-market', ?, 'RUNNING', now() - interval '1 hour', now())",
+                Date.valueOf(TODAY));
+
+        assertThat(store.markInterruptedRunningFailed(Duration.ofMinutes(5))).isZero();
+        assertThat(store.find("post-market", TODAY).orElseThrow().status()).isEqualTo("RUNNING");
     }
 
     @Test

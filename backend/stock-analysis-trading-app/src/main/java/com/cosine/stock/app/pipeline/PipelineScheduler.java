@@ -60,8 +60,8 @@ public class PipelineScheduler {
         if (!started.compareAndSet(false, true)) {
             return;
         }
-        // AC2 启动恢复：崩溃残留的 RUNNING → FAILED（interrupted by restart），允许当日续跑
-        int interrupted = jobStore.markInterruptedRunningFailed();
+        // 仅回收 lease 超时的 RUNNING 行；其它实例仍在工作的任务会持续更新 heartbeat。
+        int interrupted = jobStore.markInterruptedRunningFailed(PipelineJobRunner.JOB_LEASE_TIMEOUT);
         if (interrupted > 0) {
             log.warn("pipeline restart recovery: marked {} RUNNING job(s) FAILED (interrupted by restart)",
                     interrupted);

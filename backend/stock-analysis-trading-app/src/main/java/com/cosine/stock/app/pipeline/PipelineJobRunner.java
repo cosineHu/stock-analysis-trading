@@ -7,6 +7,7 @@ import com.cosine.stock.infrastructure.storage.user.UserEntity;
 import com.cosine.stock.infrastructure.storage.user.UserRepository;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +30,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>非强制（调度路径）：当日已 SUCCEEDED → claim 拒绝返回 skipped（不重跑、
  *       不重复副作用）；FAILED/不存在 → 认领续跑；</li>
- *   <li>强制（admin rerun 端点）：无条件重置当日行为 RUNNING 重跑；</li>
+ *   <li>强制（admin rerun 端点）：可重置终态，但不能抢占仍在执行的 RUNNING 任务；</li>
  *   <li>失败捕获：步骤异常摘要写入 error_summary，job 记 FAILED，不抛出不崩进程；</li>
  *   <li>调度面无请求上下文，管道内借用首个「真实」ACTIVE ADMIN 身份执行
  *       （V39 SYSTEM 哨兵 id=0 排除；复权同步的用户密钥/设置链需要登录用户
@@ -40,6 +41,8 @@ import org.springframework.stereotype.Component;
 public class PipelineJobRunner {
 
     private static final Logger log = LoggerFactory.getLogger(PipelineJobRunner.class);
+    public static final Duration JOB_LEASE_TIMEOUT = Duration.ofMinutes(5);
+    private static final Duration HEARTBEAT_INTERVAL = PipelineJobStore.DEFAULT_HEARTBEAT_INTERVAL;
 
     /** 单次运行结果（rerun 端点响应）。 */
     public record RunResult(String jobName, LocalDate tradeDate, String status,
@@ -94,27 +97,32 @@ public class PipelineJobRunner {
         LocalDate tradeDate = LocalDate.now(
                 clock.withZone(MarketSessions.CN_TZ));   // 幂等键的交易日成分（北京时区）
         if (!jobStore.claim(jobName, tradeDate, forced)) {
-            log.info("pipeline job {} on {} already SUCCEEDED today, skip (idempotent)",
-                    jobName, tradeDate);
-            return new RunResult(jobName, tradeDate, PipelineJobStore.STATUS_SUCCEEDED,
-                    null, null, true);
+            String existingStatus = jobStore.find(jobName, tradeDate)
+                    .map(PipelineJobStore.PipelineJob::status)
+                    .orElse(PipelineJobStore.STATUS_FAILED);
+            log.info("pipeline job {} on {} is already {}, skip duplicate execution",
+                    jobName, tradeDate, existingStatus);
+            return new RunResult(jobName, tradeDate, existingStatus, null, null, true);
         }
         long start = System.nanoTime();
-        try {
-            runAs(runAsUserId, pipeline);
-            long durationMs = durationMs(start);
-            jobStore.succeed(jobName, tradeDate, durationMs);
-            notifyCompletion(jobName, tradeDate);
-            log.info("pipeline job {} on {} SUCCEEDED in {}ms", jobName, tradeDate, durationMs);
-            return new RunResult(jobName, tradeDate, PipelineJobStore.STATUS_SUCCEEDED,
-                    durationMs, null, false);
-        } catch (Exception e) {
-            long durationMs = durationMs(start);
-            String summary = truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-            jobStore.fail(jobName, tradeDate, durationMs, summary);
-            log.warn("pipeline job {} on {} FAILED in {}ms: {}", jobName, tradeDate, durationMs, summary);
-            return new RunResult(jobName, tradeDate, PipelineJobStore.STATUS_FAILED,
-                    durationMs, summary, false);
+        try (PipelineJobStore.LeaseHeartbeat ignored =
+                     jobStore.startHeartbeat(jobName, tradeDate, HEARTBEAT_INTERVAL)) {
+            try {
+                runAs(runAsUserId, pipeline);
+                long durationMs = durationMs(start);
+                jobStore.succeed(jobName, tradeDate, durationMs);
+                notifyCompletion(jobName, tradeDate);
+                log.info("pipeline job {} on {} SUCCEEDED in {}ms", jobName, tradeDate, durationMs);
+                return new RunResult(jobName, tradeDate, PipelineJobStore.STATUS_SUCCEEDED,
+                        durationMs, null, false);
+            } catch (Exception e) {
+                long durationMs = durationMs(start);
+                String summary = truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                jobStore.fail(jobName, tradeDate, durationMs, summary);
+                log.warn("pipeline job {} on {} FAILED in {}ms: {}", jobName, tradeDate, durationMs, summary);
+                return new RunResult(jobName, tradeDate, PipelineJobStore.STATUS_FAILED,
+                        durationMs, summary, false);
+            }
         }
     }
 

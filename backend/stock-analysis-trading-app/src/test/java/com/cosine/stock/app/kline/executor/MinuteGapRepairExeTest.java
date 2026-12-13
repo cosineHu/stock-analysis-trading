@@ -39,6 +39,10 @@ final class MinuteGapRepairExeTest {
 
     /** 空管道存储：find 恒空（无 RUNNING 行 → 单飞行闸放行）；claim 记内存。 */
     private static PipelineJobStore emptyJobStore(boolean running) {
+        return emptyJobStore(running, true);
+    }
+
+    private static PipelineJobStore emptyJobStore(boolean running, boolean claimSucceeds) {
         return new PipelineJobStore(null) {
             @Override
             public Optional<PipelineJob> find(String jobName, LocalDate tradeDate) {
@@ -50,7 +54,7 @@ final class MinuteGapRepairExeTest {
 
             @Override
             public boolean claim(String jobName, LocalDate tradeDate, boolean forced) {
-                return true;
+                return claimSucceeds;
             }
         };
     }
@@ -108,6 +112,15 @@ final class MinuteGapRepairExeTest {
     @Test
     void concurrentRepairRejectsWith409() {
         MinuteGapRepairExe exe = exe(clientWithMinuteCapability(true), emptyJobStore(true));
+        assertThatThrownBy(() -> exe.startTargetedRepair(
+                Map.of(LocalDate.now(CN).minusDays(1), List.of("600519.SH"))))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已有数据任务正在运行");
+    }
+
+    @Test
+    void lostClaimRaceRejectsBeforeStartingRepairWorker() {
+        MinuteGapRepairExe exe = exe(clientWithMinuteCapability(true), emptyJobStore(false, false));
         assertThatThrownBy(() -> exe.startTargetedRepair(
                 Map.of(LocalDate.now(CN).minusDays(1), List.of("600519.SH"))))
                 .isInstanceOf(BizException.class)

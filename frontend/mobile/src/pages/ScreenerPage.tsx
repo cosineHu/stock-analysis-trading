@@ -397,7 +397,9 @@ export default function ScreenerPage() {
   }
 
   const run = (p: ScreenerPreset) => {
-    const at = p.asset_types.includes('stock') ? 'stock' : p.asset_types[0]
+    const at = asset !== 'all' && p.asset_types.includes(asset)
+      ? asset
+      : p.asset_types.includes('stock') ? 'stock' : p.asset_types[0]
     return execute(p.id, () => screenerApi.runPreset(p.id, at))
   }
 

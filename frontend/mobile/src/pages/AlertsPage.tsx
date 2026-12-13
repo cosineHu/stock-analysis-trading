@@ -942,23 +942,26 @@ function RuleDetailPopup({ rule, onClose, onToggled, onDeleted, onEdit }: {
   )
 }
 
-function RulesTab() {
+export function RulesTab() {
   const [rules, setRules] = useState<MonitorRule[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [detail, setDetail] = useState<MonitorRule | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editing, setEditing] = useState<MonitorRule | null>(null)
+  const loadEpoch = useRef(0)
 
   const load = useCallback(async () => {
+    const epoch = ++loadEpoch.current
     setLoading(true)
     setError(null)
     try {
-      setRules((await monitorApi.listRules()).rules)
+      const result = await monitorApi.listRules()
+      if (epoch === loadEpoch.current) setRules(result.rules)
     } catch (e) {
-      setError(errText(e))
+      if (epoch === loadEpoch.current) setError(errText(e))
     } finally {
-      setLoading(false)
+      if (epoch === loadEpoch.current) setLoading(false)
     }
   }, [])
 

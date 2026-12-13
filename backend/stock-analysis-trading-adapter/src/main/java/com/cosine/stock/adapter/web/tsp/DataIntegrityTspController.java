@@ -68,16 +68,21 @@ public class DataIntegrityTspController {
         @SuppressWarnings("unchecked")
         List<String> assetTypes = (List<String>) body.getOrDefault("asset_types", List.of());
         LocalDate today = LocalDate.now(clock.withZone(CN));
-        // forced=true：同一份报告可重复自检（覆盖旧报告），无当日幂等语义
-        jobStore.claim(JOB_NAME, today, true);
+        // forced 仅允许覆盖终态；并发期间已有 RUNNING 时认领失败，不能再起第二个写报告任务。
+        if (!jobStore.claim(JOB_NAME, today, true)) {
+            throw new BizException("INTEGRITY-409", "已有完整性任务正在运行，请等待完成后重试");
+        }
         Thread.ofVirtual().name("integrity-scan-" + today).start(() -> {
-            long started = System.currentTimeMillis();
-            try {
-                scanExe.scan(lookbackDays, assetTypes);
-                jobStore.succeed(JOB_NAME, today, System.currentTimeMillis() - started);
-            } catch (RuntimeException e) {
-                jobStore.fail(JOB_NAME, today, System.currentTimeMillis() - started,
-                        SafeEcho.sanitize(e.toString()));
+            try (PipelineJobStore.LeaseHeartbeat ignored = jobStore.startHeartbeat(
+                    JOB_NAME, today, PipelineJobStore.DEFAULT_HEARTBEAT_INTERVAL)) {
+                long started = System.currentTimeMillis();
+                try {
+                    scanExe.scan(lookbackDays, assetTypes);
+                    jobStore.succeed(JOB_NAME, today, System.currentTimeMillis() - started);
+                } catch (RuntimeException e) {
+                    jobStore.fail(JOB_NAME, today, System.currentTimeMillis() - started,
+                            SafeEcho.sanitize(e.toString()));
+                }
             }
         });
         // 短暂等待拿到落库行 id（与 PipelineTspController#run 同构；拿不到退化为任务名寻址）
@@ -115,21 +120,26 @@ public class DataIntegrityTspController {
         }
         repairExe.validate(reportId);
         LocalDate today = LocalDate.now(clock.withZone(CN));
-        jobStore.claim(REPAIR_JOB, today, true);
+        if (!jobStore.claim(REPAIR_JOB, today, true)) {
+            throw new BizException("INTEGRITY-409", "已有完整性修复任务正在运行，请等待完成后重试");
+        }
         Thread.ofVirtual().name("integrity-repair-" + today).start(() -> {
-            long started = System.currentTimeMillis();
-            try {
-                Map<String, Object> report = repairExe.repair(reportId);
-                Object error = report.get("repair_error");
-                if (error != null) {
+            try (PipelineJobStore.LeaseHeartbeat ignored = jobStore.startHeartbeat(
+                    REPAIR_JOB, today, PipelineJobStore.DEFAULT_HEARTBEAT_INTERVAL)) {
+                long started = System.currentTimeMillis();
+                try {
+                    Map<String, Object> report = repairExe.repair(reportId);
+                    Object error = report.get("repair_error");
+                    if (error != null) {
+                        jobStore.fail(REPAIR_JOB, today, System.currentTimeMillis() - started,
+                                SafeEcho.sanitize(String.valueOf(error)));
+                    } else {
+                        jobStore.succeed(REPAIR_JOB, today, System.currentTimeMillis() - started);
+                    }
+                } catch (RuntimeException e) {
                     jobStore.fail(REPAIR_JOB, today, System.currentTimeMillis() - started,
-                            SafeEcho.sanitize(String.valueOf(error)));
-                } else {
-                    jobStore.succeed(REPAIR_JOB, today, System.currentTimeMillis() - started);
+                            SafeEcho.sanitize(e.toString()));
                 }
-            } catch (RuntimeException e) {
-                jobStore.fail(REPAIR_JOB, today, System.currentTimeMillis() - started,
-                        SafeEcho.sanitize(e.toString()));
             }
         });
         String jobId = awaitJobId(today);

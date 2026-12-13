@@ -5,6 +5,7 @@ import { ApiError } from '../api/client'
 import { notifyApi } from '../api/notify'
 import { pushApi, subscribeBrowserPush } from '../api/push'
 import { buildMonitorRoutePut, initMonitorRouteDraft, monitorRouteLoadState, toggleMonitorRouteChannel } from '../lib/notifyRouteDraft'
+import { pushDevicesState, pushVapidState } from '../lib/pushQueryState'
 
 // /m/settings（票 08 填实 + M15-P3 告警触达区）：Web Push 订阅闭环——VAPID
 // 公钥入口（未配置隐藏订阅面）→ 权限申请 + 浏览器订阅落库 → 设备清单（密钥
@@ -330,7 +331,8 @@ export default function SettingsPage() {
   const vapidQuery = useQuery({ queryKey: ['push', 'vapid'], queryFn: pushApi.vapidPublic })
   const devicesQuery = useQuery({ queryKey: ['push', 'devices'], queryFn: pushApi.list })
   const vapid = vapidQuery.data ?? ''
-  const configured = vapid !== ''
+  const vapidState = pushVapidState(vapidQuery)
+  const devicesState = pushDevicesState(devicesQuery)
   const devices = devicesQuery.data ?? []
 
   const onSubscribe = async () => {
@@ -384,11 +386,16 @@ export default function SettingsPage() {
         <h2 className="mb-2 px-1 text-xs font-medium tracking-wider text-slate-500">
           通知推送（Web Push）
         </h2>
-        {vapidQuery.isPending ? (
+        {vapidState === 'loading' ? (
           <div className="flex items-center gap-2 px-1 py-3 text-sm text-slate-400">
             <SpinLoading style={{ '--size': '18px' }} /> 加载中…
           </div>
-        ) : !configured ? (
+        ) : vapidState === 'error' ? (
+          <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
+            推送配置加载失败：{vapidQuery.error instanceof Error ? vapidQuery.error.message : '未知错误'}
+            <Button size="mini" fill="outline" onClick={() => void vapidQuery.refetch()}>重试</Button>
+          </div>
+        ) : vapidState === 'unconfigured' ? (
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-sm text-slate-400">
             服务端未配置 VAPID 密钥（app.notify.webpush.*），推送通道关闭。
           </div>
@@ -403,11 +410,16 @@ export default function SettingsPage() {
             >
               {devices.length > 0 ? '刷新本机订阅' : '开启本机通知'}
             </Button>
-            {devicesQuery.isPending ? (
+            {devicesState === 'loading' ? (
               <div className="flex items-center gap-2 px-1 py-2 text-sm text-slate-400">
                 <SpinLoading style={{ '--size': '18px' }} /> 加载中…
               </div>
-            ) : devices.length === 0 ? (
+            ) : devicesState === 'error' ? (
+              <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                设备清单加载失败：{devicesQuery.error instanceof Error ? devicesQuery.error.message : '未知错误'}{' '}
+                <Button size="mini" fill="outline" onClick={() => void devicesQuery.refetch()}>重试</Button>
+              </div>
+            ) : devicesState === 'empty' ? (
               <p className="px-1 text-xs text-slate-500">
                 尚无已订阅设备——点击上方按钮，允许通知后本机将出现在清单中。
               </p>

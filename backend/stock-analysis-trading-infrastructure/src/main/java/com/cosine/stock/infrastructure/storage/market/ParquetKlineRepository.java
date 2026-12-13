@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BinaryOperator;
 import java.util.stream.Stream;
 
@@ -58,6 +59,13 @@ public class ParquetKlineRepository {
               {"name":"volume","type":["null","double"],"default":null},
               {"name":"amount","type":["null","double"],"default":null}
             ]}""");
+
+    /** 固定数量的 JVM 内写条带，避免按日期注册锁导致长生命周期内存增长；多进程写同一目录需单写者约束。 */
+    private static final int PARTITION_LOCK_STRIPES = 64;
+    private static final ReentrantLock[] PARTITION_LOCKS = java.util.stream.IntStream
+            .range(0, PARTITION_LOCK_STRIPES)
+            .mapToObj(ignored -> new ReentrantLock())
+            .toArray(ReentrantLock[]::new);
 
     private final Path klineDir;
 
@@ -196,30 +204,40 @@ public class ParquetKlineRepository {
 
     private int upsertPartition(LocalDate date, List<KlineRow> incoming,
                                 BinaryOperator<KlineRow> conflict) {
-        Path partition = klineDir.resolve("date=" + date);
-        Path target = partition.resolve("part.parquet");
-        Map<String, KlineRow> merged = new HashMap<>();
-        if (Files.exists(target)) {
-            readPartitionFile(target, null).forEach(r -> merged.put(r.symbol(), r));
-        }
-        incoming.forEach(r -> merged.merge(r.symbol(), r, conflict));
+        Path partition = klineDir.resolve("date=" + date).toAbsolutePath().normalize();
+        ReentrantLock lock = partitionLock(partition);
+        lock.lock();
         try {
-            Files.createDirectories(partition);
-            Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
-            writeParquet(tmp, merged.values().stream()
-                    .sorted(Comparator.comparing(KlineRow::symbol))
-                    .toList());
-            // 目标存在时先原子移动替换（ATOMIC_MOVE 语义即覆盖）
-            try {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            Path target = partition.resolve("part.parquet");
+            Map<String, KlineRow> merged = new HashMap<>();
+            if (Files.exists(target)) {
+                readPartitionFile(target, null).forEach(r -> merged.put(r.symbol(), r));
             }
-            return merged.size();
-        } catch (IOException e) {
-            throw new IllegalStateException("parquet upsert failed for partition " + date, e);
+            incoming.forEach(r -> merged.merge(r.symbol(), r, conflict));
+            try {
+                Files.createDirectories(partition);
+                Path tmp = partition.resolve("part.parquet." + System.nanoTime() + ".tmp");
+                writeParquet(tmp, merged.values().stream()
+                        .sorted(Comparator.comparing(KlineRow::symbol))
+                        .toList());
+                // 目标存在时先原子移动替换（ATOMIC_MOVE 语义即覆盖）
+                try {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+                return merged.size();
+            } catch (IOException e) {
+                throw new IllegalStateException("parquet upsert failed for partition " + date, e);
+            }
+        } finally {
+            lock.unlock();
         }
+    }
+
+    private static ReentrantLock partitionLock(Path partition) {
+        return PARTITION_LOCKS[Math.floorMod(partition.hashCode(), PARTITION_LOCK_STRIPES)];
     }
 
     private void writeParquet(Path file, List<KlineRow> rows) throws IOException {
