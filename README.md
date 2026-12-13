@@ -37,3 +37,9 @@ cd backend
 
 要求 JDK 25。若 shell 默认 JAVA_HOME 版本较低：
 `JAVA_HOME="<jdk-25 路径>" ./mvnw ...`
+
+### 本地开发服务
+
+`bash scripts/dev/local-up.sh backend` 默认连接 `.env` 中配置的 PostgreSQL/Redis（当前本机目标为 `qwenpaw-sbs-creator`），不启动 WSL。将 `.env.example` 复制为仓库根目录 `.env`，或运行 `python scripts/dev/configure-remote-services.py` 在隐藏输入框中设置 DB/Redis 凭据；可运行 `bash scripts/dev/local-up.sh check-config` 检查必需变量是否设置（不会显示凭据，也不验证认证）。shell 中已导出的同名变量优先于 `.env`。
+
+远端 PostgreSQL 需预先有 `stock` 数据库及相应权限，后端启动时 Flyway 执行迁移；TCP 探活不保证凭据有效、数据库存在或迁移成功。原 WSL 容器模式需显式设置 `LOCAL_SERVICES=wsl`，该模式只用于旧本地容器。`bash scripts/dev/local-down.sh` 只停止本地后端/Vite；`--containers` 才会尝试停止旧 WSL 容器，不会停止远端服务。切换连接不会搬迁 WSL 中已有数据。

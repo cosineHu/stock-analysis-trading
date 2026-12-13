@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# local-up.sh 的对偶：停本地服务。容器默认保留（restart=unless-stopped 会自动拉起，
-# 停容器用 --containers）。
+# 停止本机后端与 Vite。默认不触碰 PostgreSQL/Redis；远端服务永远不由此脚本停止。
+# --containers 仅用于旧的 WSL 本地容器模式。
 #
 # 用法：
-#   scripts/dev/local-down.sh                # 停后端 8080 + vite 5173（devtools 会复活，必须 taskkill）
-#   scripts/dev/local-down.sh --containers   # 另加停容器（下次 local-up 再拉）
+#   scripts/dev/local-down.sh                # 停后端 8080 + vite 5173
+#   scripts/dev/local-down.sh --containers   # 另加停止旧 WSL 容器（下次 LOCAL_SERVICES=wsl 再拉）
 set -euo pipefail
 
 say() { printf '[local-down] %s\n' "$*"; }
